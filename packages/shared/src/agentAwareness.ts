@@ -14,6 +14,7 @@ import {
   backgroundWorkUserActionId,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
+import { isRunRecovering } from "./runRecovery.ts";
 
 export type AgentAwarenessPhase =
   | "starting"
@@ -143,7 +144,9 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
+    | "runRecovery"
   > & { readonly latestRunId?: OrchestrationV2ThreadShell["latestRunId"] };
+  readonly nowMs?: number | undefined;
 }
 
 export function projectThreadAwarenessV2(
@@ -151,7 +154,7 @@ export function projectThreadAwarenessV2(
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
   if (!isListedThreadLineage(thread.lineage)) return null;
-  const phase = resolveThreadAwarenessPhaseV2(thread, input.childRequest ?? null);
+  const phase = resolveThreadAwarenessPhaseV2(thread, input.childRequest ?? null, input.nowMs);
   if (phase === null) {
     return null;
   }
@@ -228,6 +231,7 @@ export function projectThreadAwarenessV2(
 function resolveThreadAwarenessPhaseV2(
   thread: ProjectThreadAwarenessV2Input["thread"],
   childRequest: ChildThreadRequest | null,
+  nowMs: number | undefined,
 ): AgentAwarenessPhase | null {
   const own = thread.pendingRuntimeRequest;
   const asked = own !== null && own.kind !== "auth_refresh";
@@ -254,7 +258,7 @@ function resolveThreadAwarenessPhaseV2(
         ? "running"
         : "completed";
     case "failed":
-      return "failed";
+      return isRunRecovering(thread.runRecovery, nowMs) ? "running" : "failed";
     case "idle":
     case "queued":
     case "interrupted":
@@ -283,12 +287,34 @@ function headlineForPhase(phase: AgentAwarenessPhase): string {
   }
 }
 
+/** "5d 3h", or null when the time has passed or does not parse. */
+function formatTimeUntil(iso: string | null | undefined, nowMs: number): string | null {
+  const untilMs = Date.parse(iso ?? "");
+  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return null;
+  const remainingSec = Math.max(1, Math.ceil((untilMs - nowMs) / 1000));
+  if (remainingSec < 60) return `${remainingSec}s`;
+  const totalMins = Math.ceil(remainingSec / 60);
+  if (totalMins < 60) return `${totalMins}m`;
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours < 24) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
 /**
- * Formats a calm, account-free usage-limit failure headline for Live Activity and push notifications.
- * Kept static (no relative countdown) so Lock Screen cards never display a stale countdown.
+ * Formats a calm, account-free usage-limit failure headline for push notifications. It names a time
+ * only when the server resumes the thread by itself, which is all a person needs to know then.
  */
-export function formatUsageLimitFailureHeadline(): string {
-  return "Usage limit reached";
+export function formatUsageLimitFailureHeadline(
+  resumesAtIso: string | null = null,
+  nowMs = 0,
+): string {
+  const resumesIn = formatTimeUntil(resumesAtIso, nowMs);
+  return resumesIn === null
+    ? "Usage limit reached"
+    : `Usage limit reached, resumes in ${resumesIn}`;
 }
 
 /**
@@ -299,25 +325,6 @@ export function formatUsageLimitFailureDetail(
   resetAtIso: string | null | undefined,
   nowMs: number,
 ): string {
-  if (!resetAtIso) return "Open Onicode to switch accounts or retry.";
-  const resetMs = Date.parse(resetAtIso);
-  if (!Number.isFinite(resetMs) || resetMs <= nowMs) {
-    return "Open Onicode to switch accounts or retry.";
-  }
-  const remainingSec = Math.max(1, Math.ceil((resetMs - nowMs) / 1000));
-  if (remainingSec < 60) {
-    return `Resets in ${remainingSec}s.`;
-  }
-  const totalMins = Math.ceil(remainingSec / 60);
-  if (totalMins < 60) {
-    return `Resets in ${totalMins}m.`;
-  }
-  const hours = Math.floor(totalMins / 60);
-  const mins = totalMins % 60;
-  if (hours < 24) {
-    return mins > 0 ? `Resets in ${hours}h ${mins}m.` : `Resets in ${hours}h.`;
-  }
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0 ? `Resets in ${days}d ${remHours}h.` : `Resets in ${days}d.`;
+  const resetsIn = formatTimeUntil(resetAtIso, nowMs);
+  return resetsIn === null ? "Open Onicode to switch accounts or retry." : `Resets in ${resetsIn}.`;
 }

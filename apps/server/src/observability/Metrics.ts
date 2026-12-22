@@ -143,6 +143,17 @@ export const secretRefsConsumedTotal = Metric.counter("oni_secret_refs_consumed_
   incremental: true,
 });
 
+export const poolContinuationsTotal = Metric.counter("oni_pool_continuations_total", {
+  description:
+    "Failed runs the server decided on, by driver, failure signal and outcome: moved, retried, waiting, refused or stopped with its reason.",
+  incremental: true,
+});
+
+export const poolAccountClosuresTotal = Metric.counter("oni_pool_account_closures_total", {
+  description: "Provider accounts closed after a refusal, by driver and kind of refusal.",
+  incremental: true,
+});
+
 export const metricAttributes = (
   attributes: Readonly<Record<string, unknown>>,
 ): ReadonlyArray<[string, string]> => Object.entries(compactMetricAttributes(attributes));

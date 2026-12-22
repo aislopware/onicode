@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -38,8 +39,10 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
+  makeProviderThread,
   makeRun,
   makeThread,
+  providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -146,7 +149,20 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
         },
         DateTime.makeUnsafe(startMs + 60_000),
       );
-      yield* sink.write({ events: [streamingEvent] });
+      yield* sink.write({
+        events: [
+          streamingEvent,
+          // Every turn updates these; they matter only to a run its background work holds back.
+          providerThreadUpdatedEvent(
+            "event:limit-sweep:provider-thread",
+            makeProviderThread(
+              threadId,
+              ProviderThreadId.make("provider-thread:limit-sweep"),
+              DateTime.makeUnsafe(startMs + 60_000),
+            ),
+          ),
+        ],
+      });
       yield* TestClock.adjust("30 seconds");
 
       const failedAt = DateTime.makeUnsafe(startMs + 90_000);
@@ -164,9 +180,9 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
           ),
         ],
       });
-      yield* TestClock.adjust("5 seconds");
-      // A streaming item does not wake the worker; the failed run does on the 95s tick.
-      assert.equal(yield* Queue.take(queries), 95_000);
+      // Neither of those wakes the worker. Clients wait for its word on a failed run, so
+      // that one does not wait for the next tick.
+      assert.equal(yield* Queue.take(queries), 90_000);
     }).pipe(Effect.provide(workerDeps));
   }),
 );

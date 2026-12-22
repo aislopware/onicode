@@ -3,6 +3,13 @@ import {
   type ThreadSnoozeShell,
 } from "@onicode/client-runtime/state/thread-settled";
 
+import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatus,
+} from "@onicode/client-runtime/state/thread-status";
+import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
+
 export type ThreadNotificationKind = "input" | "completion";
 
 export interface ThreadNotificationObservation {
@@ -16,6 +23,34 @@ export interface ThreadNotificationObservation {
   readonly completedAt: number | null;
   /** The latest run answers a background-work progress wake, like a Monitor line. */
   readonly backgroundWake: boolean;
+}
+
+/** What a thread's state asks of the person, as `attention` and `requestId` above name it. */
+export function resolveThreadAttention(thread: EnvironmentThreadShell): Pick<
+  ThreadNotificationObservation,
+  "attention" | "requestId"
+> & {
+  readonly status: ThreadListStatus;
+} {
+  let status = resolveThreadListStatus(thread);
+  if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
+  const failed = status === "failed" || status === "limited";
+  const needsAttention =
+    status === "input" ||
+    status === "action" ||
+    status === "request" ||
+    status === "approval" ||
+    // Whoever stopped a thread while it was recovering knows that it ended.
+    (failed && thread.source.latestRunStopRequested !== true);
+  const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
+  // Queued messages become the latest run while a request stays pending, so a request
+  // with an id is keyed by that id alone and announces once.
+  const attention = !needsAttention
+    ? null
+    : requestId !== null
+      ? `${status}:${requestId}`
+      : `${thread.latestRun?.runId ?? ""}:${status}`;
+  return { status, attention, requestId };
 }
 
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */

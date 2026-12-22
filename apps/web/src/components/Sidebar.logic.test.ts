@@ -173,6 +173,19 @@ describe("resolveThreadStatusPill", () => {
     }
   });
 
+  it("shows a failed run as working while the server is about to continue it", () => {
+    const failed = { ...baseThread.runtime, status: "failed" as const, activeRunId: null };
+    const pending = { state: "pending", until: "2999-01-01T00:00:00.000Z" } as const;
+    expect(
+      resolveThreadStatusPill({
+        thread: { ...baseThread, runtime: { ...failed, runRecovery: pending } },
+      })?.label,
+    ).toBe("Working");
+    expect(resolveThreadStatusPill({ thread: { ...baseThread, runtime: failed } })?.label).not.toBe(
+      "Working",
+    );
+  });
+
   it("shows plan ready when a settled plan turn has a proposed plan ready for follow-up", () => {
     expect(
       resolveThreadStatusPill({

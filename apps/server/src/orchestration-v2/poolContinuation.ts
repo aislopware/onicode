@@ -5,6 +5,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2TurnItem,
   type ProviderInstanceId,
+  type SettledRunRecovery,
 } from "@onicode/contracts";
 import { buildFailoverContinuationPrompt } from "@onicode/provider-core/server/handoffBudget";
 import * as DateTime from "effect/DateTime";
@@ -22,10 +23,9 @@ import type {
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import type { ProjectionFailoverCandidate } from "./ProjectionStore.ts";
 import { CONTINUE_PROMPT } from "./RestartBackgroundNote.ts";
+import { CONTINUE_WITHIN_MS } from "./runRecovery.ts";
 
 const MINUTE_MS = 60_000;
-/** An interrupted turn is continued soon or not at all: hours later the user may have moved on. */
-export const CONTINUE_WITHIN_MS = 10 * MINUTE_MS;
 /** Waits before each retry on the same account, counted since the agent last got something done. */
 const RETRY_DELAYS_MS = [5_000, MINUTE_MS] as const;
 /** A bare 429 needs longer than a crash, and its second one closes the account. */
@@ -59,10 +59,37 @@ export function continuationIsClose(
 ): boolean {
   return (
     plan.type === "wait" &&
+    // A child's own limit resume has always been reported to its parent as a failure first.
+    plan.reason !== "resumes-at-reset" &&
     (plan.reason === "background-work" ||
       plan.reason === "restart-continuation" ||
       (plan.untilMs !== null && plan.untilMs - nowMs <= CONTINUE_WITHIN_MS))
   );
+}
+
+/**
+ * What clients should read about a failed run that did not start again now, or `null` while it is
+ * still worth calling recovering.
+ */
+export function settleRunRecovery(
+  plan: PoolContinuationPlan,
+  failedAtMs: number,
+  nowMs: number,
+): Pick<SettledRunRecovery, "waitingUntil"> | null {
+  if (
+    plan.type === "wait" &&
+    plan.untilMs !== null &&
+    plan.untilMs - failedAtMs > CONTINUE_WITHIN_MS
+  ) {
+    return { waitingUntil: DateTime.formatIso(DateTime.makeUnsafe(plan.untilMs)) };
+  }
+  const recovering =
+    plan.type === "start" ||
+    (plan.type === "wait" &&
+      (plan.untilMs !== null ||
+        plan.reason === "background-work" ||
+        plan.reason === "restart-continuation"));
+  return recovering && nowMs - failedAtMs < CONTINUE_WITHIN_MS ? null : { waitingUntil: null };
 }
 
 /** Runs at the end of the chain that continued the request without getting anything done. */
@@ -84,25 +111,22 @@ export type PoolContinuationRouter = Pick<
   | "earliestResetForPool"
 >;
 
-/**
- * Decides whether the server continues a failed run by itself, when, and on which account.
- *
- * A failure that says nothing about the account is retried in place. A spent, signed-out or
- * model-less account is marked, and an Auto thread moves to the next one. Health marks decide which
- * accounts can run, so an account that already refused this thread is used again once it recovers.
- */
-export const planPoolContinuation = Effect.fn("poolContinuation.plan")(function* (input: {
+interface PlanInput {
   readonly candidate: ProjectionFailoverCandidate;
   readonly nowMs: number;
   readonly autoResumeLimitedThreads: boolean;
   readonly router: PoolContinuationRouter | undefined;
   readonly activeRunsByInstance: ReadonlyMap<ProviderInstanceId, number> | undefined;
-}) {
+}
+
+/* `planPoolContinuation` owns the span. */
+const decide = Effect.fnUntraced(function* (input: PlanInput) {
   const { candidate, nowMs, router } = input;
   const { failure, failedAtMs, failedRun, chain, message } = candidate;
   const stop = (reason: string): PoolContinuationPlan => ({ type: "stop", reason });
   const reported = classifyPoolFailureSignal(failure, failedAtMs);
   if (reported === null) return stop("not-recoverable");
+  if (candidate.blockedBy !== null) return stop(candidate.blockedBy);
   if (candidate.stopRequested) return stop("user-stopped");
   if (candidate.providerInstanceId !== failedRun.providerInstanceId) return stop("account-changed");
   if (message === null || isNativeMaintenanceCommand(message)) return stop("maintenance-command");
@@ -220,11 +244,34 @@ export const planPoolContinuation = Effect.fn("poolContinuation.plan")(function*
     return wait("no-account-ready", earliest === null ? null : Date.parse(earliest.resetsAt));
   }
   if (signal !== "quota") return stop("needs-user");
+  if (!autoResume) return stop("auto-resume-off");
   // `usageLimitRecovery` arms and resumes a limit that names its reset.
-  if (Date.parse(failure.resetAt ?? "") > failedAtMs) return stop("resumes-at-reset");
-  if (!autoResume || router === undefined) return stop("auto-resume-off");
+  const resetMs = Date.parse(failure.resetAt ?? "");
+  if (resetMs > failedAtMs) return wait("resumes-at-reset", resetMs);
+  if (router === undefined) return stop("auto-resume-off");
   const readiness = yield* router.accountReadiness(account);
   return readiness.ready ? startHere : wait("account-limited", readiness.readyAtMs);
+});
+
+/**
+ * Decides whether the server continues a failed run by itself, when, and on which account.
+ *
+ * A failure that says nothing about the account is retried in place. A spent, signed-out or
+ * model-less account is marked, and an Auto thread moves to the next one. Health marks decide which
+ * accounts can run, so an account that already refused this thread is used again once it recovers.
+ */
+export const planPoolContinuation = Effect.fn("poolContinuation.plan")(function* (
+  input: PlanInput,
+) {
+  const plan = yield* decide(input);
+  yield* Effect.annotateCurrentSpan({
+    "orchestration_v2.thread_id": input.candidate.id,
+    "orchestration_v2.run_id": input.candidate.failedRun.id,
+    "provider_pool.plan": plan.type,
+    "provider_pool.reason": plan.type === "start" ? plan.signal : plan.reason,
+    "provider_pool.moves": plan.type === "start" && plan.target?.sameAccountResume === false,
+  });
+  return plan;
 });
 
 const RETRY_SUMMARY: Record<PoolFailureSignalKind, string> = {

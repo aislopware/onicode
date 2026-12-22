@@ -4,6 +4,7 @@ import {
   monitorHoldsWakeCompletion,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 
+import { isRunRecovering } from "@onicode/shared/runRecovery";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -54,6 +55,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
+    | "runRecovery"
   >;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
@@ -66,6 +68,8 @@ export function resolveBackgroundThreadRunStatus(thread: {
   ) {
     return null;
   }
+  // Not an ending while the server is about to continue it.
+  if (status === "failed" && isRunRecovering(thread.source.runRecovery)) return null;
   return status;
 }
 

@@ -1,9 +1,18 @@
+import { presentThreadShell } from "@onicode/client-runtime/state/models";
+import {
+  EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  RunId,
+  type RunRecovery,
+} from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { makeThreadFixture } from "../test-fixtures";
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
+  resolveThreadAttention,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 
@@ -44,6 +53,62 @@ function harness() {
   };
   return { gate, notify, observe };
 }
+
+describe("a failed run the server may continue", () => {
+  const until = "2999-01-01T00:00:00.000Z";
+  const observed = (
+    status: OrchestrationV2ThreadShell["status"],
+    options: { runRecovery?: RunRecovery; stopped?: boolean; run?: string } = {},
+  ): ThreadNotificationObservation => {
+    const { attention, requestId } = resolveThreadAttention(
+      presentThreadShell(EnvironmentId.make("env"), {
+        ...makeThreadFixture().source,
+        status,
+        latestRunId: RunId.make(options.run ?? "run-1"),
+        lastErrorClass: "usage_limit",
+        ...(options.stopped === true ? { latestRunStopRequested: true } : {}),
+        ...(options.runRecovery === undefined ? {} : { runRecovery: options.runRecovery }),
+      }),
+    );
+    return { ...working, attention, requestId };
+  };
+  const pending = { state: "pending", until } as const;
+  const waiting = { state: "waiting", until } as const;
+
+  it("notifies nothing when the run starts again", () => {
+    const { notify, observe } = harness();
+    observe(observed("running"));
+    observe(observed("failed", { runRecovery: pending }));
+    observe(observed("running", { run: "run-2" }));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("notifies once when the run is given up", () => {
+    const { notify, observe } = harness();
+    observe(observed("running"));
+    observe(observed("failed", { runRecovery: pending }));
+    observe(observed("failed"));
+    observe(observed("failed"));
+    expect(notify.mock.calls).toEqual([["thread", "input"]]);
+  });
+
+  it("notifies once when the run waits for a reset, also when that wait is cancelled", () => {
+    const { notify, observe } = harness();
+    observe(observed("running"));
+    observe(observed("failed", { runRecovery: pending }));
+    observe(observed("failed", { runRecovery: waiting }));
+    observe(observed("failed"));
+    expect(notify.mock.calls).toEqual([["thread", "input"]]);
+  });
+
+  it("notifies nothing when the user stops it", () => {
+    const { notify, observe } = harness();
+    observe(observed("running"));
+    observe(observed("failed", { runRecovery: pending }));
+    observe(observed("failed", { stopped: true }));
+    expect(notify).not.toHaveBeenCalled();
+  });
+});
 
 describe("createThreadNotificationGate", () => {
   it("skips a completion seen while snoozed, but still notifies attention", () => {

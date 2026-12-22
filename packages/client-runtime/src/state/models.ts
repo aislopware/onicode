@@ -18,6 +18,7 @@ import type {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RunRecovery,
   ThreadId,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -127,6 +128,8 @@ export interface ThreadRuntimeSummary {
   /** The record `lastError` came from, with its change time so a repeated failure differs. */
   readonly lastErrorSource?: string | null;
   readonly usageLimitResetAt?: string | null;
+  /** Set while the server continues the failed run by itself. */
+  readonly runRecovery?: RunRecovery | undefined;
   readonly updatedAt: string;
 }
 
@@ -318,6 +321,7 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
     lastErrorClass: thread.lastErrorClass ?? null,
     lastErrorCode: thread.lastErrorCode ?? null,
     usageLimitResetAt: thread.usageLimitResetAt ?? null,
+    ...(thread.runRecovery === undefined ? {} : { runRecovery: thread.runRecovery }),
     updatedAt: iso(thread.updatedAt),
   };
 }

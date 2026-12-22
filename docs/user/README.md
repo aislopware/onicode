@@ -84,6 +84,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 
 ### Providers
 
+- [Account pools](./account-pools.md) — Tiers, Auto or one account, what moves a thread, retry and resume.
 - [Codex](./providers-codex.md) — ChatGPT sign-in, CLI/shadow-home multi-account, image generation, async questions, Daybreak.
 - [Claude](./providers-claude.md) — Multi-account `CLAUDE_CONFIG_DIR`, idle compaction, skills, MCP OAuth, Claude in Chrome, OpenRouter.
 - [Grok Build](./providers-grok.md) — SDK sign-in, existing threads, MCP/plugins, and permissions.

@@ -18,12 +18,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Pools from "../../testkit/AccountPools.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -78,6 +80,7 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
     prefix: "oni-pool-failover-",
     name: "pool-failover",
     settings: { ...Pools.settings, autoResumeLimitedThreads: options?.autoResume ?? true },
+    providerRegistry: ProviderRegistryMock.layer(Object.values(Pools.accounts)),
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(
       [claudeAu, claudeTeam, claudeReserve].map(({ instanceId, driver }: ServerProvider) =>
         McpToolkitSupport.makeScriptedProviderAdapter({
@@ -256,6 +259,40 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
       /** The accounts the thread's started turns ran on. */
       ranOn: () => turns.map(({ turn }) => turn.modelSelection.instanceId),
       projection: orchestrator.getThreadProjection(threadId),
+      /** Whether clients read the thread's failed run as one the server continues. */
+      recovery: orchestrator
+        .getThreadShell(threadId)
+        .pipe(Effect.map((shell) => shell?.runRecovery)),
+      /** How often a sweep told clients what became of a run. */
+      settlements: Effect.gen(function* () {
+        const seen: Array<string | null> = [];
+        let last: OrchestrationV2DomainEvent["payload"] | undefined;
+        yield* eventSink
+          .stream({
+            threadId,
+            throughSequence: yield* eventSink.latestSequence(),
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(
+            Stream.runForEach(({ event }) =>
+              Effect.sync(() => {
+                if (event.type !== "thread.metadata-updated") return;
+                const { runRecovery, ...rest } = event.payload;
+                const before = last;
+                last = event.payload;
+                if (runRecovery == null) return;
+                // Another change to the thread repeats the field; a sweep writes only the field.
+                if (before !== undefined && "runRecovery" in before) {
+                  const { runRecovery: earlier, ...others } = before;
+                  const repeated = JSON.stringify(earlier) === JSON.stringify(runRecovery);
+                  if (repeated && JSON.stringify(others) !== JSON.stringify(rest)) return;
+                }
+                seen.push(runRecovery.waitingUntil);
+              }),
+            ),
+          );
+        return seen;
+      }),
     };
   }).pipe(Effect.provide(services));
 });
@@ -542,5 +579,155 @@ it.effect("a delegated task changes account without reporting a failure to its p
     expect((yield* task).status).toBe("running");
     yield* thread.end("completed");
     expect((yield* task).status).toBe("completed");
+  }),
+);
+
+const continuations = Metric.snapshot.pipe(
+  Effect.map(
+    (snapshots) =>
+      new Map(
+        snapshots.flatMap((entry) =>
+          entry.id === "oni_pool_continuations_total" && entry.type === "Counter"
+            ? [
+                [
+                  `${entry.attributes?.driver} ${entry.attributes?.signal} ${entry.attributes?.outcome}`,
+                  Number(entry.state.count),
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+  ),
+);
+/** What `run` added to the continuation counter. */
+const counted = Effect.fnUntraced(function* <E, R>(run: Effect.Effect<unknown, E, R>) {
+  const before = yield* continuations;
+  yield* run;
+  const after = yield* continuations;
+  return Object.fromEntries(
+    [...after]
+      .map(([key, count]) => [key, count - (before.get(key) ?? 0)] as const)
+      .filter(([, count]) => count > 0),
+  );
+});
+
+it.effect("clients read a failed run as recovering until its retry starts or is given up", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup({ accountRouting: pinned });
+    yield* thread.start("Fix the tests");
+    expect(yield* thread.recovery).toBeUndefined();
+    yield* thread.end(killed);
+    expect(yield* thread.recovery).toEqual({
+      state: "pending",
+      until: "2026-12-22T07:10:00.000Z",
+    });
+    yield* thread.sweep();
+    expect((yield* thread.recovery)?.state).toBe("pending");
+    yield* thread.sweep("5 seconds");
+    expect(yield* thread.recovery).toBeUndefined();
+
+    yield* thread.end(killed);
+    yield* thread.sweep("1 minute");
+    yield* thread.end(killed);
+    expect((yield* thread.recovery)?.state).toBe("pending");
+    expect(yield* thread.settlements).toEqual([]);
+    const outcomes = yield* counted(thread.sweep().pipe(Effect.andThen(thread.sweep())));
+    expect(yield* thread.recovery).toBeUndefined();
+    expect(yield* thread.settlements).toEqual([null]);
+    expect(outcomes).toEqual({ "claudeAgent crash stopped:retries-spent": 1 });
+  }),
+);
+
+it.effect("clients learn once when a thread with every account spent resumes", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    const outcomes = yield* counted(
+      Effect.gen(function* () {
+        for (const reset of ["3 days", "1 day", "2 days"] as const) {
+          yield* thread.end(yield* outOfQuota(reset));
+          expect((yield* thread.recovery)?.state).toBe("pending");
+          yield* thread.sweep();
+        }
+        yield* thread.sweep("20 minutes");
+        yield* thread.sweep("20 minutes");
+      }),
+    );
+    expect(yield* thread.recovery).toEqual({
+      state: "waiting",
+      until: "2026-12-23T07:00:00.000Z",
+    });
+    expect(yield* thread.settlements).toEqual(["2026-12-23T07:00:00.000Z"]);
+    expect(outcomes).toEqual({ "claudeAgent quota moved": 2, "claudeAgent quota waiting": 1 });
+    yield* thread.sweep("1 day");
+    expect(yield* thread.recovery).toBeUndefined();
+    expect(thread.ranOn()).toHaveLength(4);
+  }),
+);
+
+it.effect("clients learn when a pinned thread resumes, and that one without resume does not", () =>
+  Effect.gen(function* () {
+    const resuming = yield* setup({ accountRouting: pinned });
+    yield* resuming.start("Fix the tests");
+    yield* resuming.end(yield* outOfQuota("5 hours"));
+    yield* resuming.sweep();
+    expect(yield* resuming.recovery).toEqual({
+      state: "waiting",
+      until: "2026-12-22T12:00:00.000Z",
+    });
+
+    const stopped = yield* setup({ accountRouting: pinned, autoResume: false });
+    yield* stopped.start("Fix the tests");
+    yield* stopped.end(yield* outOfQuota("5 hours"));
+    expect((yield* stopped.recovery)?.state).toBe("pending");
+    yield* stopped.sweep();
+    expect(yield* stopped.recovery).toBeUndefined();
+    expect(yield* stopped.settlements).toEqual([null]);
+  }),
+);
+
+it.effect("a run no sweep would continue is settled too, and one nobody settles expires", () =>
+  Effect.gen(function* () {
+    const archived = yield* setup();
+    yield* archived.start("Fix the tests");
+    yield* archived.end(killed);
+    yield* archived.orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive"),
+      threadId,
+    });
+    expect((yield* archived.recovery)?.state).toBe("pending");
+    yield* archived.sweep();
+    expect(yield* archived.recovery).toBeUndefined();
+    expect(archived.ranOn()).toEqual(["claudeAu"]);
+
+    const unswept = yield* setup();
+    yield* unswept.start("Fix the tests");
+    yield* unswept.end(killed);
+    yield* TestClock.adjust("10 minutes");
+    expect(yield* unswept.recovery).toBeUndefined();
+    // Clients still show the run as recovering until an event says otherwise.
+    yield* unswept.sweep("1 second");
+    expect(yield* unswept.settlements).toEqual([null]);
+
+    const old = yield* setup();
+    yield* old.start("Fix the tests");
+    yield* old.end(killed);
+    yield* old.sweep("1 hour");
+    expect(yield* old.settlements).toEqual([]);
+  }),
+);
+
+it.effect("a stopped thread is not shown as recovering", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(killed);
+    yield* thread.orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop"),
+      threadId,
+    });
+    expect(yield* thread.recovery).toBeUndefined();
   }),
 );

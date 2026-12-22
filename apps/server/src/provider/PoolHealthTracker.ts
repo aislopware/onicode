@@ -82,7 +82,12 @@ export interface PoolHealthTrackerShape {
     readonly resetAtMs?: number | null | undefined;
     readonly model?: string | undefined;
     readonly nowMs?: number | undefined;
-  }) => Effect.Effect<{ readonly mark: PoolHealthMarkRecord; readonly changed: boolean }>;
+  }) => Effect.Effect<{
+    readonly mark: PoolHealthMarkRecord;
+    readonly changed: boolean;
+    /** The account was open for this scope until now. */
+    readonly closes: boolean;
+  }>;
 
   /** A run that started after a mark and finished proves the account works again. */
   readonly recordSuccess: (input: {
@@ -207,6 +212,9 @@ function markAfterFailure(input: {
   };
 }
 
+/** A mark this long past its deadline says nothing any more, and its account may be gone. */
+const MARK_KEPT_MS = 30 * 24 * HOUR_MS;
+
 const STORED_KINDS: ReadonlySet<string> = new Set([
   "quota_hard",
   "quota_soft",
@@ -221,6 +229,15 @@ const makePoolHealthTracker = Effect.gen(function* () {
   const marksRef = yield* Ref.make<ReadonlyMap<string, PoolHealthMarkRecord>>(new Map());
 
   if (Option.isSome(sqlOption)) {
+    const keptSinceMs = (yield* Clock.currentTimeMillis) - MARK_KEPT_MS;
+    yield* sqlOption.value`
+      DELETE FROM provider_pool_health_marks
+      WHERE updated_at_ms < ${keptSinceMs} AND COALESCE(until_ms, 0) < ${keptSinceMs}
+    `.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("provider-pool.health.prune-failed", { cause }),
+      ),
+    );
     const rows = yield* sqlOption.value<{
       readonly identity_key: string;
       readonly scope: string;
@@ -345,12 +362,12 @@ const makePoolHealthTracker = Effect.gen(function* () {
     return view;
   });
 
-  const getSummariesForIdentity: PoolHealthTrackerShape["getSummariesForIdentity"] = Effect.fn(
-    "PoolHealthTracker.getSummariesForIdentity",
-  )(function* (identityKey, providedNow) {
-    const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
-    return (yield* closedByIdentity(nowMs)).get(identityKey) ?? [];
-  });
+  // Untraced: every status reading of every account asks, and most have no mark.
+  const getSummariesForIdentity: PoolHealthTrackerShape["getSummariesForIdentity"] =
+    Effect.fnUntraced(function* (identityKey, providedNow) {
+      const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
+      return (yield* closedByIdentity(nowMs)).get(identityKey) ?? [];
+    });
 
   const recordFailure: PoolHealthTrackerShape["recordFailure"] = Effect.fn(
     "PoolHealthTracker.recordFailure",
@@ -358,17 +375,22 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     const scope = markScope(input.kind, input.scope, input.model);
     const key = markKey(input.identityKey, scope);
-    const { mark, changed } = yield* Ref.modify(marksRef, (current) => {
+    const { mark, changed, closes } = yield* Ref.modify(marksRef, (current) => {
       const previous = current.get(key);
       const mark = markAfterFailure({ ...input, previous, scope, nowMs });
       const changed = mark !== previous;
-      return [{ mark, changed }, changed ? new Map(current).set(key, mark) : current] as const;
+      const closes =
+        isMarkClosed(mark, nowMs) && (previous === undefined || !isMarkClosed(previous, nowMs));
+      return [
+        { mark, changed, closes },
+        changed ? new Map(current).set(key, mark) : current,
+      ] as const;
     });
     if (changed) {
       yield* persist(mark, nowMs);
       yield* PubSub.publish(changePubSub, undefined);
     }
-    return { mark, changed };
+    return { mark, changed, closes };
   });
 
   const recordSuccess: PoolHealthTrackerShape["recordSuccess"] = Effect.fn(
