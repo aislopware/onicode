@@ -11485,3 +11485,4 @@ a70a5691a5	take	fix(server): shared sessions are marked stopped after their last
 6e181420c1	take	fix(server): a voice note that hit a usage limit reaches the next provider after a switch (#59911)
 0ce03e7dc7	take	fix(web): file downloads show a pending toast while the file is fetched (#59931)
 e39fcdc7ce	take	fix(desktop): restore macOS scroll bounce (#29047)
+aa58290c6f	take	fix(server): keep picture descriptions in Word footnotes and endnotes (#59932)
