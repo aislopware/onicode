@@ -373,7 +373,7 @@ const MOVE_REASON: Record<PoolFailureSignalKind, string> = {
 const ERROR_REPLY = /^\s*(?:⚠ |API Error:|Failed to authenticate\. |You've hit your [^\n]*limit)/u;
 
 /** Whether an item is the error that ended a turn, which agents print as a reply. */
-export const isProviderErrorReply = (item: OrchestrationV2TurnItem) =>
+const isProviderErrorReply = (item: OrchestrationV2TurnItem) =>
   item.type === "assistant_message" && ERROR_REPLY.test(item.text);
 
 /** The command that continues a failed run as planned. */

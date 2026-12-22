@@ -713,7 +713,7 @@ export function SettingsProviderPoolRouteScreen({
             actions={actions}
             onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
           >
-            <View className="mr-3 min-h-[34px] flex-row items-center gap-1 rounded-lg border border-border-subtle bg-screen px-2.5 py-1.5">
+            <View className="mr-3 min-h-[44px] flex-row items-center gap-1 rounded-lg border border-border-subtle bg-screen px-2.5 py-1.5">
               <Text
                 className={cn(
                   "text-xs font-oni-medium",

@@ -1074,7 +1074,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   )(function* ({ currentInstanceId, model, accountRouting, projectId }) {
     if (accountRouting?.mode === "pinned") return null;
     const nowMs = yield* Clock.currentTimeMillis;
-    const { pools, providers } = yield* loadPools(projectId);
+    const { pools, providers } = yield* loadPools(projectId, accountRouting);
     const pool = poolForThread(pools, providers, currentInstanceId, accountRouting);
     if (pool === undefined || !pool.autoFailover) return null;
     const currentProvider = providers.find((provider) => provider.instanceId === currentInstanceId);

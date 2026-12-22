@@ -355,6 +355,14 @@ describe("ProviderPoolRouter thread routing", () => {
                 }),
               ).toMatchObject({ switched: true, modelSelection: on("claudeAgent") });
               expect(yield* router.listEffectivePools()).toEqual([]);
+              yield* router.recordFailure(quota("claudeAgent", HOUR));
+              expect(
+                yield* router.earliestResetForPool({
+                  currentInstanceId: id("claudeAgent"),
+                  model: MODEL,
+                  accountRouting: auto,
+                }),
+              ).toMatchObject({ resetsAt: iso(NOW + HOUR) });
             }),
           { deleted: change === "removed" ? ["claudeAu"] : [] },
         );

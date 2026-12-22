@@ -145,8 +145,9 @@ function markAfterFailure(input: {
   readonly kind: AccountFailureKind;
   readonly failedAtMs: number;
   readonly resetAtMs?: number | null | undefined;
+  readonly nowMs: number;
 }): PoolHealthMarkRecord {
-  const { previous, kind, failedAtMs } = input;
+  const { previous, kind, failedAtMs, nowMs } = input;
   const resetAtMs =
     input.resetAtMs != null && Number.isFinite(input.resetAtMs) ? input.resetAtMs : null;
   // A sweep may report a refusal again after the account opened, and that closes nothing.
@@ -157,7 +158,9 @@ function markAfterFailure(input: {
     kind === "quota" &&
     previous.strikes > 0 &&
     previous.markedAtMs - failedAtMs < LIMIT_COALESCE_MS &&
-    (previous.kind === "throttle" || (closed && (resetAtMs ?? 0) > previous.untilMs!));
+    (previous.kind === "throttle" ||
+      // A mark that was lifted early stays lifted.
+      (isMarkClosed(previous, nowMs) && (resetAtMs ?? 0) > previous.untilMs!));
   if (previous !== undefined && failedAtMs <= previous.markedAtMs && !saysMore) return previous;
   const base = {
     identityKey: input.identityKey,
@@ -392,7 +395,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const key = markKey(input.identityKey, scope);
     const { mark, changed, closes } = yield* Ref.modify(marksRef, (current) => {
       const previous = current.get(key);
-      const mark = markAfterFailure({ ...input, previous, scope });
+      const mark = markAfterFailure({ ...input, previous, scope, nowMs });
       const changed = mark !== previous;
       const closes =
         isMarkClosed(mark, nowMs) && (previous === undefined || !isMarkClosed(previous, nowMs));

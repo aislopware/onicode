@@ -219,6 +219,32 @@ describe("PoolHealthTracker", () => {
     ),
   );
 
+  it.effect("a mark lifted early stays lifted when a sweep reports the same failure again", () =>
+    withTracker((tracker) =>
+      Effect.gen(function* () {
+        const failure = {
+          identityKey: ID,
+          scope: SCOPE,
+          kind: "quota",
+          failedAtMs: T0,
+          resetAtMs: T0 + 3 * HOUR,
+        } as const;
+        yield* tracker.recordFailure(failure);
+        const now = T0 + 12 * MINUTE;
+        yield* TestClock.setTime(now);
+        yield* tracker.recordUsageObservation({
+          identityKey: ID,
+          scope: SCOPE,
+          checkedAtMs: now,
+          windows: [window(10, T0 + 3 * HOUR)],
+        });
+        expect(yield* isClosed(tracker, now)).toBe(false);
+        expect(yield* tracker.recordFailure(failure)).toMatchObject({ changed: false });
+        expect(yield* isClosed(tracker, now)).toBe(false);
+      }),
+    ),
+  );
+
   it.effect("lifts a wrong quota mark once from a clearly newer clean reading", () =>
     withTracker((tracker) =>
       Effect.gen(function* () {
