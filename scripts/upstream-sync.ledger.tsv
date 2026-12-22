@@ -12164,3 +12164,4 @@ a18bb574b5	take	feat(mobile): add the MCP gateway switch to Labs on mobile (#612
 3d6064f982	take	fix(mobile-nitro): lists scroll to their end after a row grows on iOS (#61218) (omitted: patches/nitro-ui-renderer@0.6.1.patch)
 c85eed6937	take	fix(desktop): dev app reopened by a onicode-dev:// link keeps its ONICODE_DESKTOP_USER_DATA_DIR (#61392)
 57358fff68	take	fix(web): searching transcription models by language name finds them (#61221) (omitted: apps/mobile-nitro/src/features/settings/VoiceScreens.tsx)
+7316d98060	take	fix: show and accept decimal commas in live durations, goal tokens and custom snooze (#61225) (omitted: apps/mobile-nitro/src/features/thread/SubagentMeta.tsx, apps/mobile-nitro/src/features/thread/ThreadBackgroundWorkScreen.tsx, apps/mobile-nitro/src/features/thread/WorktreeSetupCard.tsx)
