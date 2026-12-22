@@ -11070,3 +11070,4 @@ b8c023b5be	take	feat(web): review pasted API keys inline and secure them togethe
 ad2abec02f	take	fix(mobile): show recent searches inline without the clock icon (#58783) (omitted: apps/mobile-nitro/src/features/home/ThreadSearchRecents.tsx)
 80af522f9d	take	fix(release): exclude mobile-only fixes from desktop summary counts (#58864)
 7896ac5192	take	fix(web): terminal links open the Python file of a pydocstyle message at its line (#58852)
+5e780c5af9	take	fix(web): avoid reading the clipboard for unrelated modified paste chords (#58824) (omitted: apps/mobile-nitro/Modules/OniTerminal/android/src/main/java/com/margelo/nitro/app/oniterminal/OniTerminalView.kt)
