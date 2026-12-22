@@ -11823,3 +11823,4 @@ e8727667a6	take	fix(server): re-check host under lock in DeviceService.open and 
 776ba4e3bf	take	fix(server): prevent primary tracker credential resurrection and restore secret on disconnect failure (#59593)
 8d3fecec43	take	fix(server): merge project override updates under settings write lock (#59601)
 82ce7cbb3e	take	fix(server): guard codex auth mutations after lock compromise (#59603)
+4d8b4dbf1a	take	fix(server): serialize MCP OAuth background refresh scheduling with refreshLock and signOut (#59589)
