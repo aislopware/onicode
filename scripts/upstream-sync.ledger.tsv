@@ -12434,3 +12434,4 @@ c107b68a91	take	test(source-control-gitlab): build the upload secret fixture at 
 9a1e2891ac	take	fix(server): thread links skip the hosted app when a policy turns T3 Connect off (#62000)
 39e0053960	take	fix(terminal-ghostty): link spaced ShellCheck file paths under a folder (#61902)
 1f1a5eae4b	take	perf(mobile-nitro): pause live clocks while the app is in the background (#61850) (omitted: apps/mobile-nitro/src/lib/useSecondClock.ts)
+688af3d744	take	perf(web): skip MarkdownThreadLink renders on unrelated environment changes (#61893)
