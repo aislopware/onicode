@@ -12297,3 +12297,4 @@ c66b006c04	take	fix(server): return 404 when a preview download file is missing 
 4a91689cf7	take	fix(shared): catch inline HTML id attributes wrapped before = (#61687)
 8d34f6c7cf	take	fix(codex): preserve signal and stderr when the Codex app-server exits from a signal (#61688)
 0933835bbb	take	fix(mobile): Android disabled switches keep a readable on/off state (#61692)
+1ee3128e08	take	fix(terminal-ghostty): link the spaced source of a rustc arrow location (#61699)
