@@ -11796,3 +11796,4 @@ b39d3e1545	take	fix(server): fail mid-sentence speech start when stream errors b
 9292f41458	take	fix(server): guard ProviderSessionManager.markIdle by runtime identity (#59571)
 cafb2a9919	take	fix(server): keep active MCP sign-in owner across retries (#59587)
 e9b1ce5928	take	fix(server): read MCP session liveness clock inside lock (#59617)
+36d0da166b	take	perf(server): skip skill-only scans when listing delegation models (#60677)
