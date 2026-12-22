@@ -12114,3 +12114,4 @@ a0138b02ba	take	fix(server): include resolved overview threads in review guide s
 90bbfeb06b	take	perf(server): store freshly decoded tool progress without encoding it again (#61295)
 270ed1df96	take	fix(shared): keep SSH and HTTPS available for Azure DevOps remotes ending in a slash (#61300)
 07098e75b5	take	fix(server): match non-ASCII issue keys queried in lowercase or mixed case in linked threads (#61314)
+caed5a3e25	take	perf(server): skip repeated background compaction checks while thread head is pinned (#61291)
