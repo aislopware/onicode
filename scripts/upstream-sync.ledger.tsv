@@ -10998,3 +10998,4 @@ f70c7f2298	take	fix(desktop): keep comparison signs from swallowing adjacent rel
 0a4c948249	take	fix(server): Codex updates and refreshes stop the idle app-server helper (#58708)
 d535be8762	take	fix(server): settle reopened snoozed threads when their PR merges or closes (#58669)
 a274ee91d9	take	fix(web): preserve numeric subscripts when copying chat text (#58723)
+9a2a565782	take	fix(mobile-nitro): skip indexing unrelated files for PR comments (#58714) (omitted: apps/mobile-nitro/src/features/pull-requests/pullRequestDiffComments.ts)
