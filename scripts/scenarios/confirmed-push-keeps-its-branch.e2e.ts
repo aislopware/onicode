@@ -58,7 +58,7 @@ test(
       }).pipe(Effect.scoped),
     );
     const thread = await onicode.thread({ project, title: "Push work", messages: ["Start"] });
-    await onicode.open(thread);
+    await onicode.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Push", { exact: true }).tap();
     const confirm = screen.getByRole("button", "Push to main", { exact: true });

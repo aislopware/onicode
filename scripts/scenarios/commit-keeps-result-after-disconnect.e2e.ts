@@ -74,7 +74,7 @@ test(
     });
 
     try {
-      await onicode.open("/");
+      await onicode.open("/", { threadDetailsItems: { gitActions: true } });
       const actions = screen.getByRole("button", "Git action options");
       await actions.tap();
       await screen.getByRole("menuitem", "Commit", { exact: true }).tap();

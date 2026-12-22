@@ -233,6 +233,12 @@ packageExtensions:
       expo-image: "*"
 
 patchedDependencies:
+  # A scenario screenshot no longer waits forever on the frame an Electron <webview> leaves in
+  # its embedder: Playwright gets no script context for it, so its mask locator never resolves.
+  "@e2e-dev/web@0.17.2": patches/@e2e-dev__web@0.17.2.patch
+  # An iOS scenario action waits out a runner still draining a command past its watchdog
+  # (RUNNER_BUSY, nothing sent) within the action's timeout instead of failing the test.
+  "@e2e-dev/mobile@0.13.1": patches/@e2e-dev__mobile@0.13.1.patch
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
   # give the React Native program Node's globals.
   "@exodus/bytes@1.15.1": patches/@exodus__bytes@1.15.1.patch
@@ -336,6 +342,8 @@ permissions:
   "@tanstack/router-plugin":
     skills: false
   drizzle-kit:
+    skills: false
+  e2e:
     skills: false
   expo-sqlite:
     skills: false

@@ -26,7 +26,7 @@ export const chooseReplay = async (
   );
   await picker.tap();
   // The picker opens on favorites and recent picks; searching reaches every recording.
-  const search = screen.getByRole("combobox", "Search models");
+  const search = screen.getByRole("combobox", "Search models...");
   await search.fill(name);
   await screen.getByRole("option", new RegExp(`^${name} `)).tap();
   await expect(picker).toHaveAccessibleName(name);

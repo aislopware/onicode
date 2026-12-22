@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { test as base } from "@e2e-dev/web";
 import {
+  type ClientSettings,
   CommandId,
   EnvironmentHttpApi,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -78,7 +79,7 @@ export interface Onicode extends OniState {
    * Opens the app at a path or on a thread `onicode.thread` returned. Opening the thread
    * by its link is the reliable way to reach it: a sidebar row covers its own title text.
    */
-  readonly open: (target?: string | OniThread) => Promise<void>;
+  readonly open: (target?: string | OniThread, settings?: Partial<ClientSettings>) => Promise<void>;
 }
 
 /** e2e's fixtures are promise functions; this is the one place an Effect becomes a promise. */
@@ -532,6 +533,7 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
       const turn = (args: ReadonlyArray<string>) =>
         cli(["thread", ...args, "--wait", "--json"], [0, 2]);
       const replay = ["--provider", "devReplay", "--model", model];
+      // A server that just started lists only a placeholder model until its first agent probe ends.
       const started = yield* turn([
         "start",
         input.project,
@@ -539,7 +541,16 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
         "--title",
         input.title,
         ...replay,
-      ]);
+      ]).pipe(
+        Effect.retry({
+          schedule: Schedule.spaced("500 millis"),
+          times: 40,
+          while: (error) =>
+            error._tag === "ScenarioError" &&
+            error.message.includes(`Model ${model} is not advertised by provider devReplay.`) &&
+            model !== "default",
+        }),
+      );
       const { threadId } = yield* decodeLaunchedCli(started.stdout);
       for (const message of rest) yield* turn(["send", threadId, message]);
       return { threadId } satisfies OniThread;
@@ -728,6 +739,13 @@ export const rpcClient: (
   return yield* connectRpc(origin, issued.stdout.trim());
 });
 
+/** Cleared with the rest of the desktop shell's state before the next scenario. */
+const writeClientSettings = Effect.fn("scenario.writeClientSettings")(function* (json: string) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(`${ONICODE_HOME}/userdata`, { recursive: true });
+  yield* fs.writeFileString(`${ONICODE_HOME}/userdata/client-settings.json`, `${json}\n`);
+});
+
 export const test = base.extend<{ onicode: Onicode }>({
   browser: async ({ browser }, use) => {
     if (HostProcess.Platform.defaultValue() === "darwin") {
@@ -749,7 +767,9 @@ export const test = base.extend<{ onicode: Onicode }>({
       ...state,
       trackProject,
       // The desktop app is its own server's client, so there is no pairing page to sign in on.
-      open: async (target = "/") => {
+      open: async (target = "/", settings) => {
+        // The desktop app keeps client settings in a file, read again when the window reloads.
+        if (settings !== undefined) await runPromise(writeClientSettings(JSON.stringify(settings)));
         if (typeof target === "string") await app.open(target);
         else {
           const environment = await runPromise(environmentId(app.baseUrl ?? ""));
