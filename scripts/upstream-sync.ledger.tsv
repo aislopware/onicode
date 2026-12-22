@@ -12415,3 +12415,4 @@ fd4f62b4cb	take	fix(terminal-ghostty): link .rakumod and .rakutest files in Raku
 011f93aaff	take	fix(terminal-ghostty): link spaced CMake error paths at their line (#61905)
 201aa686f6	take	fix(shared): pair non-Latin VS Code theme names (#61939)
 c6b578420e	take	fix(scripts): startup profiling ends leading // comments at any line terminator (#61944)
+1844690864	take	fix(terminal-ghostty): link a Rust panic source path that holds a space (#61907)
