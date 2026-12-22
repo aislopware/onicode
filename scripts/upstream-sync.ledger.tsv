@@ -11285,3 +11285,4 @@ fb926965e2	take	fix(desktop): macOS updates stop redownloading unchanged Office 
 50f35202cc	take	perf(web): skip chat view renders when only provider check times change (#59304)
 c567c1a07c	take	fix(mobile): link bare URLs with a double hyphen in the host (#59310) (omitted: apps/mobile-nitro/src/features/markdown/Markdown.tsx, apps/mobile-nitro/src/features/markdown/markdownDocument.ts)
 915b2baa81	take	fix(web): link Texinfo manual errors to their line (#59319)
+1acb72b0f5	take	perf(test): compute one deterministic audit rank per cache hit (#59327)
