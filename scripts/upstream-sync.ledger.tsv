@@ -11250,3 +11250,4 @@ cacbf8631a	take	fix(server): moving a thread to another Claude instance no longe
 aca84f7f1c	take	fix(github): read repositories with their selected account (#21581)
 c035a6a898	take	fix(settings): choose source control accounts by owner and repository (#21582)
 41b0bcbbe1	take	fix(agents): use the repository GitHub account in provider sessions (#21583)
+31a04d8ecd	take	fix(web): guest page screen readers name the owner's messages Owner, not You (#59202) (omitted: apps/web/src/components/guest/GuestPage.browser.test.tsx, apps/web/src/components/guest/GuestPage.tsx)
