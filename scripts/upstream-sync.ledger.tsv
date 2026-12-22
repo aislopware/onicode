@@ -11976,3 +11976,4 @@ c809266607	take	fix(web): stop open edit and create rows from repeating the file
 72a576c31d	take	fix(web): keep PDF search matches and highlights aligned on chained hyphens (#60928)
 a6b4d7aff3	take	perf(linear): skip redundant team fetch in setState and overlap team reads in update (#60913)
 08808dccee	take	fix(server): a failed turn shows its own diff (#60931)
+d1a872624f	take	fix(web): format the diagnostics sampling interval in the app language (#60925)
