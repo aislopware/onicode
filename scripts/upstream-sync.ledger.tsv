@@ -10905,3 +10905,4 @@ c17b23f559	take	fix(web): theme editor Inspect probes CSS-variable color utiliti
 572172edaf	take	perf(web): only read and repaint visible minimap strips (#58450)
 46403c8ed9	take	fix(client-runtime): keep Tomorrow snoozes on the intended local day (#58489)
 296266bc17	take	fix(web): use referenced EPUB chapter names in the picker (#58486)
+cb9f2cd74a	take	perf(server): workflow recovery finds each waiting child through an index (#58485) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
