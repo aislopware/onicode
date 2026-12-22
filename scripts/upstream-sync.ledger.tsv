@@ -11852,3 +11852,4 @@ d39a0b1a31	take	fix(tanstack-source): scope credential invalidation and viewer c
 59497185d6	take	fix(web): keep fx Auto off the reasoning bar scale (#60732)
 78289b253a	take	fix(provider-acp): serialize cancel with prompt dispatch and track released in-flight prompts (#59537)
 42e27909ff	take	fix(web): restore large cached diffs without crashing the thread (#60737)
+cb038ea3f0	take	fix(server): omit empty Word and OpenDocument heading markers (#60736)
