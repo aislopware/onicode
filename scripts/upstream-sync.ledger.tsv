@@ -12102,3 +12102,4 @@ f183edcf74	take	perf(server): filter keep-awake work events before the live buff
 e232500984	take	fix(acp): record per-turn prompt usage for all ACP agents (#61253)
 e3932dcd99	take	fix(web): Save's tooltip no longer covers a fresh citation comment (#61286)
 cf41a802fe	take	fix(terminal): link the file in pic, eqn, refer and soelim messages (#61272)
+c98084f42b	take	fix(web,mobile): a delegated-task wake no longer folds away the answer above it (#59425)
