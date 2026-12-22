@@ -11858,3 +11858,4 @@ e3e811cf64	take	fix(server): read current network interfaces when detecting loca
 cefa122571	take	fix(acp-registry): filter stale PubSub watcher updates by revision (#59619)
 ae3a66a81c	take	fix(server): clear previous sentence words at sentence boundaries in clock formatting (#60735)
 c7768586d3	take	fix(web): keep bundled ZWJ emoji halves joined in Word previews (#60738)
+5a7fa2fb0b	take	fix(source-control-github): serialize GitHub App sign-in session writes against refresh and cancel (#59557)
