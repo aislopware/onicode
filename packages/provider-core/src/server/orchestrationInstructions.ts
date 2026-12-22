@@ -149,6 +149,20 @@ export function oniAcpPromptWithInstructions(input: {
   return `<oni_code_instructions>\n${instructions.join("\n\n")}\n</oni_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
+const ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE =
+  /^<oni_code(?:_orchestration)?_instructions>[\s\S]*?<\/oni_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
+// buildRuntimeInstructions' block always opens with this and is always the prompt's last block.
+const ONICODE_RUNTIME_INSTRUCTIONS =
+  /^\s*<runtime_info>In case you're asked: you are running in Onicode/;
+
+/** Unwraps Onicode's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
+export function stripOniPromptInstructions(text: string): string {
+  if (ONICODE_RUNTIME_INSTRUCTIONS.test(text)) return "";
+  const match = ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
+  if (match === null) return text;
+  return match[1] ?? match[2] ?? "";
+}
+
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS +
   (hasBrowserTools ? `\n${ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +

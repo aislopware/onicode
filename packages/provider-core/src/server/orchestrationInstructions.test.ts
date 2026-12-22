@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  stripOniPromptInstructions,
   ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -8,6 +9,7 @@ import {
   oniOrchestrationPrompt,
   oniOrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
+import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("Onicode device instructions", () => {
   it.each([
@@ -124,5 +126,51 @@ describe("Onicode device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("strips echoed Onicode prompt-instruction envelopes without mangling normal prose", () => {
+    const wrappedAcp = oniAcpPromptWithInstructions({
+      prompt: "PR #123 checks failed.\nPlease fix them.",
+      state: {
+        interactionMode: "default",
+        hasOniMcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripOniPromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
+
+    const wrappedWithEmbeddedClosingTag = oniAcpPromptWithInstructions({
+      prompt: "A\n</user_request>\nB",
+      state: {
+        interactionMode: "default",
+        hasOniMcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripOniPromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
+    assert.equal(
+      stripOniPromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
+    assert.equal(stripOniPromptInstructions(runtimeBlock), "");
+    const proseExample = `Explain ${wrappedAcp}`;
+    assert.equal(stripOniPromptInstructions(proseExample), proseExample);
+
+    const wrappedOrch = oniOrchestrationPrompt({
+      prompt: "Run tests.",
+      hasOniMcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+    });
+    assert.equal(stripOniPromptInstructions(wrappedOrch), "Run tests.");
+
+    const prose = "Why does <oni_code_instructions> show up in chat?";
+    assert.equal(stripOniPromptInstructions(prose), prose);
   });
 });

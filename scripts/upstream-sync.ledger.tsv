@@ -11347,3 +11347,4 @@ f37bf3da36	take	fix(web): compact subagent rows hide the whole model notice for 
 8cb539fffb	take	fix(mobile): copy live reply text and add copy button to sent-message replies (#58506) (omitted: apps/mobile-nitro/src/features/thread/Timeline.tsx)
 aa2fcf84e3	take	fix(server,web): handle paths with spaces and file:/// URIs in HTML artifacts and drive links (#58507)
 03c7035230	take	fix(server): accept pasted auth code when desktop Claude sign-in lacks a localhost callback (#58511)
+0caf772d42	take	fix(acp): strip echoed Onicode prompt and runtime instructions from user messages (#58505)
