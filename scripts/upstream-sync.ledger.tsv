@@ -11428,3 +11428,4 @@ e81f61d36c	take	fix(web): wait for the base branch on the first worktree send (#
 747c7d7711	take	fix(web): screen readers hear when a command was copied (#59785)
 d81faae746	take	feat: make agent feedback available by default when requested (#59791) (omitted: apps/marketing/src/pages/privacy-policy.astro, apps/mobile-nitro/src/features/settings/LabsScreen.tsx, apps/mobile-nitro/src/features/settings/ServerSettingsScreen.tsx, apps/mobile-nitro/src/features/settings/SettingsScreen.tsx, apps/server/src/cli/feedback.ts, apps/server/src/feedback/FeedbackList.ts and 2 more)
 60cc5d659b	take	fix(web): use clipboard fallback for Copy path in preview capture toast (#59774)
+d8366ec9fa	take	fix(desktop): handle Cmd/Ctrl+Q quit shortcut while Browser webview is focused (#59766)
