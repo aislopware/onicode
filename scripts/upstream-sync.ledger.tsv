@@ -12038,3 +12038,4 @@ bb4e926bae	take	fix(mobile): allow Android searchable lists and pickers to scrol
 28d84c0cac	take	fix(web): attach images with generic MIME types as images (#61099)
 e64c218e0e	take	fix(gitlab): strip `@` prefix from all handles in issue assignment notes (#61092)
 93dac0ddd4	take	fix(source-control): recognize Forgejo and Bitbucket PR commit URLs (#61091)
+3d39b55f54	take	fix(web): skip pairing link and QR on loopback and wildcard IPs (#61107)
