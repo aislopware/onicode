@@ -12004,3 +12004,4 @@ a7871cf317	take	perf(server): storage cleanup probes only worktrees inside plain
 3385430eb3	take	perf(client-runtime): queries no longer refetch when a resume probe confirms the socket (#59475)
 024556d14f	take	perf(web): read unstyled terminal rows in bulk from Ghostty (#60957)
 65e82ed870	take	fix(client-runtime): commented-out media stays hidden after bare-CR paragraphs (#61056)
+3fe3797b2d	take	perf(client-runtime): index only the visible rows an older history page names (#60953)
