@@ -38,6 +38,8 @@ import {
   type ThreadGroup,
 } from "@onicode/contracts";
 import { toServerClock } from "@onicode/client-runtime/clock";
+import { errorDisplayMessage } from "@onicode/client-runtime/errors";
+import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@onicode/contracts/settings";
 import { canMarkThreadUnread } from "@onicode/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@onicode/client-runtime/state/thread-settled";
@@ -2086,6 +2088,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         void markThreadUnread({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
+        }).then((result) => {
+          if (result._tag === "Success") return;
+          const error = squashAtomCommandFailure(result);
+          Dialog.alert(
+            m(msg("Could not mark thread unread")),
+            (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+              m(msg("The thread could not be marked unread.")),
+          );
         });
       }
       if (nativeEvent.event === "copy-thread") {
