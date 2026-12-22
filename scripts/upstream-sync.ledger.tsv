@@ -10921,3 +10921,4 @@ d46fdba6c6	take	perf(check): stop scanning colored output at the first primary d
 d965f1e994	take	fix(web): use larger borderless actions in expanded media previews (#58350)
 b6847f3e10	take	perf(workspace): avoid scanning every ignored sibling for literal glob names (#58513)
 c4f911b167	take	fix(server): storage cleanup removes worktrees with a tracked bare-repo fixture (#58525)
+044539518a	take	perf(server): skip ICU for ASCII-safe preview boundaries (#58523)
