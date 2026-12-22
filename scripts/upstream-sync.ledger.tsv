@@ -12595,3 +12595,4 @@ b379b69443	take	perf(server): start Claude MCP commands on first use (#59040) (o
 f56ad7e807	take	fix(mobile-nitro): read live compact-before-send opt-out at send time (#62351) (omitted: apps/mobile-nitro/src/features/thread/CompactBeforeSend.tsx, apps/mobile-nitro/src/features/thread/Composer.tsx)
 5bb6e25831	take	fix(server): handle same-origin iframe selects in streamed preview tabs (#62431)
 b1ee03f106	take	fix(server): git status no longer times out in WSL on a repo cloned with Git for Windows (#59373)
+3f171066c9	take	fix(shared): tilde run with text after it no longer ends a code block for text direction (#62470)
