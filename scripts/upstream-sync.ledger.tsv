@@ -11666,3 +11666,4 @@ b44af11185	take	perf(web): skip preview view renders on unrelated environment co
 db9d1e7942	take	fix(ssh): a second host on a shared home names the machine that owns ~/.onicode (#60407)
 020571825e	take	perf(web): skip provider setup dialog renders when only provider check times change (#60363)
 e033d6dc89	take	fix(web): terminal links open the C or C++ source of a test failure at its line (#60394)
+ecaa63e988	take	fix(server): stop repeated probes while a previous child is stuck (#60420)
