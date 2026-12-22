@@ -12288,3 +12288,4 @@ b4b620e144	take	fix(shared): strip internal attachment path lines from displayed
 8f37b79b83	take	fix(web): keep the index of MathML roots in EPUB chapter titles (#61646)
 f0110ea0d6	take	fix(web): preserve EPUB embedded data URLs with fragments or percent-encoded base64 (#61651)
 1e5a1e1625	take	fix(web): write LargeTextViewer copies to the owning window clipboard in pop-outs (#61645)
+de5299bed1	take	fix(server): restored worktrees rescan skills after a background setup script (#61663)
