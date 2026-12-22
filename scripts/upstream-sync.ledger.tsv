@@ -11238,3 +11238,4 @@ b79546f46b	take	feat(voice): add Cohere Transcribe 2 local dictation models (#50
 969a7b7857	take	perf(web): skip subagents panel renders when only provider check times change (#59169)
 124cc59c8a	take	perf(web): encode repeated terminal wheel reports once per event (#59195)
 76ebddad6b	take	perf(web): reuse a terminal selection buffer across range queries (#59194)
+ce79f86193	take	perf(web): find the next sidebar thread after deletion in one pass (#59200)
