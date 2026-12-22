@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemeSegmenter } from "@onicode/shared/graphemes";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,
