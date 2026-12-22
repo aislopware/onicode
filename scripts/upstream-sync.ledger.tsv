@@ -10874,3 +10874,4 @@ dfdd898df9	take	fix(server): opening a long thread after removing queued message
 f3d29dc64b	take	perf(server): reading a buffered workflow signal no longer loads every live payload (#58433)
 ebada1574c	take	perf(server): workflow expiry sweep finds nothing due through an index (#58437) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 7937d119db	take	fix(client-runtime): refresh Changes after saving a file (#58410)
+0d349bda35	take	perf(server): cleanup sweep reads only cancelled runs that have an onEnd (#58434)
