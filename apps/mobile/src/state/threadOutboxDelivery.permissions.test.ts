@@ -5,6 +5,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  ProviderPoolId,
   ThreadId,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -46,6 +47,7 @@ const state = vi.hoisted(() => ({
       ),
   }),
   modelUnavailable: vi.fn(() => false),
+  releasePick: vi.fn(),
   familyMount: vi.fn(() => () => {}),
   threadShells: null as unknown as Atom.Writable<ReadonlyArray<unknown>>,
   manager: null as unknown as ReturnType<
@@ -127,7 +129,8 @@ vi.mock("./git", async () => ({
   },
 }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: state.modelUnavailable }));
+vi.mock("../lib/accountRoute", () => ({ isSendModelUnavailable: state.modelUnavailable }));
+vi.mock("../lib/modelOptions", () => ({}));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("../lib/attachmentUpload", () => ({ prepareTurnAttachments: state.prepare }));
 vi.mock("./composer-attachment-uploads", () => ({ uploadComposerAttachmentShared: vi.fn() }));
@@ -163,6 +166,7 @@ vi.mock("./use-composer-drafts", async () => {
   return {
     composerDraftsAtom: Atom.make({}),
     removeDeliveredCloudQueuedMessage: async () => {},
+    releaseSentComposerDraftPick: state.releasePick,
     appendComposerDraftAttachments: vi.fn(),
     clearComposerDraft: vi.fn(),
     clearComposerDraftContent: vi.fn(),
@@ -266,6 +270,7 @@ beforeEach(() => {
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
   state.modelUnavailable.mockReset().mockReturnValue(false);
+  state.releasePick.mockReset();
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
@@ -412,6 +417,32 @@ describe("queued task operation access", () => {
     await runDrain();
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
+  });
+
+  it("names no account for a message without a pick, so a moved thread stays where it is", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(message({ compactBeforeSend: true }));
+    await runDrain();
+    expect(state.start).toHaveBeenCalledTimes(2);
+    for (const [call] of state.start.mock.calls) {
+      expect(call.input).not.toHaveProperty("modelSelection");
+      expect(call.input).not.toHaveProperty("accountRouting");
+    }
+    expect(state.releasePick).not.toHaveBeenCalled();
+  });
+
+  it("sends a pick with its routing and releases it from the draft", async () => {
+    setOperateGrant("secondary", true);
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const accountRouting = { mode: "auto", poolId: ProviderPoolId.make("codex-pool") } as const;
+    await state.manager.enqueue(message({ modelSelection, accountRouting }));
+    await runDrain();
+    expect(state.start.mock.calls[0]?.[0].input).toMatchObject({ modelSelection, accountRouting });
+    expect(state.releasePick).toHaveBeenCalledExactlyOnceWith(
+      "secondary:thread",
+      modelSelection,
+      accountRouting,
+    );
   });
 
   it("starts one delivery when mounting a thread family changes the rows mid-pass", async () => {

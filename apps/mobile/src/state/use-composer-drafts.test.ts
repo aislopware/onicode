@@ -21,6 +21,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  ProviderPoolId,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
@@ -211,6 +212,7 @@ import {
   replaceComposerDraftAttachments,
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
+  releaseSentComposerDraftPick,
   retargetNewTaskDraft,
   setComposerDraftText,
   cutComposerDraftImageIds,
@@ -490,6 +492,55 @@ describe("mobile composer drafts", () => {
     });
     expect(getComposerDraftSnapshot(key).modelSelection ?? h.model()).toEqual(h.model());
     expect(getComposerDraftSnapshot(key)).toEqual({ ...before, modelSelection: undefined });
+  });
+
+  it("releases an Auto pick once the thread has its model on any account of the pool", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const accountRouting = { mode: "auto", poolId: ProviderPoolId.make("claude-pool") } as const;
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("claude-a"),
+      model: "claude-opus-5-5",
+    };
+    updateComposerDraftSettings(key, { modelSelection, accountRouting });
+    const h = modelReconciliationHarness(environmentId, threadId);
+    const routed = { ...modelSelection, instanceId: ProviderInstanceId.make("claude-b") };
+
+    h.update({ modelSelection: routed, accountRouting: { ...accountRouting, mode: "pinned" } });
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(modelSelection);
+    h.update({ modelSelection: routed, accountRouting });
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+  });
+
+  it("releases a sent pick with its routing, but not a newer one", () => {
+    const key = "environment-1:thread-sent";
+    const pick = { instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus-5-5" };
+    const accountRouting = { mode: "auto", poolId: ProviderPoolId.make("claude-pool") } as const;
+    updateComposerDraftSettings(key, { modelSelection: pick, accountRouting });
+
+    releaseSentComposerDraftPick(key, pick, { ...accountRouting, mode: "pinned" });
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ modelSelection: pick, accountRouting });
+    releaseSentComposerDraftPick(key, { ...pick }, { ...accountRouting });
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+  });
+
+  it("drops the routing of a cleared pick, and routing saved without one", () => {
+    const key = "new-task:routed";
+    const accountRouting = { mode: "pinned", poolId: ProviderPoolId.make("claude-pool") } as const;
+    updateComposerDraftSettings(key, {
+      modelSelection: { instanceId: ProviderInstanceId.make("claude-a"), model: "opus" },
+      accountRouting,
+    });
+    clearComposerDraftContent(key, { clearModelSelection: true });
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+
+    expect(
+      decodePersistedComposerState({
+        schemaVersion: 1,
+        drafts: { "environment-1:thread-1": { text: "", attachments: [], accountRouting } },
+      }).drafts,
+    ).toEqual({});
   });
 
   it("retains an unavailable provider pick through differing durable model updates", () => {

@@ -10,16 +10,13 @@ import type {
 } from "@onicode/contracts";
 import {
   accountRoutingForPick,
-  type MemberHealthStatusKind,
-  resolveMemberHealthStatus,
+  resolveAutoPickMember,
   resolveNextTurnMember,
   resolveThreadAccountRoute,
   type ThreadAccountRoute,
 } from "@onicode/client-runtime/state/provider-pool-ui";
 import {
   isProviderEligibleForAutoPool,
-  providerSupportsModel,
-  rankPoolMembers,
   resolveEffectiveProviderPools,
   type ResolvedProviderPool,
 } from "@onicode/shared/providerPools";
@@ -164,20 +161,7 @@ export function hasEligibleAutoMember(
   return autoEligibleMembers(poolItem, isLockedOut).length > 0;
 }
 
-/** States an Auto thread cannot start a turn from; a used-up account is moved by the server. */
-const LEFT_BY_AUTO: ReadonlySet<MemberHealthStatusKind> = new Set([
-  "disabled",
-  "not_installed",
-  "auth_broken",
-  "pay_per_use",
-  "model_unavailable",
-]);
-
-/**
- * The account an Auto pick names. It keeps the account the thread is on while that can run the
- * model, because the server places the next turn itself. Never a paid API-key, manual-only or
- * locked-out account.
- */
+/** The account an Auto pick names, among those the picker shows and does not lock. */
 export function resolveAutoPoolTargetInstanceId(input: {
   readonly poolItem: ModelPickerPoolItem;
   readonly activeInstanceId: ProviderInstanceId;
@@ -185,33 +169,17 @@ export function resolveAutoPoolTargetInstanceId(input: {
   readonly nowMs: number;
   readonly isLockedOut?: ModelPickerLockout;
 }): ProviderInstanceId | undefined {
-  const { poolItem, activeInstanceId, model, nowMs, isLockedOut } = input;
-  const active = poolItem.pool.members.find((member) => member.instanceId === activeInstanceId);
-  const activeEntry = poolItem.members.find((entry) => entry.instanceId === activeInstanceId);
-  if (
-    active !== undefined &&
-    activeEntry !== undefined &&
-    isLockedOut?.(activeEntry) !== true &&
-    !LEFT_BY_AUTO.has(resolveMemberHealthStatus(active, nowMs, model).kind)
-  ) {
-    return activeInstanceId;
-  }
-  const eligible = autoEligibleMembers(poolItem, isLockedOut);
-  const eligibleIds = new Set(eligible.map((entry) => entry.instanceId));
-  const ranked = rankPoolMembers({
+  const { poolItem, isLockedOut } = input;
+  return resolveAutoPickMember({
     pool: poolItem.pool,
-    model,
-    nowMs,
-    purpose: "new_thread",
-  }).find((candidate) => eligibleIds.has(candidate.member.instanceId));
-  return (
-    ranked?.member.instanceId ??
-    (
-      (model === undefined
-        ? undefined
-        : eligible.find((entry) => providerSupportsModel(entry.snapshot, model))) ?? eligible[0]
-    )?.instanceId
-  );
+    currentInstanceId: input.activeInstanceId,
+    model: input.model,
+    nowMs: input.nowMs,
+    canPick: (instanceId) =>
+      poolItem.members.some(
+        (entry) => entry.instanceId === instanceId && isLockedOut?.(entry) !== true,
+      ),
+  })?.instanceId;
 }
 
 /** Whether a message still runs although the thread's own account cannot take it. */

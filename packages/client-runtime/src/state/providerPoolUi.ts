@@ -19,11 +19,13 @@ import {
   findPoolForInstance,
   hasResolvedAccountIdentity,
   isProjectedClosedMarkActive,
+  isProviderEligibleForAutoPool,
   poolBlockEvicts,
   poolMemberBlock,
   poolMeterScopeForModel,
   providerAccountIdentityKey,
   providerHeadroom,
+  providerSupportsModel,
   rankPoolMembers,
   type ResolvedProviderPool,
   type ResolvedProviderPoolMember,
@@ -513,6 +515,51 @@ export function resolveNextTurnMember(input: {
     purpose: isNewThread ? "new_thread" : "next_turn",
   })[0]?.member;
   return best === undefined || best.instanceId === selection.instanceId ? null : best;
+}
+
+/** States an Auto thread cannot start a turn from; a used-up account is moved by the server. */
+const LEFT_BY_AUTO: ReadonlySet<MemberHealthStatusKind> = new Set([
+  "disabled",
+  "not_installed",
+  "auth_broken",
+  "pay_per_use",
+  "model_unavailable",
+]);
+
+/**
+ * The account an Auto pick names. It keeps the account the thread is on while that can run the
+ * model, because the server places the next turn itself. Never a paid API-key, manual-only or
+ * refused account.
+ */
+export function resolveAutoPickMember(input: {
+  readonly pool: ResolvedProviderPool;
+  readonly currentInstanceId: ProviderInstanceId | undefined;
+  readonly model: string | undefined;
+  readonly nowMs: number;
+  /** Accounts the user may pick here; all of them when omitted. */
+  readonly canPick?: ((instanceId: ProviderInstanceId) => boolean) | undefined;
+}): ResolvedProviderPoolMember | undefined {
+  const { pool, model, nowMs, canPick = () => true } = input;
+  const pickable = pool.members.filter((member) => canPick(member.instanceId));
+  const current = pickable.find((member) => member.instanceId === input.currentInstanceId);
+  if (
+    current !== undefined &&
+    !LEFT_BY_AUTO.has(resolveMemberHealthStatus(current, nowMs, model).kind)
+  ) {
+    return current;
+  }
+  const eligible = pickable.filter(
+    (member) => member.role !== "manual_only" && isProviderEligibleForAutoPool(member.provider),
+  );
+  return (
+    rankPoolMembers({ pool, model, nowMs, purpose: "new_thread" }).find(({ member }) =>
+      eligible.includes(member),
+    )?.member ??
+    (model === undefined
+      ? undefined
+      : eligible.find((member) => providerSupportsModel(member.provider, model))) ??
+    eligible[0]
+  );
 }
 
 /** Accounts that can join a pool: signed in, of its kind, and not in it under any instance. */

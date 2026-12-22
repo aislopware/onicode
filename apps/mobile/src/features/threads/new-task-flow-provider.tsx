@@ -3,7 +3,6 @@ import { orderPinnedEnvironmentsFirst } from "@onicode/client-runtime/state/pres
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
-import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { normalizeSelectionOptions, trimMessageText } from "@onicode/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -35,6 +34,7 @@ import { pipe } from "effect/Function";
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
+import { accountRoutingForModelPick } from "../../lib/accountRoute";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
 import {
   buildModelOptions,
@@ -220,7 +220,6 @@ type NewTaskFlowContextValue = {
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
-    accountRouting?: ThreadAccountRouting | null,
   ) => void;
   readonly setSelectedPoolAccount: (
     instanceId: ProviderInstanceId,
@@ -532,7 +531,7 @@ export function NewTaskFlowProvider(
   });
   const selectedModel = resolvedNewThreadModel.selection;
   const effectiveAccountRouting =
-    selectedProjectDraft.accountRouting !== undefined
+    draftModelSelection !== null && selectedProjectDraft.accountRouting !== undefined
       ? selectedProjectDraft.accountRouting
       : resolvedNewThreadModel.accountRouting;
   const selectedModelKey = selectedModel
@@ -553,7 +552,6 @@ export function NewTaskFlowProvider(
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
-    accountRouting?: ThreadAccountRouting | null,
   ) => {
     if (!key || !selectedProjectDraftKey) {
       return;
@@ -562,35 +560,25 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const nextPool = selectedEnvironmentServerConfig
-      ? findPoolForInstance(
-          resolveEffectiveProviderPools({
-            settings: selectedEnvironmentServerConfig.settings,
-            providers: selectedEnvironmentServerConfig.providers,
-            projectId: selectedProject?.id ?? null,
-          }),
-          option.selection.instanceId,
-        )
-      : undefined;
     const selection = normalizeSelectionOptions(
       options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
       option.providerDriver,
       option.capabilities,
     );
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-    const resolvedRouting =
-      accountRouting !== undefined
-        ? accountRouting
-        : nextPool && nextPool.members.length >= 2
-          ? effectiveAccountRouting?.poolId === nextPool.poolId
-            ? effectiveAccountRouting
-            : nextPool.mode !== "manual"
-              ? ({ mode: "auto", poolId: nextPool.poolId } as const)
-              : null
-          : null;
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: selection,
-      accountRouting: resolvedRouting,
+      accountRouting: selectedModel
+        ? accountRoutingForModelPick(
+            {
+              config: selectedEnvironmentServerConfig,
+              projectId: selectedProject?.id ?? null,
+              instanceId: selectedModel.instanceId,
+              accountRouting: effectiveAccountRouting,
+            },
+            selection.instanceId,
+          )
+        : undefined,
     });
     setStickyComposerModelSelection(selection);
   };
@@ -638,6 +626,8 @@ export function NewTaskFlowProvider(
         };
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,
+      accountRouting:
+        draftModelSelection === null ? undefined : selectedProjectDraft.accountRouting,
     });
     setStickyComposerModelSelection(nextSelection);
   };
@@ -915,13 +905,13 @@ export function NewTaskFlowProvider(
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
     const text = trimMessageText(draft.text);
-    const draftModelSelection =
-      resolveSelectableModelSelection(
-        selectedEnvironmentServerConfig,
-        draft.modelSelection ?? null,
-        selectedProject.id,
-      ) ?? selectedModel;
-    if ((text.length === 0 && draft.attachments.length === 0) || !draftModelSelection) {
+    const pickedModelSelection = resolveSelectableModelSelection(
+      selectedEnvironmentServerConfig,
+      draft.modelSelection ?? null,
+      selectedProject.id,
+    );
+    const modelSelection = pickedModelSelection ?? selectedModel;
+    if ((text.length === 0 && draft.attachments.length === 0) || !modelSelection) {
       return null;
     }
     if (
@@ -944,8 +934,11 @@ export function NewTaskFlowProvider(
       text,
       attachments: draft.attachments,
       context: draft.context,
-      modelSelection: draftModelSelection,
-      ...(draft.accountRouting !== undefined ? { accountRouting: draft.accountRouting } : {}),
+      modelSelection,
+      // Routing belongs to the pick; a pick this project does not have takes it along.
+      ...(pickedModelSelection !== null && draft.accountRouting !== undefined
+        ? { accountRouting: draft.accountRouting }
+        : {}),
       runtimeMode: resolveNewThreadRuntimeMode(
         draft.runtimeMode,
         defaultRuntimeMode,

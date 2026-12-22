@@ -26,6 +26,7 @@ import {
   poolReserveTicks,
   poolSupportsBurnFirst,
   pruneSavedPoolMutations,
+  resolveAutoPickMember,
   resolveMemberHealthStatus,
   resolveMemberScopedLimits,
   resolveMemberUsageMeters,
@@ -467,6 +468,26 @@ describe("providerPoolUi", () => {
       expect(next(spent, [team], "pinned")).toBeNull();
       expect(next(spent, [{ ...team, poolHealth: [mark("*", "auth_broken")] }])).toBeNull();
     });
+  });
+
+  it("keeps the current account on an Auto pick unless it cannot run at all", () => {
+    const team = managed("claudeTeam", "team", "vn");
+    const pick = (current: ServerProvider, canPick?: (id: ProviderInstanceId) => boolean) =>
+      resolveAutoPickMember({
+        pool: poolOf([current, team]),
+        currentInstanceId: current.instanceId,
+        model: "claude-opus-5-6",
+        nowMs: NOW,
+        canPick,
+      })?.instanceId;
+    expect(pick(main)).toBe(main.instanceId);
+    // The server moves a used-up account itself; naming another one would lose the session.
+    expect(pick({ ...main, poolHealth: [mark("claude:opus", "quota_hard")] })).toBe(
+      main.instanceId,
+    );
+    expect(pick({ ...main, poolHealth: [mark("*", "auth_broken")] })).toBe(team.instanceId);
+    expect(pick(main, (id) => id !== main.instanceId)).toBe(team.instanceId);
+    expect(pick(main, () => false)).toBeUndefined();
   });
 
   it("offers only accounts that are not in the pool under any instance", () => {
