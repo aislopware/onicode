@@ -11732,3 +11732,4 @@ cfe4cff2ff	take	fix(web): clicking outside the composer closes the command menu 
 bef3f4794b	take	fix(server): count decoded MP3 duration against Codex's audio budget (#60542)
 eade063e4c	take	fix(shared): preserve encoded POSIX paths in Codex sandbox citations (#60535)
 2c30c4c06f	take	fix(server): keep explicit host ports when keying created pull requests (#60541)
+9726d1ee49	take	test(web): reproduce spaced relative Bash script error links (#60548)
