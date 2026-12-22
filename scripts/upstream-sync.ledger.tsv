@@ -11565,3 +11565,4 @@ b7d2c80ab9	take	fix(server): decode DOS code pages in RTF attachment text (#6011
 e314f73042	take	feat: restore agent feedback in Maintenance with When I ask as the default (#59839) (omitted: apps/marketing/src/pages/privacy-policy.astro, apps/mobile-nitro/src/features/settings/EnvironmentPicker.tsx, apps/mobile-nitro/src/features/settings/LabsScreen.tsx, apps/mobile-nitro/src/features/settings/ServerSettingsScreen.tsx, apps/mobile-nitro/src/features/settings/SettingsScreen.tsx, apps/server/src/cli/feedback.ts and 3 more)
 c409b7b39d	take	fix(web): label code fences that name an absolute file path (#60127)
 8f63e7dae1	take	fix(shared): saved notebook output starts a new line on NEL and ESC E (#60117)
+b030eb61f6	take	fix(desktop): a starting WSL backend is no longer probed 40 times a second (#60125)
