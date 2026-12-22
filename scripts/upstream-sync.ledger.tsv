@@ -12319,3 +12319,4 @@ f4f6795822	take	perf(client-runtime): structural ticks reuse unchanged thread st
 78ebf24473	take	perf(web): skip ThreadServersPanel renders on unrelated environment config updates (#61690)
 66144831a5	take	fix(desktop): dev and build runs no longer dirty the generated annotation stylesheet (#61739)
 c22d8f32f2	take	perf(web): restore compiler memoization in settings project groups (#61741)
+aafb4ad27b	take	fix(server): strip data-URL image bytes from stored tool output (#61769)
