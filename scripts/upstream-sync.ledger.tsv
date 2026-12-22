@@ -11393,3 +11393,4 @@ a3f1d1a1d8	take	fix(usage): reject negative reported costs instead of subtractin
 7391f5ddcd	take	fix(server): retry delegated completion wakes that fail before prompt delivery (#59705)
 14eac9e4a1	take	fix(web): file, folder, search, and branch pickers show accurate pending feedback (#47892)
 a4164796f9	take	fix(web): let long error toasts expand and drop error class prefixes (#47873)
+5ff9f60f9f	take	fix(shared): EPUB preview titles keep emoji whole at the name limit (#48273)
