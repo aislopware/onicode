@@ -10968,3 +10968,4 @@ c894ec5a49	take	fix(server): idle compaction waits for a background copy still b
 10279db9a3	take	fix(web): report terminal mouse side buttons separately from wheel events (#58627)
 f060650068	take	fix(server): a send queues behind a run whose provider instance was removed (#58616)
 b375a97bbc	take	fix(web): add no-drag region to AlertDialogViewport (#58561)
+1832f0b1e1	take	fix(server): unrelated session changes no longer re-check every thread for background compaction (#58642)
