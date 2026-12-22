@@ -125,13 +125,14 @@ export const make = Effect.fn("Vphone.make")(function* (
     const saved = yield* readState(name, "info");
     const identity = parseVphoneIdentity(info);
     if (identity !== undefined) {
-      const line = `${identity.product} ${identity.os} ${machine ?? ""}`.trim();
+      if (machine === undefined) return identity;
+      const line = `${identity.product} ${identity.os} ${machine}`;
       identities.set(name, line);
       if (line !== saved) yield* Effect.ignore(fs.writeFileString(stateFile(name, "info"), line));
       return identity;
     }
-    const [product, os, owner] = (identities.get(name) ?? saved).split(/\s+/);
-    return product && os && machine !== undefined && owner === String(machine)
+    const [, product, os, owner] = /^(.+) (\S+) (\d+)$/.exec(identities.get(name) ?? saved) ?? [];
+    return product && os && owner === String(machine)
       ? ({ product, os } satisfies VphoneIdentity)
       : undefined;
   });

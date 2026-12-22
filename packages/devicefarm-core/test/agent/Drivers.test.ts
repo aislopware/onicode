@@ -870,6 +870,7 @@ describe("Vphone driver", () => {
 
       const running = `/Bundles/3.2.0/vphone-hv --config ${machines}/ipad/config.plist`;
       let command = running;
+      let model = "iPad17,1";
       let version = "27.3.1";
       const fake = CommandRunner.makeFake();
       fake.onMatch(
@@ -885,7 +886,7 @@ describe("Vphone driver", () => {
             request,
             new Response(
               JSON.stringify({
-                result: { udid: "0000FE01-AA", model: "iPad17,1", ios_version: version },
+                result: { udid: "0000FE01-AA", model, ios_version: version },
               }),
               { status: 200 },
             ),
@@ -924,10 +925,12 @@ describe("Vphone driver", () => {
       yield* fs.remove(infoFile);
       yield* fs.makeDirectory(infoFile);
       command = running;
+      model = "iPad Pro";
       version = "27.4";
-      expect((yield* driver.scan).devices[0]).toMatchObject({ os_version: "27.4" });
+      const updated = { model, os_version: version, class: "tablet" };
+      expect((yield* driver.scan).devices[0]).toMatchObject({ ...updated, state: "ready" });
       command = "";
-      expect((yield* driver.scan).devices[0]).toMatchObject({ ...identity, os_version: "27.4" });
+      expect((yield* driver.scan).devices[0]).toMatchObject({ ...updated, state: "stopped" });
 
       // A new guest under the same name does not inherit the old one's identity.
       yield* fs.rename(path.join(machines, "ipad"), path.join(tmp, "old-ipad"));
