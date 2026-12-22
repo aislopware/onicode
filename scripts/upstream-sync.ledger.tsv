@@ -11873,3 +11873,4 @@ ba550fd805	take	fix(web): find nonbreaking hyphens in PDFs with a regular hyphen
 1328ce0d33	take	fix(shared,web): read aloud keeps words separate across raw <br> tags (#60720)
 b4ee75e7fb	take	fix(web): keep the start of RTL labels visible in pull request filters (#60754)
 4f3eb66d4e	take	fix(terminal-ghostty): link spaced file paths in cpplint errors (#60751)
+b8fdd10445	take	fix(client-runtime): stamp relay generation at discovery start so sign-out cannot re-adopt old environments (#59575) (omitted: packages/client-runtime/src/relay/discovery.ts)
