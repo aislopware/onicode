@@ -10923,3 +10923,4 @@ b6847f3e10	take	perf(workspace): avoid scanning every ignored sibling for litera
 c4f911b167	take	fix(server): storage cleanup removes worktrees with a tracked bare-repo fixture (#58525)
 044539518a	take	perf(server): skip ICU for ASCII-safe preview boundaries (#58523)
 3e5667d68d	take	perf(server): project-scoped older settled pages read from an index (#58487) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+9a1ec6d897	take	perf(test): reject unrelated paths before probing the filesystem (#58515)
