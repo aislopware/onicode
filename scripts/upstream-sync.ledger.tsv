@@ -12463,3 +12463,4 @@ a8f4b1a3d0	take	fix(client-runtime): a confirmed rename keeps the new title whil
 4c2338d5c3	take	fix(shared,web): read and highlight inline-code paths inside link labels as written (#62010)
 9290e0ce93	take	fix(server): check branch has commits before using it as worktree restore base (#62016)
 0e7a2a15cb	take	fix(web): the thread minimap stays still while the chat overscrolls (#62060)
+515446c757	take	fix(github): pull requests load when the Linux keyring is locked (#51986)
