@@ -11966,3 +11966,4 @@ f43b708ef2	take	fix(shared): don't open the skill menu after a price in brackets
 6061e69512	take	perf(server): skip full working tree scans during PR discovery (#60881)
 beb79fddbf	take	perf(desktop): scan Niri KDL tokens by offset without per-token string slicing (#60884)
 687a77aa94	take	perf(mobile): short-circuit shownPatchIndices after collecting 3 files (#60907)
+2719012a22	take	fix(terminal-ghostty): link spaced file of pydocstyle messages (#60902)
