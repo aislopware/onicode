@@ -12290,3 +12290,4 @@ f0110ea0d6	take	fix(web): preserve EPUB embedded data URLs with fragments or per
 1e5a1e1625	take	fix(web): write LargeTextViewer copies to the owning window clipboard in pop-outs (#61645)
 de5299bed1	take	fix(server): restored worktrees rescan skills after a background setup script (#61663)
 141c7fdbc5	take	fix(server): remove temporary directory after writing agent-device config (#61653)
+d8e6a0bd29	take	fix(server): replay queued-run.edit receipts before claiming pending uploads (#61678)
