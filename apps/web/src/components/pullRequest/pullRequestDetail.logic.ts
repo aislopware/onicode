@@ -11,6 +11,7 @@ import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
 import { scriptNumber } from "@onicode/shared/markdownClipboard";
 import { graphemeCutIndex, trimCutPrefix } from "@onicode/shared/String";
 import { expandGithubEmojiAliases } from "@onicode/client-runtime/pull-request-markdown";
+import { orderByTime } from "@onicode/client-runtime/time-order";
 
 import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
@@ -923,7 +924,7 @@ export function buildPullRequestTimeline(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  return [
+  const events = [
     {
       id: "created",
       at: detail.createdAt,
@@ -1044,10 +1045,8 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ]
-    .map((event) => ({ event, timestamp: instant(event.at) || 0 }))
-    .sort((left, right) => right.timestamp - left.timestamp)
-    .map(({ event }) => event);
+  ];
+  return orderByTime(events, (event) => event.at, true);
 }
 
 const FINDING_LIMIT = 20;
