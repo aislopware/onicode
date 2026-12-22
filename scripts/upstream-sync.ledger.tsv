@@ -12110,3 +12110,4 @@ e7205ab9f8	take	perf(web): reuse queued diff comment relocations across Diff pan
 5e687ad3be	take	fix(server): avoid case collisions when naming multi-repo worktree branches (#61279)
 10f21c43a8	take	perf(voice): speed up dictation cleanup CRF and punctuation decoding (#61294)
 a0138b02ba	take	fix(server): include resolved overview threads in review guide settled review (#61303)
+898029a430	take	fix(shared): clean leftover delimiters and dashes when pairing VS Code themes (#61310)
