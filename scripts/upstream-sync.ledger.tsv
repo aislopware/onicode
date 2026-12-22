@@ -11215,3 +11215,4 @@ f79222339d	take	perf(server): skip empty entries when building thread search nav
 73579a4764	take	perf(server): read the last title error line without splitting the entire log (#59155)
 d804c495e0	take	perf(server): skip command parsing for ordinary prompts (#59156)
 8bdd7edba0	take	perf(web): reuse the terminal viewport request during scrolling (#59163)
+5dba6969d9	take	fix(mobile-nitro,web): keep comment text typed while sending (#59149) (omitted: apps/mobile-nitro/src/features/forge/ForgeUI.tsx)
