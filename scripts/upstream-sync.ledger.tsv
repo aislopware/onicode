@@ -12262,3 +12262,4 @@ e951d0e8a5	take	fix(server): a thread attaching to a shared session keeps it fro
 c18d2abb1f	take	fix(shared): map macOS US Option+Shift letter glyphs in shortcut matching (#61567)
 6ef04dc1ec	take	perf(server): Branch Picker pages reuse each ref snapshot's visible remote refs (#61577)
 54086c62a5	take	fix(contracts): reject empty or trailing dot segments in webhook filter paths (#61565) (omitted: apps/mobile-nitro/src/features/settings/ScheduledTasksScreen.tsx, apps/mobile-nitro/src/features/settings/scheduledTaskForm.test.ts, apps/mobile-nitro/src/features/settings/scheduledTaskForm.ts)
+277fd0ff1b	take	fix(terminal-ghostty): link the spaced script of a dash error (#61573)
