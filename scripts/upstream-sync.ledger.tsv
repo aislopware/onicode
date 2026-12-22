@@ -11494,3 +11494,4 @@ cd7033c272	take	fix(web): chat links replace Google's 16px fallback globe with G
 6e8a33948e	take	fix(server): prevent voice notes from failing on ChatGPT sharing (#59940)
 3f84d63bb5	take	fix(web): first row in a command palette submenu highlights on hover (#59949)
 97358d5485	take	fix(server): long Claude threads no longer spike memory when a turn ends or starts (#59945)
+2b1aed3a61	take	fix(web): require Shift for immediate pull request actions (#59943)
