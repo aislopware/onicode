@@ -12379,3 +12379,4 @@ fe98aaf155	take	fix(client-runtime): match HTTP MCP header names case-insensitiv
 62507d03a7	take	perf(server): repository discovery skips ignored packages and rereads no .gitmodules (#61731)
 478729fb68	take	perf(search): skip Markdown parsing for literal braces in thread logs (#61867)
 b9f800f4ac	take	fix(web): rebind speech level meter after seek and stop old tracks (#61751)
+7873ec1e9f	take	fix(server): allow feature-branch commits in unborn repositories (#61836)
