@@ -10887,3 +10887,4 @@ b4500d7460	take	fix(server): Antigravity threads moved to a worktree run in the 
 321e09cac1	take	fix(scheduled-tasks): webhook filters and dedupe save as shown after a concurrent schedule type change (#58424) (omitted: apps/mobile-nitro/src/features/settings/ScheduledTasksScreen.tsx, apps/mobile-nitro/src/features/settings/scheduledTaskDraft.test.ts, apps/mobile-nitro/src/features/settings/scheduledTaskForm.ts)
 b872c03afd	take	perf(server): traces say why storage cleanup kept a worktree (#58471)
 53f084f648	take	perf(web): reuse normalization for unchanged rich draft fragments (#58445)
+d6c67e75dc	take	perf(server): cut daily usage scan time by 79% after unchanged rate refreshes (#58405)
