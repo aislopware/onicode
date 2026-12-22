@@ -11987,3 +11987,4 @@ d2dc1b2b28	take	perf(web): speed up encrypted OpenDocument preview unlocking (#6
 ffaf109b56	take	fix(web): removing an attachment mid-paste no longer drops the pasted copy (#61028)
 447ef92d59	take	perf(server): scan char codes instead of lookahead regex in cjkSearchPairs (#60945)
 6dd6a1fe3f	take	fix(web): commit dialog file buttons announce whether the file is included (#61034)
+615eca3d97	take	fix(server): an empty table in an ODT text box no longer joins the paragraphs around it (#61035)
