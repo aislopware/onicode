@@ -11707,3 +11707,4 @@ feeecd8178	take	fix(acp): keep context when a prompt starts with an absolute pat
 d0b5a7aaf8	take	fix(acp): strip runtime instructions from replayed follow-ups (#60470)
 42fa6600f3	take	perf(shared): avoid parsing an entire list for a top-level code fence (#60448)
 f04f0d90b1	take	fix(mobile): grouped thread rows keep earlier provider icons (#60493) (omitted: apps/mobile-nitro/src/features/home/ThreadListRow.tsx)
+486df189f2	take	fix(server): quoted image paths in textarea and title bodies no longer block or corrupt HTML renders (#60473)
