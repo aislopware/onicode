@@ -405,7 +405,7 @@ describe("providerPoolUi", () => {
       ["undefined", undefined, "auto", "pinned"],
       ["null", null, "auto", "pinned"],
       ["auto", { mode: "auto", poolId: claudePool }, "auto", "auto"],
-      ["auto in another pool", { mode: "auto", poolId: otherPool }, "auto", "auto"],
+      ["auto in another pool", { mode: "auto", poolId: otherPool }, "auto", "pinned"],
       ["pinned", { mode: "pinned", poolId: claudePool }, "pinned", "pinned"],
       ["pinned in another pool", { mode: "pinned", poolId: otherPool }, "pinned", "pinned"],
     ])("routes %s as the server does", (_name, accountRouting, balanced, manual) => {
@@ -467,6 +467,26 @@ describe("providerPoolUi", () => {
       expect(next(spent, [team])).toBe(team.instanceId);
       expect(next(spent, [team], "pinned")).toBeNull();
       expect(next(spent, [{ ...team, poolHealth: [mark("*", "auth_broken")] }])).toBeNull();
+    });
+
+    it("keeps a thread on its account while that account's status loads", () => {
+      const [first, second] = personal as [ServerProvider, ServerProvider];
+      const next = (status: "unknown" | "unauthenticated") => {
+        const current = { ...first, auth: { status } } as ServerProvider;
+        const list = [current, second, makeProvider({ instanceId: "antigravity-3" })];
+        const [pool] = resolveEffectiveProviderPools({
+          settings: { ...DEFAULT_SERVER_SETTINGS, providerPools: {} },
+          providers: list,
+        });
+        return resolveNextTurnMember({
+          route: { mode: "auto", pool },
+          selection: { instanceId: first.instanceId, model: first.models[0]?.slug ?? "" },
+          providers: list,
+          nowMs: NOW,
+        })?.instanceId;
+      };
+      expect(next("unknown")).toBeUndefined();
+      expect(next("unauthenticated")).toBe(second.instanceId);
     });
   });
 

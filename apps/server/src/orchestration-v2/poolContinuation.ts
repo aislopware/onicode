@@ -3,6 +3,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2TurnItem,
   type ProviderInstanceId,
   type SettledRunRecovery,
@@ -111,6 +112,31 @@ export type PoolContinuationRouter = Pick<
   | "earliestResetForPool"
 >;
 
+/**
+ * Marks the account a run failed on, and returns what the failure says about it, if anything. The
+ * run-end reaction records this too, but it can still be on its way.
+ */
+export const recordAccountFailure = Effect.fn("poolContinuation.recordAccountFailure")(function* (
+  router: Pick<ProviderPoolRouterShape, "recordFailure">,
+  input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly model: string;
+    readonly failure: OrchestrationV2ProviderFailure;
+    readonly failedAtMs: number;
+  },
+) {
+  const { failure, ...run } = input;
+  const signal = classifyPoolFailureSignal(failure, run.failedAtMs);
+  if (signal === null || isTransientPoolFailure(signal)) return null;
+  const kind = signal as Exclude<typeof signal, "crash" | "network" | "hang" | "provider_error">;
+  yield* router.recordFailure({
+    ...run,
+    kind,
+    resetAtMs: Date.parse(failure.resetAt ?? "") || null,
+  });
+  return kind;
+});
+
 interface PlanInput {
   readonly candidate: ProjectionFailoverCandidate;
   readonly nowMs: number;
@@ -198,15 +224,13 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
 
   let signal = reported;
   if (router !== undefined && !isTransientPoolFailure(signal)) {
-    // The run-end reaction records this too, but it can still be on its way.
-    yield* router.recordFailure({
-      ...account,
-      kind: signal as Exclude<typeof signal, "crash" | "network" | "hang" | "provider_error">,
-      failedAtMs,
-      resetAtMs: Date.parse(failure.resetAt ?? "") || null,
-    });
+    yield* recordAccountFailure(router, { ...account, failure, failedAtMs });
     // Enough bare 429s in a row close the account like a spent plan.
-    if (signal === "limit" && !(yield* router.accountReadiness(account)).ready) signal = "quota";
+    const closedBefore =
+      candidate.runRecovery?.runId === failedRun.id && candidate.runRecovery.waitingUntil !== null;
+    if (signal === "limit" && (closedBefore || !(yield* router.accountReadiness(account)).ready)) {
+      signal = "quota";
+    }
   }
 
   if (isTransientPoolFailure(signal) || signal === "limit") {
@@ -250,9 +274,9 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
   }
   if (signal !== "quota") return stop("needs-user");
   if (!autoResume) return stop("auto-resume-off");
-  // `usageLimitRecovery` arms and resumes a limit that names its reset.
+  // `usageLimitRecovery` arms and resumes a limit that names its reset, but never a 429.
   const resetMs = Date.parse(failure.resetAt ?? "");
-  if (resetMs > failedAtMs) return wait("resumes-at-reset", resetMs);
+  if (reported === "quota" && resetMs > failedAtMs) return wait("resumes-at-reset", resetMs);
   if (router === undefined) return stop("auto-resume-off");
   const readiness = yield* router.accountReadiness(account);
   return readiness.ready ? startHere : wait("account-limited", readiness.readyAtMs);

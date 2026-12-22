@@ -684,6 +684,32 @@ export function findPoolForInstance(
   return pools.find((pool) => pool.members.some((member) => member.instanceId === instanceId));
 }
 
+/**
+ * A thread's account as a member of its pool. A pool lists one instance per account, and a built-in
+ * pool only accounts that are ready now; neither means that this one left the pool.
+ */
+export function poolMemberForThread(
+  pool: ResolvedProviderPool,
+  provider: ServerProvider,
+): ResolvedProviderPoolMember | undefined {
+  const own = pool.members.find((member) => member.instanceId === provider.instanceId);
+  if (own !== undefined || provider.driver !== pool.driver) return own;
+  const identityKey = providerAccountIdentityKey(provider);
+  const { instanceId } = provider;
+  const sameAccount = pool.members.find((member) => member.identityKey === identityKey);
+  if (sameAccount !== undefined) return { ...sameAccount, instanceId, provider };
+  return pool.isImplicit
+    ? {
+        instanceId,
+        role: "primary",
+        tier: "balanced",
+        provider,
+        identityKey,
+        identityHash: computeProviderIdentityHash(identityKey),
+      }
+    : undefined;
+}
+
 /** Share of each window kept free for the workload; the pool's own limit is the interactive one. */
 function sessionReservePercent(
   workload: ProviderPoolRoutingWorkload,

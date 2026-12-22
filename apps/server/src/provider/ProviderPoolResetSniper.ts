@@ -203,7 +203,7 @@ export const layer = Layer.effectDiscard(
 
     // An account can refuse its runs and still read as signed in, so signing in again to the same
     // one changes nothing in its status. The sign-in itself says so.
-    const signInsToRefusedAccounts = Effect.gen(function* () {
+    const refusedAccounts = Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       const refused = new Set(
         (yield* healthTracker.listMarks())
@@ -213,24 +213,47 @@ export const layer = Layer.effectDiscard(
       const providers = (yield* providerRegistry.getProviders).filter((provider) =>
         refused.has(providerAccountIdentityKey(provider)),
       );
-      const signIns = yield* Effect.forEach(providers, ({ instanceId }) =>
-        instanceRegistry.getInstance(instanceId).pipe(
-          Effect.map((instance) =>
-            (instance?.auth?.subscribe("provider-pool") ?? Stream.empty).pipe(
-              // The first state is an earlier sign-in's.
-              Stream.drop(1),
-              Stream.filter((state) => state.phase === "succeeded"),
-              Stream.map(() => instanceId),
-            ),
-          ),
-        ),
+      return yield* Effect.forEach(providers, ({ instanceId }) =>
+        instanceRegistry
+          .getInstance(instanceId)
+          .pipe(Effect.map((instance) => ({ instanceId, auth: instance?.auth }))),
       );
-      return Stream.mergeAll(signIns, { concurrency: "unbounded" });
     });
     yield* forkParked(
-      Stream.make(undefined).pipe(
-        Stream.concat(Stream.merge(healthTracker.streamChanges, instanceRegistry.streamChanges)),
-        Stream.switchMap(() => Stream.unwrap(signInsToRefusedAccounts)),
+      Stream.mergeAll(
+        [
+          healthTracker.streamChanges,
+          instanceRegistry.streamChanges,
+          // After a restart an account is known by its mark only once its status has loaded.
+          Stream.map(providerRegistry.streamChanges, () => undefined),
+          Stream.make(undefined),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Stream.mapEffect(() => refusedAccounts),
+        // Subscribing again would miss a sign-in that ends just then.
+        Stream.changesWith(
+          (left, right) =>
+            left.length === right.length &&
+            left.every(
+              (account, index) =>
+                account.instanceId === right[index]!.instanceId &&
+                account.auth === right[index]!.auth,
+            ),
+        ),
+        Stream.switchMap((accounts) =>
+          Stream.mergeAll(
+            accounts.map(({ instanceId, auth }) =>
+              (auth?.subscribe("provider-pool") ?? Stream.empty).pipe(
+                // The first state is an earlier sign-in's.
+                Stream.drop(1),
+                Stream.filter((state) => state.phase === "succeeded"),
+                Stream.map(() => instanceId),
+              ),
+            ),
+            { concurrency: "unbounded" },
+          ),
+        ),
         Stream.runForEach((instanceId) => poolRouter.clearAuthBroken(instanceId)),
       ),
     );

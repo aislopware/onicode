@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -42,6 +42,7 @@ import { render } from "../../../test/render";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
 
 function setup() {
   state.childThreadInputs = [];
@@ -51,7 +52,7 @@ function setup() {
 
 function threadInput(threadId: string, branch: string) {
   const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
-  const thread = { id: ref.threadId, environmentId, branch, worktreePath: null };
+  const thread = { id: ref.threadId, environmentId, branch, worktreePath: null, modelSelection };
   return {
     routeThreadKey: scopedThreadKey(ref),
     activeThread: thread as never,
@@ -132,7 +133,7 @@ function RestoreBranchHarness(props: {
     composerRef: {
       current: {
         focusAtEnd: props.focusComposer,
-        getSendContext: () => ({ providerAvailable: true, selectedModelSelection: null }),
+        getSendContext: () => ({ providerAvailable: true, selectedModelSelection: modelSelection }),
       },
     } as never,
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,

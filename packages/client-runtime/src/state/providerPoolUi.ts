@@ -21,6 +21,7 @@ import {
   isProjectedClosedMarkActive,
   isProviderEligibleForAutoPool,
   poolBlockEvicts,
+  poolMemberForThread,
   poolMemberBlock,
   poolMeterScopeForModel,
   providerAccountIdentityKey,
@@ -459,7 +460,8 @@ export function resolveThreadAccountRoute(input: {
   const auto =
     pool !== undefined &&
     accountRouting?.mode !== "pinned" &&
-    (accountRouting?.mode === "auto" || pool.mode !== "manual");
+    // A manual pool moves only the threads that were set to Auto in that very pool.
+    (pool.mode !== "manual" || accountRouting?.poolId === pool.poolId);
   return { mode: auto ? "auto" : "pinned", pool };
 }
 
@@ -495,7 +497,8 @@ export function resolveNextTurnMember(input: {
   const { route, selection, nowMs, isNewThread = false } = input;
   const { pool } = route;
   if (route.mode !== "auto" || pool === undefined) return null;
-  const current = pool.members.find((member) => member.instanceId === selection.instanceId);
+  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
+  const current = provider && poolMemberForThread(pool, provider);
   if (
     !isNewThread &&
     current !== undefined &&
@@ -505,7 +508,6 @@ export function resolveNextTurnMember(input: {
   ) {
     return null;
   }
-  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const best = rankPoolMembers({
     pool,
     model: selection.model,

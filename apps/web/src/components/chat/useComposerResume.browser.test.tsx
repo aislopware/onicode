@@ -42,6 +42,7 @@ function composerShowing(selectedModelSelection: typeof threadAModel) {
 }
 
 function ResumeButton(props: {
+  readonly threadModel: typeof threadAModel;
   readonly composerRef: ComposerHandleRef;
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
 }) {
@@ -49,7 +50,7 @@ function ResumeButton(props: {
     environmentId: EnvironmentId.make("environment:test"),
     routeThreadKey: "environment:test:thread:a",
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
-    activeThread: { id: threadA } as never,
+    activeThread: { id: threadA, modelSelection: props.threadModel } as never,
     resumableRunId: RunId.make("run:interrupted"),
     hasHeldQueuedRuns: false,
     canResume: true,
@@ -72,22 +73,32 @@ function ResumeButton(props: {
   );
 }
 
-it("continues on the resumed thread's model after the composer moves to another thread", async () => {
+it.each([
+  { name: "the composer's model once the thread's own is gone", threadModel: threadBModel },
+  { name: "whatever account the server has the thread on", threadModel: threadAModel },
+])("continues on $name, also after the composer moves to another thread", async (testCase) => {
   const { startedTurn } = setup();
   const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
   // ChatView keeps one composer across thread routes, so its ref follows navigation.
   const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
   await using screen = await render(
-    <ResumeButton composerRef={composerRef} persistSettings={() => settingsPersisted.promise} />,
+    <ResumeButton
+      threadModel={testCase.threadModel}
+      composerRef={composerRef}
+      persistSettings={() => settingsPersisted.promise}
+    />,
   );
 
   await screen.getByRole("button", { name: "Resume" }).click();
   composerRef.current = composerShowing(threadBModel);
   settingsPersisted.resolve(AsyncResult.success(undefined));
 
-  expect(await startedTurn.promise).toMatchObject({
+  const turn = await startedTurn.promise;
+  expect(turn).toMatchObject({
     threadId: threadA,
     manualContinuationOfRunId: "run:interrupted",
-    modelSelection: threadAModel,
   });
+  expect((turn as { readonly modelSelection?: unknown }).modelSelection).toEqual(
+    testCase.threadModel === threadAModel ? undefined : threadAModel,
+  );
 });

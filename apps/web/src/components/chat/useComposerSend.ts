@@ -160,6 +160,7 @@ import {
   threadContextsOutsideEnvironment,
 } from "@onicode/shared/composerContextReferences";
 import { draftModelSelectionApplies, threadHasStarted } from "../../lib/chatThreadActions";
+import { turnModelSelection } from "../../lib/turnModelSelection";
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
@@ -899,6 +900,12 @@ export function useComposerSend(input: ComposerSendInput) {
         ? draftAtSend.modelSelectionByProvider[draftAtSend.activeProvider]
         : undefined;
     const outgoingAccountRouting = pickAtSend ? draftAtSend?.accountRouting : undefined;
+    const outgoingModelSelection = turnModelSelection({
+      started: threadHasStarted(activeThread),
+      draft: draftAtSend,
+      thread: activeThread.modelSelection,
+      shown: ctxSelectedModelSelection,
+    });
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -1661,7 +1668,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...outgoingModelSelection,
           ...(outgoingAccountRouting !== undefined
             ? { accountRouting: outgoingAccountRouting }
             : {}),
@@ -1748,7 +1755,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...outgoingModelSelection,
           ...(outgoingAccountRouting !== undefined
             ? { accountRouting: outgoingAccountRouting }
             : {}),

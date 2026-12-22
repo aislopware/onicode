@@ -26,14 +26,13 @@ import {
   type PoolSelectionPurpose,
   type RankedPoolCandidate,
   type ResolvedProviderPool,
-  type ResolvedProviderPoolMember,
   applyProviderPoolMutation,
-  computeProviderIdentityHash,
   decideThreadAccount,
   earliestPoolResetAt,
   findPoolForInstance,
   poolMemberBlock,
   poolMeterScopeForModel,
+  poolMemberForThread,
   providerAccountIdentityKey,
   providerHeadroom,
   rankPoolMembers,
@@ -478,33 +477,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     );
   };
 
-  /**
-   * The thread's account as a member of its pool. A pool lists one instance per account, and a
-   * built-in pool only accounts that are ready now; neither means that this one left the pool.
-   */
-  const memberForThread = (
-    pool: ResolvedProviderPool,
-    provider: ServerProvider,
-    allowed: boolean,
-  ): ResolvedProviderPoolMember | undefined => {
-    const own = pool.members.find((member) => member.instanceId === provider.instanceId);
-    if (own !== undefined || !allowed || provider.driver !== pool.driver) return own;
-    const identityKey = providerAccountIdentityKey(provider);
-    const { instanceId } = provider;
-    const sameAccount = pool.members.find((member) => member.identityKey === identityKey);
-    if (sameAccount !== undefined) return { ...sameAccount, instanceId, provider };
-    return pool.isImplicit
-      ? {
-          instanceId,
-          role: "primary",
-          tier: "balanced",
-          provider,
-          identityKey,
-          identityHash: computeProviderIdentityHash(identityKey),
-        }
-      : undefined;
-  };
-
   const autoRouting = (pool: ResolvedProviderPool): ThreadAccountRouting => ({
     mode: "auto",
     poolId: pool.poolId,
@@ -695,13 +667,13 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     if (currentProvider === undefined) return stay("warm_cache_kept", autoRouting(pool));
 
     const healthByIdentity = yield* healthFor(pool, currentProvider, modelSelection.model, nowMs);
-    const currentMember = memberForThread(
-      pool,
-      currentProvider,
+    const allowed =
       settings === undefined ||
-        input.projectId == null ||
-        resolveProjectProviderInstanceEnabled(settings, input.projectId, modelSelection.instanceId),
-    );
+      input.projectId == null ||
+      resolveProjectProviderInstanceEnabled(settings, input.projectId, modelSelection.instanceId);
+    const currentMember = allowed
+      ? poolMemberForThread(pool, currentProvider)
+      : pool.members.find((member) => member.instanceId === currentProvider.instanceId);
     const currentBlock =
       currentMember === undefined
         ? "removed"

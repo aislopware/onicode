@@ -270,6 +270,8 @@ export const makeScriptedProviderAdapter = (options: {
   readonly cwd: string;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly turns: Array<ScriptedStartedTurn>;
+  /** Runs /compact as another scripted turn. */
+  readonly compacts?: boolean;
   readonly onInterrupt?: (
     input: ProviderAdapter.ProviderAdapterInterruptInput,
   ) => Effect.Effect<void>;
@@ -282,6 +284,25 @@ export const makeScriptedProviderAdapter = (options: {
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+      const startTurn = (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
+        Effect.gen(function* () {
+          options.turns.push({ turn, events });
+          yield* Queue.offer(events, {
+            type: "provider_turn.updated",
+            driver: options.driver,
+            providerTurn: {
+              id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+              providerThreadId: turn.providerThread.id,
+              nodeId: turn.rootNodeId,
+              runAttemptId: turn.attemptId,
+              nativeTurnRef: null,
+              ordinal: turn.providerTurnOrdinal,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          });
+        });
       return {
         instanceId: options.instanceId,
         driver: options.driver,
@@ -322,25 +343,8 @@ export const makeScriptedProviderAdapter = (options: {
             updatedAt: now,
           }),
         resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-        startTurn: (turn) =>
-          Effect.gen(function* () {
-            options.turns.push({ turn, events });
-            yield* Queue.offer(events, {
-              type: "provider_turn.updated",
-              driver: options.driver,
-              providerTurn: {
-                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                providerThreadId: turn.providerThread.id,
-                nodeId: turn.rootNodeId,
-                runAttemptId: turn.attemptId,
-                nativeTurnRef: null,
-                ordinal: turn.providerTurnOrdinal,
-                status: "running",
-                startedAt: now,
-                completedAt: null,
-              },
-            });
-          }),
+        startTurn,
+        ...(options.compacts === true ? { compactThread: startTurn } : {}),
         steerTurn: () => Effect.die("steerTurn is not exercised by this scripted adapter"),
         interruptTurn: (interrupt) => options.onInterrupt?.(interrupt) ?? Effect.void,
         respondToRuntimeRequest: () =>

@@ -97,6 +97,7 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
           cwd,
           capabilities: ClaudeProviderCapabilities,
           turns,
+          compacts: true,
         }),
       ),
     ),
@@ -466,6 +467,42 @@ it.effect("a queued message waits for the failed turn to continue, then follows 
   }),
 );
 
+it.effect("a message behind a compaction its account refused runs as soon as one can take it", () =>
+  Effect.gen(function* () {
+    const rateLimited = Effect.map(outOfQuota("3 hours"), (failure) => ({
+      ...failure,
+      limitKind: "throttle" as const,
+    }));
+    for (const { accountRouting, failure, waits, ranOn } of [
+      { accountRouting: auto, failure: outOfQuota("3 hours"), waits: false, ranOn: "claudeTeam" },
+      {
+        accountRouting: auto,
+        failure: Effect.succeed(signedOut),
+        waits: false,
+        ranOn: "claudeTeam",
+      },
+      { accountRouting: pinned, failure: outOfQuota("3 hours"), waits: true, ranOn: "claudeAu" },
+      { accountRouting: pinned, failure: rateLimited, waits: false, ranOn: "claudeAu" },
+    ]) {
+      const thread = yield* setup({ accountRouting });
+      yield* thread.start("Fix the tests");
+      yield* thread.end("completed");
+      yield* thread.start("/compact");
+      yield* thread.send("Then the docs", { dispatchMode: { type: "queue_after_active" } });
+      yield* thread.end(yield* failure);
+      yield* thread.sweep();
+      if (waits) {
+        expect(thread.turns).toHaveLength(2);
+        yield* thread.sweep("3 hours");
+        yield* thread.sweep("1 minute");
+        yield* thread.end("completed");
+      }
+      expect(thread.turns.at(-1)!.turn.message.text).toMatch(/Then the docs$/);
+      expect(thread.ranOn().at(-1)).toBe(ranOn);
+    }
+  }),
+);
+
 it.effect("a signed-out account moves the thread and is not used again", () =>
   Effect.gen(function* () {
     const thread = yield* setup();
@@ -702,6 +739,32 @@ it.effect("a rate limit that names a retry time is retried once a minute, with t
     yield* thread.sweep("24 seconds");
     expect(thread.turns).toHaveLength(2);
     expect(thread.turns[1]!.turn.message.text).toBe("Fix the tests");
+  }),
+);
+
+it.effect("a pinned thread whose rate limit closed its account continues once it opens", () =>
+  Effect.gen(function* () {
+    for (const retryAfter of [null, "2 minutes", "20 minutes"] as const) {
+      const thread = yield* setup({ accountRouting: pinned });
+      const rateLimited = Effect.map(outOfQuota(retryAfter ?? 0), (failure) => {
+        const { resetAt, ...rest } = failure;
+        return {
+          ...rest,
+          limitKind: "throttle" as const,
+          ...(retryAfter === null ? {} : { resetAt }),
+        };
+      });
+      yield* thread.start("Fix the tests");
+      yield* thread.end(yield* rateLimited);
+      yield* thread.sweep("1 minute");
+      yield* thread.end(yield* rateLimited);
+      yield* thread.sweep();
+      expect((yield* thread.recovery)?.state).toBe("waiting");
+      yield* thread.sweep("14 minutes");
+      expect(thread.ranOn()).toHaveLength(2);
+      yield* thread.sweep("6 minutes");
+      expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu", "claudeAu"]);
+    }
   }),
 );
 

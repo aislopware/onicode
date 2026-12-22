@@ -92,6 +92,8 @@ import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@onicode/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { threadHasStarted } from "../../lib/chatThreadActions";
+import { turnModelSelection } from "../../lib/turnModelSelection";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
@@ -568,6 +570,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const context = composerRef.current?.getSendContext();
     if (!context?.providerAvailable) return;
 
+    const outgoingModelSelection = turnModelSelection({
+      started: threadHasStarted(activeThread),
+      draft: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      thread: activeThread.modelSelection,
+      shown: context.selectedModelSelection,
+    });
     const threadId = activeThread.id;
     const messageId = newMessageId();
     const createdAt = new Date().toISOString();
@@ -603,7 +611,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             input: {
               threadId,
               message: { messageId, role: "user", text, attachments: [] },
-              modelSelection: context.selectedModelSelection,
+              ...outgoingModelSelection,
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,

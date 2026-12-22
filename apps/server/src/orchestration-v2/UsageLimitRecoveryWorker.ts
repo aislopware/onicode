@@ -36,6 +36,12 @@ const REFUSED_RETRY_MIN_MS = 5_000;
 const REFUSED_RETRY_MAX_MS = 5 * 60_000;
 /** A run that expired as recovering this long ago is nobody's news any more. */
 const SETTLED_WITHIN_MS = 2 * CONTINUE_WITHIN_MS;
+/** Plans that leave the resume at a reset to `usageLimitRecovery`. */
+const RESUMED_AT_RESET: ReadonlySet<string> = new Set([
+  "resumes-at-reset",
+  "result-reported",
+  "maintenance-command",
+]);
 /** Usage readings move the same reset by seconds; that is not news. */
 const SAME_RESET_MS = 60_000;
 
@@ -239,11 +245,9 @@ const makeSweep = Effect.gen(function* () {
         }
       }
       // `usageLimitRecovery` knows neither the account's state nor how often this request was tried.
-      // It resumes only at a named reset: a pinned thread, or a task whose parent has its result.
-      if (
-        plan.type === "start" ||
-        (plan.reason !== "resumes-at-reset" && plan.reason !== "result-reported")
-      ) {
+      // It resumes only at a named reset: a pinned thread, a task whose parent has its result, or
+      // the messages that wait behind a compaction.
+      if (plan.type === "start" || !RESUMED_AT_RESET.has(plan.reason)) {
         poolResumes.add(candidate.id);
       }
       if (plan.type !== "start") {

@@ -24,6 +24,8 @@ import { ProviderRegistry } from "./ProviderRegistry.ts";
 
 const { claudeAu, claudeTeam } = Pools.accounts;
 const startMs = Date.parse("2026-12-22T07:00:00.000Z");
+/** Lets the sniper's streams catch up. */
+const settle = Effect.repeat(TestClock.adjust(0), { times: 10 });
 const signedOut = (provider: ServerProvider): ServerProvider => ({
   ...provider,
   auth: { status: "unauthenticated" },
@@ -40,6 +42,7 @@ const setup = Effect.fn("test.sniper.setup")(function* (
   const snapshots = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
   const log: Array<string> = [];
   const signIn = yield* SubscriptionRef.make({ phase: "succeeded" });
+  const instance = { auth: { subscribe: () => SubscriptionRef.changes(signIn) } };
   const services = yield* Layer.build(
     ProviderPoolResetSniper.layer.pipe(
       Layer.provideMerge(PoolHealthTracker.layer),
@@ -52,8 +55,7 @@ const setup = Effect.fn("test.sniper.setup")(function* (
               Effect.sync(() => log.push(`read ${instanceId}`)),
           } as unknown as typeof ProviderRegistry.Service),
           Layer.succeed(ProviderInstanceRegistry, {
-            getInstance: () =>
-              Effect.succeed({ auth: { subscribe: () => SubscriptionRef.changes(signIn) } }),
+            getInstance: () => Effect.succeed(instance),
             streamChanges: Stream.never,
           } as unknown as typeof ProviderInstanceRegistry.Service),
           Layer.succeed(ProviderPoolRouter, {
@@ -86,13 +88,10 @@ const setup = Effect.fn("test.sniper.setup")(function* (
       ),
     ),
   );
-  yield* TestClock.adjust(0);
+  yield* settle;
   return {
     log,
-    signIn: (phase: string) =>
-      SubscriptionRef.set(signIn, { phase }).pipe(
-        Effect.andThen(Effect.repeat(TestClock.adjust(0), { times: 5 })),
-      ),
+    signIn: (phase: string) => SubscriptionRef.set(signIn, { phase }).pipe(Effect.andThen(settle)),
     tracker: yield* PoolHealthTracker.PoolHealthTracker.pipe(Effect.provide(services)),
     publish: (next: ReadonlyArray<ServerProvider>) =>
       Ref.set(providers, next).pipe(
@@ -179,6 +178,34 @@ it.effect("opens a refused account when its user signs in to it again", () =>
     expect(log).toEqual([]);
     yield* signIn("succeeded");
     expect(log).toEqual(["signed in claudeAu"]);
+  }),
+);
+
+it.effect("knows a refused account whose status loads later, and hears its sign-in just once", () =>
+  Effect.gen(function* () {
+    const loading: ServerProvider = { ...claudeAu, auth: { status: "unknown" } };
+    const { log, tracker, signIn, publish } = yield* setup(
+      [loading, claudeTeam],
+      [claudeAu, claudeTeam],
+    );
+    const refuse = (provider: ServerProvider, kind: "auth" | "limit") =>
+      tracker.recordFailure({
+        identityKey: providerAccountIdentityKey(provider),
+        scope: "claude",
+        kind,
+        failedAtMs: startMs,
+      });
+    yield* refuse(claudeAu, "auth");
+    yield* settle;
+    yield* publish([claudeAu, claudeTeam]);
+    yield* settle;
+    yield* signIn("waiting");
+    // News of another account must not restart the watch.
+    yield* refuse(claudeTeam, "limit");
+    yield* signIn("succeeded");
+    yield* refuse(claudeTeam, "auth");
+    yield* settle;
+    expect(log.filter((entry) => entry.startsWith("signed in"))).toEqual(["signed in claudeAu"]);
   }),
 );
 
