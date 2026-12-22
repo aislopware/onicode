@@ -11289,3 +11289,4 @@ c567c1a07c	take	fix(mobile): link bare URLs with a double hyphen in the host (#5
 33a8765564	take	perf(metrics): reuse inclusive source and package sets for recurring profiler nodes (#59333)
 6cb6ee7a41	take	perf(metrics): narrow Chromium trace scans to dispatch and layout events (#59334)
 2fc0e60056	take	perf(test): reuse package owner lookups while grouping cached tests (#59326)
+10af962d63	take	perf(metrics): append Chromium CPU profile chunks without recopying earlier chunks (#59332)
