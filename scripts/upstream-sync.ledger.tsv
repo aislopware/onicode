@@ -11067,3 +11067,4 @@ e8ddc97a87	take	fix(cli): reinstall when the npm runtime marker outlives its exe
 de9987056d	take	fix(web): let terminal programs receive modified Ctrl+C with selected text (#58821)
 b8c023b5be	take	feat(web): review pasted API keys inline and secure them together (#57906)
 1a1bc32091	take	fix(server): distinguish literal text from EPUB MathML cell separators (#58848)
+ad2abec02f	take	fix(mobile): show recent searches inline without the clock icon (#58783) (omitted: apps/mobile-nitro/src/features/home/ThreadSearchRecents.tsx)
