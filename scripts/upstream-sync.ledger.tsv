@@ -12355,3 +12355,4 @@ f3233708c2	take	fix(server): delegated-task notices lead with the title, not the
 3419565c64	take	fix(server): a non-Codex binary at the Codex path no longer reports its version (#40788)
 ff691f24ac	take	fix(server): preview tabs reach loopback servers from public pages (#39717)
 45f65827df	take	fix(mobile): Android composer drag at a scroll limit no longer selects text (#35722)
+31243e198d	take	fix(kiro): keep status probes from unpacking CLI updates (#60482)
