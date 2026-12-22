@@ -11695,3 +11695,4 @@ b2c9f735f1	take	fix(client-runtime): pull request link input rejects 0 and unsaf
 a2c860ee22	take	fix(web): Diff leaves a turn a revert discarded (#60445)
 6ef30971e6	take	fix(web): a right-to-left new project name keeps its opening words in the command palette (#60459)
 7dd93b9dfc	take	fix(shared): ignore inline triple backticks when parsing legacy review comments (#60412)
+41a9c44ef1	take	fix(web): Float preview stays off until a Browser tab loads a page (#60451)
