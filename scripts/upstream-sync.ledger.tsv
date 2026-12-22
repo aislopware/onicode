@@ -11189,3 +11189,4 @@ e132c21cab	take	perf(desktop): check Windows WSL services via advapi32 FFI inste
 35fa058876	take	perf(server): cut usage transcript scan CPU by 57% with underscore-word marker gating (#58394)
 e8a7bba4ec	take	fix(shared): preview .graphqls attachments as text (#59094)
 31f8affc8a	take	perf(web): skip welcome page renders on unrelated server config and provider check-time updates (#59092)
+6ab50a37ec	take	fix(mobile): prevent scroll snap-back when folding long user messages (#57759)
