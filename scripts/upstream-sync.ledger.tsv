@@ -10880,3 +10880,4 @@ ebada1574c	take	perf(server): workflow expiry sweep finds nothing due through an
 acfb2c167f	take	perf(client-runtime): cut Past 24h manual refresh RPCs by 46% on minute rollover (#58401)
 97772ea372	take	perf(shared): skip ASCII runs after multibyte text in splitSocketFrame (#58409)
 94a80048be	take	fix(shared): preview PlantUML .puml and .plantuml attachments as text (#58439)
+ab64d5e3ec	take	perf(client-runtime): rank each project once when sorting the PR filter menu (#58441)
