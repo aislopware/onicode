@@ -12139,3 +12139,4 @@ e8238f9fd6	take	fix(azure-devops): keep searching pull request templates past em
 c9a913490b	take	fix(mobile): return to the original chat when closing a file on iPad (#61320)
 ce7aee4b82	take	fix(client-runtime): match @handles in pull request author searches (#61266)
 ce0d8aed1b	take	fix(web): clear unrequested prefetched pages in LargeTextViewer when first worker meta has fewer rows (#61346)
+e4a6a950fe	take	perf(terminal): skip tool diagnostic and URL scans whose markers a terminal line lacks (#61355)
