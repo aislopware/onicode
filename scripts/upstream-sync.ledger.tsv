@@ -11832,3 +11832,4 @@ fea0b309ad	take	fix(server): RTF attachment text keeps Symbol font characters (#
 110b80c2a4	take	fix(web): localize sent attachment byte values (#60708)
 67ee179b5b	take	fix(web): localize diagnostic numeric values (#60709)
 dbc079265d	take	fix(server): check shared checkout idle state inside checkout lease (#59532)
+08ae096249	take	fix(cursor): clear background shell stops that finish immediately (#60647)
