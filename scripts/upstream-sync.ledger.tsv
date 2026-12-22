@@ -11896,3 +11896,4 @@ dea9d7332e	take	fix(clients): preserve concurrent and saved PR reaction toggles 
 684d00bd90	take	perf(azure-devops): fetch iterations, policy checks, and labels concurrently in getChangeRequest (#60790)
 d5df7f7445	take	fix(web): skip preview when a terminal script write is cancelled (#60668)
 63a6c7fc35	take	fix(web): keep keycap emoji sequences whole in Word previews (#60788)
+424942268d	take	perf(server): run background PR watch, discovery, and settlement reads in VcsProcess.Background (#60791)
