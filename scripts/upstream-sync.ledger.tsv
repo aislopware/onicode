@@ -12209,3 +12209,4 @@ dcbac32c38	take	fix(terminal-ghostty): link the spaced script of a checkbashisms
 88d03ce99a	take	test(shared): reproduce Read Aloud skipping line numbers on reference file links (#61456)
 16f65b9140	take	test(server): reproduce fork PR watch inheriting stopped parent watch state (#61455)
 6b99bc495a	take	fix(server): keep fresh scheduled runs moving after a provider error (#61154)
+e973890169	take	feat(server): agents can rename an environment through oni_environment_preferences_update (#61506)
