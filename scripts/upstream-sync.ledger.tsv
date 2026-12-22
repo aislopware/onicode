@@ -12571,3 +12571,4 @@ c0a45206b3	take	fix(server): resolve basedOn chains for Word character style scr
 d690956b6f	take	perf(shared): index read-aloud resync lookups and binary-search formula ranges (#62388)
 802adc2e7f	take	perf(web): opening a pull request that rewrites a large file no longer freezes the app (#62367)
 fe8c42102b	take	perf(mobile): threads with many thread links no longer open blank for seconds (#62381)
+88c8676e4e	take	perf(server): terminals on distant machines no longer run seconds behind (#62384)
