@@ -12286,3 +12286,4 @@ ab8fb2af94	take	fix(mobile): secret cards offer providers only when the secretPr
 b4b620e144	take	fix(shared): strip internal attachment path lines from displayed question answers (#61639)
 8df2462e61	take	perf(web): reuse per-file patch queries while scrolling large Git diffs (#61683)
 8f37b79b83	take	fix(web): keep the index of MathML roots in EPUB chapter titles (#61646)
+f0110ea0d6	take	fix(web): preserve EPUB embedded data URLs with fragments or percent-encoded base64 (#61651)
