@@ -12323,3 +12323,4 @@ aafb4ad27b	take	fix(server): strip data-URL image bytes from stored tool output 
 39a7cbc07e	take	fix(terminal-ghostty): link the source of an uncaught D exception (#61748)
 9656147d34	take	fix(terminal-ghostty): link the spaced absolute script of a Perl diagnostic (#61736)
 67e672db35	take	fix(terminal-ghostty): link the spaced source of Catch2 failures (#61733)
+b8178e30dc	take	fix(web): reveal a drawer terminal from behind the right panel (#61761)
