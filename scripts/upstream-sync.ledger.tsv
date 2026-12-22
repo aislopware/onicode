@@ -11629,3 +11629,4 @@ c0caa190c3	take	fix(acp): a model the agent keeps after declining a change is re
 a088d5ee00	take	fix(server): Antigravity subagent launch prompt shows once when agy truncates it (#60309)
 da9571c6cb	take	fix(markdown): preserve full-width parentheses in file paths (#60304)
 e3338b088a	take	fix(web): RTF preview shows Symbol font characters as symbols (#60299)
+a549e55a28	take	perf(server): skip submodule traversal when rewind finds no gitlinks (#53260)
