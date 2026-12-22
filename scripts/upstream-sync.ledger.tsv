@@ -12362,3 +12362,4 @@ fd46a5b5e3	take	fix(terminal-ghostty): link full xsltproc stylesheet paths with 
 6c9b9de546	take	perf(web): speed up XML and EPUB document previews with a single-pass fast path (#61774)
 d8455c64b5	take	fix(shared): round halfway token counts consistently across units (#61806)
 12ee9e6499	take	fix(markdown): keep escaped GitHub alert markers literal (#61783)
+05a72bf0ca	take	fix(server): Codex voice messages over the audio_url limit no longer block the thread (#61823)
