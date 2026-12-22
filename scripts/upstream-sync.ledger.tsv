@@ -12045,3 +12045,4 @@ fc867678f5	take	fix(web): keep task completion markers in timeline previews (#61
 0d8263b4dc	take	fix(desktop): paste Windows screenshots into chat under WSLg (#60912)
 0196069fd3	take	fix(forgejo): respect the requested issue list limit (#61108)
 82f3d8f9c2	take	fix(gitlab): issue detail shows the newest comments and pages back to older ones (#61126)
+8663095077	take	fix(shared): preserve a literal File: prefix in single-file ripgrep results (#61095)
