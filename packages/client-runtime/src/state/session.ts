@@ -1,7 +1,7 @@
 import { pipe } from "effect/Function";
 import {
   type AuthEnvironmentScope,
-  type AuthSessionState,
+  AuthSessionState,
   EnvironmentAuthInvalidError,
   type EnvironmentId,
   EnvironmentOperationForbiddenError,
@@ -18,7 +18,10 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type { PreparedConnection } from "../connection/model.ts";
-import { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
+import {
+  RemoteEnvironmentAuthFetchError,
+  RemoteEnvironmentAuthUndeclaredStatusError,
+} from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   EnvironmentSessions,
@@ -52,7 +55,9 @@ const isSessionRejectionError = Schema.is(
     EnvironmentOperationForbiddenError,
   ]),
 );
+const isSessionResponse = Schema.is(AuthSessionState);
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
+const isAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
 
 /**
  * True only when the host said no: its session lacks the scope, or it rejected the credential.
@@ -71,6 +76,8 @@ function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
   if (isUndeclaredStatusError(error)) {
     return error.status === 401 || error.status === 403;
   }
+  // A twice-rejected relay credential arrives wrapping the `authenticated: false` response.
+  if (isAuthFetchError(error)) return isSessionResponse(error.cause);
   return isSessionRejectionError(error);
 }
 

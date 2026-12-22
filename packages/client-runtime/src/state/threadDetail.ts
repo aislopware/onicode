@@ -4,10 +4,14 @@ import type {
   ScopedThreadRef,
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { sameDataIgnoring } from "./sameData.ts";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { runAtomCommand } from "./runtime.ts";
+import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import { sameData, sameDataIgnoring } from "./sameData.ts";
 
 import {
+  canForkFromRun,
+  canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
   resolveActiveThreadRun,
@@ -41,8 +45,12 @@ import {
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
-import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+import {
+  getProjectionArrayReplacementIndex,
+  replaceProjectionArrayItem,
+} from "./orchestrationV2Projection.ts";
 
+const NO_FORK = Atom.make(null);
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -128,13 +136,6 @@ function isPendingRequestItem(item: TurnItem, pendingIds: ReadonlySet<string>): 
 }
 
 // Queued text, attachments and attribution all come from the message, so its identity covers them.
-// Turn items stream; only a steer held for the running turn reads them, for its compaction.
-function holdsSteerForActiveRun(state: ThreadQueueWorkflowState | null): boolean {
-  if (!state?.activeRun) return false;
-  const { id } = state.activeRun;
-  return state.queuedRuns.some(({ run }) => run.steerWhenReadyRunId === id);
-}
-
 function queueWorkflowStatesEqual(
   left: ThreadQueueWorkflowState,
   right: ThreadQueueWorkflowState,
@@ -145,41 +146,22 @@ function queueWorkflowStatesEqual(
     left.canSendNow === right.canSendNow &&
     left.canPromoteToSteer === right.canPromoteToSteer &&
     left.promoteSkipsCompaction === right.promoteSkipsCompaction &&
-    left.nativeGoals?.instanceId === right.nativeGoals?.instanceId &&
-    left.nativeGoals?.supported === right.nativeGoals?.supported &&
     left.queuedRuns.length === right.queuedRuns.length &&
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
-        queued.message === right.queuedRuns[index]!.message &&
-        queued.awaitsCompaction === right.queuedRuns[index]!.awaitsCompaction &&
         queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
-        queued.nativeGoals === right.queuedRuns[index]!.nativeGoals,
+        queued.message === right.queuedRuns[index]!.message,
     )
   );
 }
 
 function toThreadStructureTurnItem(item: TurnItem): ThreadStructureTurnItem {
-  if (
-    item.type !== "assistant_message" &&
-    item.type !== "reasoning" &&
-    item.type !== "command_execution" &&
-    item.type !== "dynamic_tool"
-  ) {
-    return item;
-  }
+  if (item.type !== "assistant_message" && item.type !== "reasoning") return item;
   let structure = structureTurnItems.get(item);
   if (structure === undefined) {
-    if (item.type === "assistant_message" || item.type === "reasoning") {
-      const { text: _text, updatedAt: _updatedAt, ...rest } = item;
-      structure = rest;
-    } else if (item.type === "command_execution") {
-      const { output, updatedAt: _updatedAt, ...rest } = item;
-      structure = { ...rest, hasOutput: typeof output === "string" && output.length > 0 };
-    } else {
-      const { output, codeModeProgress: _codeModeProgress, updatedAt: _updatedAt, ...rest } = item;
-      structure = { ...rest, hasOutput: output !== undefined && output !== null && output !== "" };
-    }
+    const { text: _text, updatedAt: _updatedAt, ...rest } = item;
+    structure = rest;
     structureTurnItems.set(item, structure);
   }
   return structure;
@@ -200,12 +182,7 @@ function toThreadStructureVisibleTurnItem(
 
 /** Whether the structure kept every field of this row: true for all but streamed items. */
 export function isCompleteTurnItemRow(row: ThreadStructureVisibleTurnItem): row is VisibleTurnItem {
-  return (
-    row.item.type !== "assistant_message" &&
-    row.item.type !== "reasoning" &&
-    row.item.type !== "command_execution" &&
-    row.item.type !== "dynamic_tool"
-  );
+  return row.item.type !== "assistant_message" && row.item.type !== "reasoning";
 }
 
 // The open thread is marked visited several times while a reply streams. Visit
@@ -222,23 +199,46 @@ function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
   return structure;
 }
 
-function toThreadStructure(projection: OrchestrationV2ThreadProjection): ThreadStructure {
+// `held` mirrors `previousSource`: rows held through streamed text differ only in stripped fields.
+function toStructureArray<T, S>(
+  source: ReadonlyArray<T>,
+  previousSource: ReadonlyArray<T> | undefined,
+  held: ReadonlyArray<S> | undefined,
+  convert: (item: T) => S,
+): ReadonlyArray<S> {
+  if (previousSource === undefined || held === undefined) return source.map(convert);
+  if (source === previousSource) return held;
+  const index = getProjectionArrayReplacementIndex(previousSource, source);
+  return index === undefined
+    ? source.map(convert)
+    : replaceProjectionArrayItem(held, index, convert(source[index]!));
+}
+
+function toThreadStructure(
+  projection: OrchestrationV2ThreadProjection,
+  previousProjection: OrchestrationV2ThreadProjection | null,
+  held: ThreadStructure | undefined,
+): ThreadStructure {
   const { updatedAt: _updatedAt, ...structure } = projection;
   return {
     ...structure,
     thread: toThreadStructureThread(projection.thread),
-    turnItems: projection.turnItems.map(toThreadStructureTurnItem),
-    visibleTurnItems: projection.visibleTurnItems.map(toThreadStructureVisibleTurnItem),
+    turnItems: toStructureArray(
+      projection.turnItems,
+      previousProjection?.turnItems,
+      held?.turnItems,
+      toThreadStructureTurnItem,
+    ),
+    visibleTurnItems: toStructureArray(
+      projection.visibleTurnItems,
+      previousProjection?.visibleTurnItems,
+      held?.visibleTurnItems,
+      toThreadStructureVisibleTurnItem,
+    ),
   };
 }
 
 const STREAMED_TEXT_IGNORED_KEYS: ReadonlySet<string> = new Set(["text", "updatedAt"]);
-const STREAMED_COMMAND_IGNORED_KEYS: ReadonlySet<string> = new Set(["output", "updatedAt"]);
-const STREAMED_DYNAMIC_TOOL_IGNORED_KEYS: ReadonlySet<string> = new Set([
-  "output",
-  "codeModeProgress",
-  "updatedAt",
-]);
 const THREAD_STRUCTURE_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "updatedAt",
   "lastVisitedAt",
@@ -256,25 +256,14 @@ function isBlankText(text: string): boolean {
 
 function sameTurnItemStructure(previous: TurnItem, next: TurnItem): boolean {
   if (previous === next) return true;
-  if (previous.id !== next.id || previous.type !== next.type) return false;
-  if (previous.type === "assistant_message" || previous.type === "reasoning") {
-    return sameDataIgnoring(previous, next, STREAMED_TEXT_IGNORED_KEYS);
+  if (
+    previous.id !== next.id ||
+    previous.type !== next.type ||
+    (previous.type !== "assistant_message" && previous.type !== "reasoning")
+  ) {
+    return false;
   }
-  if (previous.type === "command_execution" && next.type === "command_execution") {
-    return (
-      (typeof previous.output === "string" && previous.output.length > 0) ===
-        (typeof next.output === "string" && next.output.length > 0) &&
-      sameDataIgnoring(previous, next, STREAMED_COMMAND_IGNORED_KEYS)
-    );
-  }
-  if (previous.type === "dynamic_tool" && next.type === "dynamic_tool") {
-    return (
-      (previous.output !== undefined && previous.output !== null && previous.output !== "") ===
-        (next.output !== undefined && next.output !== null && next.output !== "") &&
-      sameDataIgnoring(previous, next, STREAMED_DYNAMIC_TOOL_IGNORED_KEYS)
-    );
-  }
-  return false;
+  return sameDataIgnoring(previous, next, STREAMED_TEXT_IGNORED_KEYS);
 }
 
 // A streaming reply's text also lands on its message; readers of that text read the live thread.
@@ -313,11 +302,8 @@ function sameVisibleTurnItemStructure(before: VisibleTurnItem, after: VisibleTur
   );
 }
 
-/**
- * Whether `next` only streams content into already-streaming assistant messages or running
- * command/dynamic tool items whose structural fields (including `hasOutput`) are unchanged.
- */
-function sameApartFromStreamedContent(
+/** Whether `next` only streams more text into assistant messages that were already streaming. */
+function sameApartFromStreamedAssistantText(
   previous: OrchestrationV2ThreadProjection["visibleTurnItems"],
   next: OrchestrationV2ThreadProjection["visibleTurnItems"],
 ): boolean {
@@ -326,20 +312,12 @@ function sameApartFromStreamedContent(
     next,
     (before, after) =>
       before === after ||
-      (((before.item.type === "assistant_message" &&
+      (before.item.type === "assistant_message" &&
         before.item.streaming &&
         after.item.type === "assistant_message" &&
         after.item.streaming &&
         // An empty message can be absent from the feed until its first visible text.
-        isBlankText(before.item.text) === isBlankText(after.item.text)) ||
-        (before.item.type === "command_execution" &&
-          before.item.status === "running" &&
-          after.item.type === "command_execution" &&
-          after.item.status === "running") ||
-        (before.item.type === "dynamic_tool" &&
-          before.item.status === "running" &&
-          after.item.type === "dynamic_tool" &&
-          after.item.status === "running")) &&
+        isBlankText(before.item.text) === isBlankText(after.item.text) &&
         sameVisibleTurnItemStructure(before, after)),
   );
 }
@@ -449,7 +427,7 @@ export function makeThreadStructureSelector() {
     ) {
       previous = {
         environmentId: next.environmentId,
-        projection: toThreadStructure(next.projection),
+        projection: toThreadStructure(next.projection, previousProjection, previous?.projection),
       };
     }
     // Comparing the latest projection lets consecutive replacements bypass history scans.
@@ -497,11 +475,29 @@ export function makeVisibleTurnItemsSelector() {
   };
 }
 
-/** @public */
+/**
+ * Each new structure publishes new rows, as readers of the quiet thread expect, even when the
+ * structure kept its rows.
+ * @public
+ */
 export function makeQuietVisibleTurnItemsSelector() {
   const projectQuestionHistory = createQuestionHistoryProjector<ThreadStructureVisibleTurnItem>();
-  return (thread: EnvironmentThreadStructure | null) =>
-    thread === null ? EMPTY_THREAD_STRUCTURE_TURN_ITEMS : projectQuestionHistory(thread.projection);
+  let previousThread: EnvironmentThreadStructure | null = null;
+  let previousRows: ReadonlyArray<ThreadStructureVisibleTurnItem> | null = null;
+  let value = EMPTY_THREAD_STRUCTURE_TURN_ITEMS;
+  return (thread: EnvironmentThreadStructure | null) => {
+    if (thread === null) {
+      previousThread = null;
+      previousRows = null;
+      value = EMPTY_THREAD_STRUCTURE_TURN_ITEMS;
+    } else if (thread !== previousThread) {
+      const rows = projectQuestionHistory(thread.projection);
+      value = rows === previousRows ? rows.slice() : rows;
+      previousThread = thread;
+      previousRows = rows;
+    }
+    return value;
+  };
 }
 
 /**
@@ -514,7 +510,7 @@ export function makeTimelineVisibleTurnItemsSelector() {
   let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
   let previous = EMPTY_VISIBLE_TURN_ITEMS;
   return (next: OrchestrationV2ThreadProjection["visibleTurnItems"]) => {
-    if (!sameApartFromStreamedContent(lastSeen, next)) previous = next;
+    if (!sameApartFromStreamedAssistantText(lastSeen, next)) previous = next;
     lastSeen = next;
     return previous;
   };
@@ -528,13 +524,7 @@ export function makeTimelineVisibleTurnItemsSelector() {
 export function makeQueueWorkflowSelector() {
   let previous: Pick<
     OrchestrationV2ThreadProjection,
-    | "thread"
-    | "runs"
-    | "messages"
-    | "turnItems"
-    | "providerThreads"
-    | "providerSessions"
-    | "providerTurns"
+    "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
   > | null = null;
   let previousStopRequested = false;
   let previousStructure: EnvironmentThreadStructure | null = null;
@@ -562,31 +552,15 @@ export function makeQueueWorkflowSelector() {
       projection.providerThreads !== previous.providerThreads ||
       projection.providerSessions !== previous.providerSessions ||
       projection.providerTurns !== previous.providerTurns ||
-      (projection.turnItems !== previous.turnItems && holdsSteerForActiveRun(value)) ||
       (projection.messages !== previous.messages &&
         (value === null ||
           !isNonWorkflowMessageReplacement(previous.messages, projection.messages, value)))
     ) {
       const next = deriveThreadQueueWorkflowState(projection);
       if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
-      const {
-        thread,
-        runs,
-        messages,
-        turnItems,
-        providerThreads,
-        providerSessions,
-        providerTurns,
-      } = projection;
-      previous = {
-        thread,
-        runs,
-        messages,
-        turnItems,
-        providerThreads,
-        providerSessions,
-        providerTurns,
-      };
+      const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
+        projection;
+      previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
       previousStopRequested = stopRequested;
     } else if (projection.messages !== previous.messages) {
       // Keep the latest messages reference so consecutive streamed replacements stay linked.
@@ -845,6 +819,49 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
+  const latestForkTargetAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
+        ({ item }) => item.type === "assistant_message" && item.status === "completed",
+      );
+      // A jump can leave an older reply on screen with newer history still missing above the seam.
+      const history = get(historyAtomFamily(key));
+      const gap = history.gaps?.at(-1);
+      if (!projectedItem || (gap && projectedItem.item.ordinal < gap.ordinal)) {
+        const cursor = gap?.cursor ?? (history.hasMoreHistory ? history.historyCursor : null);
+        return cursor
+          ? {
+              cursor,
+              environmentId,
+              input: { threadId, ...(gap ? { gapSeamItemId: gap.seamItemId } : {}) },
+            }
+          : null;
+      }
+      if (projectedItem.item.runId === null) return null;
+      // An inherited reply belongs to the original thread, including its provider session.
+      const { sourceThreadId, item } = projectedItem;
+      const source = get(
+        quietThreadAtomFamily(threadKey({ environmentId, threadId: sourceThreadId })),
+      )?.projection;
+      const provider = source?.providerThreads.find(
+        (thread) => thread.id === item.providerThreadId,
+      );
+      const capabilities = source?.providerSessions.find(
+        (session) => session.id === provider?.providerSessionId,
+      )?.capabilities;
+      const run = source?.runs.find((candidate) => candidate.id === item.runId);
+      if (run && !canForkFromRun(run)) return null;
+      return canForkProjectedAssistantItem({ projectedItem, capabilities })
+        ? { sourceThreadId, runId: projectedItem.item.runId }
+        : null;
+    }).pipe(
+      Atom.withEquality(sameData),
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-latest-fork-target:${key}`),
+    );
+  });
+
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
     const select = makeTimelineVisibleTurnItemsSelector();
     return Atom.make((get) => select(get(visibleTurnItemsAtomFamily(key)))).pipe(
@@ -867,18 +884,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-isolated-timeline-visible-turn-items:${key}`),
     );
-  });
-
-  const turnItemOutputAtomFamily = Atom.family((key: string) => {
-    const separator = key.lastIndexOf("\u0000");
-    const thread = key.slice(0, separator);
-    const itemId = key.slice(separator + 1);
-    return Atom.make((get) => {
-      const item = get(visibleTurnItemsAtomFamily(thread)).find(
-        (visibleItem) => visibleItem.item.id === itemId,
-      )?.item;
-      return item?.type === "command_execution" || item?.type === "dynamic_tool" ? item : null;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-turn-item-output:${key}`));
   });
 
   const makeStreamedItemTextAtomFamily = (
@@ -990,7 +995,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ),
   );
   const errorAtomFamily = Atom.family((key: string) =>
-    Atom.make((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
+    // ThreadSyncError is also an Effect. Atom.make would run it instead of returning it.
+    Atom.readable((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-error:${key}`),
     ),
@@ -1027,6 +1033,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
+    latestForkTargetAtom: (ref: ScopedThreadRef | null) =>
+      ref === null ? NO_FORK : latestForkTargetAtomFamily(threadKey(ref)),
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
     visibleTurnItemsAtom: (ref: ScopedThreadRef) => visibleTurnItemsAtomFamily(threadKey(ref)),
     quietVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
@@ -1037,8 +1045,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
       isolatedTimelineVisibleTurnItemsAtomFamily(threadKey(ref)),
     assistantMessageTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       assistantMessageTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
-    turnItemOutputAtom: (ref: ScopedThreadRef, itemId: string) =>
-      turnItemOutputAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     reasoningTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       reasoningTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     statusAtom: (ref: ScopedThreadRef) => statusAtomFamily(threadKey(ref)),
@@ -1047,4 +1053,20 @@ export function createEnvironmentThreadDetailAtoms<E>(
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
   };
+}
+
+export async function resolveLatestForkTarget(
+  registry: AtomRegistry.AtomRegistry,
+  atom: ReturnType<ReturnType<typeof createEnvironmentThreadDetailAtoms>["latestForkTargetAtom"]>,
+  loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"],
+) {
+  let target = registry.get(atom);
+  while (target?.cursor !== undefined) {
+    const { cursor, environmentId, input } = target;
+    const result = await runAtomCommand(registry, loadEarlier, { environmentId, input });
+    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
+    target = registry.get(atom);
+    if (target?.cursor === cursor) return null;
+  }
+  return target;
 }

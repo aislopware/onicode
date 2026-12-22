@@ -1,8 +1,8 @@
 import type { EnvironmentId } from "@onicode/contracts";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useMessages } from "gt-react";
 
-import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useFileMetadata } from "../../hooks/useFileMetadata";
 import { TooltipPath } from "../ui/tooltip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -38,7 +38,7 @@ export function WorkspaceEntryTooltip(props: {
       <TooltipPath>{props.label ?? props.path}</TooltipPath>
       {metadata?.byteLength === undefined
         ? null
-        : ` · ${formatAttachmentSize(metadata.byteLength, locale, messages)}`}
+        : ` · ${formatAttachmentSize(metadata.byteLength, messages, locale)}`}
     </>
   );
 }

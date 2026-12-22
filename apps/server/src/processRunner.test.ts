@@ -2,8 +2,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
-import * as NodeNet from "node:net";
-import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -14,8 +12,9 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
+import * as PlatformError from "effect/PlatformError";
+import * as Semaphore from "effect/Semaphore";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -43,7 +42,7 @@ function makeHandle(input: {
   readonly stderr?: string | Stream.Stream<Uint8Array>;
   readonly code?: number;
   readonly stdin?: ChildProcessSpawner.ChildProcessHandle["stdin"];
-  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
+  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>;
 }) {
   const exitCode = input.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(input.code ?? 0));
   return ChildProcessSpawner.makeHandle({
@@ -225,26 +224,106 @@ describe("runProcess", () => {
     }),
   );
 
-  // macOS `U` and Linux `D` states survive SIGKILL, so the spawner's release never sees an exit.
-  it.effect("times out on time even when the child never exits after being killed", () =>
+  it.effect("still reports ProcessStdinError when stdin write and exitCode both fail", () =>
     Effect.gen(function* () {
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.acquireRelease(
-          Effect.succeed(makeHandle({ exitCode: Effect.never })),
-          () => Effect.never,
+      const spawner = makeSpawner(() =>
+        Effect.succeed(
+          makeHandle({
+            stdin: Sink.fail(
+              PlatformError.systemError({ _tag: "Unknown", module: "Stream", method: "write" }),
+            ),
+            exitCode: Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "ChildProcess",
+                method: "exitCode",
+              }),
+            ),
+          }),
         ),
       );
 
-      const fiber = yield* runWith(spawner)({
+      const error = yield* runWith(spawner)({
+        command: "fake",
+        args: ["stdin-broken"],
+        stdin: "payload",
+      }).pipe(Effect.flip);
+
+      expect(error._tag).toBe("ProcessStdinError");
+    }),
+  );
+
+  it.effect("waits for a healthy process-table poll before taking a fresh snapshot", () =>
+    Effect.gen(function* () {
+      const finish = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = makeSpawner(() =>
+        Effect.sync(() => {
+          spawns += 1;
+          return spawns === 1
+            ? makeHandle({
+                stdout: "idle",
+                exitCode: Deferred.await(finish).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              })
+            : makeHandle({ stdout: "active" });
+        }),
+      );
+      const run = runWith(spawner);
+      const input = { command: "ps", args: [], pollSemaphore: yield* Semaphore.make(1) };
+      const poll = yield* run(input).pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      const check = yield* run({ ...input, timeout: "1 second" }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust(0);
+      expect(check.pollUnsafe()).toBeUndefined();
+      expect(spawns).toBe(1);
+      yield* Deferred.succeed(finish, undefined);
+      expect((yield* Fiber.join(poll)).stdout).toBe("idle");
+      expect((yield* Fiber.join(check)).stdout).toBe("active");
+    }),
+  );
+
+  // macOS `U` and Linux `D` states survive SIGKILL, so the spawner's release never sees an exit.
+  it.effect("returns on timeout but does not repeat a poll until the killed child exits", () =>
+    Effect.gen(function* () {
+      const exited = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.suspend(() => {
+          spawns += 1;
+          if (spawns > 1) return Effect.succeed(makeHandle({}));
+          return Effect.acquireRelease(Effect.succeed(makeHandle({ exitCode: Effect.never })), () =>
+            Deferred.await(exited),
+          );
+        }),
+      );
+      const run = runWith(spawner);
+      const poll = {
         command: "lsof",
         args: [],
         timeout: "1 second",
-      }).pipe(Effect.flip, Effect.forkDetach);
+        pollSemaphore: yield* Semaphore.make(1),
+      } satisfies ProcessRunner.ProcessRunInput;
+      const fiber = yield* run(poll).pipe(Effect.flip, Effect.forkDetach);
       yield* TestClock.adjust("30 seconds");
 
       const exit = fiber.pollUnsafe();
       expect(exit, "run returned within its timeout").toBeDefined();
       expect(exit && Exit.isSuccess(exit) ? exit.value._tag : exit).toBe("ProcessTimeoutError");
+      const retry = yield* run({ ...poll, timeoutBehavior: "timedOutResult" }).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(retry)).timedOut).toBe(true);
+      expect(spawns).toBe(1);
+      expect((yield* run({ ...poll, pollSemaphore: yield* Semaphore.make(1) })).timedOut).toBe(
+        false,
+      );
+      yield* Deferred.succeed(exited, undefined);
+      yield* TestClock.adjust(0);
+      expect((yield* run(poll)).timedOut).toBe(false);
+      expect(spawns).toBe(3);
     }),
   );
 });
@@ -270,8 +349,6 @@ describe("ProcessRunner.layer", () => {
         const result = yield* runner.run({ command: "sh", args: ["-c", "echo $PPID"] });
         const helper = expectHelperPid(result.stdout);
 
-        expect(ProcessLauncher.isLauncher(helper)).toBe(true);
-        expect(ProcessLauncher.isServerChild(helper)).toBe(true);
         // A helper that inherits the server's stdout or stderr shares that file, and a stalled
         // reader then blocks the server's own writes, so the helper must open its own.
         for (const fd of [1, 2]) {
@@ -282,26 +359,6 @@ describe("ProcessRunner.layer", () => {
         }
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
-
-  // The helper's stdin and stdout are /dev/null, so inherited stdio must come from the server.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "forks the server for a command that inherits its stdio",
-    () =>
-      Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const handle = yield* spawner.spawn(
-          ChildProcess.make("sh", ["-c", "echo $PPID >&2"], { stdin: "inherit" }),
-        );
-        const parent = yield* handle.stderr.pipe(Stream.decodeText(), Stream.mkString);
-
-        expect(Number(parent.trim())).toBe(process.pid);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(ProcessLauncher.layerServer.pipe(Layer.provideMerge(NodeServices.layer))),
-      ),
-  );
-
-  // Node throws some spawn errnos, such as ENOMEM, instead of emitting "error".
 
   // Callers report a missing CLI from the NotFound reason.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
@@ -354,72 +411,29 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
-  // A killed server runs no finalizers; closing the channel from this side is what the helper sees.
-
-  // Descendants keep writing after the leader exits; losing the helper must not truncate that.
+  // External launches unref their command so it outlives the server's graceful shutdown.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "delivers output written after the helper process dies",
+    "leaves an unreferenced command running when the server closes the helper",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const handle = yield* spawner.spawn(
-          ChildProcess.make("sh", [
-            "-c",
-            `d=$(mktemp -d); mkfifo "$d/f"; (cat "$d/f"; rm -r "$d") & echo "$PPID $d/f"`,
-          ]),
-        );
-        expect(yield* handle.exitCode).toBe(0);
-        const output = yield* handle.stdout.pipe(
-          Stream.tap((chunk) => {
-            const [helper = "", fifo] = new TextDecoder().decode(chunk).trim().split(" ");
-            if (fifo === undefined) return Effect.void;
-            process.kill(expectHelperPid(helper), "SIGKILL");
-            return fs.writeFileString(fifo, "complete\n");
-          }),
-          Stream.decodeText(),
-          Stream.mkString,
-        );
-
-        expect(output).toMatch(/ \S+\ncomplete\n$/);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(ProcessLauncher.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-      ),
-  );
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "kills a command whose helper dies while handing over its pipes",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const fifo = `${yield* fs.makeTempDirectoryScoped()}/alive`;
-        NodeChildProcess.execFileSync("mkfifo", [fifo]);
-        // Reaches EOF once the command, its only writer, is gone.
-        const alive = new NodeNet.Socket({
-          fd: NodeFS.openSync(fifo, NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK),
-          readable: true,
-          writable: false,
-        });
-        const commandReady = Deferred.makeUnsafe<void>();
-        const commandGone = Deferred.makeUnsafe<void>();
-        alive.once("data", () => Deferred.doneUnsafe(commandReady, Exit.void));
-        alive.once("end", () => Deferred.doneUnsafe(commandGone, Exit.void));
-
-        const helperPaused = Deferred.makeUnsafe<number>();
         const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
           "node:child_process",
         );
         const spawn = childProcess.spawn;
+        let helper: NodeChildProcess.ChildProcess | undefined;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              helper.on("message", (event: { readonly type: string }) => {
-                if (event.type !== "stdio" || Deferred.isDoneUnsafe(helperPaused)) return;
-                process.kill(helper.pid!, "SIGSTOP");
-                Deferred.doneUnsafe(helperPaused, Exit.succeed(helper.pid!));
-              });
+            childProcess.spawn = ((
+              command: string,
+              args: ReadonlyArray<string>,
+              ...rest: Array<never>
+            ) => {
+              if (helper !== undefined) return spawn(command, args, ...rest);
+              // Ends the helper right after its disconnect handlers, so its exit means they ran.
+              const preload =
+                "--import=data:text/javascript,process.on('disconnect',()=>setImmediate(()=>process.kill(process.pid,'SIGKILL')))";
+              helper = spawn(command, [preload, ...args], ...rest);
               return helper;
             }) as typeof spawn;
             NodeModule.syncBuiltinESMExports();
@@ -430,73 +444,9 @@ describe("ProcessRunner.layer", () => {
               NodeModule.syncBuiltinESMExports();
             }),
         );
-        const runner = Context.get(yield* Layer.build(layerLaunched), ProcessRunner.ProcessRunner);
-        const run = yield* runner
-          .run({
-            command: "sh",
-            args: ["-c", `exec 3>"$0"; echo ready >&3; exec sleep 1000`, fifo],
-          })
-          .pipe(Effect.forkChild);
-        const helper = yield* Deferred.await(helperPaused);
-        yield* Deferred.await(commandReady);
-        process.kill(helper, "SIGKILL");
-
-        expect((yield* Effect.flip(Fiber.join(run)))._tag).toBe("ProcessSpawnError");
-        yield* Deferred.await(commandGone);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  // Editors and file managers are spawned unreferenced so they outlive the server, with unsaved work.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "leaves a command it unreferenced running when the server stops",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const helperExited = Deferred.makeUnsafe<void>();
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              const launcherArgs = args[1];
-              if (
-                Array.isArray(launcherArgs) &&
-                launcherArgs.some((arg) => String(arg).includes("process-launcher"))
-              ) {
-                helper.once("exit", () => Deferred.doneUnsafe(helperExited, Exit.void));
-                // Holds each write back a turn, in order, as a busy channel queues them.
-                const send = helper.send.bind(helper) as (...rest: Array<unknown>) => boolean;
-                helper.send = ((...rest: Array<unknown>) => {
-                  setImmediate(() => {
-                    if (helper.connected) send(...rest);
-                  });
-                  return true;
-                }) as typeof helper.send;
-              }
-              return helper;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-        const server = yield* Effect.acquireRelease(Scope.make(), (scope) =>
-          Scope.close(scope, Exit.void),
-        );
-        const spawner = Context.get(
-          yield* Layer.buildWithScope(ProcessLauncher.layerServer, server),
-          ChildProcessSpawner.ChildProcessSpawner,
-        );
-        const test = yield* Effect.scope;
-        const status = (pid: number) =>
-          fs.readFileString(`/proc/${pid}/status`).pipe(Effect.orElseSucceed(() => ""));
-        // As externalLauncher opens an editor; the server stops right after, with nothing between.
+        const scope = yield* Scope.make();
+        const context = yield* Layer.buildWithScope(ProcessLauncher.layerServer, scope);
+        const spawner = Context.get(context, ChildProcessSpawner.ChildProcessSpawner);
         const pid = yield* spawner
           .spawn(
             ChildProcess.make("sleep", ["1000"], {
@@ -507,142 +457,42 @@ describe("ProcessRunner.layer", () => {
             }),
           )
           .pipe(
-            // In the test's scope, not the spawn's, which closes before the server stops.
-            Effect.tap((handle) =>
-              Scope.addFinalizer(
-                test,
-                Effect.sync(() => {
-                  try {
-                    process.kill(handle.pid, "SIGKILL");
-                  } catch {}
-                }),
-              ),
-            ),
-            Effect.tap((handle) =>
-              Effect.map(status(handle.pid), (before) =>
-                expect(before.match(/^PPid:\s*(\d+)$/m)?.[1], "the helper spawned it").not.toBe(
-                  String(process.pid),
-                ),
-              ),
-            ),
             Effect.tap((handle) => handle.unref),
             Effect.map((handle) => handle.pid),
             Effect.scoped,
-            Effect.tap(() => Scope.close(server, Exit.void)),
           );
-        yield* Deferred.await(helperExited);
-
-        // A SIGKILL marks the process at once, though it may not have run since.
-        const after = yield* status(pid);
-        expect(["R", "S", "D"]).toContain(after.match(/^State:\s*(\S)/m)?.[1]);
-        for (const pending of ["SigPnd", "ShdPnd"]) {
-          const mask = after.match(new RegExp(`^${pending}:\\s*([0-9a-f]+)$`, "m"))?.[1] ?? "0";
-          expect(BigInt(`0x${mask}`) & (1n << 8n), pending).toBe(0n);
-        }
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  // KeepAwake, device hosts and computer use spawn children that lead no process group.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "kills a command without a process group of its own when its helper hangs",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const fifo = `${yield* fs.makeTempDirectoryScoped()}/alive`;
-        NodeChildProcess.execFileSync("mkfifo", [fifo]);
-        // Reaches EOF once the command, its only writer, is gone.
-        const alive = new NodeNet.Socket({
-          fd: NodeFS.openSync(fifo, NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK),
-          readable: true,
-          writable: false,
-        });
-        const helperPid = Deferred.makeUnsafe<number>();
-        const commandGone = Deferred.makeUnsafe<void>();
-        alive.once("data", (chunk) =>
-          Deferred.doneUnsafe(helperPid, Exit.succeed(Number(String(chunk).trim()))),
-        );
-        alive.once("end", () => Deferred.doneUnsafe(commandGone, Exit.void));
-        yield* Effect.addFinalizer(() => Effect.sync(() => alive.destroy()));
-        const server = yield* Effect.acquireRelease(Scope.make(), (scope) =>
-          Scope.close(scope, Exit.void),
-        );
-        const spawner = Context.get(
-          yield* Layer.buildWithScope(
-            Layer.effect(ChildProcessSpawner.ChildProcessSpawner, ProcessLauncher.make("1 second")),
-            server,
-          ),
-          ChildProcessSpawner.ChildProcessSpawner,
-        );
-        const command = yield* spawner.spawn(
-          ChildProcess.make("sh", ["-c", `exec 3>"$0"; echo $PPID >&3; exec sleep 1000`, fifo], {
-            detached: false,
-          }),
-        );
         yield* Effect.addFinalizer(() =>
-          Scope.close(server, Exit.void).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                try {
-                  process.kill(command.pid, "SIGKILL");
-                } catch {}
-              }),
-            ),
-          ),
-        );
-        process.kill(expectHelperPid(String(yield* Deferred.await(helperPid))), "SIGSTOP");
-
-        // A late spawn reply retires the hung helper without killing its running command.
-        yield* Effect.flip(spawner.spawn(ChildProcess.make("true", [])));
-        expect(Deferred.isDoneUnsafe(commandGone)).toBe(false);
-
-        // Stopping the server times out graceful shutdown on the retired helper and kills the command.
-        yield* Scope.close(server, Exit.void);
-        yield* Deferred.await(commandGone);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "fails a command whose output pipe never arrives instead of returning no output",
-    () =>
-      Effect.gen(function* () {
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        yield* Effect.acquireRelease(
           Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              const emit = helper.emit.bind(helper);
-              helper.emit = ((event: string, ...rest: Array<unknown>) => {
-                const [message, socket] = rest as [{ type?: string; fd?: number }, NodeNet.Socket?];
-                if (event !== "message" || message.type !== "stdio" || message.fd !== 1) {
-                  return emit(event, ...rest);
-                }
-                socket?.destroy();
-                return emit(event, message, undefined);
-              }) as typeof helper.emit;
-              return helper;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
+            try {
+              process.kill(pid, "SIGKILL");
+            } catch {}
           }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
         );
-        const runner = Context.get(yield* Layer.build(layerLaunched), ProcessRunner.ProcessRunner);
+        const launcher = helper;
+        if (launcher === undefined) return expect.fail("the helper was not started");
+        const exited = Effect.callback<void>((resume) => {
+          if (launcher.exitCode !== null || launcher.signalCode !== null) resume(Effect.void);
+          else launcher.once("exit", () => resume(Effect.void));
+        });
+        yield* Scope.close(scope, Exit.void);
+        yield* exited;
+        // The command may still be starting (running, not sleeping), so look for a kill instead:
+        // SIGKILL pending, or an exit under way. Status is read first so a kill delivered in
+        // between still shows as PF_EXITING (0x4) or a zombie in stat.
+        const status = yield* fs.readFileString(`/proc/${pid}/status`);
+        const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
+        const [state, , , , , , flags] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        const pending = ["SigPnd", "ShdPnd"].map((name) =>
+          BigInt(`0x${new RegExp(`^${name}:\\s*(\\w+)`, "m").exec(status)?.[1]}`),
+        );
 
-        const error = yield* runner.run({ command: "echo", args: ["output"] }).pipe(Effect.flip);
-
-        expect(error._tag).toBe("ProcessSpawnError");
+        expect(state).not.toMatch(/^[ZX]$/);
+        expect(Number(flags) & 0x4).toBe(0);
+        expect(pending.map((mask) => mask & 0x100n)).toEqual([0n, 0n]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   // A host-wide /tmp cleanup can delete the helper's socket directory while the server runs.
-  // Onicode's ProcessLauncher passes stdio over IPC rather than a socket directory, so exercise
-  // Effect's patched proxy process directly.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "keeps launching commands after the helper's socket directory is deleted",
     () =>
@@ -652,9 +502,7 @@ describe("ProcessRunner.layer", () => {
         vi.stubEnv("TMPDIR", tmpdir);
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
         const runner = Context.get(
-          yield* Layer.build(
-            ProcessRunner.layer.pipe(Layer.provide(NodeChildProcessSpawner.layerProxyProcess())),
-          ),
+          yield* Layer.build(ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer))),
           ProcessRunner.ProcessRunner,
         );
         const parentPid = runner
@@ -675,5 +523,19 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  // Under load the server reads the helper's replies late; that is not a hung helper.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "reports exit code and stderr when a child exits before reading stdin",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const result = yield* runner.run({
+          command: "sh",
+          args: ["-c", "echo boom >&2; exit 3"],
+          stdin: "x".repeat(256 * 1024),
+        });
+
+        expect(result.code).toBe(3);
+        expect(result.stderr).toBe("boom\n");
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
+  );
 });

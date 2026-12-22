@@ -94,7 +94,7 @@ const clearError = NoteEditorDef.update(($) => $.evolve({ error: null }))
 // slice reads only `$`, so it leaves the message out. `init`, `update` and
 // `view` are pure.
 // They read props from `$.props` and `h.props`. A props change re-renders,
-// and reaches `update` only through `onPropsChange`.
+// but never reaches `update`.
 const save = NoteEditorDef.update(
   "RequestedSave",
   ($) =>

@@ -1,4 +1,4 @@
-import type { AgentMessage, InteractionUpdate, RunResult } from "@cursor/sdk";
+import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -413,18 +413,14 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                         shellId: id,
                       }),
                       "shell.stop",
-                    ).pipe(
-                      Effect.ignore,
-                      Effect.ensuring(
-                        Effect.sync(() => {
-                          if (pendingShellStops.get(key) === stopFiber) {
-                            pendingShellStops.delete(key);
-                          }
-                        }),
-                      ),
-                    ),
+                    ).pipe(Effect.ignore),
                   );
                   pendingShellStops.set(key, stopFiber);
+                  stopFiber.addObserver(() => {
+                    if (pendingShellStops.get(key) === stopFiber) {
+                      pendingShellStops.delete(key);
+                    }
+                  });
                 };
                 Queue.offerUnsafe(sessionState.queue, {
                   type: "started",
@@ -1003,7 +999,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                           (id) => ({ id, type: "steer", sendId, text }),
                           "run.steer",
                         ) as Effect.Effect<
-                          CursorAgentSdk.CursorSteerOutcome,
+                          SteerAckOutcome,
                           CursorAgentSdk.CursorAgentSdkRunnerError
                         >,
                       ),

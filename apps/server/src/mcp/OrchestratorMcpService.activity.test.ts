@@ -19,6 +19,10 @@ import {
   type ThreadPullRequestLink,
   TurnItemId,
 } from "@onicode/contracts";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@onicode/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -181,7 +185,10 @@ function makeTimelineRow(input: {
   readonly sourceItemId: TurnItemId;
   readonly runId: RunId;
   readonly title: string | null;
-  readonly content: string | { readonly input: string; readonly output: string };
+  readonly content:
+    | string
+    | { readonly input: string; readonly output: string }
+    | { readonly messageId: MessageId; readonly text: string };
 }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
   return {
     position: input.position,
@@ -200,7 +207,16 @@ function makeTimelineRow(input: {
       ordinal: input.position,
       ...(typeof input.content === "string"
         ? { type: "reasoning" as const, text: input.content, streaming: false }
-        : { type: "command_execution" as const, ...input.content }),
+        : "input" in input.content
+          ? { type: "command_execution" as const, ...input.content }
+          : {
+              type: "user_message" as const,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              inputIntent: "turn_start" as const,
+              attachments: [],
+              ...input.content,
+            }),
       status: "completed",
       title: input.title,
       startedAt: now,
@@ -215,7 +231,6 @@ function makeDynamicToolTimelineRow(input: {
   readonly sourceThreadId: ThreadId;
   readonly sourceItemId: TurnItemId;
   readonly runId: RunId;
-  readonly title?: string | null;
   readonly toolName: string;
   readonly toolInput: unknown;
   readonly toolOutput: unknown;
@@ -237,7 +252,7 @@ function makeDynamicToolTimelineRow(input: {
       ordinal: input.position,
       type: "dynamic_tool",
       status: "completed",
-      title: input.title ?? null,
+      title: null,
       toolName: input.toolName,
       input: input.toolInput,
       output: input.toolOutput,
@@ -570,12 +585,28 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }),
   );
 
-  it.effect("readThread keeps pages compact without splitting an emoji across pages", () =>
+  it.effect("readThread preserves emoji and pages the user reply before quoted excerpts", () =>
     Effect.gen(function* () {
+      const replyId = TurnItemId.make("reply");
+      const quotes = ["春", "夏", "秋"].map((season) => {
+        const text = season.repeat(200);
+        return serializeAssistantCitation({
+          version: 1,
+          environmentId,
+          threadId: parentThreadId,
+          messageId: MessageId.make(`answer-${season}`),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        });
+      });
+      const reply = `読む順番は${quotes.join("、")}です。冬も追加してください。`;
       const text = "a😀bc";
       const itemId = TurnItemId.make("turn-item-mcp-reasoning");
       const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
-      const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY123";
+      const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
       const projection = makeProjection(shell, {
         runs: [
@@ -615,7 +646,6 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           sourceThreadId: parentThreadId,
           sourceItemId: webhookToolItemId,
           runId: activeRunId,
-          title: `Scheduled /api/hooks/task-1/${webhookToken} from src/api/hooks/users/useUsers.ts`,
           toolName: "schedule_task",
           toolInput: {
             prompt: "Triage {{body.action}}",
@@ -630,11 +660,20 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             },
           },
           toolOutput: {
-            webhookUrl: `https://box.example.ts.net/api/hooks/task-1/${webhookToken}`,
+            webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
             path: `/api/hooks/task-1/${webhookToken}`,
-            escaped: `/api/hooks/task-2/${webhookToken}`.replaceAll("/", "\\/"),
-            encoded: `/api/hooks/task-3/%41${webhookToken.slice(1)}?test=1`,
+            escaped: "/api/hooks/task-2/example".replaceAll("/", "\\/"),
+            encoded: "/api/hooks/task-3/%41bc%44?test=1",
           },
+        }),
+        makeTimelineRow({
+          position: 13,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: replyId,
+          runId: activeRunId,
+          title: null,
+          content: { messageId: MessageId.make("reply"), text: reply },
         }),
       ];
 
@@ -742,6 +781,20 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         });
         expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
 
+        const read = { threadId: parentThreadId, itemId: replyId, maxCharsPerItem: 1_500 };
+        const page = (yield* service.readThread(makeScope(), read)).items[0]!;
+        expect(page.text).toContain("冬も追加してください。\n\n<assistant_citations>");
+        expect(page.text).not.toContain("oni-citation://");
+        expect(page.textTruncated).toBe(true);
+        const rest = yield* service.readThread(makeScope(), {
+          ...read,
+          textOffset: page.nextTextOffset!,
+        });
+        expect(rest.items[0]?.textTruncated).toBe(false);
+        expect([page.text, rest.items[0]?.text].join("")).toBe(
+          expandAssistantCitationsForProvider(reply),
+        );
+
         const webhookTool = yield* service.readThread(makeScope(), {
           threadId: parentThreadId,
           view: "activity",
@@ -749,184 +802,17 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           maxCharsPerItem: 2_000,
         });
         const webhookToolText = webhookTool.items[0]?.text ?? "";
-        expect(webhookToolText).toContain("https://box.example.ts.net/api/hooks/task-1/[withheld]");
-        expect(webhookToolText).toContain('"path":"/api/hooks/task-1/[withheld]"');
+        expect(webhookToolText).toContain("/v1/hooks/0123456789abcdef/task-1/[withheld]");
+        expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
         expect(webhookToolText).toContain("task-2\\\\/[withheld]");
         expect(webhookToolText).toContain("/api/hooks/task-3/[withheld]?test=1");
         expect(webhookToolText).not.toContain(webhookToken);
         expect(webhookToolText).not.toContain('"s3"');
-        expect(webhookTool.items[0]?.title).toBe(
-          "Scheduled /api/hooks/task-1/[withheld] from src/api/hooks/users/useUsers.ts",
-        );
         expect(webhookToolText).not.toContain('\n  "');
         expect(webhookTool.recentRuns).toEqual([]);
         expect(webhookTool.earlierPosition).toBeUndefined();
       }).pipe(Effect.provide(layer));
     }),
-  );
-
-  it.effect(
-    "readThread does not attribute the /compact Onicode sends before a stale send to the user",
-    () =>
-      Effect.gen(function* () {
-        const compactRunId = RunId.make("run-mcp-compact-on-return");
-        const sendRunId = RunId.make("run-mcp-held-send");
-        const compactMessageId = MessageId.make("message-mcp-compact-on-return");
-        const sendMessageId = MessageId.make("message-mcp-held-send");
-        const typedRunId = RunId.make("run-mcp-typed-compact");
-        const typedMessageId = MessageId.make("message-mcp-typed-compact");
-        const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
-        const projection = makeProjection(shell, {
-          runs: [
-            makeRun({ id: compactRunId, ordinal: 1, status: "completed" }),
-            makeRun({ id: sendRunId, ordinal: 2, status: "completed" }),
-            makeRun({ id: typedRunId, ordinal: 3, status: "completed" }),
-          ],
-          messages: [
-            {
-              id: compactMessageId,
-              threadId: parentThreadId,
-              runId: compactRunId,
-              nodeId: null,
-              role: "user",
-              text: "/compact",
-              attachments: [],
-              streaming: false,
-              createdBy: "user",
-              creationSource: "web",
-              idleCompaction: "onReturn",
-              createdAt: now,
-              updatedAt: now,
-            },
-            {
-              id: sendMessageId,
-              threadId: parentThreadId,
-              runId: sendRunId,
-              nodeId: null,
-              role: "user",
-              text: "use webgpu",
-              attachments: [],
-              streaming: false,
-              createdBy: "user",
-              creationSource: "web",
-              createdAt: now,
-              updatedAt: now,
-            },
-            {
-              id: typedMessageId,
-              threadId: parentThreadId,
-              runId: typedRunId,
-              nodeId: null,
-              role: "user",
-              text: "/compact",
-              attachments: [],
-              streaming: false,
-              createdBy: "user",
-              creationSource: "web",
-              createdAt: now,
-              updatedAt: now,
-            },
-          ],
-        });
-        const userRow = (
-          position: number,
-          runId: RunId,
-          messageId: MessageId,
-          text: string,
-        ): OrchestrationV2ThreadProjection["visibleTurnItems"][number] => ({
-          position,
-          visibility: "local",
-          sourceThreadId: parentThreadId,
-          sourceItemId: TurnItemId.make(`turn-item-mcp-user-${position}`),
-          item: {
-            id: TurnItemId.make(`turn-item-mcp-user-${position}`),
-            threadId: parentThreadId,
-            runId,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: position,
-            type: "user_message",
-            createdBy: "user",
-            creationSource: "web",
-            messageId,
-            inputIntent: "turn_start",
-            status: "completed",
-            title: null,
-            text,
-            attachments: [],
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-          },
-        });
-        const rows: ReadonlyArray<OrchestrationV2ThreadProjection["visibleTurnItems"][number]> = [
-          userRow(0, compactRunId, compactMessageId, "/compact"),
-          {
-            position: 1,
-            visibility: "local",
-            sourceThreadId: parentThreadId,
-            sourceItemId: TurnItemId.make("turn-item-mcp-compaction"),
-            item: {
-              id: TurnItemId.make("turn-item-mcp-compaction"),
-              threadId: parentThreadId,
-              runId: compactRunId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              type: "compaction",
-              driver: null,
-              status: "completed",
-              title: null,
-              summary: "Context compacted",
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
-          },
-          userRow(2, sendRunId, sendMessageId, "use webgpu"),
-          userRow(3, typedRunId, typedMessageId, "/compact"),
-        ];
-        const layer = layerService({
-          getTimelinePage: () =>
-            Effect.succeed({
-              items: rows,
-              totalItems: rows.length,
-              hasMore: false,
-              hasEarlier: false,
-            }),
-          getThreadRecords: () => Effect.succeed(projection),
-          getProjectThreadRecords: () => Effect.succeed(projection),
-          getRunCount: () => Effect.succeed(projection.runs.length),
-          getThreadShell: () => Effect.succeed(shell),
-        });
-
-        yield* Effect.gen(function* () {
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          for (const view of ["activity", "messages"] as const) {
-            const result = yield* service.readThread(makeScope(), {
-              threadId: parentThreadId,
-              view,
-            });
-            // Onicode's own /compact reads as the system's; one the user typed stays theirs.
-            expect(
-              result.items.flatMap((item) =>
-                item.type === "user_message" ? [[item.text, item.createdBy]] : [],
-              ),
-              view,
-            ).toEqual([
-              ["/compact", "system"],
-              ["use webgpu", "user"],
-              ["/compact", "user"],
-            ]);
-          }
-        }).pipe(Effect.provide(layer));
-      }),
   );
 
   it.effect("readThread returns the newest items that fit the response budget", () =>
@@ -1013,7 +899,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(outside.items.at(-1)?.position).toBe(99);
         expect(outside.earlierPosition).toBe(outside.items[0]?.position);
         expect(outside.hasMore).toBe(false);
-        // The oni thread CLI pages forward from here, following only hasMore.
+        // The onicode thread CLI pages forward from here, following only hasMore.
         expect(fromStart.items[0]?.position).toBe(0);
         expect(fromStart.hasMore).toBe(true);
         expect(fromStart.nextPosition).toBe(fromStart.items.at(-1)?.position);
@@ -1034,8 +920,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           makeProjection(currentShell(), {
             runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
           });
-        const token = "a".repeat(43);
-        const input = `echo /api/hooks/task/${token}\nprintf '😀'`;
+        const input = "echo /api/hooks/task/token\nprintf '😀'";
         const output = "😀a".repeat(30_000);
         const rows = Array.from({ length: 60 }, (_, position) =>
           makeTimelineRow({
@@ -1090,7 +975,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }
           expect(positions).toEqual(rows.map((row) => row.position));
 
-          const redacted = input.replace(token, "[withheld]");
+          const redacted = input.replace("token", "[withheld]");
           const pages: Array<string> = [];
           const inputs: string[] = [];
           const outputs: string[] = [];

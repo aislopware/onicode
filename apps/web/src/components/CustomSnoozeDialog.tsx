@@ -9,7 +9,7 @@ import {
   type CustomSnoozeInput,
 } from "@onicode/client-runtime/state/thread-settled";
 import { Button } from "./ui/button";
-import { CalendarIcon, Settings2Icon } from "~/icons";
+import { CalendarIcon, Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -135,6 +135,7 @@ export function CustomSnoozeDialog() {
                           }
                         >
                           {date.toLocaleDateString(locale, {
+                            calendar: "gregory",
                             month: "short",
                             day: "numeric",
                             year: "numeric",

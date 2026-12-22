@@ -15,7 +15,7 @@ export interface RenderedWebhookPrompt {
 }
 
 const CREDENTIAL_NAME =
-  /^(authorization|proxy-authorization|cookie|set-cookie)$|token|secret|signature|key|password|auth|credential|hmac|jwt|assertion/i;
+  /^(authorization|proxy-authorization|cookie|set-cookie|x-oni-relay-.*)$|token|secret|signature|key|password|auth|credential|hmac|jwt|assertion/i;
 const REDACTED = "[redacted]";
 
 export function redactHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
@@ -103,7 +103,7 @@ export function hasWebhookWildcard(expression: string): boolean {
 /**
  * Walks `segments`; a `[]` segment maps the rest of the path over an array,
  * dropping elements that lack it. Bare `[]` on an array fans out that array, on
- * an object it names the `""` key. A wildcard on a non-array resolves to undefined.
+ * an object it names the `""` key. Null fans out to [], as Forgejo sends it.
  */
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
@@ -117,6 +117,7 @@ function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
       current = (current as Record<string, unknown>)[key];
     }
     if (!wildcard) continue;
+    if (current === null) return [];
     if (!Array.isArray(current)) return undefined;
     const rest = segments.slice(index + 1);
     return current.flatMap((element) => {
@@ -156,8 +157,6 @@ export function webhookExpressionResolver(
 ): (expression: string) => unknown {
   let body: { parsed: unknown } | undefined;
   const parsedBody = () => (body ??= { parsed: parseBody(request) }).parsed;
-  let formParams: URLSearchParams | undefined;
-  const parsedFormBody = () => (formParams ??= parseParams(request.bodyText));
 
   return (expression) => {
     const [root, ...segments] = expression.split(".");
@@ -167,7 +166,8 @@ export function webhookExpressionResolver(
       case "body":
         if (segments.length === 0) return request.bodyText;
         // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
-        if (isFormBody(request)) return parsedFormBody().get(segments.join(".")) ?? undefined;
+        if (isFormBody(request))
+          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
         return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);

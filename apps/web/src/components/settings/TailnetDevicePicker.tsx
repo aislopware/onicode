@@ -1,5 +1,5 @@
 import { AuthAccessReadScope, type EnvironmentId, type TailnetDevice } from "@onicode/contracts";
-import { useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
@@ -37,6 +37,7 @@ function TailnetDeviceRow({
   readonly disabled: boolean;
   readonly onPick: (device: TailnetDevice) => void;
 }) {
+  const gt = useGT();
   const onicodeLabel =
     device.onicode && device.onicode.label.toLocaleLowerCase() !== device.name.toLocaleLowerCase()
       ? `Onicode · ${device.onicode.label}`
@@ -53,7 +54,7 @@ function TailnetDeviceRow({
       >
         <span className="truncate">{device.name}</span>
         <span className="truncate text-xs text-muted-foreground">
-          {[device.addresses[0] ?? device.dnsName, device.online ? null : "Offline"]
+          {[device.addresses[0] ?? device.dnsName, device.online ? null : gt`Offline`]
             .filter(Boolean)
             .join(" · ")}
         </span>
@@ -70,7 +71,7 @@ function TailnetDeviceRow({
       ) : null}
       {added ? (
         <Badge variant="secondary" size="sm">
-          Added
+          <T>Added</T>
         </Badge>
       ) : null}
       {pending ? <Spinner size="sm" /> : null}
@@ -93,6 +94,7 @@ export function TailnetDevicePicker({
   readonly disabled: boolean;
   readonly onPick: (device: TailnetDevice) => void;
 }) {
+  const gt = useGT();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const supported = environments.filter(
@@ -114,28 +116,36 @@ export function TailnetDevicePicker({
   if (source === null) {
     return (
       <p className="rounded-lg border border-border px-4 py-6 text-center text-sm text-muted-foreground">
-        Connect an Onicode server running on a machine with Tailscale to list the devices on your
-        tailnet.
+        <T>
+          Connect an Onicode server running on a machine with Tailscale to list the devices on your
+          tailnet.
+        </T>
       </p>
     );
   }
 
   const result = devices.data;
   const selfLabel =
-    source.environmentId === primaryEnvironmentId ? "This device" : `Runs ${source.label}`;
+    source.environmentId === primaryEnvironmentId
+      ? gt`This device`
+      : gt`Runs ${{ environment: source.label }}`;
   const groups = result?.available ? groupTailnetDevices(result.devices, query) : [];
   const renderBody = () => {
     if (result === null) {
       return devices.error ? (
         <p className="px-3 py-6 text-center text-sm text-destructive">{devices.error}</p>
       ) : (
-        <p className="px-3 py-6 text-center text-sm text-muted-foreground">Loading devices…</p>
+        <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+          <T>Loading devices…</T>
+        </p>
       );
     }
     if (!result.available) {
       return (
         <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-          Tailscale isn't running on {source.label}.
+          <T>
+            Tailscale isn't running on <Var>{source.label}</Var>.
+          </T>
         </p>
       );
     }
@@ -143,8 +153,8 @@ export function TailnetDevicePicker({
       return (
         <p className="break-all px-3 py-6 text-center text-sm text-muted-foreground">
           {query.trim().length > 0
-            ? `No devices match "${query.trim()}".`
-            : "No devices on this tailnet."}
+            ? gt`No devices match "${{ query: query.trim() }}".`
+            : gt`No devices on this tailnet.`}
         </p>
       );
     }
@@ -178,7 +188,9 @@ export function TailnetDevicePicker({
       <div className="flex min-h-9 items-center gap-2 border-b border-border px-3">
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           {result?.tailnetName ? `${result.tailnetName} · ` : ""}
-          Listed by {source.label}
+          <T>
+            Listed by <Var>{source.label}</Var>
+          </T>
         </span>
         <Tooltip>
           <TooltipTrigger
@@ -186,7 +198,7 @@ export function TailnetDevicePicker({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label="Refresh devices"
+                aria-label={gt`Refresh devices`}
                 disabled={devices.isPending}
                 onClick={devices.refresh}
               >
@@ -194,7 +206,9 @@ export function TailnetDevicePicker({
               </Button>
             }
           />
-          <TooltipPopup side="top">Refresh devices</TooltipPopup>
+          <TooltipPopup side="top">
+            <T>Refresh devices</T>
+          </TooltipPopup>
         </Tooltip>
       </div>
       <Command
@@ -203,10 +217,10 @@ export function TailnetDevicePicker({
         onValueChange={(value, eventDetails) => {
           if (eventDetails.reason !== "item-press") setQuery(value);
         }}
-        aria-label="Choose a tailnet device"
+        aria-label={gt`Choose a tailnet device`}
       >
         <CommandInput
-          placeholder="Search devices, people, tags, or addresses"
+          placeholder={gt`Search devices, people, tags, or addresses`}
           disabled={disabled || result?.available !== true}
         />
         {renderBody()}

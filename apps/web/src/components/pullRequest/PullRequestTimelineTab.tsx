@@ -22,9 +22,8 @@ import {
   GitCommitHorizontalIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
-} from "~/icons";
-import { msg, T, useGT, useMessages, Var, plural, select, part } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+} from "lucide-react";
+import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import {
   useEffect,
@@ -32,12 +31,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 
-import { cn } from "~/lib/utils";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -228,13 +227,12 @@ function AddToChatButton({
   );
 }
 
-function OpenOnHostButton({
-  url,
-  onOpen,
-}: {
-  url: string | null;
-  onOpen: (url: string, event: ReactMouseEvent) => void;
-}) {
+type OpenOnHost = (
+  url: string,
+  event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly button?: number },
+) => void;
+
+function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: OpenOnHost }) {
   const gt = useGT();
   return url === null ? null : (
     <Button
@@ -243,9 +241,6 @@ function OpenOnHostButton({
       className="-mr-1 shrink-0"
       aria-label={gt`Open activity on host`}
       onClick={(event) => onOpen(url, event)}
-      onAuxClick={(event) => {
-        if (event.button === 1) onOpen(url, event);
-      }}
     >
       <ExternalLinkIcon className="size-3" />
     </Button>
@@ -265,7 +260,7 @@ function ConversationCard({
   event: PullRequestTimelineEvent;
   editable: PullRequestComment | null;
   cwd: string;
-  onOpen: (url: string, event: ReactMouseEvent) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
   showPath?: boolean;
   /** A reply goes with its conversation, from the card that heads it. */
@@ -342,7 +337,9 @@ function ConversationCard({
               {showPath && event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{event.path}</span>
+                  <span dir="ltr" className="truncate">
+                    {event.path}
+                  </span>
                 </span>
               ) : null}
             </PullRequestMetaLine>
@@ -425,7 +422,7 @@ function ConversationGroup({
   events: ReadonlyArray<PullRequestTimelineEvent>;
   editable: ReadonlyMap<string, PullRequestComment>;
   cwd: string;
-  onOpen: (url: string, event: ReactMouseEvent) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const [open, setOpenState] = useState(
@@ -439,7 +436,7 @@ function ConversationGroup({
     disclosure.onChange(next);
   };
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -462,10 +459,22 @@ function ConversationGroup({
           >
             <span className="min-w-0 flex-1">
               <span className="block text-xs font-semibold">
-                {gt`${plural({ count: events.length }, { one: part`${{ formatted: events.length.toLocaleString(locale) }} comment`, other: part`${{ formatted: events.length.toLocaleString(locale) }} comments` })}`}
+                {gt`${plural(
+                  { count: events.length },
+                  {
+                    one: part`${{ formatted: formatCount(events.length) }} comment`,
+                    other: part`${{ formatted: formatCount(events.length) }} comments`,
+                  },
+                )}`}
               </span>
               <span className="block truncate text-3xs text-muted-foreground">
-                {gt`${plural({ count: actors.length }, { one: part`${{ formatted: actors.length.toLocaleString(locale) }} author`, other: part`${{ formatted: actors.length.toLocaleString(locale) }} authors` })}`}{" "}
+                {gt`${plural(
+                  { count: actors.length },
+                  {
+                    one: part`${{ formatted: formatCount(actors.length) }} author`,
+                    other: part`${{ formatted: formatCount(actors.length) }} authors`,
+                  },
+                )}`}{" "}
                 · <RelativeTime timestamp={first.at} />
               </span>
             </span>
@@ -518,11 +527,11 @@ function ReviewThreadEvent({
   detail: PullRequestDetailView;
   editable: ReadonlyMap<string, PullRequestComment>;
   cwd: string;
-  onOpen: (url: string, event: ReactMouseEvent) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
@@ -587,7 +596,13 @@ function ReviewThreadEvent({
               <>
                 {" "}
                 ·{" "}
-                {gt`${plural({ count: replyCount }, { one: part`${{ formatted: replyCount.toLocaleString(locale) }} reply`, other: part`${{ formatted: replyCount.toLocaleString(locale) }} replies` })}`}
+                {gt`${plural(
+                  { count: replyCount },
+                  {
+                    one: part`${{ formatted: formatCount(replyCount) }} reply`,
+                    other: part`${{ formatted: formatCount(replyCount) }} replies`,
+                  },
+                )}`}
               </>
             ) : null}
           </span>
@@ -617,7 +632,7 @@ function ReviewThreadEvent({
             }
           />
           {thread.replies.length > 0 ? (
-            <div className="ml-2 space-y-1 border-l border-border pl-3">
+            <div className="ml-2 space-y-1 border-l border-border/60 pl-3">
               {thread.replies.map((reply) => (
                 <ConversationCard
                   key={reply.id}
@@ -701,16 +716,37 @@ function LifecycleEvent({
     event.kind === "opened"
       ? {
           icon: <PullRequestGlyph.pullRequest className="size-3.5" />,
-          label: gt`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} opened`,
+          label: gt`${select(
+            { term },
+            {
+              mr: "Merge request",
+              cr: "Change request",
+              other: "Pull request",
+            },
+          )} opened`,
         }
       : event.kind === "merged"
         ? {
             icon: <PullRequestGlyph.merged className="size-3.5" />,
-            label: gt`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} merged`,
+            label: gt`${select(
+              { term },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} merged`,
           }
         : {
             icon: <PullRequestGlyph.closed className="size-3.5" />,
-            label: gt`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} closed`,
+            label: gt`${select(
+              { term },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} closed`,
           };
 
   return (
@@ -755,7 +791,7 @@ function ReviewVerdictEvent({
   outcome: PullRequestReviewOutcome;
   stale: boolean;
   cwd: string;
-  onOpen: (url: string, event: ReactMouseEvent) => void;
+  onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
@@ -793,8 +829,7 @@ function ReviewVerdictEvent({
                     "font-medium lowercase",
                     stale
                       ? "text-muted-foreground opacity-70"
-                      : // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
-                        pullRequestReviewOutcomeToneClassName(outcome),
+                      : pullRequestReviewOutcomeToneClassName(outcome),
                   )}
                 />
               }
@@ -818,7 +853,9 @@ function ReviewVerdictEvent({
               {event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{event.path}</span>
+                  <span dir="ltr" className="truncate">
+                    {event.path}
+                  </span>
                 </span>
               ) : null}
             </PullRequestMetaLine>
@@ -965,7 +1002,7 @@ export function PullRequestTimelineTab({
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
-  const openOnHost = (url: string, event: ReactMouseEvent) => {
+  const openOnHost: OpenOnHost = (url, event) => {
     void openLink(url, { event }).catch(console.error);
   };
 
@@ -1078,7 +1115,7 @@ export function PullRequestTimelineTab({
       tabIndex={-1}
       data-workspace-focus-default
       className="scrollbar-gutter-both h-full px-4 outline-none"
-      contentContainerClassName="relative mx-auto w-full max-w-3xl before:absolute before:bottom-10 before:left-[15px] before:top-6 before:w-px before:bg-border"
+      contentContainerClassName="relative mx-auto w-full max-w-3xl before:absolute before:bottom-10 before:left-[15px] before:top-6 before:w-px before:bg-border/45"
       ListHeaderComponent={
         anchor !== null && targetIndex < 0 && revealUrl === undefined ? (
           <p role="status" className="py-4 text-xs text-muted-foreground">

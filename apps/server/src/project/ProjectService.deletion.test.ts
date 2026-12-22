@@ -3,14 +3,11 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
-  type ManagedPolicyDocument,
   NodeId,
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
   RuntimeRequestId,
-  type ServerSettingsPatch,
-  type TerminalCloseInput,
   ThreadId,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -22,7 +19,6 @@ import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { OrchestrationEffectRequestV2 } from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -34,12 +30,9 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
-import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -60,8 +53,6 @@ const layerServices = Layer.mergeAll(
   ProjectStore.layer,
   IdAllocator.layer,
   ThreadCommandExecutor.layer,
-  AgentInstructions.layer,
-  Layer.mock(TerminalManager.TerminalManager)({ list: Effect.succeed([]) }),
   Layer.succeed(WorkspacePaths.WorkspacePaths, {
     normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
     resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
@@ -94,17 +85,14 @@ const decodeEffectRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationEffectRequestV2),
 );
 
-const seedProject = Effect.fn("ProjectDeletionTest.seedProject")(function* (
-  projectId: ProjectId,
-  workspaceRoot = `/work/${projectId}`,
-) {
+const seedProject = Effect.fn("ProjectDeletionTest.seedProject")(function* (projectId: ProjectId) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
     INSERT INTO projection_projects (
       project_id, title, workspace_root, default_model_selection_json,
       scripts_json, created_at, updated_at, deleted_at
     ) VALUES (
-      ${projectId}, 'Deletion test', ${workspaceRoot}, NULL,
+      ${projectId}, 'Deletion test', ${`/work/${projectId}`}, NULL,
       '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
     )
   `;
@@ -422,10 +410,6 @@ it.effect("deletes a project without force once its imported threads were delete
         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL, NULL
       )
     `;
-    yield* sql`
-      INSERT INTO agent_instructions (scope_key, text, updated_at)
-      VALUES (${`project:${projectId}`}, 'Use pnpm.', '2026-01-01T00:00:00.000Z')
-    `;
     yield* TestClock.setTime(Date.parse("2026-09-04T12:00:00.000Z"));
 
     yield* Effect.gen(function* () {
@@ -481,292 +465,68 @@ it.effect("deletes a project without force once its imported threads were delete
       });
       assert.isNotNull(deleted.deletedAt);
       assert.isTrue(Option.isNone(yield* service.getById(projectId)));
-      const instructions = yield* sql`SELECT scope_key FROM agent_instructions`;
-      assert.deepEqual(instructions, []);
     }).pipe(Effect.provide(layerServices));
-  }).pipe(Effect.provide(layerDatabase)),
-);
-
-it.effect("closes the terminals of a deleted project's draft threads, and no others", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:draft-terminals");
-    const nestedProjectId = ProjectId.make("project:draft-terminals:nested");
-    // Its root starts with the deleted project's root without being inside it.
-    const otherProjectId = ProjectId.make("project:draft-terminals-other");
-    const liveThreadId = ThreadId.make("thread:draft-terminals:live");
-    yield* seedProject(projectId);
-    yield* seedProject(nestedProjectId, `/work/${projectId}/nested`);
-    yield* seedProject(otherProjectId);
-    const terminal = (
-      threadId: string,
-      cwd: string,
-      worktreePath: string | null = null,
-      owner: ProjectId | null = null,
-    ) =>
-      ({
-        threadId,
-        terminalId: "default",
-        cwd,
-        worktreePath,
-        projectId: owner,
-        status: "running",
-        pid: 1,
-        exitCode: null,
-        exitSignal: null,
-        hasRunningSubprocess: false,
-        label: "zsh",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      }) satisfies TerminalManager.TerminalListEntry;
-    const closed: Array<TerminalCloseInput> = [];
-
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      yield* eventSink.write({ events: [nativeThreadCreated(otherProjectId, liveThreadId)] });
-      const service = yield* ProjectService.make.pipe(
-        Effect.provide(
-          Layer.mock(TerminalManager.TerminalManager)({
-            list: Effect.succeed([
-              terminal("thread:draft-terminals:root", `/work/${projectId}`),
-              terminal("thread:draft-terminals:subfolder", `/work/${projectId}/packages/app`),
-              terminal(liveThreadId, `/work/${projectId}/packages/app`),
-              terminal("thread:draft-terminals:nested", `/work/${projectId}/nested/src`),
-              terminal("thread:draft-terminals:other", `/work/${otherProjectId}`),
-              // Another project's draft on a worktree whose folder sits inside the deleted root.
-              terminal(
-                "thread:draft-terminals:worktree",
-                `/work/${projectId}/.worktrees/feature/src`,
-                `/work/${projectId}/.worktrees/feature`,
-              ),
-              terminal(
-                "thread:draft-terminals:other-worktree",
-                `/work/${projectId}/.worktrees/other`,
-                `/work/${projectId}/.worktrees/other`,
-                otherProjectId,
-              ),
-              // This project's draft on a worktree outside its root.
-              terminal(
-                "thread:draft-terminals:own-worktree",
-                "/worktrees/draft-terminals/feature",
-                "/worktrees/draft-terminals/feature",
-                projectId,
-              ),
-            ]),
-            // The first close failing leaves the sweep going.
-            close: (input) =>
-              Effect.sync(() => {
-                closed.push(input);
-              }).pipe(
-                Effect.andThen(
-                  input.threadId === "thread:draft-terminals:root"
-                    ? Effect.die("close failed")
-                    : Effect.void,
-                ),
-              ),
-          }),
-        ),
-      );
-
-      yield* service.delete({ commandId: CommandId.make("command:draft-terminals"), projectId });
-
-      assert.deepEqual(closed, [
-        { threadId: "thread:draft-terminals:root", deleteHistory: true },
-        { threadId: "thread:draft-terminals:subfolder", deleteHistory: true },
-        { threadId: "thread:draft-terminals:own-worktree", deleteHistory: true },
-      ]);
-    }).pipe(Effect.provide(layerServices));
-  }).pipe(Effect.provide(layerDatabase)),
-);
-
-it.effect("deletes a project when its terminals cannot be listed", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:draft-terminals-unlisted");
-    yield* seedProject(projectId);
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.make.pipe(
-        Effect.provide(
-          Layer.mock(TerminalManager.TerminalManager)({ list: Effect.die("terminals gone") }),
-        ),
-      );
-      const deleted = yield* service.delete({
-        commandId: CommandId.make("command:draft-terminals-unlisted"),
-        projectId,
-      });
-      assert.isNotNull(deleted.deletedAt);
-    }).pipe(Effect.provide(layerServices));
-  }).pipe(Effect.provide(layerDatabase)),
-);
-
-// The real settings service: each provide reads the file afresh, as a restart would.
-const layerSecretStore = ServerSecretStore.layer.pipe(Layer.provide(NodeCrypto.layer));
-const layerStoredSettings = (policy?: ManagedPolicyDocument) =>
-  ServerSettings.layer.pipe(
-    Layer.provide(layerSecretStore),
-    Layer.provide(ManagedPolicy.layerTest(policy)),
-  );
-const skillsLock: ManagedPolicyDocument = {
-  schemaVersion: 1,
-  organization: "Example Corp",
-  settings: { disabledSkills: { value: ["deploy"], locked: true } },
-};
-const instanceLock: ManagedPolicyDocument = {
-  schemaVersion: 1,
-  organization: "Example Corp",
-  settings: { "providerInstances.codex_work": { value: { driver: "codex" }, locked: true } },
-};
-
-it.effect("a deleted project's skills go under a skills lock, which shows as its switches", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:locked-skills");
-    yield* seedProject(projectId);
-    const stored = (lock?: ManagedPolicyDocument) =>
-      ServerSettings.ServerSettingsService.pipe(
-        Effect.flatMap((settings) => settings.getSettings),
-        Effect.map((settings) => settings.projectSettingsOverrides[projectId]),
-        Effect.provide(layerStoredSettings(lock)),
-      );
-    yield* ServerSettings.ServerSettingsService.pipe(
-      Effect.flatMap((settings) =>
-        settings.updateSettings({
-          projectSettingsOverrides: {
-            [projectId]: { worktreeCleanup: { mode: "off" }, disabledSkills: { deploy: true } },
-          },
-        }),
-      ),
-      Effect.provide(layerStoredSettings()),
-    );
-    assert.deepStrictEqual(yield* stored(skillsLock), {
-      worktreeCleanup: { mode: "off" },
-      disabledSkills: { deploy: true },
-    });
-
-    yield* ProjectService.make.pipe(
-      Effect.flatMap((service) =>
-        service.delete({
-          commandId: CommandId.make("command:locked-skills:project-delete"),
-          projectId,
-        }),
-      ),
-      Effect.provide(Layer.merge(layerServices, layerStoredSettings(skillsLock))),
-    );
-    assert.deepStrictEqual(yield* stored(), { worktreeCleanup: { mode: "off" } });
   }).pipe(Effect.provide(layerDatabase)),
 );
 
 it.effect.each([
-  { policy: "no", worktreeCleanup: undefined, lock: undefined },
-  { policy: "its off", worktreeCleanup: { mode: "off" } as const, lock: undefined },
-  { policy: "its legacy", worktreeCleanup: null, lock: undefined },
-  {
-    policy: "its off, under a skills lock,",
-    worktreeCleanup: { mode: "off" } as const,
-    lock: skillsLock,
-  },
-  {
-    policy: "its off, under a provider instance lock,",
-    worktreeCleanup: { mode: "off" } as const,
-    lock: instanceLock,
-  },
+  { policy: "no", worktreeCleanup: undefined },
+  { policy: "its off", worktreeCleanup: { mode: "off" } as const },
 ])(
   "clears a deleted project's settings overrides, keeping $policy worktree cleanup policy, so a machine-disabled instance cannot stay alive",
-  ({ worktreeCleanup, lock }) =>
+  ({ worktreeCleanup }) =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project:overrides-cleanup");
       const instanceId = ProviderInstanceId.make("codex_work");
       yield* seedProject(projectId);
-      const overrides = {
-        providerInstances: { [instanceId]: { enabled: true } },
-        defaultAutoPull: true,
-        mcpServers: {
-          db: {
-            enabled: true,
-            transport: {
-              type: "stdio" as const,
-              command: "db-mcp",
-              args: [],
-              env: [{ name: "DB_TOKEN", value: "token", sensitive: true }],
-            },
-          },
-        },
-        disabledSkills: { deploy: true },
-        ...(worktreeCleanup === undefined ? {} : { worktreeCleanup }),
-      };
-      // Written and read without the policy: what the file holds, not what a lock shows.
-      const write = (patch: ServerSettingsPatch) =>
-        ServerSettings.ServerSettingsService.pipe(
-          Effect.flatMap((settings) => settings.updateSettings(patch)),
-          Effect.provide(layerStoredSettings()),
-        );
-      const stored = ServerSettings.ServerSettingsService.pipe(
-        Effect.flatMap((settings) => settings.getSettings),
-        Effect.map((settings) => settings.projectSettingsOverrides),
-        Effect.provide(layerStoredSettings()),
-      );
-      const projectSecret = ServerSecretStore.ServerSecretStore.pipe(
-        Effect.flatMap((secrets) =>
-          secrets.get(
-            `mcp-project-${Buffer.from(projectId).toString("base64url")}-${Buffer.from("db").toString("base64url")}-env-${Buffer.from("DB_TOKEN").toString("base64url")}`,
-          ),
-        ),
-        Effect.map(Option.isSome),
-        Effect.provide(layerSecretStore),
-      );
-      const kept = worktreeCleanup === undefined ? {} : { [projectId]: { worktreeCleanup } };
-      // Counts the sweep's writes: one that finds nothing to clear must not rewrite the file.
-      const writes: Array<ServerSettingsPatch> = [];
-      const layerCountedSettings = Layer.effect(
-        ServerSettings.ServerSettingsService,
-        ServerSettings.ServerSettingsService.pipe(
-          Effect.map((settings) =>
-            ServerSettings.ServerSettingsService.of({
-              ...settings,
-              updateSettings: (patch) =>
-                Effect.suspend(() => {
-                  writes.push(patch);
-                  return settings.updateSettings(patch);
-                }),
-            }),
-          ),
-        ),
-      ).pipe(Layer.provide(layerStoredSettings(lock)));
 
       yield* Effect.gen(function* () {
-        yield* write({ projectSettingsOverrides: { [projectId]: overrides } });
-        assert.isTrue(yield* projectSecret);
+        const service = yield* ProjectService.make;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        yield* serverSettings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: {
+              providerInstances: { [instanceId]: { enabled: true } },
+              defaultAutoPull: true,
+              ...(worktreeCleanup === undefined ? {} : { worktreeCleanup }),
+            },
+          },
+        });
 
-        yield* ProjectService.make.pipe(
-          Effect.flatMap((service) =>
-            service.delete({
-              commandId: CommandId.make("command:overrides-cleanup:project-delete"),
-              projectId,
-            }),
-          ),
-          Effect.provide(layerStoredSettings(lock)),
-        );
+        yield* service.delete({
+          commandId: CommandId.make("command:overrides-cleanup:project-delete"),
+          projectId,
+        });
 
-        assert.deepStrictEqual(yield* stored, kept);
-        assert.isFalse(yield* projectSecret);
+        const entry = (yield* serverSettings.getSettings).projectSettingsOverrides[projectId];
+        if (worktreeCleanup === undefined) {
+          assert.isUndefined(entry);
+        } else {
+          assert.deepStrictEqual(entry, { worktreeCleanup, providerInstances: {} });
+        }
 
         const liveProjectId = ProjectId.make("project:still-live");
         const missingProjectId = ProjectId.make("project:missing");
         yield* seedProject(liveProjectId);
         // Older deletions or interrupted best-effort cleanup can leave the original overrides on restart.
-        yield* write({
+        yield* serverSettings.updateSettings({
           projectSettingsOverrides: {
-            [projectId]: overrides,
+            [projectId]: {
+              providerInstances: { [instanceId]: { enabled: true } },
+              defaultAutoPull: true,
+              ...(worktreeCleanup === undefined ? {} : { worktreeCleanup }),
+            },
             [liveProjectId]: { defaultAutoPull: true },
             [missingProjectId]: { worktreeCleanup: { mode: "off" } },
           },
         });
-        yield* ProjectSettingsOverrideSweep.sweep.pipe(Effect.provide(layerCountedSettings));
-        assert.deepStrictEqual(yield* stored, {
+        yield* ProjectSettingsOverrideSweep.sweep;
+        assert.deepStrictEqual((yield* serverSettings.getSettings).projectSettingsOverrides, {
           [liveProjectId]: { defaultAutoPull: true },
-          ...kept,
+          ...(worktreeCleanup === undefined
+            ? {}
+            : { [projectId]: { worktreeCleanup, providerInstances: {} } }),
         });
-        assert.isFalse(yield* projectSecret);
-        assert.lengthOf(writes, 1);
-        // The next start finds the kept policy and leaves the file alone.
-        yield* ProjectSettingsOverrideSweep.sweep.pipe(Effect.provide(layerCountedSettings));
-        assert.lengthOf(writes, 1);
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
 );

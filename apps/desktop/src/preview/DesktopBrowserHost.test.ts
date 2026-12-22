@@ -46,18 +46,12 @@ const command = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
   id: number,
   method: string,
-  params: Record<string, unknown> = {},
 ) =>
   host.handleCommandLine(
     encodeJson({
       type: "cdp",
       ...key,
-      message: encodeJson({
-        id,
-        method,
-        params: { ...params, id },
-        sessionId: "oni-preview-page",
-      }),
+      message: encodeJson({ id, method, params: { id }, sessionId: "oni-preview-page" }),
     }),
   );
 
@@ -84,6 +78,10 @@ const makeDebuggee = (
   const rejects: Array<() => void> = [];
   const sendWaiters: Array<() => void> = [];
   const focusEmulation: Array<boolean> = [];
+  const focusEmulationCalls: Array<{
+    readonly enabled: boolean;
+    readonly sessionId: string | undefined;
+  }> = [];
   const debuggee = Object.assign(emitter, {
     sendCommand: (
       method: string,
@@ -101,6 +99,7 @@ const makeDebuggee = (
         }
         if (method === "Emulation.setFocusEmulationEnabled") {
           focusEmulation.push(params?.enabled === true);
+          focusEmulationCalls.push({ enabled: params?.enabled === true, sessionId });
           if (options.deferFocus) focusChanges.push(() => resolve({}));
           else resolve({});
           return;
@@ -173,6 +172,7 @@ const makeDebuggee = (
     /** Refuses the pending command the debugger received with this id. */
     refuse: (id: number) => rejects[sent.indexOf(id)]?.(),
     focusEmulation,
+    focusEmulationCalls,
     nativeCaptures: () => nativeCaptures,
     nextSend: () => new Promise<void>((resolve) => sendWaiters.push(resolve)),
     release: () => pending.splice(0).forEach((resolve) => resolve()),
@@ -467,32 +467,6 @@ describe("DesktopBrowserHost", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("prods a new wait at once though the last one was dropped mid-backoff", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee({
-        drawsOnlyWhenCaptured: () => false,
-        capturesStall: () => false,
-      });
-      host.attach(key, debuggee.tab);
-      yield* watchReplies(host);
-      yield* command(host, 1, "Runtime.evaluate");
-      yield* settle;
-      for (const wait of ["250 millis", "500 millis", "1 second"] as const)
-        yield* TestClock.adjust(wait);
-      expect(debuggee.nativeCaptures()).toBe(3);
-
-      // The turn gives up on it while the loop sleeps toward a 2 s prod.
-      yield* host.handleCommandLine(
-        encodeJson({ type: "turn", threadId: key.threadId, active: false }),
-      );
-      yield* command(host, 2, "Runtime.evaluate");
-      yield* settle;
-      yield* TestClock.adjust("250 millis");
-      expect(debuggee.nativeCaptures()).toBe(4);
-    }),
-  );
-
   it.effect("prods a guest its window stopped drawing until what waits on it settles", () =>
     Effect.gen(function* () {
       let drawsWhenCaptured = true;
@@ -540,11 +514,11 @@ describe("DesktopBrowserHost", () => {
       yield* TestClock.adjust("10 seconds");
       expect(debuggee.nativeCaptures()).toBe(6);
 
-      // A command the server drives is painted while it waits; one the agent's turn gave up on
-      // is no longer prodded or painted.
-      painting.length = 0;
+      // A command that outlasts its first prod is painted like a capture, which also unthrottles it.
+      // A wait the agent's turn gave up on is no longer prodded.
       yield* command(host, 5, "Runtime.evaluate");
       yield* settle;
+      painting.length = 0;
       yield* TestClock.adjust("250 millis");
       expect(debuggee.nativeCaptures()).toBe(7);
       expect(painting).toEqual([true]);
@@ -704,17 +678,10 @@ describe("DesktopBrowserHost", () => {
       yield* TestClock.adjust("10 seconds");
       expect(debuggee.focusEmulation).toEqual([true, false]);
 
-      // A driver that fidgets the pointer while idle reaches the page without waking it.
-      yield* command(host, 3, "Input.dispatchMouseEvent", { type: "mouseMoved" });
-      yield* settle;
-      debuggee.release();
-      yield* settle;
-      expect(debuggee.focusEmulation).toEqual([true, false]);
-
-      yield* command(host, 4, "Page.captureScreenshot");
+      yield* command(host, 3, "Page.captureScreenshot");
       yield* settle;
       expect(debuggee.focusEmulation).toEqual([true, false, true]);
-      expect(debuggee.sent).toEqual([1, 2, 3, 4]);
+      expect(debuggee.sent).toEqual([1, 2, 3]);
     }),
   );
 
@@ -840,29 +807,62 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.sessionIds[debuggee.methods.indexOf("Input.insertText")]).toBe(
         "FRAME-SESSION",
       );
+      expect(debuggee.focusEmulationCalls).toContainEqual({
+        enabled: true,
+        sessionId: undefined,
+      });
+      expect(debuggee.focusEmulationCalls).toContainEqual({
+        enabled: true,
+        sessionId: "FRAME-SESSION",
+      });
     }).pipe(Effect.scoped),
   );
 
-  it.effect("paints a hidden guest while the server drives it or a screenshot is pending", () =>
+  it.effect(
+    "emulates focus in a late cross-site frame without holding the page behind its reply",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee({ deferFocus: true });
+        host.attach(key, debuggee.tab);
+
+        yield* command(host, 1, "DOM.enable");
+        yield* settle;
+        debuggee.settleFocus();
+        yield* settle;
+
+        debuggee.emit("Target.attachedToTarget", {
+          sessionId: "LATE-FRAME-SESSION",
+          targetInfo: { targetId: "LATE-FRAME", type: "iframe" },
+        });
+        debuggee.emit("Target.detachedFromTarget", { sessionId: "LATE-FRAME-SESSION" });
+        yield* settle;
+        yield* command(host, 2, "DOM.getDocument");
+        yield* settle;
+
+        expect(debuggee.focusEmulationCalls).toContainEqual({
+          enabled: true,
+          sessionId: "LATE-FRAME-SESSION",
+        });
+        expect(debuggee.sent).toContain(2);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("paints a hidden guest only while the screenshot it is taking is pending", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const painting = yield* watchPainting(host);
 
-      // Chromium slows a driven guest nobody draws, so any command starts painting.
       yield* command(host, 1, "DOM.enable");
       yield* settle;
-      expect(painting).toEqual([true]);
-      debuggee.release();
-      yield* settle;
-      yield* TestClock.adjust("1 minute");
-      expect(painting).toEqual([true, false]);
+      expect(painting).toEqual([]);
 
       yield* command(host, 2, "Page.captureScreenshot");
       yield* command(host, 3, "Page.captureScreenshot");
       yield* settle;
-      expect(painting).toEqual([true, false, true]);
+      expect(painting).toEqual([true]);
 
       // The first answers once the guest paints; the queued one then takes its turn.
       debuggee.release();
@@ -870,8 +870,7 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.sent).toEqual([1, 2, 3]);
       debuggee.release();
       yield* settle;
-      yield* TestClock.adjust("1 minute");
-      expect(painting).toEqual([true, false, true, false]);
+      expect(painting).toEqual([true, false]);
     }),
   );
 
@@ -902,7 +901,6 @@ describe("DesktopBrowserHost", () => {
         params: { sessionId: "oni-preview-page-2" },
       });
       yield* settle;
-      yield* TestClock.adjust("1 minute");
       expect(painting).toEqual([true, false]);
     }),
   );

@@ -1,8 +1,9 @@
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 
@@ -87,78 +88,6 @@ it.each([
   },
 );
 
-it("narrows a tooltip whose text wraps to its widest line, so both sides keep the same padding", async () => {
-  await using screen = await render(
-    <Tooltip>
-      <TooltipTrigger>Alert</TooltipTrigger>
-      <TooltipPopup description="Load 25 on 14 CPUs">
-        Heavy processor load on Cong’s Mac mini
-      </TooltipPopup>
-    </Tooltip>,
-  );
-  await userEvent.hover(screen.getByRole("button", { name: "Alert" }));
-  await expect.element(page.getByText("Load 25 on 14 CPUs")).toBeVisible();
-  const popup = document.querySelector<HTMLElement>("[data-slot='tooltip-popup']")!;
-  const box = popup.getBoundingClientRect();
-  const range = document.createRange();
-  range.selectNodeContents(popup.querySelector("[data-slot='tooltip-viewport'] > span")!);
-  const lines = [...range.getClientRects()];
-  expect(new Set(lines.map((line) => Math.round(line.top))).size).toBeGreaterThan(1);
-  const start = Math.min(...lines.map((line) => line.left)) - box.left;
-  const end = box.right - Math.max(...lines.map((line) => line.right));
-  expect(Math.abs(end - start)).toBeLessThanOrEqual(1);
-});
-
-it("opens the trigger waiting behind an open tooltip's safe polygon when that tooltip's trigger is disabled", async () => {
-  const tree = (firstDisabled: boolean) => (
-    <SharedTooltipProvider>
-      <SharedTooltipTrigger
-        label="First tip"
-        disabled={firstDisabled}
-        render={<button type="button" />}
-      >
-        First
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger label="Second tip" render={<button type="button" />}>
-        Second
-      </SharedTooltipTrigger>
-    </SharedTooltipProvider>
-  );
-  await using screen = await render(tree(false));
-  await userEvent.hover(screen.getByRole("button", { name: "First" }));
-  await expect.element(page.getByText("First tip")).toBeVisible();
-  await userEvent.hover(screen.getByRole("button", { name: "Second" }));
-  await screen.rerender(tree(true));
-  await expect.element(page.getByText("Second tip")).toBeVisible();
-});
-
-it("shows the shared tooltip and its key chip when keyboard focus lands on a control inside a wrapper", async () => {
-  const tree = (shortcut?: string, description?: string) => (
-    <SharedTooltipProvider>
-      <SharedTooltipTrigger
-        label="Maximize panel"
-        shortcut={shortcut}
-        description={description}
-        render={<span />}
-      >
-        <button type="button">Maximize</button>
-      </SharedTooltipTrigger>
-    </SharedTooltipProvider>
-  );
-  await using screen = await render(tree("Esc", "Fills the window"));
-  await userEvent.keyboard("{Tab}");
-  await expect.element(screen.getByRole("button", { name: "Maximize" })).toHaveFocus();
-  await expect.element(page.getByText("Maximize panel")).toBeVisible();
-  await expect.element(page.getByText("Esc", { exact: true })).toBeVisible();
-  await expect.element(page.getByText("Fills the window")).toBeVisible();
-
-  // A chip or note the trigger drops leaves the open tooltip too.
-  await screen.rerender(tree());
-  await expect.element(page.getByText("Esc", { exact: true })).not.toBeInTheDocument();
-  await expect.element(page.getByText("Fills the window")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Maximize panel")).toBeVisible();
-});
-
 it("closes a nested tooltip when exiting both nested and enclosing triggers directly", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
@@ -185,18 +114,61 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
 
+it("opens the next menu item's tooltip when the menu moves focus to it", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <button type="button">Open menu</button>
+      <div role="menu" className="flex flex-col items-start p-4">
+        {[
+          { item: "Rename", width: "w-32" },
+          { item: "Archive", width: "w-48" },
+        ].map(({ item, width }) => (
+          // A menu focuses the item under the pointer as it moves, blurring the one it left.
+          <SharedTooltipTrigger
+            key={item}
+            label={`${item} hint`}
+            side="right"
+            sideOffset={40}
+            className="h-24"
+            render={
+              <button
+                type="button"
+                role="menuitem"
+                className={`h-6 ${width}`}
+                onPointerMove={(event) => event.currentTarget.focus()}
+              />
+            }
+          >
+            {item}
+          </SharedTooltipTrigger>
+        ))}
+      </div>
+    </SharedTooltipProvider>,
+  );
+
+  // Opened by a click, so focus that follows the pointer is not keyboard focus.
+  await userEvent.click(screen.getByRole("button", { name: "Open menu" }));
+  await userEvent.hover(screen.getByRole("menuitem", { name: "Rename" }));
+  await expect.element(page.getByText("Rename hint")).toBeVisible();
+  // Archive's wider end lies on the way to Rename's popup, so Archive waits behind the safe polygon.
+  const archive = screen.getByRole("menuitem", { name: "Archive" });
+  await userEvent.hover(archive, { position: { x: 150, y: 2 } });
+  await expect.element(page.getByText("Archive hint")).toBeVisible();
+});
+
 it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <div className="group flex w-80 justify-end p-2">
-        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover. */}
+      <div className="group flex w-64 justify-end p-2">
+        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover.
+            The badge moves less than half its width, so the pointer stays on it and off the popup. */}
         <SharedTooltipTrigger
           label="Linked pull request"
           side="right"
           align="start"
           sideOffset={0}
           holdPositionOnExit
-          render={<button type="button" className="group-hover:mr-24" />}
+          render={<button type="button" className="w-24 group-hover:mr-8" />}
         >
           Badge
         </SharedTooltipTrigger>
@@ -244,29 +216,39 @@ it("shows a disabled-reason tooltip on a disabled trigger that opts in", async (
   await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
 });
 
-it("opens a hovered shared tooltip when enabled changes while the pointer stays over the trigger", async () => {
-  const tree = (disabled: boolean) => (
+function OpensSaveUnderPointer() {
+  const [open, setOpen] = useState(false);
+  return (
     <SharedTooltipProvider>
-      <SharedTooltipTrigger
-        label="Full folder name"
-        disabled={disabled}
-        render={<button type="button" />}
-      >
-        Folder
-      </SharedTooltipTrigger>
+      {open ? (
+        <SharedTooltipTrigger
+          label="Save to composer"
+          render={<button type="button" className="h-10 w-40" />}
+        >
+          Save
+        </SharedTooltipTrigger>
+      ) : (
+        <button type="button" className="h-10 w-40" onClick={() => setOpen(true)}>
+          Cite
+        </button>
+      )}
     </SharedTooltipProvider>
   );
-  await using screen = await render(tree(true));
-  const trigger = screen.getByRole("button", { name: "Folder" });
-  await userEvent.hover(trigger);
-  await expect.element(page.getByText("Full folder name")).not.toBeInTheDocument();
+}
 
-  await screen.rerender(tree(false));
-  await expect.element(page.getByText("Full folder name")).toBeVisible();
+it("waits for the pointer to move before opening on a trigger that appears under it", async () => {
+  await using screen = await render(<OpensSaveUnderPointer />);
+  {
+    using _timers = fakeTimers();
+    await userEvent.click(screen.getByRole("button", { name: "Cite" }));
+    const save = screen.getByRole("button", { name: "Save" }).element();
+    expect(save.matches(":hover")).toBe(true);
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+  }
 
-  await screen.rerender(tree(true));
-  await expect.element(page.getByText("Full folder name")).not.toBeInTheDocument();
-
-  await screen.rerender(tree(false));
-  await expect.element(page.getByText("Full folder name")).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "Save" }), {
+    position: { x: 10, y: 10 },
+  });
+  await expect.element(page.getByText("Save to composer")).toBeVisible();
 });

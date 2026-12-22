@@ -6,8 +6,10 @@ import {
   type ChatGptTransferredProfile,
   type ProviderInstanceId,
 } from "@onicode/contracts";
-import { codexCallbackUrl } from "@onicode/shared/codexAuthRequest";
+import { codexCallbackUrl } from "@onicode/shared/codexAuthHandoff";
 import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -17,8 +19,9 @@ import * as Jwt from "effect/jose/Jwt";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
-import { codexAuthCallbackPage } from "./CodexAuthCallbackPage.ts";
+import { codexAuthCallbackPage, codexAuthReturnUrl } from "./CodexAuthCallbackPage.ts";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -26,11 +29,13 @@ import * as ProviderAuthFlow from "@onicode/provider-core/server/providerAuthFlo
 import type { ProviderAuthFlowContext } from "@onicode/provider-core/server/providerAuthFlow";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
-import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
+import { type SessionLockTask, withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
+const isSetupError = Schema.is(ProviderSetupError);
 const RESOURCE = "https://api.openai.com/v1";
 const REQUIRED_SCOPE = "chatgpt.tokens.use.direct";
 const DISCOVERY = "https://auth.openai.com/.well-known/openid-configuration";
@@ -118,9 +123,55 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   readonly instanceId: ProviderInstanceId;
   readonly discoveryUrl?: string;
   readonly resource?: string;
+  readonly defaultReturnUrl?: string;
   readonly reconnectProfile?: ChatGptReconnectProfile | null;
+  readonly telemetryFlow?: "direct" | "primary_handoff";
   readonly expectedProfileKey?: string;
 }) {
+  const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
+  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const track = Effect.fn("CodexChatGptAuth.track")(function* <A, E extends ProviderSetupError, R>(
+    event: "auth" | "transfer",
+    properties: Readonly<Record<string, string>>,
+    task: Effect.Effect<A, E, R>,
+    expiresAt?: number,
+  ) {
+    if (Option.isNone(analytics)) return yield* task;
+    const record = (name: string, properties: Readonly<Record<string, unknown>>) =>
+      analytics.value.record(name, properties).pipe(Effect.ignoreCause);
+    const startedAt = yield* Clock.currentTimeMillis;
+    yield* record(`chatgpt.${event}.started`, properties);
+    return yield* task.pipe(
+      Effect.onExit((result) =>
+        Effect.gen(function* () {
+          const endedAt = yield* Clock.currentTimeMillis;
+          const error = Exit.isFailure(result)
+            ? Cause.findErrorOption(result.cause)
+            : Option.none();
+          const counts =
+            Exit.isSuccess(result) &&
+            (event === "transfer" || options.telemetryFlow !== "primary_handoff")
+              ? yield* accountCounts.pipe(Effect.catchCause(() => Effect.succeed({})))
+              : {};
+          yield* record(`chatgpt.${event}.completed`, {
+            ...counts,
+            ...properties,
+            outcome: Exit.isSuccess(result)
+              ? "succeeded"
+              : Cause.hasInterruptsOnly(result.cause)
+                ? expiresAt !== undefined && endedAt >= expiresAt
+                  ? "expired"
+                  : "cancelled"
+                : "failed",
+            durationMs: Math.max(0, endedAt - startedAt),
+            ...(Option.isSome(error) && isSetupError(error.value)
+              ? { failureStage: error.value.operation }
+              : {}),
+          });
+        }),
+      ),
+    );
+  });
   const http = yield* HttpClient.HttpClient;
   const store = yield* ProviderCredentialStore.make("codex-chatgpt", options.instanceId);
   const registrationStore = yield* ProviderCredentialStore.make(
@@ -135,7 +186,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   sessionLocks.set(secrets, environmentLocks);
   const lock = environmentLocks.get(store.binding.key) ?? (yield* Semaphore.make(1));
   environmentLocks.set(store.binding.key, lock);
-  const withSessionLock = <A, E, R>(task: Effect.Effect<A, E, R>) =>
+  const withSessionLock = <A, E, R>(task: SessionLockTask<A, E, R>) =>
     withChatGptSessionLock(secrets.directory, store.binding.key, options.instanceId, task);
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const hostId = `urn:uuid:${yield* environment.getEnvironmentId}`;
@@ -252,9 +303,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       ),
     ),
   );
+  // A submitted rename or unlink can outlive cancellation. Hold the session lock
+  // until each secret-store mutation settles, including sign-in and logout.
   const writeSessions = (saved: typeof Sessions.Type) =>
     encodeSessions(saved).pipe(
       Effect.flatMap((json) => store.set(new TextEncoder().encode(json))),
+      Effect.uninterruptible,
       Effect.mapError(() => failure("save", "Could not save the ChatGPT connection.")),
     );
   const readRegistrations = registrationStore.get.pipe(
@@ -291,6 +345,53 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           ),
     ),
   );
+  const accountCounts = Effect.gen(function* () {
+    const instanceIds = new Set<string>([options.instanceId]);
+    if (Option.isSome(settings)) {
+      const current = yield* settings.value.getSettings;
+      instanceIds.add("codex");
+      for (const [id, instance] of Object.entries(current.providerInstances)) {
+        if (instance.driver === "codex") instanceIds.add(id);
+      }
+    }
+    const accounts = new Set<string>();
+    const connections = new Set<string>();
+    const savedConnections = new Set<string>();
+    let unidentifiedConnectedConnectionCount = 0;
+    for (const id of instanceIds) {
+      const registrations = yield* ProviderCredentialStore.make("codex-chatgpt-registration", id);
+      const registrationBytes = yield* registrations.get;
+      if (Option.isSome(registrationBytes)) {
+        const saved = yield* decodeRegistration(new TextDecoder().decode(registrationBytes.value));
+        for (const profile of "profiles" in saved ? saved.profiles : [saved]) {
+          savedConnections.add(profile.clientId);
+        }
+      }
+      const credentials = yield* ProviderCredentialStore.make("codex-chatgpt", id);
+      const credentialBytes = yield* credentials.get;
+      if (Option.isNone(credentialBytes)) continue;
+      const saved = yield* decodeSessions(new TextDecoder().decode(credentialBytes.value));
+      for (const session of "sessions" in saved ? saved.sessions : [saved]) {
+        if (!session.scopes.includes(REQUIRED_SCOPE) || connections.has(session.clientId)) continue;
+        connections.add(session.clientId);
+        // Client-scoped subjects need verified email for local counting only; never export email or merge profiles.
+        const email = session.email?.trim().toLowerCase();
+        if (email) accounts.add(email);
+        else unidentifiedConnectedConnectionCount++;
+      }
+    }
+    return {
+      accountCountScope: Option.isSome(settings) ? "environment" : "provider_instance",
+      connectedAccountCount: accounts.size,
+      connectedConnectionCount: connections.size,
+      savedConnectionCount: savedConnections.size,
+      unidentifiedConnectedConnectionCount,
+    };
+  }).pipe(
+    Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+    Effect.provideService(SecureRandom.SecureRandom, random),
+    Effect.provideService(Digest.Digest, digest),
+  );
   const saveRegistration = Effect.fnUntraced(function* (profile: typeof Registration.Type) {
     const saved = yield* readRegistrations;
     let connectionNumber = saved.profiles.length + 1;
@@ -310,13 +411,40 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       lastClientId: profile.clientId,
     }).pipe(
       Effect.flatMap((json) => registrationStore.set(new TextEncoder().encode(json))),
+      Effect.uninterruptible,
       Effect.mapError(() =>
         failure("registration", "Could not save the ChatGPT sign-in registration. Try again."),
       ),
     );
   });
-  const save = Effect.fnUntraced(function* (record: CodexChatGptCredentials, activate = true) {
+  type SessionMutationGuard = {
+    readonly assertHeld: Effect.Effect<void, ProviderSetupError>;
+    readonly expected?: CodexChatGptCredentials | null;
+  };
+  const checkExpectedSession = (
+    saved: typeof Sessions.Type,
+    expected?: SessionMutationGuard["expected"],
+  ) => {
+    if (expected === undefined) return Effect.void;
+    const active = saved.sessions.find((session) => session.clientId === saved.activeClientId);
+    return Equal.equals(active ?? null, expected)
+      ? Effect.void
+      : Effect.fail(
+          failure(
+            "credential-lock",
+            "Could not lock the ChatGPT connection for an update. Try again.",
+          ),
+        );
+  };
+  const save = Effect.fnUntraced(function* (
+    record: CodexChatGptCredentials,
+    activate = true,
+    guard?: SessionMutationGuard,
+  ) {
+    if (guard) yield* guard.assertHeld;
     const saved = yield* readSessions;
+    yield* checkExpectedSession(saved, guard?.expected);
+    if (guard) yield* guard.assertHeld;
     yield* writeSessions({
       activeClientId: activate ? record.clientId : saved.activeClientId,
       sessions: [
@@ -325,27 +453,40 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       ],
     });
   });
-  const clearTokens = Effect.gen(function* () {
+  const clearTokens = Effect.fn("CodexChatGptAuth.clearTokens")(function* (
+    guard?: SessionMutationGuard,
+  ) {
+    if (guard) yield* guard.assertHeld;
     const saved = yield* readSessions;
+    yield* checkExpectedSession(saved, guard?.expected);
+    if (guard) yield* guard.assertHeld;
     const sessions = saved.sessions.filter((session) => session.clientId !== saved.activeClientId);
     if (sessions.length) yield* writeSessions({ activeClientId: null, sessions });
     else
       yield* store.remove.pipe(
+        Effect.uninterruptible,
         Effect.mapError(() =>
           failure("disconnect", "Could not clear the ChatGPT connection. Try again."),
         ),
       );
   });
-  const remove = Effect.gen(function* () {
-    const credentials = yield* read;
-    if (Option.isSome(credentials)) {
-      const { clientId, subject, email } = credentials.value;
+  const remove = Effect.fn("CodexChatGptAuth.remove")(function* (guard?: SessionMutationGuard) {
+    if (guard) yield* guard.assertHeld;
+    const savedSessions = yield* readSessions;
+    yield* checkExpectedSession(savedSessions, guard?.expected);
+    const credentials = savedSessions.sessions.find(
+      (session) => session.clientId === savedSessions.activeClientId,
+    );
+    if (credentials) {
+      const { clientId, subject, email } = credentials;
       const saved = yield* readRegistrations;
       const profile = saved.profiles.find((entry) => entry.clientId === clientId);
-      if (profile && (profile.subject === undefined || profile.email === undefined))
+      if (profile && (profile.subject === undefined || profile.email === undefined)) {
+        if (guard) yield* guard.assertHeld;
         yield* saveRegistration({ ...profile, subject, email });
+      }
     }
-    yield* clearTokens;
+    yield* clearTokens(guard);
   });
   const exchange = Effect.fn("CodexChatGptAuth.exchange")(function* (body: URLSearchParams) {
     const endpoints = yield* discoverEndpoints;
@@ -461,6 +602,8 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     const state = yield* randomToken(32);
     const nonce = yield* randomToken(32);
     const verifier = yield* randomToken(64);
+    const returnUrl =
+      codexAuthReturnUrl(context.returnUrl) ?? codexAuthReturnUrl(options.defaultReturnUrl);
     const pageNonce = yield* randomToken(24);
     const callback = Promise.withResolvers<{ url: URL; response?: NodeHttp.ServerResponse }>();
     const clientCallback = context.callbackMode === "client";
@@ -727,10 +870,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
                   "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${pageNonce}'; base-uri 'none'; frame-ancestors 'none'`,
                   "x-content-type-options": "nosniff",
                 })
-                .end(
-                  codexAuthCallbackPage(Exit.isSuccess(result), context.returnUrl, pageNonce),
-                  resolve,
-                );
+                .end(codexAuthCallbackPage(Exit.isSuccess(result), returnUrl, pageNonce), resolve);
             }),
         ),
       ),
@@ -747,11 +887,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         ),
       )
       .pipe(Effect.map(Hex.encode), Effect.orDie);
-  const access = Effect.gen(function* () {
+  const accessWithLock = Effect.fnUntraced(function* (
+    assertHeld: Effect.Effect<void, ProviderSetupError>,
+    reacquire: Effect.Effect<void, ProviderSetupError>,
+  ) {
     const saved = yield* read;
     if (Option.isNone(saved))
       return yield* failure("access", "Sign in with ChatGPT to use managed Codex.");
     let record = saved.value;
+    const expected = record;
     if (
       options.expectedProfileKey !== undefined &&
       (yield* profileKey(record)) !== options.expectedProfileKey
@@ -773,7 +917,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     }
     if (!record.refreshToken) {
       if (record.expiresAt > now) return record;
-      yield* remove;
+      yield* remove({ assertHeld, expected });
       return yield* failure("refresh", "Your ChatGPT connection expired. Sign in again.");
     }
     const exchanged = yield* exchange(
@@ -789,7 +933,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       // Run revocation cleanup outside the interruptible 20 s exchange timeout so slow
       // store removal cannot time out into the transient bearer fallback.
       if (error._tag === "ProviderSetupError" && error.operation === "refresh") {
-        yield* remove;
+        yield* remove({ assertHeld, expected });
         return yield* failure(
           "refresh",
           "Could not renew the ChatGPT connection. Retry, or sign in again.",
@@ -818,7 +962,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       earliestRefreshAt: earliest(tokens.earliest_refresh_at),
       scopes: tokens.scope.split(/\s+/).filter(Boolean),
     };
-    yield* save(record);
+    // A completed exchange spent the old token. Retry just the guarded save under
+    // a fresh lease, without waiting behind another owner or repeating the exchange.
+    const persist = save(record, true, { assertHeld, expected });
+    yield* persist.pipe(
+      Effect.catchIf(
+        (error) => error.operation === "credential-lock",
+        () => reacquire.pipe(Effect.andThen(persist)),
+      ),
+    );
     if (!record.scopes.includes(REQUIRED_SCOPE))
       return yield* failure(
         "sharing",
@@ -830,9 +982,14 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         "Could not renew the ChatGPT connection. Retry, or sign in again.",
       );
     return record;
-  }).pipe(Effect.uninterruptible, withSessionLock, lock.withPermit);
-  const logout = Effect.gen(function* () {
-    const credentials = Option.getOrUndefined(yield* read);
+  });
+  const access = withSessionLock((assertHeld, reacquire) =>
+    accessWithLock(assertHeld, reacquire).pipe(Effect.uninterruptible),
+  ).pipe(lock.withPermit);
+  const logout = Effect.fn("CodexChatGptAuth.logout")(function* (
+    assertHeld: Effect.Effect<void, ProviderSetupError>,
+  ) {
+    const credentials = Option.getOrNull(yield* read);
     let confirmed = !credentials?.refreshToken;
     if (credentials?.refreshToken) {
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -861,7 +1018,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         yield* Effect.sleep(attempt === 0 ? "250 millis" : "1 second");
       }
     }
-    yield* remove;
+    yield* remove({ assertHeld, expected: credentials });
     return confirmed
       ? undefined
       : "Signed out locally. Remote revocation could not be confirmed. Disconnect the app in ChatGPT Settings.";
@@ -910,7 +1067,28 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         })),
       ];
     }),
-    authenticate: (method, context) => lock.withPermit(authenticate(method, context)),
+    authenticate: (method, context) =>
+      lock.withPermit(
+        track(
+          "auth",
+          {
+            flow: options.telemetryFlow ?? "direct",
+            intent:
+              options.telemetryFlow === "primary_handoff"
+                ? options.reconnectProfile
+                  ? "saved_profile"
+                  : "different_account"
+                : method === "chatgpt-change-account"
+                  ? "different_account"
+                  : method.startsWith("chatgpt-profile:")
+                    ? "saved_profile"
+                    : "default",
+            callbackMode: context.callbackMode ?? "server",
+          },
+          authenticate(method, context),
+          context.expiresAt,
+        ),
+      ),
     removeMethod: Effect.fn("CodexChatGptAuth.removeMethod")(function (methodId) {
       return lock.withPermit(
         withSessionLock(
@@ -939,6 +1117,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
                   : saved.lastClientId,
             }).pipe(
               Effect.flatMap((json) => registrationStore.set(new TextEncoder().encode(json))),
+              Effect.uninterruptible,
               Effect.mapError(() =>
                 failure(
                   "removeMethod",
@@ -1033,8 +1212,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       yield* save(profile.credentials, true);
     });
     return lock.withPermit(
-      validate.pipe(
-        Effect.andThen(controller.adoptCredentials!(withSessionLock(saveImported), stopSessions)),
+      track(
+        "transfer",
+        { flow: "primary_handoff" },
+        validate.pipe(
+          Effect.andThen(controller.adoptCredentials!(withSessionLock(saveImported), stopSessions)),
+        ),
       ),
     );
   };
@@ -1044,6 +1227,6 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     access,
     profileKey,
     exportProfile,
-    revoke: lock.withPermit(withSessionLock(remove)),
+    revoke: lock.withPermit(withSessionLock((assertHeld) => remove({ assertHeld }))),
   };
 });

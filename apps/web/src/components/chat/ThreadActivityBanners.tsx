@@ -31,7 +31,7 @@ import {
   TargetIcon,
   TerminalIcon,
   TriangleAlertIcon,
-} from "~/icons";
+} from "lucide-react";
 import { Fragment } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
@@ -130,11 +130,12 @@ export function goalNowItem(
     readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
+    readonly locale: string | undefined;
   },
   resolve: MessageResolver = mSource,
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
-  const presentation = presentProviderGoal(input.goal, isWorking, resolve);
+  const presentation = presentProviderGoal(input.goal, isWorking, resolve, input.locale);
   const controls = providerGoalControls({
     goal: input.goal,
     driver: input.driver,
@@ -187,8 +188,8 @@ export function goalNowItem(
 
 /** A Stop the provider has not finished; Force stop once it stops answering. */
 export function runStopNowItem(input: {
-  readonly environmentId: EnvironmentId;
   readonly resolve: MessageResolver;
+  readonly locale: string | undefined;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
@@ -215,12 +216,12 @@ export function runStopNowItem(input: {
     actions: (
       <>
         <span
-          ref={tickLiveDuration(requestedAtMs, input.resolve, input.environmentId)}
+          ref={tickLiveDuration(requestedAtMs, input.resolve, input.locale)}
           className="tabular-nums"
         />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
-            {input.forceStopping ? <T>Force stopping…</T> : <T>Force stop</T>}
+            {input.forceStopping ? <T>Force stopping...</T> : <T>Force stop</T>}
           </InlineButton>
         ) : null}
       </>
@@ -258,6 +259,7 @@ interface BackgroundWorkNowInput {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
+  readonly locale: string | undefined;
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
   readonly onStop: () => Promise<void>;
@@ -360,7 +362,7 @@ function backgroundWorkNowItem(
       <>
         {startedAtMs === null ? null : (
           <span
-            ref={tickLiveDuration(startedAtMs, resolve, input.environmentId)}
+            ref={tickLiveDuration(startedAtMs, resolve, input.locale)}
             className="tabular-nums"
           />
         )}
@@ -373,7 +375,11 @@ function backgroundWorkNowItem(
         />
         {input.showStop ? (
           <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-            {input.stopping ? <T>Stopping…</T> : <T context="verb, stops background work">Stop</T>}
+            {input.stopping ? (
+              <T>Stopping...</T>
+            ) : (
+              <T context="verb, stops background work">Stop</T>
+            )}
           </InlineButton>
         ) : null}
       </>
@@ -435,7 +441,7 @@ export function branchMismatchBannerItem(
     ),
     actions: (
       <Button size="xs" variant="ghost" disabled={input.restoreDisabled} onClick={input.onRestore}>
-        {input.restoring ? <T>Restoring…</T> : <T>Restore branch</T>}
+        {input.restoring ? <T>Restoring...</T> : <T>Restore branch</T>}
       </Button>
     ),
     dismissLabel: resolve(msg("Dismiss branch change notice")),

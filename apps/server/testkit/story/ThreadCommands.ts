@@ -68,21 +68,10 @@ export const projectionOf = (
     .getThreadProjection(threadId)
     .pipe(Effect.mapError((cause) => new StepFailed({ message: `${threadId}: ${cause.message}` })));
 
-const selectActiveOrLatestRun = <R extends { readonly status: string }>(
-  runs: ReadonlyArray<R>,
-): R | undefined =>
-  runs.findLast(
-    (run) =>
-      run.status === "preparing" ||
-      run.status === "starting" ||
-      run.status === "running" ||
-      run.status === "waiting",
-  ) ??
-  runs.findLast((run) => run.status !== "queued") ??
-  runs.at(-1);
-
 const activeRunId = (projection: OrchestrationV2ThreadProjection): RunId | undefined =>
-  selectActiveOrLatestRun(projection.runs)?.id;
+  projection.runs.findLast(
+    (run) => run.status === "running" || run.status === "starting" || run.status === "waiting",
+  )?.id ?? projection.runs.at(-1)?.id;
 
 const queuedRunId = (
   projection: OrchestrationV2ThreadProjection,
@@ -123,6 +112,7 @@ interface SendOptions {
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
+  readonly explicitQueue?: true;
 }
 
 const dispatchMessage = (
@@ -149,6 +139,7 @@ const dispatchMessage = (
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
+  ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -203,13 +194,13 @@ export const Thread = {
 
   continue: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: "resume last interrupted run",
+    label: "resume last interrupted or failed run",
     threadId,
     build: Effect.fn("Story.Thread.continue")(function* (ctx, tid) {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
       const source = yield* orFail(
-        runs.findLast((run) => run.status === "interrupted"),
-        `Thread.continue: ${tid} has no interrupted run`,
+        runs.findLast((run) => run.status === "interrupted" || run.status === "failed"),
+        `Thread.continue: ${tid} has no interrupted or failed run`,
       );
       return {
         ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
@@ -506,9 +497,7 @@ export const Thread = {
       label: `delegated_task.request (${clip(task, 28)})`,
       threadId: parentThreadId,
       build: Effect.fn("Story.Thread.delegate")(function* (ctx, tid) {
-        const parentRun = selectActiveOrLatestRun(
-          (yield* projectionOf(ctx.orchestrator, tid)).runs,
-        );
+        const parentRun = (yield* projectionOf(ctx.orchestrator, tid)).runs.at(-1);
         if (parentRun === undefined || parentRun.rootNodeId === null) {
           return yield* new StepFailed({
             message: `Thread.delegate: ${tid} has no run with a root node`,
@@ -547,7 +536,7 @@ export const Thread = {
   acknowledgeDelegated: (parentThreadId: ThreadId, child: ThreadId | number = 0): CommandBuilder =>
     delegatedTaskCommand("acknowledge", parentThreadId, child, (ctx, projection, taskId) =>
       orFail(
-        selectActiveOrLatestRun(projection.runs)?.id,
+        projection.runs.at(-1)?.id,
         `Thread.acknowledgeDelegated: ${projection.thread.id} has no run`,
       ).pipe(
         Effect.map((observedByRunId) => ({
@@ -602,6 +591,19 @@ export const Thread = {
         commandId: ctx.nextCommandId("set-model"),
         threadId: tid,
         modelSelection,
+      }),
+  }),
+
+  setRuntimeMode: (threadId: ThreadId, runtimeMode: RuntimeMode): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setRuntimeMode (${runtimeMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.runtime-mode.set",
+        commandId: ctx.nextCommandId("set-runtime-mode"),
+        threadId: tid,
+        runtimeMode,
       }),
   }),
 
@@ -793,29 +795,33 @@ export const Thread = {
       readonly worktreePath?: string | null;
       readonly expectedWorktreePath?: string | null;
       readonly expectedEmpty?: boolean;
-      readonly continuation?: { readonly text: string };
+      readonly continuation?: { readonly text: string } | "resume";
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.metadata.update",
     threadId,
-    build: (ctx, tid) => {
+    build: Effect.fn("Story.Thread.updateMetadata")(function* (ctx, tid) {
       const { continuation, ...rest } = fields;
-      return Effect.succeed({
+      const input =
+        continuation === "resume"
+          ? {
+              resumeRunId: yield* orFail(
+                activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
+                "thread.metadata.update: no run to resume",
+              ),
+            }
+          : continuation;
+      return {
         type: "thread.metadata.update",
         commandId: ctx.nextCommandId("metadata"),
         threadId: tid,
         ...rest,
-        ...(continuation === undefined
+        ...(input === undefined
           ? {}
-          : {
-              continuation: {
-                messageId: ctx.nextMessageId("continuation"),
-                text: continuation.text,
-              },
-            }),
-      });
-    },
+          : { continuation: { messageId: ctx.nextMessageId("continuation"), ...input } }),
+      };
+    }),
   }),
 };
 

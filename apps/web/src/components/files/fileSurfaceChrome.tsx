@@ -6,71 +6,25 @@ import {
 } from "react";
 import { readFilePreviewSize } from "@onicode/client-runtime/file-preview";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
+import { resolveEventKeys } from "@onicode/shared/keybindingMatching";
 
 import { T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
-import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
-import {
-  isHtmlInputElementOfAnyWindow,
-  isHtmlTextAreaElementOfAnyWindow,
-  isNodeOfAnyWindow,
-} from "~/lib/ownerWindow";
+import diffThemeCss from "~/lib/diffTheme.css?inline";
+import fileLinkRevealCss from "./fileLinkReveal.css?inline";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export const FILE_SURFACE_SUBHEADER_CLASS =
-  "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";
+  "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";
 
 export const FILE_LINK_REVEAL_ATTRIBUTE = "data-file-link-reveal";
 
-export const FILE_LINK_REVEAL_UNSAFE_CSS = `
-  ${DIFF_SURFACE_THEME_UNSAFE_CSS}
-
-  diffs-container {
-    --diffs-bg: var(--code-background, var(--background)) !important;
-    --diffs-light-bg: var(--code-background, var(--background)) !important;
-    --diffs-dark-bg: var(--code-background, var(--background)) !important;
-    background-color: var(--code-background, var(--background)) !important;
-    color: var(--code-foreground, var(--foreground)) !important;
-  }
-
-  /* Tint through --diffs-line-bg, not background-color. The editor paints row
-     tints on a layer below its text selection; a background on the row itself
-     covers the selection and makes selected text on this line invisible. */
-  [${FILE_LINK_REVEAL_ATTRIBUTE}][data-line] {
-    --diffs-line-bg: light-dark(
-      color-mix(
-        in lab,
-        var(--diffs-computed-diff-line-bg) 82%,
-        var(--diffs-bg-selection-override, var(--diffs-selection-base))
-      ),
-      color-mix(
-        in lab,
-        var(--diffs-computed-diff-line-bg) 75%,
-        var(--diffs-bg-selection-override, var(--diffs-selection-base))
-      )
-    ) !important;
-  }
-
-  [${FILE_LINK_REVEAL_ATTRIBUTE}][data-column-number] {
-    background-color: light-dark(
-      color-mix(
-        in lab,
-        var(--diffs-computed-diff-line-bg) 75%,
-        var(--diffs-bg-selection-number-override, var(--diffs-selection-base))
-      ),
-      color-mix(
-        in lab,
-        var(--diffs-computed-diff-line-bg) 60%,
-        var(--diffs-bg-selection-number-override, var(--diffs-selection-base))
-      )
-    ) !important;
-    color: var(--diffs-selection-number-fg) !important;
-  }
-`;
+export const FILE_LINK_REVEAL_UNSAFE_CSS = diffThemeCss + "\n" + fileLinkRevealCss;
 
 export function FileSurfaceAction(props: {
   readonly label: string;
@@ -167,7 +121,7 @@ function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
   const size = (sizeBytes || headerSize) ?? 0;
   return size > 0 ? (
     <p className="text-muted-foreground tabular-nums">
-      {formatAttachmentSize(size, locale, messages)}
+      {formatAttachmentSize(size, messages, locale)}
     </p>
   ) : null;
 }
@@ -210,11 +164,11 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
   const mac = isMacPlatform(navigator.platform);
   // React bubbles keys from portaled children (the image dialog) through this surface.
   return (
-    event.key.toLowerCase() === "a" &&
     (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
     !event.shiftKey &&
     !event.altKey &&
-    isNodeOfAnyWindow(event.target) &&
+    resolveEventKeys(event).has("a") &&
+    isElementOfAnyWindow(event.target) &&
     event.currentTarget.contains(event.target)
   );
 }
@@ -222,16 +176,13 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
 export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
   // composedPath()[0] sees inputs inside shadow roots, such as a code cell's Find bar.
-  const origin = event.nativeEvent.composedPath()[0] ?? null;
+  const origin = event.nativeEvent.composedPath()[0];
   if (
     !isScopedSelectAllEvent(event) ||
-    isHtmlInputElementOfAnyWindow(origin) ||
-    isHtmlTextAreaElementOfAnyWindow(origin)
+    (origin && isElementOfAnyWindow(origin) && origin.matches("input, textarea"))
   ) {
     return;
   }
   event.preventDefault();
-  (event.currentTarget.ownerDocument.defaultView ?? window)
-    .getSelection()
-    ?.selectAllChildren(event.currentTarget);
+  event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(event.currentTarget);
 }

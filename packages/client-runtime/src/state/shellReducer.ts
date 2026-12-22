@@ -70,7 +70,12 @@ function findIndexById<T extends { readonly id: unknown }>(
   return -1;
 }
 
-function replaceAt<T>(items: ReadonlyArray<T>, index: number, item: T): ReadonlyArray<T> {
+/** Copies `items` with `item` at `index` and records the replacement for derived atoms. */
+export function replaceShellArrayAt<T>(
+  items: ReadonlyArray<T>,
+  index: number,
+  item: T,
+): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
   let transitions = shellArrayReplacements.get(items);
@@ -104,26 +109,9 @@ function retainRepositoryIdentity(
     previous?.repositoryIdentity != null &&
     previous.workspaceRoot === next.workspaceRoot
   ) {
-    const { repositoryIdentityPending: _, ...project } = next;
-    return { ...project, repositoryIdentity: previous.repositoryIdentity };
+    return { ...next, repositoryIdentity: previous.repositoryIdentity };
   }
   return next;
-}
-
-/** An enrichment's identity and pending state for one project; the same object when unchanged. */
-function withRepositoryIdentity(
-  project: OrchestrationProjectShell,
-  repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"],
-  pending: boolean,
-): OrchestrationProjectShell {
-  if (
-    (project.repositoryIdentityPending === true) === pending &&
-    sameData(project.repositoryIdentity, repositoryIdentity)
-  ) {
-    return project;
-  }
-  const { repositoryIdentityPending: _, ...rest } = project;
-  return { ...rest, repositoryIdentity, ...(pending ? { repositoryIdentityPending: true } : {}) };
 }
 
 export interface MergeShellSnapshotOptions {
@@ -157,47 +145,19 @@ export function mergeShellSnapshotProjects(
       if (resolvedRootSet?.has(project.workspaceRoot) === true) {
         // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
         // so every subscriber (each pull request row, the sidebar) skips re-rendering.
-        return withRepositoryIdentity(project, candidate.repositoryIdentity, false);
+        if (sameData(project.repositoryIdentity, candidate.repositoryIdentity)) {
+          return project;
+        }
+        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
       }
-      if (project.repositoryIdentity == null) {
-        return withRepositoryIdentity(
-          project,
-          candidate.repositoryIdentity ?? project.repositoryIdentity,
-          candidate.repositoryIdentity == null && candidate.repositoryIdentityPending === true,
-        );
+      if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
+        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
       }
       return project;
     });
-    const projectsUnchanged = projects.every(
-      (project, index) => project === previous.projects[index],
-    );
-    let threads = previous.threads;
-    if (next.projects.length === 0 && resolvedRootSet?.size === 0 && next.threads.length > 0) {
-      const nextThreadById = new Map(next.threads.map((thread) => [thread.id, thread] as const));
-      const updatedThreads = previous.threads.map((thread) => {
-        const candidate = nextThreadById.get(thread.id);
-        if (
-          candidate === undefined ||
-          thread.activeRunId === null ||
-          candidate.activeRunId !== thread.activeRunId
-        ) {
-          return thread;
-        }
-        const nextBlocked = candidate.blockedOnThreadWait === true;
-        if ((thread.blockedOnThreadWait === true) === nextBlocked) return thread;
-        return { ...thread, blockedOnThreadWait: nextBlocked };
-      });
-      if (updatedThreads.some((thread, index) => thread !== previous.threads[index])) {
-        threads = updatedThreads;
-      }
-    }
-    return projectsUnchanged && threads === previous.threads
+    return projects.every((project, index) => project === previous.projects[index])
       ? previous
-      : {
-          ...previous,
-          ...(projectsUnchanged ? {} : { projects }),
-          ...(threads === previous.threads ? {} : { threads }),
-        };
+      : { ...previous, projects };
   }
 
   const previousById = new Map(previous.projects.map((project) => [project.id, project] as const));
@@ -244,7 +204,7 @@ function applyActiveThreadPatch(
   }
   return {
     ...snapshot,
-    threads: replaceAt(snapshot.threads, existingIndex, patched),
+    threads: replaceShellArrayAt(snapshot.threads, existingIndex, patched),
     archivedThreads: removeById(snapshot.archivedThreads, event.threadId),
     snapshotSequence: event.sequence,
   };
@@ -275,7 +235,7 @@ export function applyShellStreamEvent(
         projects:
           previousIndex === -1
             ? [...snapshot.projects, project]
-            : replaceAt(snapshot.projects, previousIndex, project),
+            : replaceShellArrayAt(snapshot.projects, previousIndex, project),
         snapshotSequence: event.sequence,
       };
     }
@@ -298,7 +258,7 @@ export function applyShellStreamEvent(
           event.location === "active"
             ? existingIndex === -1
               ? [...snapshot.threads, event.thread]
-              : replaceAt(snapshot.threads, existingIndex, event.thread)
+              : replaceShellArrayAt(snapshot.threads, existingIndex, event.thread)
             : removeById(snapshot.threads, event.thread.id),
         // The archive has its own bounded query/subscription. Older servers may
         // still send archive-located deltas here; remove them from the normal
@@ -359,6 +319,12 @@ export type ShellStreamEvent = Extract<
   { readonly sequence: number }
 >;
 
+function hasSingleRowEvent(events: ReadonlyArray<ShellStreamEvent>) {
+  const changesRow = (event: ShellStreamEvent) => event.kind !== "cursor";
+  const first = events.findIndex(changesRow);
+  return first !== -1 && first === events.findLastIndex(changesRow);
+}
+
 /** Apply ordered deltas and report if a patch arrived for a thread absent from the local snapshot. */
 export function applyShellStreamEventsWithStatus(
   snapshot: OrchestrationV2ShellSnapshot,
@@ -367,19 +333,22 @@ export function applyShellStreamEventsWithStatus(
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly missingPatchTarget: boolean;
 } {
-  if (events.length === 1) {
-    const event = events[0]!;
-    if (
-      event.kind === "thread.patched" &&
-      event.location === "active" &&
-      event.sequence > snapshot.snapshotSequence
-    ) {
-      const next = applyActiveThreadPatch(snapshot, event);
-      return next === null
-        ? { snapshot, missingPatchTarget: true }
-        : { snapshot: next, missingPatchTarget: false };
+  if (events.length === 1 || hasSingleRowEvent(events)) {
+    let current = snapshot;
+    for (const event of events) {
+      if (
+        event.kind === "thread.patched" &&
+        event.location === "active" &&
+        event.sequence > current.snapshotSequence
+      ) {
+        const next = applyActiveThreadPatch(current, event);
+        if (next === null) return { snapshot: current, missingPatchTarget: true };
+        current = next;
+      } else {
+        current = applyShellStreamEvent(current, event);
+      }
     }
-    return { snapshot: applyShellStreamEvent(snapshot, event), missingPatchTarget: false };
+    return { snapshot: current, missingPatchTarget: false };
   }
   const projects = batchRows(snapshot.projects);
   const threads = batchRows(snapshot.threads);

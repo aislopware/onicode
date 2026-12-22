@@ -8,9 +8,9 @@ import {
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type RuntimeMode,
-  stepDownRuntimeMode,
 } from "@onicode/contracts";
 import { ACP_SESSION_MODE_OPTION_ID } from "@onicode/provider-acp/server/sessionConfig";
+import { SLASH_COMMAND_PATTERN } from "@onicode/shared/model";
 import * as Effect from "effect/Effect";
 
 /** How much a runtime mode allows, narrowest first. */
@@ -60,15 +60,19 @@ export function resolveRuntimeMode(
     return Effect.succeed(resolved);
   }
   if (!inherited) {
-    const fallback = stepDownRuntimeMode(resolved, supported);
     return Effect.fail(
       new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `Provider ${target?.modelSelection.instanceId} does not offer runtime mode ${resolved}, so it would run as ${fallback}. Use one of: ${supported.join(", ")}.`,
+        message: `Provider ${target?.modelSelection.instanceId} does not offer runtime mode ${resolved}, so it would run as approval-required. Use one of: ${supported.join(", ")}.`,
       }),
     );
   }
-  return Effect.succeed(stepDownRuntimeMode(resolved, supported));
+  return Effect.succeed(
+    supported
+      .filter((mode) => runtimeModeRank(mode) <= runtimeModeRank(resolved))
+      .toSorted((left, right) => runtimeModeRank(right) - runtimeModeRank(left))[0] ??
+      "approval-required",
+  );
 }
 
 /** The same, for interaction modes. */
@@ -94,7 +98,7 @@ const isAgentModePick = (
 ) =>
   // The adapter applies the synthetic mode id whether or not the probe advertised it.
   selection.id === ACP_SESSION_MODE_OPTION_ID ||
-  descriptors.some((descriptor) => descriptor.id === selection.id && descriptor.agentMode === true);
+  descriptors.some((descriptor) => descriptor.id === selection.id && descriptor.role === "mode");
 
 /**
  * An agent's own session mode can skip the approvals a runtime mode asks for, and Onicode cannot rank
@@ -147,7 +151,10 @@ export const providerOptionDescriptors = (
 
 /** The task as its child receives it, with the role the caller asked for. */
 export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
-  return input.role === undefined || input.role === "general"
+  // Providers run a native slash command only when the prompt starts with one.
+  return input.role === undefined ||
+    input.role === "general" ||
+    SLASH_COMMAND_PATTERN.test(input.task.trimStart())
     ? input.task
     : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
 }

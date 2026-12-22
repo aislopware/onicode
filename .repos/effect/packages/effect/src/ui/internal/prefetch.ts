@@ -6,9 +6,7 @@
  * @internal
  */
 import * as Context from "../../Context.ts"
-import * as Deferred from "../../Deferred.ts"
-import * as Effect from "../../Effect.ts"
-import * as Exit from "../../Exit.ts"
+import type * as Effect from "../../Effect.ts"
 import * as Option from "../../Option.ts"
 import type * as Component from "../Component.ts"
 import * as Feature from "../Feature.ts"
@@ -30,14 +28,14 @@ export interface Instance {
   readonly path: string
   readonly closed: boolean
   readonly failure: unknown
+  readonly parent: Instance | undefined
   /** Its services. `ctx` is `undefined` while its own Layer builds, or once it has failed. */
   readonly env: { readonly ctx: Context.Context<any> | undefined }
   readonly component: Component.Any
   readonly children: Iterable<Instance>
   /** Its number among the instances the runtime has made. */
   readonly born: number
-  /** Current value of an owner in the tree at or above this instance. */
-  readonly shared: (key: Component.SharedKey.Any) => { readonly value: unknown } | undefined
+  readonly shares: unknown
   /** The entry keys it watched, while the runtime records them. */
   readonly watched: ReadonlySet<string> | undefined
 }
@@ -101,41 +99,24 @@ export const declare = (
 ): () => void => {
   // The printed routes the declaration ran for, and when.
   const ran = new Map<string, number>()
-  // Removing the declarer releases waiters without cancelling fetches or module loads.
-  const released = Deferred.makeUnsafe<void>()
-  const live = () => !Deferred.isDoneUnsafe(released) && !inst.closed && inst.failure === undefined
-  // Pending module loads and the query waits their walks collect.
-  const pending: Array<{ readonly target: Target; readonly walked: Promise<Effect.Effect<void>> }> = []
-  const later: Later = (target) => {
-    const same = pending.find(({ target: at }) =>
+  let released = false
+  const live = () => !released && !inst.closed && inst.failure === undefined
+  const pending: Array<Target> = []
+  const later = (target: Target): void => {
+    const same = pending.some((at) =>
       at.component === target.component && at.page === target.page && at.provided === target.provided &&
       propsEqual(at.props, target.props)
     )
-    if (same !== undefined) return same.walked
+    if (same) return
+    pending.push(target)
     const component = target.component as Component.Lazy.Any
-    const at = {
-      target,
-      walked: component.preload().then(() => {
-        pending.splice(pending.indexOf(at), 1)
-        // The declarer's context may have changed while the module loaded.
-        const envCtx = inst.env.ctx
-        if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) return Effect.void
-        const waits: Array<Effect.Effect<void>> = []
-        walkPage(problems, runtime, inst, envCtx, later, target, waits)
-        return Effect.all(waits, { discard: true })
-      })
-    }
-    pending.push(at)
-    return at.walked
-  }
-  /** Runs the declaration and returns a wait for completion or removal. */
-  const walk = (route: { readonly _tag: string }, intent: boolean) => {
-    const waits: Array<Effect.Effect<void>> = []
-    const check = runDeclaration(problems, runtime, inst, declared.declaration, route, intent, later, waits)
-    const wait = waits.length === 0
-      ? Effect.void
-      : Effect.raceFirst(Effect.all(waits, { discard: true }), Deferred.await(released))
-    return { check, wait }
+    void component.preload().then(() => {
+      pending.splice(pending.indexOf(target), 1)
+      // The declarer's context may have changed while the module loaded.
+      const envCtx = inst.env.ctx
+      if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) return
+      walkPage(problems, runtime, inst, envCtx, later, target)
+    })
   }
   const unregister = register({
     routes: () => declared.declaration.routes,
@@ -148,17 +129,19 @@ export const declare = (
       const printed = declared.declaration.routes.print(route)
       if (intent && ran.has(printed)) return undefined
       ran.set(printed, now)
-      if (intent) {
-        runDeclaration(problems, runtime, inst, declared.declaration, route, true, later, undefined)
-        return undefined
-      }
-      const { check, wait } = walk(route, false)
-      return check && { ...check, wait }
-    },
-    await: (route) => live() ? walk(route, true).wait : Effect.void
+      return runDeclaration(
+        problems,
+        runtime,
+        inst,
+        declared.declaration,
+        route,
+        intent,
+        later
+      )
+    }
   })
   return () => {
-    Deferred.doneUnsafe(released, Exit.void)
+    released = true
     unregister()
   }
 }
@@ -174,8 +157,7 @@ interface Target {
   readonly provided?: boolean | undefined
 }
 
-/** Loads a target's module, walks it, and returns an Effect that waits for its queries. */
-type Later = (target: Target) => Promise<Effect.Effect<void>>
+type Later = (target: Target) => void
 
 interface WalkedPage {
   readonly name: string
@@ -188,7 +170,7 @@ interface WalkedPage {
 
 /**
  * Runs a declaration for a route in the declarer's context: every page is walked and its queries
- * prefetched. Returns a navigation check and collects query and lazy walk completion in `waits`.
+ * prefetched. A navigation gets the check to run once it settles.
  */
 const runDeclaration = (
   problems: Problems,
@@ -197,9 +179,8 @@ const runDeclaration = (
   declaration: services.Prefetch,
   route: { readonly _tag: string },
   intent: boolean,
-  later: Later,
-  waits: Array<Effect.Effect<void>> | undefined
-): Omit<services.PrefetchCheck, "wait"> | undefined => {
+  later: Later
+): services.PrefetchCheck | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
   if (envCtx === undefined) return undefined
@@ -215,14 +196,14 @@ const runDeclaration = (
     return undefined
   }
   if (intent) {
-    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page, waits)
+    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page)
     return undefined
   }
   const since = runtime.since()
   // A lazy page that hasn't loaded has no name to check it by: it is left out.
   const walked: Array<WalkedPage> = []
   for (const page of pages) {
-    const done = walkPage(problems, runtime, inst, envCtx, later, page, waits)
+    const done = walkPage(problems, runtime, inst, envCtx, later, page)
     if (done !== undefined) walked.push(done)
   }
   // Records the watches of the instances created from here until the check ends.
@@ -264,16 +245,11 @@ const walkPage = (
   inst: Instance,
   envCtx: Context.Context<any>,
   later: Later,
-  target: Target,
-  waits: Array<Effect.Effect<void>> | undefined
+  target: Target
 ): WalkedPage | undefined => {
-  const defer = (target: Target) => {
-    const walked = later(target)
-    waits?.push(Effect.flatten(Effect.promise(() => walked)))
-  }
   const component = lazy.componentOf(target.component)
   if (component === undefined) {
-    defer(target)
+    later(target)
     return undefined
   }
   const name = target.page ?? component.definition.name
@@ -286,33 +262,9 @@ const walkPage = (
     // Behind a `provide`, a query the declarer can't see may be given below it: the skip is silent.
     const behind = provided || component.layer !== undefined
     const model = component.init(props).model
-    let skipped = false
-    const found = new Map<Component.SharedKey.Any, { readonly value: unknown } | undefined>()
-    // The walk doesn't run headless component closures, so it can't create shared owners in the page.
-    const shared: Component.SharedLookup = (owner, optional) => {
-      if (skipped) return undefined
-      const key = keyOf(owner)
-      const peek = key["~peek"]
-      if (!found.has(key)) {
-        found.set(key, peek === undefined ? inst.shared(key) : peek(envCtx, component.definition, model, props))
-      }
-      const at = found.get(key)
-      if (at !== undefined) return at.value
-      if (optional === true) return undefined
-      if (peek === undefined) {
-        throw new Error(`${key.name} isn't above ${inst.path}, so its shared state can't be read`)
-      }
-      if (!behind) {
-        throw new Error(`${inst.path} reads ${key.name}, and no AtomRegistry is provided above it`)
-      }
-      skipped = true
-      return undefined
-    }
-    const reads = sharedRecord(component, shared)
-    if (skipped) return
     const bound = queryCore.boundOf(component)
     if (bound !== undefined) {
-      const context = bound.context(model, props, undefined, reads)
+      const context = bound.context(model, props, undefined, sharedRecord(component, shared))
       for (const field of bound.entries) {
         const current = context.argsOf(field.name)
         const entries: ReadonlyArray<componentQueries.Keyed> = current.entries ??
@@ -339,13 +291,11 @@ const walkPage = (
         }
         const cache = runtime.cache(envCtx)
         for (const entry of entries) {
-          const wait = cache.prefetch(
+          cache.prefetch(
             def,
             entry.args,
-            fetcher.value as (args: any) => Effect.Effect<any, any>,
-            waits !== undefined
+            fetcher.value as (args: any) => Effect.Effect<any, any>
           )
-          if (wait !== undefined) waits?.push(wait)
           walked.entries.set(runtime.entryKey(def.name, entry.argsKey), {
             query: def.name,
             logKey: def.logKey(entry.args, entry.argsKey)
@@ -371,11 +321,27 @@ const walkPage = (
           const resolved = lazy.componentOf(node.component)
           if (resolved !== undefined) return visit(resolved, node.props, behind)
           // Keep deferred entries out of the navigation check; the child may not mount before it runs.
-          return defer({ component: node.component, props: node.props, page: name, provided: behind })
+          return later({ component: node.component, props: node.props, page: name, provided: behind })
       }
     }
     visitNode(
       component.view(model, props, undefined, undefined, undefined, shared)
+    )
+  }
+  // A page that reads shared state reads the owners above the declarer: the walk doesn't run the
+  // closures of the headless components in the page, owners among them.
+  const shared: Component.SharedLookup = (owner, optional) => {
+    const key = keyOf(owner)
+    for (
+      let at: Instance | undefined = inst;
+      at !== undefined;
+      at = at.parent
+    ) {
+      if (keyOf(at.component.definition) === key) return at.shares
+    }
+    if (optional === true) return undefined
+    throw new Error(
+      `${key.name} isn't above ${inst.path}, so its shared state can't be read`
     )
   }
   try {

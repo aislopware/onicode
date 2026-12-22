@@ -1,9 +1,9 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import type { UnifiedSettings } from "@onicode/contracts";
 import * as Equal from "effect/Equal";
+import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import { createModelSelection, normalizeSelectionOptions } from "@onicode/shared/model";
 import { useGT, useMessages } from "gt-react";
-import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";

@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@onicode/contracts";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentIdsKey } from "@onicode/client-runtime/state/usage";
 import * as Cause from "effect/Cause";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";

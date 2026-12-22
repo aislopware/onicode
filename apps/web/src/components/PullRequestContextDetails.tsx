@@ -1,7 +1,7 @@
 import type { PullRequestContextMetadata } from "@onicode/contracts";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { useGT, useMessages, select } from "gt-react";
-import { ArrowRightIcon } from "~/icons";
+import { ArrowRightIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 

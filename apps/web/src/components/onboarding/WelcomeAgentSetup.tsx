@@ -16,7 +16,7 @@ import {
 import { vendorCliInstallCommand } from "@onicode/shared/vendorCliInstall";
 import type { Atom } from "effect/reactivity";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, CopyIcon } from "~/icons";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { isWebUrl } from "../../browser/webUrl";
@@ -1052,11 +1052,12 @@ function StepBody({
             </p>
           ) : (
             <StepText>
-              {step.status === "verifying"
-                ? gt`Checking your sign-in…`
-                : step.status === "stopped" && !starting
-                  ? gt`Sign-in stopped.`
-                  : gt`Getting the sign-in page ready…`}
+              {step.message ??
+                (step.status === "verifying"
+                  ? gt`Checking your sign-in…`
+                  : step.status === "stopped" && !starting
+                    ? gt`Sign-in stopped.`
+                    : gt`Getting the sign-in page ready…`)}
             </StepText>
           )}
           <StepActions>

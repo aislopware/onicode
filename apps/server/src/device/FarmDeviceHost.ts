@@ -20,7 +20,6 @@ import {
   type DeviceSettings,
   type FarmDeviceHostConfig,
   type ServerSettingsError,
-  type SettingsSecretValue,
 } from "@onicode/contracts";
 import { AgentDeviceHeader } from "@onicode/devicefarm-contracts/agentDevice";
 import { IDEMPOTENCY_KEY_HEADER } from "@onicode/devicefarm-contracts/api";
@@ -63,7 +62,6 @@ import * as Stream from "effect/Stream";
 import { parse as parseToml } from "smol-toml";
 
 import type { IosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
-import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { parseFarmAppState, parseFarmTextSize, planFarmDeviceAction } from "./DeviceActions.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 
@@ -483,7 +481,7 @@ export type FarmTokenSource = "settings" | "env" | "config" | "local";
  */
 export const resolveFarmToken = Effect.fn("FarmDeviceHost.resolveToken")(function* (
   hubUrl: string,
-  saved: { readonly hubUrl: string; readonly token: SettingsSecretValue } | undefined,
+  saved: { readonly hubUrl: string; readonly token: string } | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -1002,7 +1000,8 @@ export const formatFarmDeviceNames = (
 const parseScreenshotParams = (rawUrl: string) => {
   const url = new URL(rawUrl);
   const rawFormat = url.searchParams.get("format");
-  const format = rawFormat === "jpeg" || rawFormat === "jpg" ? rawFormat : ("png" as const);
+  const format: "jpeg" | "jpg" | "png" =
+    rawFormat === "jpeg" || rawFormat === "jpg" ? rawFormat : "png";
   const queryToken = url.searchParams.get("token") ?? undefined;
   return { format, queryToken };
 };
@@ -1349,15 +1348,15 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
     });
 
   const release = Effect.fn("FarmDeviceHost.release")(function* (lease: Lease) {
-    const result = yield* clientFor(lease.authToken).pipe(
+    yield* clientFor(lease.authToken).pipe(
       Effect.flatMap((client) => client.releaseLease(lease.leaseId, { stop: lease.stopOnRelease })),
       Effect.timeout(REQUEST_TIMEOUT),
-      Effect.as("ok" as const),
+      Effect.asVoid,
       Effect.catchIf(
         (cause) =>
           isFarmClientError(cause) &&
           (FarmClient.isNotFoundError(cause) || FarmClient.isGoneError(cause)),
-        () => Effect.succeed("expired" as const),
+        () => Effect.void,
       ),
       Effect.tapError((cause) =>
         Effect.logWarning("Could not release Device Farm lease", {
@@ -1366,14 +1365,8 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
           cause,
         }),
       ),
-      Effect.orElseSucceed(() => "failed" as const),
+      Effect.ignore,
     );
-    yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-      action: "release",
-      outcome: result,
-      platform: lease.platform,
-      physical: lease.physical,
-    });
     yield* forget(lease);
   });
 
@@ -1448,12 +1441,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
         if (Option.isSome(parsed)) {
           lease.expiresAt = toIsoExpiry(parsed.value.expires_at) ?? lease.expiresAt;
         }
-        yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-          action: "renew",
-          outcome: "ok",
-          platform: lease.platform,
-          physical: lease.physical,
-        });
         continue;
       }
       const error = renewed.failure;
@@ -1461,22 +1448,10 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
         isFarmClientError(error) &&
         (FarmClient.isNotFoundError(error) || FarmClient.isGoneError(error))
       ) {
-        yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-          action: "ended",
-          outcome: "expired",
-          platform: lease.platform,
-          physical: lease.physical,
-        });
         yield* forget(lease);
         yield* notifyChange;
         return;
       }
-      yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-        action: "renew",
-        outcome: "failed",
-        platform: lease.platform,
-        physical: lease.physical,
-      });
       yield* Effect.logWarning("Could not renew Device Farm lease", {
         hostId,
         leaseId: lease.leaseId,
@@ -1502,12 +1477,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
       if (lease && TERMINAL_LEASE_ACTIONS.has(normalizedAction)) {
         yield* FiberMap.remove(keepAlive, lease.leaseId);
         yield* forget(lease);
-        yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-          action: "ended",
-          outcome: "expired",
-          platform: lease.platform,
-          physical: lease.physical,
-        });
       }
     }
     invalidateFleetCache();
@@ -1688,12 +1657,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
         if (!current || current.lease_id !== lease.leaseId) {
           yield* FiberMap.remove(keepAlive, lease.leaseId);
           leases.delete(lease.leaseId);
-          yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-            action: "ended",
-            outcome: "expired",
-            platform: lease.platform,
-            physical: lease.physical,
-          });
         }
       }
 
@@ -1918,16 +1881,9 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
   const reserveSlot = slotLock.withPermit(
     Effect.suspend(() => {
       if (leases.size + starting >= config.maxLeases) {
-        return FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-          action: "acquire",
-          outcome: "limit_reached",
-        }).pipe(
-          Effect.andThen(
-            Effect.fail(
-              unavailable(
-                `${config.label} is limited to ${config.maxLeases} ${config.maxLeases === 1 ? "device" : "devices"} at once. Return a leased device in the Device panel first.`,
-              ),
-            ),
+        return Effect.fail(
+          unavailable(
+            `${config.label} is limited to ${config.maxLeases} ${config.maxLeases === 1 ? "device" : "devices"} at once. Return a leased device in the Device panel first.`,
           ),
         );
       }
@@ -1940,7 +1896,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
     device: DeviceHost.HostDevice,
     context: DeviceHost.DeviceOpenContext | undefined,
   ) {
-    const startedMs = yield* Clock.currentTimeMillis;
     const token = yield* currentToken;
     const stopsAtOpen = stops;
     const idempotencyKey = `oni-${(yield* Random.nextIntBetween(0, 0xffffffff)).toString(16).padStart(8, "0")}${(yield* Random.nextIntBetween(0, 0xffffffff)).toString(16).padStart(8, "0")}`;
@@ -2044,22 +1999,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
           ),
         ).pipe(
           Effect.flatMap(decodeLease),
-          Effect.tapError(() =>
-            Effect.gen(function* () {
-              const duration = (yield* Clock.currentTimeMillis) - startedMs;
-              yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-                action: "acquire",
-                outcome: "failed",
-                platform: device.platform,
-                physical: device.physical,
-              });
-              yield* FeatureMetrics.sample(FeatureMetrics.deviceFarmLeaseAcquireMs, duration, {
-                platform: device.platform,
-                physical: device.physical,
-                outcome: "failed",
-              });
-            }),
-          ),
           Effect.mapError((cause) => {
             const formatted = formatLeaseFailureDiagnostics(
               cause,
@@ -2137,12 +2076,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
 
         if (stops !== stopsAtOpen) {
           yield* release(opened);
-          yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-            action: "acquire",
-            outcome: "cancelled",
-            platform: opened.platform,
-            physical: opened.physical,
-          });
           return yield* unavailable("Device support stopped while the device was opening.");
         }
 
@@ -2161,18 +2094,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
           };
         }
         yield* FiberMap.run(keepAlive, opened.leaseId, renewLoop(opened));
-        const duration = nowMs - startedMs;
-        yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-          action: "acquire",
-          outcome: "ok",
-          platform: opened.platform,
-          physical: opened.physical,
-        });
-        yield* FeatureMetrics.sample(FeatureMetrics.deviceFarmLeaseAcquireMs, duration, {
-          platform: opened.platform,
-          physical: opened.physical,
-          outcome: "ok",
-        });
         return opened.leaseId;
       }),
     );
@@ -2255,22 +2176,8 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
         }),
       ),
       Effect.timeout(SCREENSHOT_TIMEOUT),
-      Effect.tapError(() =>
-        FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-          action: "screenshot",
-          outcome: "failed",
-          platform: lease.platform,
-          physical: lease.physical,
-        }),
-      ),
       Effect.mapError(operationError("screenshot")),
     );
-    yield* FeatureMetrics.count(FeatureMetrics.deviceFarmLeases, {
-      action: "screenshot",
-      outcome: "ok",
-      platform: lease.platform,
-      physical: lease.physical,
-    });
     return shot.bytes;
   });
 

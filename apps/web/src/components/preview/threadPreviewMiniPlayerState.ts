@@ -43,17 +43,6 @@ export const useHeldSourceSize = create<{
   readonly source: PreviewMiniPlayerSize;
 } | null>(() => null);
 
-// The preview source with a drag or resize gesture in progress, so the timeline holds its
-// end inset steady until the gesture settles instead of relayouting every frame.
-export const useActivePreviewGesture = create<{
-  readonly key: string;
-  readonly sourceKey: string;
-} | null>(() => null);
-
-export function usePreviewMiniPlayerGestureActive(sourceKey: string | null): boolean {
-  return useActivePreviewGesture((state) => sourceKey !== null && state?.sourceKey === sourceKey);
-}
-
 const NO_DEVICE_SCREEN_ATOM = Atom.make<DeviceScreenSize | null>(null).pipe(
   Atom.withLabel("device-stream-screen:none"),
 );

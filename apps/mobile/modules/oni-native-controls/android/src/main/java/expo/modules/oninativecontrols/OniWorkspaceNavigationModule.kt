@@ -21,6 +21,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -77,15 +79,6 @@ class OniWorkspaceNavigationModule : Module() {
       }
       Prop("newThreadTitle") { view: OniWorkspaceNavigationView, value: String ->
         view.newThreadTitle = value
-      }
-      Prop("closeRailTitle") { view: OniWorkspaceNavigationView, value: String ->
-        view.closeRailTitle = value
-      }
-      Prop("collapseRailTitle") { view: OniWorkspaceNavigationView, value: String ->
-        view.collapseRailTitle = value
-      }
-      Prop("expandRailTitle") { view: OniWorkspaceNavigationView, value: String ->
-        view.expandRailTitle = value
       }
       Prop("selectedTab") { view: OniWorkspaceNavigationView, value: String ->
         view.selectedTab = value
@@ -148,9 +141,6 @@ class OniWorkspaceNavigationView(
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
-  var closeRailTitle by mutableStateOf("Close navigation rail")
-  var collapseRailTitle by mutableStateOf("Collapse navigation rail")
-  var expandRailTitle by mutableStateOf("Expand navigation rail")
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
@@ -214,7 +204,17 @@ class OniWorkspaceNavigationView(
                     selected = selectedTab == tab,
                     onClick = { onTabSelected(mapOf("tab" to tab)) },
                     icon = { Icon(tabIconPainter(tab), contentDescription = null) },
-                    label = { Text(tabTitle(tab), fontSize = (12 * textScale).sp) },
+                    label = {
+                      Text(
+                        tabTitle(tab),
+                        autoSize = TextAutoSize.StepBased(
+                          minFontSize = 9.sp,
+                          maxFontSize = (12 * textScale).sp,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    },
                     colors = NavigationBarItemDefaults.colors(
                       selectedIconColor = Color(selectedColor),
                       selectedTextColor = Color(selectedColor),
@@ -311,7 +311,7 @@ class OniWorkspaceNavigationView(
       val railShape = RoundedCornerShape(topEnd = 16.dp * fraction, bottomEnd = 16.dp * fraction)
       if (fraction > 0f) {
         Scrim(
-          contentDescription = closeRailTitle,
+          contentDescription = "Close navigation rail",
           onClick = { expanded = false },
           alpha = { fraction },
         )
@@ -333,7 +333,8 @@ class OniWorkspaceNavigationView(
           IconButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.semantics {
-              contentDescription = if (expanded) collapseRailTitle else expandRailTitle
+              contentDescription =
+                if (expanded) "Collapse navigation rail" else "Expand navigation rail"
             },
           ) {
             Icon(

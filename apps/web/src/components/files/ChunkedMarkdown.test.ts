@@ -1,12 +1,14 @@
-import { splitMarkdown } from "@onicode/shared/markdownChunks";
+import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
+import { prepareMarkdownChunk, splitMarkdown } from "@onicode/shared/markdownChunks";
 import { countThreadSearchOccurrences } from "@onicode/shared/threadSearch";
 import { expect, it } from "vite-plus/test";
 import { wordsHast } from "~/markdown/wordsHast";
-import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import {
   chunkedMarkdownFragmentIds,
+  collectChunkFragments,
+  findDocumentFragment,
+  findFragmentDestination,
   renderedMarkdownText,
-  resolveChunkedMarkdownTarget,
 } from "./ChunkedMarkdown";
 
 const count = (
@@ -68,97 +70,82 @@ const fragmentHast = (markdown: string) =>
     extensions: {},
   });
 
-function splitDoc(markdown: string) {
-  return splitMarkdown(markdown, undefined, { math: false, mathHtmlBlocks: true });
-}
+const chunkFragments = (markdown: string) => {
+  const { chunks, definitions, footnotes } = splitMarkdown(markdown, undefined, {
+    math: false,
+    mathHtmlBlocks: true,
+  });
+  return chunks.map((chunk, index) => {
+    const { text } = prepareMarkdownChunk(chunk.text, index, definitions, footnotes);
+    return { index, fragments: collectChunkFragments(fragmentHast(maskMarkdownFrontmatter(text))) };
+  });
+};
 
-function resolveDocTarget(markdown: string, href: string) {
-  const { chunks, footnotes } = splitDoc(markdown);
-  return {
-    chunks,
-    target: resolveChunkedMarkdownTarget({
-      href,
-      chunks,
-      footnotes,
-      footnotesIndex: footnotes ? chunks.length : null,
-    }),
-  };
+function resolveFragment(pieces: ReturnType<typeof chunkFragments>, href: string) {
+  const { id, fallbackId } = chunkedMarkdownFragmentIds(href, false);
+  return findDocumentFragment(pieces, id, fallbackId);
 }
 
 it.each([false, true])(
   "resolves literal heading IDs without confusing them with aliases (split: %s)",
   (split) => {
     const padding = split ? "Words. ".repeat(870) + "\n\n" : "";
-    const markdown = "# Deployment\n\n" + padding + "# User Content Deployment\n";
-    const { chunks, target: deploy } = resolveDocTarget(markdown, "#deployment");
-    expect(chunks.length > 1).toBe(split);
-    expect(deploy).toEqual({ index: 0, id: "deployment" });
-    expect(resolveDocTarget(markdown, "#user-content-deployment").target).toEqual({
-      index: chunks.length - 1,
+    const pieces = chunkFragments("# Deployment\n\n" + padding + "# User Content Deployment\n");
+    expect(pieces.length > 1).toBe(split);
+    expect(resolveFragment(pieces, "#deployment")).toEqual({ index: 0, id: "deployment" });
+    expect(resolveFragment(pieces, "#user-content-deployment")).toEqual({
+      index: pieces.length - 1,
       id: "user-content-deployment",
     });
   },
 );
 
+it("keeps a literal authored HTML ID ahead of an earlier alias and reserves it for heading numbering", () => {
+  const separateChunks = Array.from(
+    { length: 10 },
+    (_, index) => "## Filler " + index + "\n\n" + "Words. ".repeat(300),
+  ).join("\n\n");
+  const pieces = chunkFragments(
+    "# Deployment\n\n" +
+      separateChunks +
+      '\n\n<a id="user-content-deployment">Custom</a>\n\n# User Content Deployment\n',
+  );
+  const target = resolveFragment(pieces, "#user-content-deployment");
+  expect(target?.index).toBeGreaterThan(0);
+  expect(target?.index).toBeLessThan(pieces.length - 1);
+  expect(target?.id).toBe("user-content-deployment");
+  expect(resolveFragment(pieces, "#user-content-deployment-1")).toEqual({
+    index: pieces.length - 1,
+    // The heading has an unnumbered ID inside its own chunk.
+    id: "user-content-deployment",
+  });
+  expect(resolveFragment(chunkFragments('<a id="#topic">Topic</a>'), "#%23topic")).toEqual({
+    index: 0,
+    id: "#topic",
+  });
+});
+
 it("preserves legacy aliases but does not treat an empty fallback as a match", () => {
-  expect(resolveDocTarget("# Deployment", "#user-content-deployment").target).toEqual({
+  expect(resolveFragment(chunkFragments("# Deployment"), "#user-content-deployment")).toEqual({
     index: 0,
     id: "deployment",
   });
-  expect(resolveDocTarget("# User Content Deployment", "#deployment").target).toEqual({
+  expect(resolveFragment(chunkFragments("# User Content Deployment"), "#deployment")).toEqual({
     index: 0,
     id: "user-content-deployment",
   });
-  expect(resolveDocTarget("# User Content", "#user-content-user-content-").target).toBeNull();
-  // Legacy fallback handles repeated user-content- prefixes and preserves document order.
-  expect(resolveDocTarget("# User Content User Content Foo", "#foo").target).toEqual({
-    index: 0,
-    id: "user-content-user-content-foo",
-  });
-  expect(
-    resolveDocTarget(
-      "# User Content Deployment\n\n# Deployment",
-      "#user-content-user-content-deployment",
-    ).target,
-  ).toEqual({
-    index: 0,
-    id: "user-content-deployment",
-  });
+  const explicit = chunkFragments('<a id="user-content-">Custom</a>');
+  expect(resolveFragment(explicit, "#user-content-")).toEqual({ index: 0, id: "user-content-" });
+  expect(resolveFragment(explicit, "#user-content-user-content-")).toBeNull();
 });
 
-it("prefers exact decoded heading IDs when falling through from a missing footnote link", () => {
-  const markdown = [
-    "Note[^a].",
-    "Words. ".repeat(1100),
-    "# fn-2",
-    "# User Content fn-2",
-    "[^a]: Only note.",
-  ].join("\n\n");
-  const { chunks, footnotes } = splitDoc(markdown);
-  expect(footnotes).toBeDefined();
-  expect(
-    resolveChunkedMarkdownTarget({
-      href: "#fn-2",
-      chunks,
-      footnotes,
-      footnotesIndex: chunks.length,
-    }),
-  ).toEqual({
-    index: chunks.length - 1,
-    id: "fn-2",
-  });
-});
-
-it("uses the file preview lookup IDs for both directions of a footnote link and ignores missing notes", () => {
+it("uses the file preview lookup IDs for both directions of a footnote link", () => {
   const tree = fragmentHast("See note[^a].\n\n[^a]: Details.");
+  const fragments = collectChunkFragments(tree).map((fragment) => fragment.id);
   const hrefs = new Set<string>();
-  const ids = new Set<string>();
   function visit(node: typeof tree | (typeof tree.children)[number]) {
-    if (node.type === "element") {
-      if (typeof node.properties.href === "string") hrefs.add(node.properties.href);
-      if (typeof node.properties.id === "string") {
-        ids.add(renderedMarkdownFragmentId(node.properties.id));
-      }
+    if (node.type === "element" && typeof node.properties.href === "string") {
+      hrefs.add(node.properties.href);
     }
     if ("children" in node) {
       for (const child of node.children) visit(child);
@@ -172,10 +159,17 @@ it("uses the file preview lookup IDs for both directions of a footnote link and 
   expect(backlink.refMatch?.[1]).toBe("1");
   expect(note.id).toBe("user-content-fn-1");
   expect(backlink.id).toBe("user-content-fnref-1");
-  expect(ids.has(note.id)).toBe(true);
-  expect(ids.has(backlink.id)).toBe(true);
+  expect(fragments).toContain(note.id);
+  expect(fragments).toContain(backlink.id);
+  expect(fragments).toContain(note.decodedId);
+  // An authored id that looks like a footnote is still found where it is mounted.
+  const authored = chunkedMarkdownFragmentIds("#fn-2", true);
+  expect(authored.isFootnoteTarget).toBe(true);
+  expect(
+    collectChunkFragments(fragmentHast('<span id="fn-2">Target</span>')).map((f) => f.id),
+  ).toEqual([authored.decodedId]);
 
-  // A missing note does not claim the footnotes row, while an existing note routes there.
+  // A missing note does not claim the footnotes row; the link reaches the authored id instead.
   const file = [
     "[Jump](#user-content-fn-2)",
     "Words. ".repeat(180),
@@ -185,25 +179,19 @@ it("uses the file preview lookup IDs for both directions of a footnote link and 
     "# End",
     "[^a]: Only note.",
   ].join("\n\n");
-  const { chunks, footnotes } = splitDoc(file);
-  expect(chunks.length).toBeGreaterThan(1);
-  expect(
-    resolveChunkedMarkdownTarget({
-      href: "#user-content-fn-2",
-      chunks,
+  const { footnotes } = splitMarkdown(file, undefined, { math: false, mathHtmlBlocks: true });
+  const pieces = chunkFragments(file);
+  expect(pieces.length).toBeGreaterThan(1);
+  const destination = (href: string) =>
+    findFragmentDestination(
+      chunkedMarkdownFragmentIds(href, true),
       footnotes,
-      footnotesIndex: chunks.length,
-    }),
-  ).toBeNull();
-  expect(
-    resolveChunkedMarkdownTarget({
-      href: "#user-content-fn-1",
-      chunks,
-      footnotes,
-      footnotesIndex: chunks.length,
-    }),
-  ).toEqual({
-    index: chunks.length,
+      pieces.length,
+      () => pieces,
+    );
+  expect(destination("#user-content-fn-2")).toEqual({ index: 0, id: "fn-2" });
+  expect(destination("#user-content-fn-1")).toEqual({
+    index: pieces.length,
     id: "user-content-fn-1",
   });
 });

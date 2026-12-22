@@ -1127,19 +1127,16 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       }
     }).make({
       init: () => [],
-      update: ($, { scopes }) => {
-        const next = [...$.model, scopes.join(",")]
-        return scopes.length > 0 ? $.set(next).viewTransition(["enter"]) : next
-      },
+      update: ($, { scopes }) => [...$.model, scopes.join(",")],
       head: ({ queries }) => [Head.title(`${queries.inboxes.length}`)],
       view: (h) => h.el("p")
     })
     assert.deepStrictEqual(Story.head(Inboxes, []), [Head.title("1")])
     return Effect.gen(function*() {
       const story = yield* Story.make(Inboxes, {})
-      story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A").expectViewTransition(["enter"])
+      story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A")
       // Pruning the last key still calls onChange with an empty change list.
-      story.shared(Scopes, []).expectNoViewTransition()
+      story.shared(Scopes, [])
       assert.deepStrictEqual(story.model, ["a", ""])
       // Returning to an old key must not restore its keepPending mark.
       story.shared(Scopes, ["b"]).keepPending("inboxes").shared(Scopes, ["c"]).shared(Scopes, ["b"])

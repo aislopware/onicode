@@ -1,7 +1,7 @@
 import { voiceMessageDuration } from "@onicode/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/errors";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
+import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { filePreviewDelimiter } from "@onicode/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
@@ -10,6 +10,8 @@ import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import {
+  type FilePreviewDecodeError,
+  isFilePreviewDecodeError,
   filePreviewKind,
   officePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
@@ -27,9 +29,9 @@ import {
   CopyIcon,
   EyeIcon,
   Table2Icon,
-} from "~/icons";
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -49,8 +51,8 @@ import { cn } from "~/lib/utils";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
-import { previewError } from "./previewFailureMessages";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
@@ -62,7 +64,6 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
-import { lineCutMarkdown, useMoreCharactersLabel } from "./shownText";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -170,8 +171,9 @@ export function AttachmentFilePreview(props: {
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
   const gt = useGT();
   const locale = useFormattingLocale();
+  const sizeFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
-  const more = useMoreCharactersLabel();
+  const readMessages = useEffectEvent(() => messages);
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
   const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
@@ -230,9 +232,8 @@ export function AttachmentFilePreview(props: {
   const rendered = renderedPreferred && props.sourceOnly !== true;
   const [revision, setRevision] = useState(0);
   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
-  // Kept as errors and worded at render, so they follow a language switch.
-  const [error, setError] = useState<Error | null>(null);
-  const [contentError, setContentError] = useState<Error | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
@@ -250,7 +251,7 @@ export function AttachmentFilePreview(props: {
         setLocalUrl({ file, url: local.url });
       },
       () => {
-        if (!disposed) setError(translatableError(msg("The attachment is unavailable.")));
+        if (!disposed) setError(readMessages()(msg("The attachment is unavailable.")));
       },
     );
     return () => {
@@ -270,12 +271,17 @@ export function AttachmentFilePreview(props: {
     void refresh()
       .then((url) => {
         if (cancelled) return;
-        if (!url) throw translatableError(msg("Reconnect to the environment and try again."));
+        if (!url)
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         setRemoteUrl(url);
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(previewError(cause, msg("The attachment is unavailable.")));
+        if (!cancelled)
+          setError(
+            thrownErrorMessage(cause, readMessages()) ??
+              readMessages()(msg("The attachment is unavailable.")),
+          );
       });
     return () => {
       cancelled = true;
@@ -301,7 +307,8 @@ export function AttachmentFilePreview(props: {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
         const target = await refresh();
         if (controller.signal.aborted) return;
-        if (!target) throw translatableError(msg("Reconnect to the environment and try again."));
+        if (!target)
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         if (target !== url) {
           setRemoteUrl(target);
@@ -321,12 +328,17 @@ export function AttachmentFilePreview(props: {
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
-        setContentError(previewError(cause, msg("Could not load this file.")));
+        setContentError(
+          isFilePreviewDecodeError(cause)
+            ? cause
+            : (thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not load this file."))),
+        );
     });
     return () => controller.abort();
   }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
-  const failedWith = error ?? (needsText ? contentError : null);
-  const failure = failedWith && thrownErrorMessage(failedWith, messages);
+  const unsupported = needsText && typeof contentError === "object" ? contentError : null;
+  const failure = error ?? (needsText && typeof contentError === "string" ? contentError : null);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
@@ -399,7 +411,7 @@ export function AttachmentFilePreview(props: {
         wordWrap={wordWrap}
       />
     </Suspense>
-  ) : !url || (needsText && !content) ? (
+  ) : !url || (needsText && !content && !unsupported) ? (
     <FileSurfaceLoading />
   ) : needsText && content ? (
     delimiter && rendered ? (
@@ -422,7 +434,7 @@ export function AttachmentFilePreview(props: {
         >
           <div data-markdown-find-row={0}>
             <ChatMarkdown
-              text={lineCutMarkdown(maskMarkdownFrontmatter(content.text), more)}
+              text={maskMarkdownFrontmatter(content.text)}
               cwd={undefined}
               className="mx-auto max-w-4xl px-6 py-5"
             />
@@ -455,7 +467,7 @@ export function AttachmentFilePreview(props: {
         isLocalFile={isLocalFile}
       />
     </Suspense>
-  ) : kind === "pdf" || kind === "html" ? (
+  ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
       src={url}
       title={props.name}
@@ -476,11 +488,7 @@ export function AttachmentFilePreview(props: {
       }
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview
-      src={url}
-      name={props.name}
-      onError={() => setError(translatableError(msg("Unable to load audio.")))}
-    />
+    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
@@ -490,7 +498,7 @@ export function AttachmentFilePreview(props: {
         src={url}
         aria-label={props.name}
         className="max-h-full max-w-full"
-        onError={() => setError(translatableError(msg("Unable to load video.")))}
+        onError={() => setError(gt`Unable to load video.`)}
       />
     </div>
   ) : kind === "image" ? (
@@ -500,15 +508,17 @@ export function AttachmentFilePreview(props: {
       name={props.name}
       mimeType={props.mimeType}
       isLocalFile={isLocalFile}
-      onError={(message) => setError(new Error(message))}
+      onError={setError}
     />
   ) : (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
       <p className="text-sm font-medium">
         <T>No preview for this file</T>
       </p>
-      <p className="max-w-sm text-ui leading-relaxed text-muted-foreground">
-        {extension ? (
+      <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+        {unsupported ? (
+          previewFailureText(unsupported, messages)
+        ) : extension ? (
           <T>
             Save it to open in an app that supports <Var>{extension}</Var> files.
           </T>
@@ -531,7 +541,7 @@ export function AttachmentFilePreview(props: {
       <span className="shrink-0 px-0.5 text-muted-foreground">
         {props.origin ?? gt`Attachment`}
       </span>
-      <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground" />
+      <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
       <span
         aria-current="page"
         dir={textDirection(title)}
@@ -541,7 +551,7 @@ export function AttachmentFilePreview(props: {
       </span>
       {props.sizeBytes > 0 ? (
         <span className="ml-2 shrink-0 text-muted-foreground">
-          {formatAttachmentSize(props.sizeBytes, locale, messages)}
+          {formatAttachmentSize(props.sizeBytes, messages, locale)}
         </span>
       ) : null}
     </div>
@@ -667,7 +677,7 @@ export function AttachmentFilePreview(props: {
       {visibleContent?.truncated ? (
         <FileSurfaceNotice>
           {props.sizeBytes > 0
-            ? gt`Preview limited to the first 1 MB of a ${{ size: props.sizeBytes.toLocaleString(locale) }} byte file. Save the file to read it in full.`
+            ? gt`Preview limited to the first 1 MB of a ${{ size: sizeFormat.format(props.sizeBytes) }} byte file. Save the file to read it in full.`
             : gt`Preview limited to the first 1 MB. Save the file to read it in full.`}
         </FileSurfaceNotice>
       ) : null}

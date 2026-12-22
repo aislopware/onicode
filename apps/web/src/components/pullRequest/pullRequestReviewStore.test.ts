@@ -35,63 +35,6 @@ describe("pull request review drafts", () => {
     expect(usePullRequestReviewStore.getState().summaries["review-a"]).toBe("Revised body");
   });
 
-  it("forgets a summary erased to empty without writing when nothing changed", () => {
-    const listener = vi.fn();
-    const unsubscribe = usePullRequestReviewStore.subscribe(listener);
-    try {
-      usePullRequestReviewStore.getState().setSummary("review-a", "");
-      expect(listener).not.toHaveBeenCalled();
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "Draft");
-      expect(listener).toHaveBeenCalledTimes(1);
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "Draft");
-      expect(listener).toHaveBeenCalledTimes(1);
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "");
-      expect(listener).toHaveBeenCalledTimes(2);
-      expect(usePullRequestReviewStore.getState().summaries).toEqual({});
-
-      usePullRequestReviewStore.getState().setSummary("review-a", "");
-      expect(listener).toHaveBeenCalledTimes(2);
-    } finally {
-      unsubscribe();
-    }
-  });
-
-  it("restores only well-formed drafts and summaries", async () => {
-    const storage = createMemoryStorage();
-    storage.setItem(
-      "onicode:pull-request-review-drafts:v1",
-      JSON.stringify({
-        state: {
-          drafts: [[comment("from-array")]],
-          summaries: { "review-a": "Kept", "review-b": "", "review-c": 3 },
-        },
-        version: 0,
-      }),
-    );
-    vi.stubGlobal("localStorage", storage);
-    vi.resetModules();
-    try {
-      const restored = await import("./pullRequestReviewStore");
-      expect(restored.usePullRequestReviewStore.getState().drafts).toEqual({});
-      expect(restored.usePullRequestReviewStore.getState().summaries).toEqual({
-        "review-a": "Kept",
-      });
-
-      storage.setItem(
-        "onicode:pull-request-review-drafts:v1",
-        JSON.stringify({ state: { drafts: {}, summaries: "hi" }, version: 0 }),
-      );
-      await restored.usePullRequestReviewStore.persist.rehydrate();
-      expect(restored.usePullRequestReviewStore.getState().summaries).toEqual({});
-    } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  });
-
   // regression: #42078 line comments and the summary were lost when the window reloaded
   it("keeps unsubmitted line comments, the summary and a comment across a reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
@@ -129,7 +72,6 @@ describe("pull request review drafts", () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
-    vi.useFakeTimers();
     vi.resetModules();
     try {
       const thisTab = await import("./pullRequestReviewStore");
@@ -139,11 +81,9 @@ describe("pull request review drafts", () => {
       otherTab.usePullRequestReviewStore.getState().addComment("review-b", comment("from-b"));
       otherTab.usePullRequestReviewStore.getState().setSummary("review-b", "Summary B");
       otherTab.usePullRequestReviewStore.getState().setCommentBody("review-b", "Comment B");
-      await vi.runAllTimersAsync();
       window.dispatchEvent(Object.assign(new Event("storage"), { key: storageKey }));
 
       thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Comment A");
-      await vi.runAllTimersAsync();
 
       const saved = JSON.parse(String(sharedStorage.getItem(storageKey))) as {
         state: unknown;
@@ -154,11 +94,8 @@ describe("pull request review drafts", () => {
         commentBodies: { "review-b": "Comment B", "review-a": "Comment A" },
       });
 
-      // A pending debounced write in this tab must not overwrite another tab's clear.
-      thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Stale edit");
       sharedStorage.removeItem(storageKey);
       window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
-      await vi.runAllTimersAsync();
       const cleared = thisTab.usePullRequestReviewStore.getState();
       expect({
         drafts: cleared.drafts,
@@ -167,7 +104,145 @@ describe("pull request review drafts", () => {
       }).toEqual({ drafts: {}, summaries: {}, commentBodies: {} });
       expect(sharedStorage.getItem(storageKey)).toBeNull();
     } finally {
-      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  const storageKey = "onicode:pull-request-review-drafts:v1";
+  const unknownComment = { ...comment("unknown"), position: { kind: "added", newLine: null } };
+  const partlyRestorable = JSON.stringify({
+    state: {
+      drafts: { "review-a": [comment("kept"), unknownComment] },
+      summaries: { "review-a": "Summary A" },
+      commentBodies: {},
+    },
+    version: 0,
+  });
+  const malformedCollection = JSON.stringify({
+    state: { drafts: null, summaries: { "review-a": "Summary A" }, commentBodies: {} },
+    version: 0,
+  });
+  const unreadableSummary = JSON.stringify({
+    state: { drafts: {}, summaries: { "review-a": { text: "unsent" } }, commentBodies: {} },
+    version: 0,
+  });
+  const versionless = JSON.stringify({
+    state: { drafts: {}, summaries: { "review-a": "Summary A" }, commentBodies: {} },
+  });
+  const otherVersion = JSON.stringify({ state: { reviews: [] }, version: 2 });
+
+  it.each([
+    {
+      name: "writes back a comment it could not restore",
+      stored: partlyRestorable,
+      room: 1000,
+      restored: { "review-a": "Summary A" },
+      saved: {
+        state: {
+          drafts: { "review-a": [comment("kept")] },
+          summaries: { "review-a": "Summary A", "review-b": "Summary B" },
+          commentBodies: {},
+          unrestored: [{ drafts: { "review-a": [unknownComment] } }],
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "keeps a summary it could not restore when that pull request is edited",
+      stored: unreadableSummary,
+      edit: "review-a",
+      room: 1000,
+      restored: {},
+      saved: {
+        state: {
+          drafts: {},
+          summaries: { "review-a": "Summary B" },
+          commentBodies: {},
+          unrestored: [{ summaries: { "review-a": { text: "unsent" } } }],
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "restores a value stored without a version",
+      stored: versionless,
+      room: 1000,
+      restored: { "review-a": "Summary A" },
+      saved: {
+        state: {
+          drafts: {},
+          summaries: { "review-a": "Summary A", "review-b": "Summary B" },
+          commentBodies: {},
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "keeps the drafts beside a collection it could not restore",
+      stored: malformedCollection,
+      room: 1000,
+      restored: { "review-a": "Summary A" },
+      saved: {
+        state: {
+          drafts: {},
+          summaries: { "review-a": "Summary A", "review-b": "Summary B" },
+          commentBodies: {},
+          unrestored: [{ drafts: null }],
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "writes back a value of another version",
+      stored: otherVersion,
+      room: 1000,
+      restored: {},
+      saved: {
+        state: {
+          drafts: {},
+          summaries: { "review-b": "Summary B" },
+          commentBodies: {},
+          unrestored: [otherVersion],
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "leaves the stored value alone when storage has no room for both",
+      stored: partlyRestorable,
+      room: 10,
+      restored: { "review-a": "Summary A" },
+      saved: JSON.parse(partlyRestorable) as unknown,
+    },
+  ])("saving a draft $name", async ({ stored, edit = "review-b", room, restored, saved }) => {
+    const values = new Map([[storageKey, stored]]);
+    const quota = stored.length + room;
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        if (value.length > quota) throw new Error("QuotaExceededError");
+        values.set(name, value);
+      },
+      removeItem: (name: string) => void values.delete(name),
+    });
+    vi.resetModules();
+    try {
+      const { usePullRequestReviewStore: store } = await import("./pullRequestReviewStore");
+      expect(store.getState().summaries).toEqual(restored);
+      store.getState().setSummary(edit, "Summary B");
+
+      expect(store.getState().summaries[edit]).toBe("Summary B");
+      expect([...values.keys()]).toEqual([storageKey]);
+      expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
+
+      vi.resetModules();
+      const { usePullRequestReviewStore: reloaded } = await import("./pullRequestReviewStore");
+      const kept = room > 100 ? { ...restored, [edit]: "Summary B" } : restored;
+      expect(reloaded.getState().summaries).toEqual(kept);
+      reloaded.getState().setSummary(edit, "Summary B");
+      expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
+    } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
     }

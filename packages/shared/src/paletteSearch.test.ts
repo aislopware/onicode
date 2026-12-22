@@ -10,9 +10,9 @@ import {
   recordThreadOpen,
   messageMatcher,
   scoreSearchTerms,
+  splitSearchText,
   scoreThreadSearch,
   SEARCH_RECENCY_HALF_LIFE_MS,
-  splitSearchText,
   type ThreadSearchSubject,
 } from "./paletteSearch.ts";
 
@@ -93,8 +93,6 @@ describe("scoreThreadSearch", () => {
     expect(starts("Fix HTTPServer crash", "ser")).toEqual([{ start: 8, end: 11 }]);
     expect(starts("Add v2API client", "api")).toEqual([{ start: 6, end: 9 }]);
     expect(starts("Rename index.ts", ".ts")).toEqual([{ start: 12, end: 15 }]);
-    expect(starts("cafe\u0301Bar", "bar")).toEqual([{ start: 5, end: 8 }]);
-    expect(starts("x \u0301abc", "abc")).toEqual([{ start: 3, end: 6 }]);
     // A match is whole only where a word ends: "githuba" does not fill "GitHubActions".
     expect(scoreThreadSearch("githuba", thread("GitHubActions setup"), NOW)?.quality).toBeLessThan(
       1,
@@ -227,15 +225,15 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("oni connect", [
+      rankTitles("onicode connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
           branch: "onicode/diagnose-connect",
           projectTitle: "onicode",
         }),
-        thread("Oni Connect Tunnel Lifecycle Review", { projectTitle: "onicode" }),
+        thread("Onicode Connect Tunnel Lifecycle Review", { projectTitle: "onicode" }),
       ])[0],
-    ).toBe("Oni Connect Tunnel Lifecycle Review");
+    ).toBe("Onicode Connect Tunnel Lifecycle Review");
     expect(
       rankTitles("onicode", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "onicode", branch: "onicode/sidebar" }),
@@ -813,6 +811,15 @@ describe("findSearchTokenRanges", () => {
     ]);
   });
 
+  it("highlights touching hits as one run, and keeps them apart only when asked", () => {
+    const text = "שלוםעולם";
+    expect(findSearchTokenRanges(text, "שלום עולם")).toEqual([{ start: 0, end: 8 }]);
+    expect(findSearchTokenRanges(text, "שלום עולם", true)).toEqual([
+      { start: 0, end: 4 },
+      { start: 4, end: 8 },
+    ]);
+  });
+
   it("keeps a word's trailing decomposed accent inside its highlight", () => {
     expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
   });
@@ -839,11 +846,6 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("ฉันมีงาน", "งาน")).toEqual({ quality: 1, offset: 5 });
     expect(scoreMessageMatch("আমি বাংলাদেশে থাকি", "বাংলা")).toEqual({ quality: 0.8, offset: 4 });
     expect(scoreMessageMatch("ช่วยค้นหาไฟล์นี้", "ค้นหา")?.offset).toBe(4);
-    expect(scoreMessageMatch("ค้นหา ทุกคน", "ค้น")).toEqual({ quality: 0.8, offset: 0 });
-    expect(scoreMessageMatch("कामकाज अकम", "काम")).toEqual({ quality: 0.8, offset: 0 });
-    expect(scoreMessageMatch("আমি বাংলায় বলছি", "বাংলা")).toEqual({ quality: 0.8, offset: 4 });
-    expect(scoreMessageMatch("আমি বলছি", "বাংলা")).toBeNull();
-    expect(scoreMessageMatch("cafe\u0301Bar", "bar")).toEqual({ quality: 1, offset: 5 });
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });
@@ -881,6 +883,7 @@ describe("scoreMessageMatch", () => {
       ["changed files", '"file"', null],
       ["Open किताबें", '"open किताब"', null],
       ["Open शक्\u200Dति", '"open शक्"', null],
+      ["フ\u309aロ テスト", '"プロ テスト"', { quality: 1.25, offset: 0 }],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }

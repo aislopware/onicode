@@ -26,8 +26,6 @@ export const ProjectCloneSnapshot = Schema.Struct({
   projectId: ProjectId,
   remoteUrl: TrimmedNonEmptyString,
   destinationPath: TrimmedNonEmptyString,
-  /** Final workspace root after post-clone settling (e.g. a nested subdirectory). Older servers omit it. */
-  workspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   repository: Schema.NullOr(SourceControlRepositoryInfo),
   phase: ProjectClonePhase,
   stage: ProjectCloneStage,
@@ -35,8 +33,6 @@ export const ProjectCloneSnapshot = Schema.Struct({
   detail: Schema.NullOr(Schema.String.check(Schema.isMaxLength(PROJECT_CLONE_DETAIL_MAX_LENGTH))),
   /** Git has printed nothing for a while; `detail` is no longer current. Older servers omit it. */
   stalled: Schema.optionalKey(Schema.Boolean),
-  /** Bytes of unfinished Git LFS objects; `detail` repeats it in English for older clients. */
-  lfsDownloadBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   error: Schema.NullOr(Schema.String.check(Schema.isMaxLength(PROJECT_CLONE_ERROR_MAX_LENGTH))),
   startedAt: IsoDateTime,
   endedAt: Schema.NullOr(IsoDateTime),
@@ -92,14 +88,4 @@ export function projectCloneDisplayName(
     .split(separator)
     .filter((segment) => segment.length > 0);
   return segments[segments.length - 1] ?? snapshot.destinationPath;
-}
-
-export function formatGitLfsDownloadSize(bytes: number): string {
-  return bytes >= 1024 ** 3
-    ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
-    : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
-}
-
-export function gitLfsDownloadDetail(bytes: number): string {
-  return `Downloading Git LFS objects: ${formatGitLfsDownloadSize(bytes)} in progress`;
 }

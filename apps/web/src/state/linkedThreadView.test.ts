@@ -22,7 +22,6 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("../connection/onboarding", () => ({
   connectPairing: "connect",
-  connectTailnet: "connectTailnet",
   reachesEnvironment: "reaches",
 }));
 vi.mock("./peerLinks", () => ({

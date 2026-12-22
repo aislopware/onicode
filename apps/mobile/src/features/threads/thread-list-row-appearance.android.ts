@@ -19,10 +19,6 @@ export const THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE = {
   marginHorizontal: 8,
   marginVertical: 2,
 } satisfies ViewStyle;
-const THREAD_LIST_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE = {
-  ...THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
-  marginVertical: 0,
-} satisfies ViewStyle;
 
 export const THREAD_LIST_GROUP_INSETS = {
   headingClassName: "pl-3",
@@ -52,7 +48,6 @@ export function getThreadListRowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
-  grouped = false,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
@@ -60,9 +55,7 @@ export function getThreadListRowAppearance(
     backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
     borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius,
   };
-  const swipeContainerStyle = grouped
-    ? THREAD_LIST_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE
-    : THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE;
+  const swipeContainerStyle = THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE;
 
   return {
     className: undefined,

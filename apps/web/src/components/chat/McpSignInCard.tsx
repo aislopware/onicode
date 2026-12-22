@@ -1,7 +1,7 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon } from "~/icons";
+import { CheckIcon } from "lucide-react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -101,7 +101,9 @@ export function McpSignInCard({
             {gt`Sign in to ${{ server }}`}
           </p>
           {listed?.summary ? (
-            <p className="truncate text-xs text-muted-foreground">{listed.summary}</p>
+            <p dir="auto" className="truncate text-xs text-muted-foreground">
+              {listed.summary}
+            </p>
           ) : null}
         </div>
         <Button type="button" size="xs" className="shrink-0" onClick={() => void begin()}>

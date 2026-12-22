@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * App Store / Google Play screenshot harness (`vp run screenshots:mobile --list`).
+ * App Store / Google Play screenshot harness (`pnpm screenshots:mobile --list`).
  * Shares Metro port 8199 across checkouts (run one at a time; `--skip-build --skip-metro` reuses it).
  * Needs Xcode + AXe (`AXE_PATH`) on iOS, `agent-device` for Duo fold pose, and Android SDK/AVD on Android.
  * Outputs store-validated 24-bit RGB PNGs to `artifacts/app-store/screenshots/`; edit targets in `mobile-showcase.config.ts`.
@@ -635,6 +635,7 @@ function startShowcaseServer(
       String(port),
       "--base-dir",
       baseDir,
+      "--no-browser",
       "--log-level",
       "error",
       workspaceRoot,

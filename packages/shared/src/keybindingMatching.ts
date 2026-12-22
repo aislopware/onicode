@@ -75,6 +75,29 @@ const US_MAC_OPTION_GLYPH_LETTERS: ReadonlyMap<string, string> = new Map([
   ["≈", "x"],
   ["¥", "y"],
   ["Ω", "z"],
+  // macOS US layout Option+Shift+letter glyphs (dead keys E, I, N, U reuse the entries above).
+  ["Å", "a"],
+  ["ı", "b"],
+  ["Ç", "c"],
+  ["Î", "d"],
+  ["Ï", "f"],
+  ["˝", "g"],
+  ["Ó", "h"],
+  ["Ô", "j"],
+  ["\uf8ff", "k"],
+  ["Ò", "l"],
+  ["Â", "m"],
+  ["Ø", "o"],
+  ["∏", "p"],
+  ["Œ", "q"],
+  ["‰", "r"],
+  ["Í", "s"],
+  ["ˇ", "t"],
+  ["◊", "v"],
+  ["„", "w"],
+  ["˛", "x"],
+  ["Á", "y"],
+  ["¸", "z"],
 ]);
 
 export function isMacPlatform(platform: string): boolean {
@@ -137,22 +160,6 @@ export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftK
   return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
 }
 
-const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
-
-/**
- * Ranks a matched shortcut key for an event: a typed symbol ranks first (2),
- * then the bracket a Shift-typed brace stands for (1), then positional fallbacks (0).
- */
-export function shortcutKeyMatchRank(
-  event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">,
-  shortcutKey: string,
-): 0 | 1 | 2 {
-  const typedKey = normalizeEventKey(event.key);
-  const bracketKey = shiftedBracketKey(event);
-  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) || bracketKey ? typedKey : undefined;
-  return shortcutKey === typedSymbol ? 2 : shortcutKey === bracketKey ? 1 : 0;
-}
-
 // French AZERTY types "." on Shift+Comma. Dvorak puts comma and period on
 // letter keys, where falling back to Ctrl+Shift+E would open the effort picker.
 export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
@@ -161,6 +168,17 @@ export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
   if (!event.code?.startsWith("Key")) return undefined;
   return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
 }
+
+// Symbols that Latin layouts (Dvorak, AZERTY) type on a letter key while the letter itself sits
+// elsewhere, so Dvorak's "," on KeyW is Cmd+, not Cmd+W. Non-Latin layouts (Hebrew "'" on KeyW)
+// have no other way to reach the letter and keep the physical fallback.
+const LATIN_LAYOUT_LETTER_KEY_SYMBOLS: ReadonlyMap<string, string> = new Map([
+  ["KeyQ", "'"],
+  ["KeyW", ","],
+  ["KeyE", "."],
+  ["KeyZ", ";"],
+  ["KeyM", ","],
+]);
 
 export function resolveEventKeys(
   event: ShortcutEventLike,
@@ -178,7 +196,10 @@ export function resolveEventKeys(
   const bracketKey = shiftedBracketKey(event);
   if (bracketKey) keys.add(bracketKey);
   // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
-  const typesCharacter = event.key.length === 1 || event.key === "Dead";
+  const typesCharacter =
+    (event.key.length === 1 &&
+      LATIN_LAYOUT_LETTER_KEY_SYMBOLS.get(event.code ?? "") !== layoutKey) ||
+    event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {

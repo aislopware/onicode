@@ -1,10 +1,8 @@
-// oxlint-disable effecttsgo/node-builtin-import -- fixtures need real temp paths and the live environment.
-import * as NodeFS from "node:fs";
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/process-env-in-effect -- fixtures need real temp paths and the live environment.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeStreamConsumers from "node:stream/consumers";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -28,8 +26,7 @@ describe("SpawnWorker", () => {
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const literal = "quote' \" $HOME; * & %PATH%";
-      // The child reports its real cwd; macOS tmpdir sits behind the /var -> /private/var link.
-      const cwd = NodeFS.realpathSync(NodeOS.tmpdir());
+      const cwd = NodeOS.tmpdir();
       const script = `
         const fs = require('node:fs');
         const input = fs.readFileSync(0, 'utf8');
@@ -175,33 +172,6 @@ describe("SpawnWorker", () => {
       });
       const exited = new Promise((resolve) => direct.once("exit", () => resolve(direct.killed)));
       expect(yield* Effect.promise(() => exited)).toBe(true);
-      // A kill before the spawn ack waits for the pid, so it still ends the tree.
-      const early = SpawnWorker.spawnPiped(process.execPath, ["-e", "process.stdin.resume()"], {});
-      using killTree = vi.spyOn(early.worker.pool, "killTree");
-      const earlyExited = new Promise((resolve) => early.once("exit", resolve));
-      early.kill();
-      yield* Effect.promise(() => earlyExited);
-      expect(killTree).toHaveBeenCalledWith(early.pid, expect.any(Function));
-      // A kill from a spawn listener ends the tree once, not again after the listener returns.
-      const onSpawn = SpawnWorker.spawnPiped(
-        process.execPath,
-        ["-e", "process.stdin.resume()"],
-        {},
-      );
-      killTree.mockClear();
-      onSpawn.once("spawn", () => onSpawn.kill());
-      yield* Effect.promise(() => new Promise((resolve) => onSpawn.once("exit", resolve)));
-      expect(killTree).toHaveBeenCalledTimes(1);
-      // Claude's adapter passes its environment view, a Proxy, which postMessage cannot clone.
-      const view = new Proxy({ ...process.env, SPAWN_WORKER_VIEW: "view value" }, {});
-      const viewed = SpawnWorker.spawnPiped(
-        process.execPath,
-        ["-e", "process.stdout.write(process.env.SPAWN_WORKER_VIEW)"],
-        { env: view },
-      );
-      expect(yield* Effect.promise(() => NodeStreamConsumers.text(viewed.stdout))).toBe(
-        "view value",
-      );
       // Windows has no process groups. Node ends a non-detached grandchild with its parent, but a
       // detached one, like a CLI's background shell, outlives it unless the kill ends the tree.
       if (HostProcess.Platform.defaultValue() === "win32") {

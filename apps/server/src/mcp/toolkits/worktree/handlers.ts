@@ -26,7 +26,7 @@ const handlers = {
       const project = yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable));
       if (Option.isNone(project))
         return yield* new OrchestratorMcpFailure({
-          code: "not_found",
+          code: "invalid_request",
           message: "The project was not found.",
         });
       const service = yield* WorktreeMcpService.WorktreeMcpService;
@@ -39,11 +39,11 @@ const handlers = {
         .pipe(Effect.mapError(unavailable));
     }),
   ),
-  oni_worktree_handoff: McpToolAccess.actsAsCaller((input) =>
+  oni_worktree_handoff: McpToolAccess.actsAsCaller((input, activeRunId) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
-      return yield* service.handoff(scope, input);
+      return yield* service.handoff(scope, input, activeRunId);
     }),
   ),
   oni_worktree_status: McpToolAccess.readsAsCaller(() =>

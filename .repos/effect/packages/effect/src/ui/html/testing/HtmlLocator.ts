@@ -10,9 +10,8 @@
  *
  * Hidden elements (the `hidden` attribute or property, `aria-hidden="true"`,
  * `<input type="hidden">`) and their descendants are excluded from role
- * queries, as are inert elements and the content of a closed `<details>`
- * outside its first `<summary>` child. `hidden: true` includes them, but does
- * not make inert elements interactive.
+ * queries, as are inert elements. `hidden: true` includes both, but does not
+ * make inert elements interactive.
  *
  * Inertness comes from `inert` on an element or ancestor, or being outside
  * the topmost modal. The last open modal in document order is treated as
@@ -42,7 +41,7 @@
  * console.log(HtmlLocator.nameOf(tree, HtmlLocator.getByRole(tree, "textbox"))) // "New todo"
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import { matcher, own } from "../../internal/attrs.ts"
@@ -267,22 +266,6 @@ const notShown = <N>(reader: Reader<N>, node: N): boolean => {
     (popover && popoverOpen(reader, node)))
 }
 
-const isClosedDetails = <N>(reader: Reader<N>, node: N): boolean =>
-  reader.tag(node) === "details" && !reader.flag(node, "open")
-
-/** Finds the first `summary` child, looking through structural wrappers such as scene slots. */
-const firstSummary = <N>(reader: Reader<N>, node: N): N | undefined => {
-  for (const child of reader.children(node)) {
-    if (reader.isElement(child)) {
-      if (reader.tag(child) === "summary") return child
-    } else if (reader.text(child) === undefined) {
-      const found = firstSummary(reader, child)
-      if (found !== undefined) return found
-    }
-  }
-  return undefined
-}
-
 /** Approximates top-layer order with document order, including open shadow roots. */
 const topModal = <N>(reader: Reader<N>, root: N): N | undefined => {
   let modal: N | undefined
@@ -369,14 +352,13 @@ const buildIndex = <N>(root: N): Index<N> => {
     hidden: boolean,
     inert: boolean,
     open: ReadonlyArray<N>,
-    inSection: boolean,
-    shownSummary?: N
+    inSection: boolean
   ) => {
     if (!reader.isElement(node)) {
       // A document, a fragment or a structural wrapper isn't indexed, but what it holds is.
       if (reader.text(node) === undefined) {
         for (const child of reader.children(node)) {
-          walk(child, hidden, inert, open, inSection, shownSummary)
+          walk(child, hidden, inert, open, inSection)
         }
       }
       return
@@ -385,8 +367,7 @@ const buildIndex = <N>(root: N): Index<N> => {
     // The topmost modal escapes the inertness around it, not its own.
     const inertHere = reader.flag(node, "inert") ||
       (inert && node !== modal)
-    const isHiddenHere = (hidden && node !== shownSummary) ||
-      isHidden(reader, node)
+    const isHiddenHere = hidden || isHidden(reader, node)
     const explicit = reader.attr(node, "role")?.trim().split(/\s+/)[0]
     const entry: Entry<N> = {
       node,
@@ -411,12 +392,10 @@ const buildIndex = <N>(root: N): Index<N> => {
     const childSection = inSection || sectioning.has(tag)
     const host = isDom(node) &&
       (node as unknown as globalThis.Element).shadowRoot != null
-    const collapsed = !isHiddenHere && isClosedDetails(reader, node)
-    const summary = collapsed ? firstSummary(reader, node) : undefined
     for (const child of reader.children(node)) {
       walk(
         child,
-        isHiddenHere || collapsed,
+        isHiddenHere,
         host
           ? slottedInert(
             node as globalThis.Node,
@@ -426,8 +405,7 @@ const buildIndex = <N>(root: N): Index<N> => {
           )
           : inertHere,
         childOpen,
-        childSection,
-        summary
+        childSection
       )
     }
   }
@@ -613,7 +591,7 @@ const levelOf = <N>(reader: Reader<N>, node: N): number | undefined => {
  * hidden and inert elements for inspection; simulated user actions still
  * refuse inert targets.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -682,7 +660,7 @@ const select = <N>(
  * Every element under `root`, `root` included, with role `role` and matching
  * `options`, in document order.
  *
- * @stability experimental
+ * @stability unstable
  * @category queries
  * @since 4.2.0
  */
@@ -703,7 +681,7 @@ export const queryAllByRole: {
  * The one element under `root` with role `role` and matching `options`.
  * Throws when there's none or several, listing the roles and names there are.
  *
- * @stability experimental
+ * @stability unstable
  * @category queries
  * @since 4.2.0
  */
@@ -736,7 +714,7 @@ const describeIndex = <N>(index: Index<N>): string => {
  * and attributes, else `undefined`. `root` is the tree it's in, which decides
  * the role of `header` and `footer`.
  *
- * @stability experimental
+ * @stability unstable
  * @category getters
  * @since 4.2.0
  */
@@ -751,7 +729,7 @@ export const roleOf: {
  * its content for roles named by their content, then `title` and
  * `placeholder`.
  *
- * @stability experimental
+ * @stability unstable
  * @category getters
  * @since 4.2.0
  */
@@ -768,7 +746,7 @@ export const nameOf: {
  * A `Locator` for elements with role `role` and matching `options`, to
  * combine with `Locator.inside` and the other locators.
  *
- * @stability experimental
+ * @stability unstable
  * @category locators
  * @since 4.2.0
  */
@@ -808,7 +786,7 @@ export const role = (
  * console.log(Locator.get(tree, HtmlLocator.label("Zip code")) === tree.children[1]) // true
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @category locators
  * @since 4.2.0
  */
@@ -875,7 +853,7 @@ const isLabelable = <N>(reader: Reader<N>, node: N): boolean => {
 /**
  * The elements whose `placeholder` is `text`.
  *
- * @stability experimental
+ * @stability unstable
  * @category locators
  * @since 4.2.0
  */
@@ -897,7 +875,7 @@ export const placeholder = (text: string): Locator.Locator => Locator.attr("plac
  * console.log(HtmlLocator.dialogState(dialog)) // "modal"
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @category getters
  * @since 4.2.0
  */
@@ -937,7 +915,7 @@ export const dialogState = (node: unknown): "closed" | "open" | "modal" => {
  * ```
  *
  * @see {@link checked} for a checkbox or radio button
- * @stability experimental
+ * @stability unstable
  * @category getters
  * @since 4.2.0
  */
@@ -970,7 +948,7 @@ export const value = (node: unknown): string | undefined => {
  * ```
  *
  * @see {@link value} for a field's text
- * @stability experimental
+ * @stability unstable
  * @category getters
  * @since 4.2.0
  */
@@ -991,7 +969,7 @@ export const checked = (node: unknown): boolean | undefined => isChecked(readerO
  * console.log(HtmlLocator.popoverState(menu)) // "closed"
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @category getters
  * @since 4.2.0
  */
@@ -1010,7 +988,8 @@ export const isRendered = <N>(path: ReadonlyArray<N>): boolean => {
   return path.every((at, i) =>
     !reader.flag(at, "hidden") && reader.tag(at) !== "template" &&
     !notShown(reader, at) &&
-    (i === 0 || !isClosedDetails(reader, at) || path.includes(firstSummary(reader, at)!))
+    (i === 0 || reader.tag(at) !== "details" || reader.flag(at, "open") ||
+      reader.children(at).find((child) => reader.isElement(child) && reader.tag(child) === "summary") === path[i - 1])
   )
 }
 
@@ -1087,7 +1066,7 @@ const refuseInert = (step: string, element: globalThis.Element): void => {
  * checkbox or radio button changes and fires `input` and `change`.
  * Throws on an inert element.
  *
- * @stability experimental
+ * @stability unstable
  * @category actions
  * @since 4.2.0
  */
@@ -1100,7 +1079,7 @@ export const click = (element: globalThis.Element): void => {
  * Types into a text field as the user would: replaces its value with `value`
  * and fires `input`, then `change`. Throws on an inert element.
  *
- * @stability experimental
+ * @stability unstable
  * @category actions
  * @since 4.2.0
  */
@@ -1125,7 +1104,7 @@ export const type = (element: globalThis.Element, value: string): void => {
  * Presses `key` on `element`: fires `keydown`, then `keyup`. Throws on an
  * inert element.
  *
- * @stability experimental
+ * @stability unstable
  * @category actions
  * @since 4.2.0
  */
@@ -1159,7 +1138,7 @@ export const keydown = (
  * Submits `form`, or the form `element` belongs to, as pressing Enter in it
  * would. Throws on an inert element.
  *
- * @stability experimental
+ * @stability unstable
  * @category actions
  * @since 4.2.0
  */

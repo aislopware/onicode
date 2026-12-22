@@ -1,20 +1,8 @@
+import { reviewGuideState } from "@onicode/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideResult } from "@onicode/contracts";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../../i18n/messages";
-
-export function reviewGuideState(data: PullRequestReviewGuideResult | null) {
-  const guide = data?.guide ?? null;
-  return {
-    guide,
-    running: data?.run?._tag === "Running",
-    stale: guide !== null && data?.currentHeadSha != null && guide.headSha !== data.currentHeadSha,
-    failure:
-      data?.run?._tag === "Failed" && data.run.headSha === data.currentHeadSha
-        ? data.run.detail
-        : null,
-  };
-}
 
 export function guideNoticeState(
   state: {

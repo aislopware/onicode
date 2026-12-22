@@ -257,10 +257,7 @@ export const makeUnsafe = <A extends DateTime.DateTime.Input>(input: A): DateTim
     setPartsDate(date, input)
     return fromDateUnsafe(date) as DateTime.DateTime.PreserveZone<A>
   } else if (typeof input === "string" && !hasZone(input) && !dateOnlyRegExp.test(input)) {
-    const date = new Date(input + "Z")
-    // `Date.parse` rejects "Z" after a 12-hour time ("1/15/2024 10:00 PMZ")
-    const utc = isNaN(date.getTime()) ? new Date(input + " UTC") : date
-    return fromDateUnsafe(utc) as DateTime.DateTime.PreserveZone<A>
+    return fromDateUnsafe(new Date(input + "Z")) as DateTime.DateTime.PreserveZone<A>
   }
   return fromDateUnsafe(new Date(input)) as DateTime.DateTime.PreserveZone<A>
 }
@@ -509,12 +506,11 @@ export const zoneMakeLocal = (): DateTime.TimeZone.Named => {
 }
 
 const offsetZoneRegExp = /^(?:GMT)?[+-]/
-const standaloneOffsetRegExp = /^(?:GMT)?([+-])([01]\d|2[0-3]):?([0-5]\d)$/
 
 /** @internal */
 export const zoneFromString = (zone: string): Option.Option<DateTime.TimeZone> => {
   if (offsetZoneRegExp.test(zone)) {
-    const offset = parseOffset(zone, standaloneOffsetRegExp)
+    const offset = parseOffset(zone)
     return offset === null ? Option.none() : Option.some(zoneMakeOffset(offset))
   }
   return zoneMakeNamed(zone)
@@ -819,47 +815,36 @@ export const setPartsUtc: {
 
 const constDayMillis = 24 * 60 * 60 * 1000
 
-const clampBeforeGap = (
-  adjustedMillis: number,
-  lo: number,
-  hi: number,
-  zone: DateTime.TimeZone.Named
-): DateTime.Zoned => {
-  while (lo + 1 < hi) {
-    const mid = lo + Math.floor((hi - lo) / 2)
-    if (toDate(makeZonedProto(mid, zone)).getTime() <= adjustedMillis) {
-      lo = mid
-    } else {
-      hi = mid
-    }
-  }
-  return makeZonedProto(lo, zone)
-}
-
 const makeZonedFromAdjusted = (
   adjustedMillis: number,
   zone: DateTime.TimeZone,
-  disambiguation: DateTime.Disambiguation | "endOf"
+  disambiguation: DateTime.Disambiguation
 ): DateTime.Zoned => {
   if (zone._tag === "Offset") {
     return makeZonedProto(adjustedMillis - zone.offset, zone)
   }
   const beforeOffset = calculateNamedOffset(
     adjustedMillis - constDayMillis,
+    adjustedMillis,
     zone
   )
   const afterOffset = calculateNamedOffset(
     adjustedMillis + constDayMillis,
+    adjustedMillis,
     zone
   )
+  // If there is no transition, we can return early
   if (beforeOffset === afterOffset) {
     return makeZonedProto(adjustedMillis - beforeOffset, zone)
   }
   const isForwards = beforeOffset < afterOffset
   const transitionMillis = beforeOffset - afterOffset
+  // If the transition is forwards, we only need to check if we should move the
+  // local wall clock time forward if it is inside the gap
   if (isForwards) {
     const currentAfterOffset = calculateNamedOffset(
       adjustedMillis - afterOffset,
+      adjustedMillis,
       zone
     )
     if (currentAfterOffset === afterOffset) {
@@ -867,7 +852,7 @@ const makeZonedFromAdjusted = (
     }
     const before = makeZonedProto(adjustedMillis - beforeOffset, zone)
     const beforeAdjustedMillis = toDate(before).getTime()
-    // A failed round trip identifies a wall-clock time skipped by the transition.
+    // If the wall clock time has changed, we are inside the gap
     if (adjustedMillis !== beforeAdjustedMillis) {
       switch (disambiguation) {
         case "reject": {
@@ -877,50 +862,48 @@ const makeZonedFromAdjusted = (
         case "earlier":
           return makeZonedProto(adjustedMillis - afterOffset, zone)
 
-        case "endOf":
-          return clampBeforeGap(
-            adjustedMillis,
-            adjustedMillis - afterOffset,
-            adjustedMillis - beforeOffset,
-            zone
-          )
-
         case "compatible":
         case "later":
           return before
       }
     }
+    // The wall clock time is in the earlier offset, so we use that
     return before
   }
 
   const currentBeforeOffset = calculateNamedOffset(
     adjustedMillis - beforeOffset,
+    adjustedMillis,
     zone
   )
+  // The wall clock time is in the earlier offset, so we use that
   if (currentBeforeOffset === beforeOffset) {
     if (disambiguation === "earlier" || disambiguation === "compatible") {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
     }
     const laterOffset = calculateNamedOffset(
       adjustedMillis - beforeOffset + transitionMillis,
+      adjustedMillis + transitionMillis,
       zone
     )
     if (laterOffset === beforeOffset) {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
     }
-    // Both offsets map to the requested wall-clock time.
+    // If the offset changed in this period, then we are inside the period where
+    // the wall clock time occurs twice, once in the earlier offset and once in
+    // the later offset.
     if (disambiguation === "reject") {
       const formatted = new Date(adjustedMillis).toISOString()
       throw new RangeError(`Ambiguous time: ${formatted} occurs twice in time zone ${zone.id}`)
     }
-    // Calendar ends select the later occurrence of a repeated wall-clock time.
+    // If the disambiguation is "later", we return the later offset below
   }
   return makeZonedProto(adjustedMillis - afterOffset, zone)
 }
 
-const offsetRegExp = /([+-])([01]\d|2[0-3]):?([0-5]\d)$/
-const parseOffset = (offset: string, regExp: RegExp = offsetRegExp): number | null => {
-  const match = regExp.exec(offset)
+const offsetRegExp = /([+-])(\d{2}):?(\d{2})$/
+const parseOffset = (offset: string): number | null => {
+  const match = offsetRegExp.exec(offset)
   if (match === null) {
     return null
   }
@@ -930,6 +913,7 @@ const parseOffset = (offset: string, regExp: RegExp = offsetRegExp): number | nu
 
 const calculateNamedOffset = (
   utcMillis: number,
+  adjustedMillis: number,
   zone: DateTime.TimeZone.Named
 ): number => {
   const offset = zone.format.formatToParts(utcMillis).find((_) => _.type === "timeZoneName")?.value ?? ""
@@ -938,24 +922,10 @@ const calculateNamedOffset = (
   }
   const result = parseOffset(offset)
   if (result === null) {
-    return zonedOffset(makeZonedProto(utcMillis, zone))
+    // fallback to using the adjusted date
+    return zonedOffset(makeZonedProto(adjustedMillis, zone))
   }
   return result
-}
-
-const mutateInternal = (
-  self: DateTime.DateTime,
-  f: (date: Date) => void,
-  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
-): DateTime.DateTime => {
-  if (self._tag === "Utc") {
-    const date = toDateUtc(self)
-    f(date)
-    return makeUtc(date.getTime())
-  }
-  const date = toDate(self)
-  f(date)
-  return makeZonedFromAdjusted(date.getTime(), self.zone, disambiguation)
 }
 
 /** @internal */
@@ -968,16 +938,26 @@ export const mutate: {
   }): A
 } = dual(isDateTimeArgs, (self: DateTime.DateTime, f: (date: Date) => void, options?: {
   readonly disambiguation?: DateTime.Disambiguation | undefined
-}): DateTime.DateTime => mutateInternal(self, f, options?.disambiguation))
+}): DateTime.DateTime => {
+  if (self._tag === "Utc") {
+    const date = toDateUtc(self)
+    f(date)
+    return makeUtc(date.getTime())
+  }
+  const adjustedDate = toDate(self)
+  const newAdjustedDate = new Date(adjustedDate.getTime())
+  f(newAdjustedDate)
+  return makeZonedFromAdjusted(newAdjustedDate.getTime(), self.zone, options?.disambiguation ?? "compatible")
+})
 
-// Preserve the input offset when valid so rounding stays in the same occurrence of a repeated hour.
+// Keep the input offset when valid for the updated wall-clock time so repeated hours stay in the same occurrence.
 const mutateWithOffset = (
   self: DateTime.DateTime,
   f: (date: Date) => void,
-  disambiguation: DateTime.Disambiguation | "endOf" = "compatible"
+  disambiguation: DateTime.Disambiguation = "compatible"
 ): DateTime.DateTime => {
   if (self._tag === "Utc" || self.zone._tag === "Offset") {
-    return mutateInternal(self, f, disambiguation)
+    return mutate(self, f, { disambiguation })
   }
   const date = toDate(self)
   const offset = date.getTime() - Math.trunc(self.epochMilliseconds)
@@ -1141,10 +1121,10 @@ const mutateRounding = (
   self: DateTime.DateTime,
   part: DateTime.DateTime.UnitSingular,
   f: (date: Date) => void,
-  disambiguation?: DateTime.Disambiguation | "endOf"
+  disambiguation?: DateTime.Disambiguation
 ): DateTime.DateTime =>
   part === "day" || part === "week" || part === "month" || part === "year"
-    ? mutateInternal(self, f, disambiguation)
+    ? mutate(self, f, { disambiguation })
     : mutateWithOffset(self, f, disambiguation)
 
 const startOfDate = (date: Date, part: DateTime.DateTime.UnitSingular, options?: {
@@ -1251,7 +1231,7 @@ export const endOf: {
   }): A
 } = dual(isDateTimeArgs, (self: DateTime.DateTime, part: DateTime.DateTime.UnitSingular, options?: {
   readonly weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined
-}): DateTime.DateTime => mutateRounding(self, part, (date) => endOfDate(date, part, options), "endOf"))
+}): DateTime.DateTime => mutateRounding(self, part, (date) => endOfDate(date, part, options), "later"))
 
 /** @internal */
 export const nearest: {
@@ -1286,6 +1266,13 @@ export const nearest: {
 // formatting
 // =============================================================================
 
+const intlTimeZone = (self: DateTime.TimeZone): string => {
+  if (self._tag === "Named") {
+    return self.id
+  }
+  return offsetToString(self.offset)
+}
+
 /** @internal */
 export const format: {
   (
@@ -1311,17 +1298,15 @@ export const format: {
     }
     | undefined
 ): string => {
-  const timeZone = options?.timeZone
   try {
     return new Intl.DateTimeFormat(options?.locale, {
-      ...options,
-      timeZone: timeZone !== undefined ? timeZone : self._tag === "Utc" ? "UTC" : zoneToString(self.zone)
+      timeZone: self._tag === "Utc" ? "UTC" : intlTimeZone(self.zone),
+      ...options
     }).format(self.epochMilliseconds)
   } catch {
-    // runtimes without fixed-offset support format the adjusted date in UTC
     return new Intl.DateTimeFormat(options?.locale, {
-      ...options,
-      timeZone: timeZone === undefined ? "UTC" : timeZone
+      timeZone: "UTC",
+      ...options
     }).format(toDate(self))
   }
 })

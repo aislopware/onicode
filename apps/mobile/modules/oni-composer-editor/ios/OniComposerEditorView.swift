@@ -122,19 +122,13 @@ private final class ComposerTextView: UITextView {
   ])
 
   var onPasteImages: (([String]) -> Void)?
-  /// Loading an image can outlast a tap on Send, so JS holds the send from the start of a read.
-  var onImageReadStart: ((Int, Int) -> Void)?
-  /// Ends every read that started, with no files when none loaded.
-  var onImageReadEnd: ((Int, [String]) -> Void)?
-  private var lastImageReadId = 0
+  /// Change in how many pasted images are still loading: +n when a paste is accepted, -n once it settles.
+  var onPasteImagesPending: ((Int) -> Void)?
   var imagePasteGeneration = 0
   var onPasteContext: (([String: String]) -> Void)?
   var onPasteText: ((String, NSRange) -> Void)?
   var clipboardFragment = ""
   var onSubmit: ((Bool) -> Void)?
-  var onRecallPrompt: ((Bool) -> Void)?
-  /// JS turns this on while the draft is empty or still shows a recalled prompt unedited.
-  var promptRecallEnabled = false
   var isReadOnly = false
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.max
@@ -142,28 +136,7 @@ private final class ComposerTextView: UITextView {
   /// JS supplies the actual send outcomes so the iPad Command-hold HUD names the configured actions.
   var submitTitle = "Send Message"
   var alternateSubmitTitle = "Send Message"
-  var newLineTitle = "New Line"
-  var previousPromptTitle = "Previous Prompt"
-  var nextPromptTitle = "Next Prompt"
-  var pasteAsTextTitle = "Paste as Text"
   private var bypassTextPasteInterception = false
-  private let ownedTextStorage: NSTextStorage
-
-  // `init(usingTextLayoutManager:)` never runs this class's property initializers.
-  init() {
-    ownedTextStorage = NSTextStorage()
-    let layoutManager = NSLayoutManager()
-    ownedTextStorage.addLayoutManager(layoutManager)
-    let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-    container.widthTracksTextView = true
-    layoutManager.addTextContainer(container)
-    super.init(frame: .zero, textContainer: container)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) is unavailable")
-  }
 
   override var keyCommands: [UIKeyCommand]? {
     var commands = super.keyCommands ?? []
@@ -192,7 +165,7 @@ private final class ComposerTextView: UITextView {
         modifierFlags: .shift,
         action: #selector(insertNewline(_:))
       )
-      newline.discoverabilityTitle = newLineTitle
+      newline.discoverabilityTitle = "New Line"
       newline.wantsPriorityOverSystemBehavior = true
       commands.append(newline)
     } else {
@@ -214,33 +187,13 @@ private final class ComposerTextView: UITextView {
       submitAlternate.wantsPriorityOverSystemBehavior = true
       commands.append(submitAlternate)
     }
-    if canRecallPrompt(older: true) {
-      let older = UIKeyCommand(
-        input: UIKeyCommand.inputUpArrow,
-        modifierFlags: [],
-        action: #selector(recallOlderPrompt(_:))
-      )
-      older.discoverabilityTitle = previousPromptTitle
-      older.wantsPriorityOverSystemBehavior = true
-      commands.append(older)
-    }
-    if canRecallPrompt(older: false) {
-      let newer = UIKeyCommand(
-        input: UIKeyCommand.inputDownArrow,
-        modifierFlags: [],
-        action: #selector(recallNewerPrompt(_:))
-      )
-      newer.discoverabilityTitle = nextPromptTitle
-      newer.wantsPriorityOverSystemBehavior = true
-      commands.append(newer)
-    }
     if textPasteThresholdBytes > 0 {
       let pasteAsText = UIKeyCommand(
         input: "v",
         modifierFlags: [.command, .shift],
         action: #selector(pasteInline(_:))
       )
-      pasteAsText.discoverabilityTitle = pasteAsTextTitle
+      pasteAsText.discoverabilityTitle = "Paste as Text"
       pasteAsText.wantsPriorityOverSystemBehavior = true
       commands.append(pasteAsText)
     }
@@ -262,25 +215,6 @@ private final class ComposerTextView: UITextView {
     insertText("\n")
   }
 
-  /// Up recalls from the first line and Down from the last; on any other line the arrow moves the caret.
-  private func canRecallPrompt(older: Bool) -> Bool {
-    guard promptRecallEnabled, isEditable, !isReadOnly, markedTextRange == nil,
-          let selection = selectedTextRange, selection.isEmpty else { return false }
-    let caret = caretRect(for: selection.start)
-    let edge = caretRect(for: older ? beginningOfDocument : endOfDocument)
-    return caret.midY >= edge.minY && caret.midY <= edge.maxY
-  }
-
-  @objc private func recallOlderPrompt(_ sender: UIKeyCommand) {
-    guard canRecallPrompt(older: true) else { return }
-    onRecallPrompt?(true)
-  }
-
-  @objc private func recallNewerPrompt(_ sender: UIKeyCommand) {
-    guard canRecallPrompt(older: false) else { return }
-    onRecallPrompt?(false)
-  }
-
   @objc private func pasteInline(_ sender: UIKeyCommand) {
     guard !isReadOnly else {
       return
@@ -291,15 +225,8 @@ private final class ComposerTextView: UITextView {
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == #selector(submitMessage(_:)) || action == #selector(submitMessageAlternate(_:))
-      || action == #selector(insertNewline(_:)) {
+    if action == #selector(submitMessage(_:)) || action == #selector(insertNewline(_:)) {
       return isEditable && !isReadOnly && markedTextRange == nil
-    }
-    if action == #selector(recallOlderPrompt(_:)) {
-      return canRecallPrompt(older: true)
-    }
-    if action == #selector(recallNewerPrompt(_:)) {
-      return canRecallPrompt(older: false)
     }
     if isReadOnly && Self.readOnlyActions.contains(NSStringFromSelector(action)) {
       return false
@@ -369,19 +296,10 @@ private final class ComposerTextView: UITextView {
       return
     }
     // read() sees only the first item; native paste keeps every item of a longer pasteboard.
-    if !bypassTextPasteInterception, pasteboard.numberOfItems == 1 {
-      var context = context
-      if context["html", default: ""].isEmpty, let rtf = OniComposerClipboard.rtfLinks(pasteboard) {
-        context["html"] = rtf.html
-        if context["text", default: ""].isEmpty { context["text"] = rtf.text }
-      }
-      let text = context["text", default: ""]
-      // JS restores links onto the plain text, so a pasteboard without one pastes natively.
-      if OniComposerClipboard.hasThreadLink(text) ||
-        (!text.isEmpty && OniComposerClipboard.hasWebLink(context["html", default: ""])) {
-        onPasteContext?(context)
-        return
-      }
+    if !bypassTextPasteInterception, pasteboard.numberOfItems == 1,
+       OniComposerClipboard.hasThreadLink(context["text", default: ""]) {
+      onPasteContext?(context)
+      return
     }
     super.paste(sender)
   }
@@ -431,9 +349,7 @@ private final class ComposerTextView: UITextView {
   func loadImages(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     let generation = imagePasteGeneration
-    lastImageReadId += 1
-    let readId = lastImageReadId
-    onImageReadStart?(readId, providers.count)
+    onPasteImagesPending?(providers.count)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
@@ -463,13 +379,19 @@ private final class ComposerTextView: UITextView {
     }
 
     group.notify(queue: .main) { [weak self] in
-      guard let self else {
+      guard let self, self.imagePasteGeneration == generation else {
         return
       }
-      let urls: [String] = (self.isReadOnly || self.imagePasteGeneration != generation) ? [] : images.compactMap { $0 }.compactMap {
+      defer { self.onPasteImagesPending?(-providers.count) }
+      guard !self.isReadOnly else {
+        return
+      }
+      let urls = images.compactMap { $0 }.compactMap {
         Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension)
       }
-      self.onImageReadEnd?(readId, urls)
+      if !urls.isEmpty {
+        self.onPasteImages?(urls)
+      }
     }
   }
 
@@ -544,29 +466,20 @@ private final class ComposerTextView: UITextView {
   }
 
   private static let passthroughImageTypes: [(type: UTType, fileExtension: String)] = [
-    (.jpeg, "jpg"), (.png, "png"), (.webP, "webp"),
+    (.gif, "gif"), (.jpeg, "jpg"), (.heic, "heic"), (.png, "png"), (.webP, "webp"),
   ]
 
-  /// A GIF keeps its frames only as GIF; otherwise providers list representations best first.
-  /// HEIC is not a send type and JS re-encodes it as JPEG, so it is the last resort.
+  /// Providers list representations best first, so the first supported one is the original.
   private static func passthroughImageType(
     of provider: NSItemProvider
   ) -> (type: UTType, fileExtension: String)? {
-    let identifiers = provider.registeredTypeIdentifiers
-    let registered = identifiers.compactMap { UTType($0) }
-    if registered.contains(where: { $0.conforms(to: .gif) }) {
-      return (.gif, "gif")
-    }
-    // A provider holding only a UIImage lists exactly the types it synthesizes from decoded pixels.
-    if Set(identifiers) == Set(UIImage.writableTypeIdentifiersForItemProvider) {
-      return nil
-    }
-    for type in registered {
-      if let match = passthroughImageTypes.first(where: { type.conforms(to: $0.type) }) {
+    for identifier in provider.registeredTypeIdentifiers {
+      guard let registered = UTType(identifier) else { continue }
+      if let match = passthroughImageTypes.first(where: { registered.conforms(to: $0.type) }) {
         return match
       }
     }
-    return registered.contains(where: { $0.conforms(to: .heic) }) ? (.heic, "heic") : nil
+    return nil
   }
 
   private static func writeTemporaryImage(_ image: UIImage) -> String? {
@@ -619,7 +532,7 @@ private final class ComposerTextView: UITextView {
 public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDropDelegate, UIGestureRecognizerDelegate {
   // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to
   // TextKit 1 mid-edit; that swap can leave typed text laid out but never drawn.
-  private let textView = ComposerTextView()
+  private let textView = ComposerTextView(usingTextLayoutManager: false)
   private let placeholderLabel = UILabel()
   private var placeholder = ""
   private var placeholderHint = ""
@@ -660,9 +573,8 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
   let onComposerFocus = EventDispatcher()
   let onComposerBlur = EventDispatcher()
   let onComposerSubmit = EventDispatcher()
-  let onComposerRecallPrompt = EventDispatcher()
   let onComposerPasteImages = EventDispatcher()
-  let onComposerImageReadStart = EventDispatcher()
+  let onComposerPasteImagesPending = EventDispatcher()
   let onComposerContextPress = EventDispatcher()
   let onComposerPasteContext = EventDispatcher()
   let onComposerPasteText = EventDispatcher()
@@ -695,12 +607,9 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
       guard let self else { return }
       self.onComposerPasteImages(["uris": urls, "resetGeneration": self.resetGeneration])
     }
-    textView.onImageReadStart = { [weak self] readId, images in
-      self?.onComposerImageReadStart(["readId": readId, "images": images])
-    }
-    textView.onImageReadEnd = { [weak self] readId, urls in
+    textView.onPasteImagesPending = { [weak self] delta in
       guard let self else { return }
-      self.onComposerPasteImages(["uris": urls, "readId": readId, "resetGeneration": self.resetGeneration])
+      self.onComposerPasteImagesPending(["delta": delta, "resetGeneration": self.resetGeneration])
     }
     textView.onPasteContext = { [weak self] context in
       guard let self else { return }
@@ -731,9 +640,6 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
     }
     textView.onSubmit = { [weak self] alternate in
       self?.onComposerSubmit(["alternate": alternate])
-    }
-    textView.onRecallPrompt = { [weak self] older in
-      self?.onComposerRecallPrompt(["direction": older ? "backward" : "forward"])
     }
     let contextTap = UITapGestureRecognizer(target: self, action: #selector(openContext(_:)))
     contextTap.cancelsTouchesInView = false
@@ -1046,23 +952,12 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
     textView.enterBehavior = ComposerEnterBehavior(rawValue: behavior) ?? .send
   }
 
-  func setPromptRecallEnabled(_ enabled: Bool) {
-    textView.promptRecallEnabled = enabled
-  }
-
   func setSubmitTitle(_ title: String) {
     textView.submitTitle = title
   }
 
   func setAlternateSubmitTitle(_ title: String) {
     textView.alternateSubmitTitle = title
-  }
-
-  func setKeyCommandTitles(_ titles: [String: String]) {
-    textView.newLineTitle = titles["newLine"] ?? "New Line"
-    textView.previousPromptTitle = titles["previousPrompt"] ?? "Previous Prompt"
-    textView.nextPromptTitle = titles["nextPrompt"] ?? "Next Prompt"
-    textView.pasteAsTextTitle = titles["pasteAsText"] ?? "Paste as Text"
   }
 
   func setTextPasteThresholdBytes(_ threshold: Int) {

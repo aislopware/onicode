@@ -17,12 +17,7 @@ import {
   resolveSelectableModel,
 } from "@onicode/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
-import {
-  type LegacyClientSettings,
-  splitStoredClientSettings,
-  type StoredClientSettings,
-  type UnifiedSettings,
-} from "@onicode/contracts/settings";
+import { type ClientSettings, UnifiedSettings } from "@onicode/contracts/settings";
 import { resolveModelPreferences } from "@onicode/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
@@ -85,7 +80,6 @@ function appendUnavailableDynamicModelSelection(
   provider: ProviderDriverKind,
   selectedModel: string | null | undefined,
   hiddenModels: ReadonlyArray<string>,
-  keepHiddenSelection = false,
 ): AppModelOption[] {
   if (!hasRuntimeModelCatalog(provider)) return options;
   const slug = normalizeCustomModelSlug(selectedModel);
@@ -93,7 +87,7 @@ function appendUnavailableDynamicModelSelection(
   if (isRuntimeModelDefaultAlias(provider, slug)) return options;
 
   if (resolveSelectableModel(provider, slug, rawModels) !== null) return options;
-  if (!keepHiddenSelection && hiddenModels.includes(slug)) return options;
+  if (hiddenModels.includes(slug)) return options;
   if (options.some((option) => option.slug === slug)) return options;
 
   return [...options, { slug, name: slug, isCustom: false, isUnavailable: true }];
@@ -216,10 +210,7 @@ export function getAppModelOptionsForInstance(
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
   // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
-  listOptions?: {
-    readonly keepHiddenSelection?: boolean;
-    readonly keepUnavailableSelection?: boolean;
-  },
+  listOptions?: { readonly keepHiddenSelection?: boolean },
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
     .filter((model) => !model.isCustom)
@@ -248,19 +239,16 @@ export function getAppModelOptionsForInstance(
   }
 
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
-  const keptSlug = listOptions?.keepHiddenSelection
-    ? (resolveSelectableModel(entry.driverKind, selectedModel, options) ??
-      normalizeCustomModelSlug(selectedModel))
-    : null;
-  const filtered = applyInstanceModelPreferences(options, preferences, keptSlug);
-  if (listOptions?.keepUnavailableSelection === false) return filtered;
   return appendUnavailableDynamicModelSelection(
-    filtered,
+    applyInstanceModelPreferences(
+      options,
+      preferences,
+      listOptions?.keepHiddenSelection ? selectedModel : null,
+    ),
     entry.models,
     entry.driverKind,
     selectedModel,
     preferences.hiddenModels,
-    listOptions?.keepHiddenSelection === true,
   );
 }
 
@@ -298,10 +286,7 @@ export function resolveAppModelSelectionForInstance(
     resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
       ? selectedModel
       : null,
-    {
-      keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true,
-      keepUnavailableSelection: resolutionOptions?.preserveUnavailableSelection === true,
-    },
+    { keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true },
   );
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
@@ -312,8 +297,7 @@ export function resolveAppModelSelectionForInstance(
     const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (
       unavailableSelection &&
-      (resolutionOptions.preserveHiddenSelection === true ||
-        !hiddenModels.includes(unavailableSelection)) &&
+      !hiddenModels.includes(unavailableSelection) &&
       resolveSelectableModel(entry.driverKind, selectedModel, entry.models) === null &&
       !isRuntimeModelDefaultAlias(entry.driverKind, unavailableSelection)
     ) {
@@ -340,20 +324,13 @@ export function resolveEffectiveDefaultModelSelection(
 }
 
 export function defaultModelSelectionsAreMixed(
-  clientSettings: StoredClientSettings,
+  clientSettings: ClientSettings,
   targets: ReadonlyArray<{
     projectId: ProjectId | null;
     settings: ServerSettings;
     providers: ReadonlyArray<ServerProvider>;
   }>,
-  legacyClientSettings: LegacyClientSettings = {},
 ): boolean {
-  const { settings: baseClientSettings, legacy: inlineLegacy } =
-    splitStoredClientSettings(clientSettings);
-  const effectiveLegacy: LegacyClientSettings = {
-    ...inlineLegacy,
-    ...legacyClientSettings,
-  };
   const selections = targets.map(({ projectId, settings, providers }) => {
     const stored = settings.defaultModelSelection;
     const selection =
@@ -365,9 +342,9 @@ export function defaultModelSelectionsAreMixed(
       effective: selection
         ? resolveEffectiveDefaultModelSelection(
             {
-              ...baseClientSettings,
+              ...clientSettings,
               ...settings,
-              ...resolveModelPreferences(settings, effectiveLegacy),
+              ...resolveModelPreferences(settings, clientSettings),
             },
             providers,
             selection,

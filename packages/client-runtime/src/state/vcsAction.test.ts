@@ -137,7 +137,7 @@ describe("vcsActionState", () => {
       currentPhaseLabel: "Committing...",
     });
     expect(output).toMatchObject({
-      currentLabel: "Running post-commit…",
+      currentLabel: "Running post-commit...",
       hookName: "post-commit",
       lastOutputLine: "hook output",
     });

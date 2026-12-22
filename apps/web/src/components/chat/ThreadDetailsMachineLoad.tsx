@@ -1,26 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import { selectEnvironmentQueryData } from "@onicode/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type HostPressureLevel,
-  worstHostPressureLevel,
-} from "@onicode/contracts";
-import { useGT, useMessages, plural, part } from "gt-react";
-import { use, useSyncExternalStore } from "react";
-
-import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { formatBytes } from "@onicode/client-runtime/byteSize";
-import { environmentPresentations, hostPressuresAtom } from "../../state/presentation";
-import { useEnvironmentQuerySelector } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
-import { HiddenThreadContext } from "./backgroundThread";
 import {
   type HostStorageSummary,
   percentOf,
   summarizeHostStorage,
-} from "./ThreadDetailsMachineLoad.logic";
+} from "@onicode/client-runtime/host-storage";
+import type { EnvironmentId, HostPressureLevel, HostResourcesSnapshot } from "@onicode/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useGT, plural, part } from "gt-react";
+import { use, useState, useSyncExternalStore } from "react";
+
+import { formatBytes } from "../../lib/formatBytes";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
+
+const IDLE_HOST_RESOURCES_ATOM = Atom.make(
+  AsyncResult.initial<HostResourcesSnapshot, never>(),
+).pipe(Atom.withLabel("thread-details:machine-load:idle"));
 
 function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
   if (typeof document === "undefined") return () => {};
@@ -47,13 +45,8 @@ function DiskTooltip({
   readonly pressureFreeBytes: number | null | undefined;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
-  const primaryFree = formatBytes(storage.primary.freeBytes, locale, messages);
-  const primaryTotal = formatBytes(storage.primary.totalBytes, locale, messages);
-  const totalUsed = formatBytes(storage.usedAllBytes, locale, messages);
-  const totalCapacity = formatBytes(storage.totalAllBytes, locale, messages);
-  const totalFree = formatBytes(storage.freeAllBytes, locale, messages);
+  const primaryFree = formatBytes(storage.primary.freeBytes);
+  const primaryTotal = formatBytes(storage.primary.totalBytes);
   const diskCount = storage.disks.length;
   const hasWarning = diskPressure === "severe" || diskPressure === "elevated";
   const warningFreeBytes =
@@ -62,8 +55,7 @@ function DiskTooltip({
         ? Math.min(storage.primary.freeBytes, pressureFreeBytes)
         : storage.primary.freeBytes
       : (pressureFreeBytes ?? null);
-  const warningFree =
-    warningFreeBytes === null ? null : formatBytes(warningFreeBytes, locale, messages);
+  const warningFree = warningFreeBytes === null ? null : formatBytes(warningFreeBytes);
   const singleDiskMatchesGauge =
     diskCount === 1 &&
     (storage.primarySource === "disks" ||
@@ -73,7 +65,10 @@ function DiskTooltip({
 
   let summaryHeadline: string;
   let summaryDetail: string;
-  if (diskCount > 1) {
+  if (diskCount > 1 && storage.combined !== null) {
+    const totalUsed = formatBytes(storage.combined.usedBytes);
+    const totalCapacity = formatBytes(storage.combined.totalBytes);
+    const totalFree = formatBytes(storage.combined.freeBytes);
     summaryHeadline = gt`${{ free: totalFree }} free across ${plural(
       { count: diskCount },
       {
@@ -81,10 +76,10 @@ function DiskTooltip({
         other: part`${{ count: diskCount }} disks`,
       },
     )}`;
-    summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: storage.allUsedPercent }}%)`;
+    summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: storage.combined.usedPercent }}%)`;
   } else if (singleDiskMatchesGauge) {
-    summaryHeadline = gt`${{ free: totalFree }} free of ${{ total: totalCapacity }}`;
-    summaryDetail = gt`${{ percent: storage.allUsedPercent }}% used · 1 disk · ${{ name: storage.disks[0]!.displayName }}`;
+    summaryHeadline = gt`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`;
+    summaryDetail = gt`${{ percent: storage.primary.usedPercent }}% used · 1 disk · ${{ name: storage.disks[0]!.displayName }}`;
   } else {
     summaryHeadline = gt`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`;
     summaryDetail = gt`${{ percent: storage.primary.usedPercent }}% used`;
@@ -125,13 +120,18 @@ function DiskTooltip({
           {storage.disks.map((disk) => (
             <div key={disk.mount} className="col-span-3 grid grid-cols-subgrid items-baseline">
               <span className="flex min-w-0 items-baseline gap-1.5">
-                <span className="truncate text-foreground">{disk.displayName}</span>
-                {disk.isOnicodeStorage ? (
+                <span
+                  dir={disk.displayName === disk.mount ? "ltr" : "auto"}
+                  className="truncate text-foreground"
+                >
+                  {disk.displayName}
+                </span>
+                {disk.isOniStorage ? (
                   <span className="shrink-0 text-3xs text-muted-foreground">Onicode</span>
                 ) : null}
               </span>
               <span className="whitespace-nowrap text-end text-foreground/80">
-                {`${formatBytes(disk.usedBytes, locale, messages)} / ${formatBytes(disk.totalBytes, locale, messages)}`}
+                {`${formatBytes(disk.usedBytes)} / ${formatBytes(disk.totalBytes)}`}
               </span>
               <span className="whitespace-nowrap text-end text-muted-foreground">
                 {`${disk.usedPercent}%`}
@@ -151,33 +151,37 @@ export function ThreadDetailsMachineLoad({
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   const hiddenThread = use(HiddenThreadContext);
   const documentVisible = useSyncExternalStore(
     subscribeDocumentVisibility,
     readDocumentVisible,
     readServerDocumentVisible,
   );
+  const pollingActive = !hiddenThread && documentVisible;
+  const result = useAtomValue(
+    pollingActive
+      ? serverEnvironment.liveHostResources({ environmentId, input: {} })
+      : IDLE_HOST_RESOURCES_ATOM,
+  );
+  const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
+    pressures.get(environmentId),
+  );
   const connected = useAtomValue(
-    environmentPresentations.connectionPhaseAtom(environmentId),
-    (phase) => phase === "connected",
+    environmentPresentations.presentationsAtom,
+    (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
   );
-  const pollingActive = connected && !hiddenThread && documentVisible;
-  const pressure = useAtomValue(hostPressuresAtom, (pressures) => pressures.get(environmentId));
-  // Unread while disconnected, hidden, or backgrounded, the query drops its last sample and pauses polling.
-  const snapshot = useEnvironmentQuerySelector(
-    pollingActive ? serverEnvironment.liveHostResources({ environmentId, input: {} }) : null,
-    selectEnvironmentQueryData,
-  );
-  if (!connected || snapshot === null) return null;
+  // A reconnecting query keeps its last sample, also briefly after it reconnects. Live gauges
+  // stay hidden until a sample newer than the one held when the connection dropped arrives.
+  const sample = result._tag === "Success" ? result.value : null;
+  const [staleSample, setStaleSample] = useState<typeof sample>(null);
+  if (!connected && sample !== null && sample !== staleSample) setStaleSample(sample);
+  if (!connected || sample === null || sample === staleSample) return null;
+  const snapshot = sample;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const storage = summarizeHostStorage(snapshot);
-  // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
-  const cpuTone =
-    pressure === undefined
-      ? null
-      : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
+  const cpuTone = toneOf(pressure?.cpu);
+  const ioTone = toneOf(pressure?.io);
+  const ioDetail = gt`Some tasks are waiting for disk reads or writes.`;
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
@@ -199,8 +203,14 @@ export function ThreadDetailsMachineLoad({
           tooltip={
             <span className="text-foreground">
               {cpuTone === null
-                ? gt`${plural({ count: snapshot.cpuCount }, { one: part`${{ count: snapshot.cpuCount }} CPU`, other: part`${{ count: snapshot.cpuCount }} CPUs` })}`
-                : gt`Work waits for a free CPU or for the disk, so agents run slowly.`}
+                ? gt`${plural(
+                    { count: snapshot.cpuCount },
+                    {
+                      one: part`${{ count: snapshot.cpuCount }} CPU`,
+                      other: part`${{ count: snapshot.cpuCount }} CPUs`,
+                    },
+                  )}`
+                : gt`Some tasks are waiting for a free CPU.`}
             </span>
           }
         />
@@ -211,11 +221,11 @@ export function ThreadDetailsMachineLoad({
           }
           tone={toneOf(pressure?.memory)}
           muted
-          value={`${formatBytes(usedMemory, locale, messages)} / ${formatBytes(snapshot.totalMemoryBytes, locale, messages)}`}
+          value={`${formatBytes(usedMemory)} / ${formatBytes(snapshot.totalMemoryBytes)}`}
           tooltip={
             <span className="text-foreground">
               {pressure?.memory === undefined || pressure.memory === "none"
-                ? gt`${{ available: formatBytes(snapshot.availableMemoryBytes, locale, messages) }} available`
+                ? gt`${{ available: formatBytes(snapshot.availableMemoryBytes) }} available`
                 : gt`Agents keep waiting while the system frees up memory.`}
             </span>
           }
@@ -226,8 +236,8 @@ export function ThreadDetailsMachineLoad({
             fill={storage.primary.usedPercent}
             tone={toneOf(pressure?.disk)}
             muted
-            value={`${formatBytes(storage.primary.usedBytes, locale, messages)} / ${formatBytes(storage.primary.totalBytes, locale, messages)}`}
-            ariaValue={gt`${{ used: formatBytes(storage.primary.usedBytes, locale, messages) }} of ${{ total: formatBytes(storage.primary.totalBytes, locale, messages) }} used, ${{ free: formatBytes(storage.primary.freeBytes, locale, messages) }} free`}
+            value={`${formatBytes(storage.primary.usedBytes)} / ${formatBytes(storage.primary.totalBytes)}`}
+            ariaValue={gt`${{ used: formatBytes(storage.primary.usedBytes) }} of ${{ total: formatBytes(storage.primary.totalBytes) }} used, ${{ free: formatBytes(storage.primary.freeBytes) }} free`}
             tooltip={
               <DiskTooltip
                 storage={storage}
@@ -235,6 +245,20 @@ export function ThreadDetailsMachineLoad({
                 pressureFreeBytes={pressure?.diskFreeBytes}
               />
             }
+          />
+        ) : null}
+        {ioTone !== null ? (
+          <UsageRow
+            label={gt({ context: "machine load row label" })`Disk I/O`}
+            fill={null}
+            tone={ioTone}
+            value={
+              ioTone === "error"
+                ? gt({ context: "disk I/O wait time" })`High wait time`
+                : gt({ context: "disk I/O wait time" })`Elevated wait time`
+            }
+            description={[ioDetail]}
+            tooltip={ioDetail}
           />
         ) : null}
       </div>

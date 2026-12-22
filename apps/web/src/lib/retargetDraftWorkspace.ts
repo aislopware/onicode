@@ -28,15 +28,12 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
       .defaultThreadEnvMode === null
   ) {
     const cached = peekOniProjectFile(projectRef.environmentId, workspaceRoot);
-    if (cached?.current) {
-      projectFile = cached.projectFile;
-    } else {
+    if (cached === undefined) {
       // A paired project can appear before its connection summary reports connected.
-      projectFile = await readOniProjectFile(projectRef.environmentId, workspaceRoot, {
-        refresh: cached !== undefined,
-        signal,
-      });
+      projectFile = await readOniProjectFile(projectRef.environmentId, workspaceRoot, signal);
       ({ project, serverConfig, settings } = readWorkspaceContext(projectRef));
+    } else {
+      projectFile = cached;
     }
   }
   const projectSettings = resolveProjectSettings(

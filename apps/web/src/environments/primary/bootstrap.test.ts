@@ -1,42 +1,36 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { readPrimaryEnvironmentTarget, resolvePrimaryEnvironmentHttpUrl } from ".";
+import { resolvePrimaryEnvironmentHttpUrl } from ".";
 
-function installDesktopBridge(bootstrap: { httpBaseUrl?: string; wsBaseUrl?: string }) {
+function installTestBrowser(url: string) {
   vi.stubGlobal("window", {
-    location: new URL("onicode://app/"),
-    desktopBridge: {
-      getLocalEnvironmentEnabled: () => true,
-      getLocalEnvironmentBootstraps: () => [{ id: "primary", label: "Local", ...bootstrap }],
+    location: new URL(url),
+    history: {
+      replaceState: vi.fn(),
     },
   });
 }
 
-describe("primary environment target", () => {
+describe("environmentBootstrap", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    installTestBrowser("http://localhost/");
+  });
+
   afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it("resolves requests against the desktop-managed server", () => {
-    installDesktopBridge({
-      httpBaseUrl: "http://127.0.0.1:3773",
-      wsBaseUrl: "ws://127.0.0.1:3773",
-    });
+  it("uses https descriptor urls when the primary environment uses wss", () => {
+    vi.stubEnv("VITE_HTTP_URL", "https://remote.example.com");
+    vi.stubEnv("VITE_WS_URL", "wss://remote.example.com");
 
     expect(resolvePrimaryEnvironmentHttpUrl("/.well-known/onicode/environment")).toBe(
-      "http://127.0.0.1:3773/.well-known/onicode/environment",
+      "https://remote.example.com/.well-known/onicode/environment",
     );
-  });
-
-  it("has no target before the desktop app has started its server", () => {
-    installDesktopBridge({});
-
-    expect(readPrimaryEnvironmentTarget()).toBeNull();
-  });
-
-  it("refuses a bootstrap that names only one of its urls", () => {
-    installDesktopBridge({ httpBaseUrl: "http://127.0.0.1:3773" });
-
-    expect(() => readPrimaryEnvironmentTarget()).toThrow(/missing wsBaseUrl/);
   });
 });

@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentPresentation } from "@onicode/client-runtime/connection";
+import type {
+  EnvironmentConnectionPresentation,
+  EnvironmentPresentation,
+} from "@onicode/client-runtime/connection";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
-  createHostPressuresAtom,
 } from "@onicode/client-runtime/state/presentation";
 import type { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
@@ -24,11 +26,6 @@ export const { connectedEnvironmentIdsAtom, identitiesAtom: environmentIdentitie
     presentationAtom: environmentPresentations.presentationAtom,
   });
 
-export const hostPressuresAtom = createHostPressuresAtom({
-  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
-  presentationAtom: environmentPresentations.presentationAtom,
-});
-
 export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(
   environmentServerConfigsAtom,
   connectedEnvironmentIdsAtom,
@@ -39,12 +36,28 @@ const EMPTY_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<EnvironmentPresentation | 
 );
 
 export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
-  // Select the flag: rows call this, and the catalog changes whenever any environment does.
-  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const presentation = useAtomValue(
     environmentId === null
       ? EMPTY_ENVIRONMENT_PRESENTATION_ATOM
       : environmentPresentations.presentationAtom(environmentId),
   );
-  return { isReady, presentation };
+  return {
+    isReady: catalog.isReady,
+    presentation,
+  };
+}
+
+const EMPTY_ENVIRONMENT_CONNECTION_ATOM = Atom.make<EnvironmentConnectionPresentation | null>(
+  null,
+).pipe(Atom.withLabel("mobile-environment-connection:empty"));
+
+export function useEnvironmentConnection(environmentId: EnvironmentId | null) {
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const connection = useAtomValue(
+    environmentId === null
+      ? EMPTY_ENVIRONMENT_CONNECTION_ATOM
+      : environmentPresentations.connectionAtom(environmentId),
+  );
+  return { isReady, connection };
 }

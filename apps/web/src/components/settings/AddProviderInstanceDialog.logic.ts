@@ -1,4 +1,3 @@
-import { deriveInstanceId } from "@onicode/client-runtime/provider-instance-ids";
 import { msg } from "gt-react";
 
 export type WizardNavigation =
@@ -34,15 +33,6 @@ const EMPTY_PROVIDER_IDENTITY_DRAFT: ProviderIdentityDraft = {
   accentColor: "",
   instanceIdOverride: null,
 };
-
-/** The first label that slugs to an id, else a default, so a label in any script gets one. */
-export function deriveDraftInstanceId(driver: string, ...labels: ReadonlyArray<string>): string {
-  for (const label of labels) {
-    const id = deriveInstanceId(driver, label);
-    if (id) return id;
-  }
-  return driver === "acpRegistry" ? `${driver}_custom` : driver;
-}
 
 function getProviderIdentityDraft(
   drafts: Readonly<Record<string, ProviderIdentityDraft>>,

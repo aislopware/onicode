@@ -10,10 +10,10 @@ import * as Path from "effect/Path";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../service/bootService.ts";
-import type { PinnedRuntimeProgress } from "../service/pinnedRuntime.ts";
-import * as ServiceProtection from "../service/serviceProtection.ts";
-import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../service/serviceProtocol.ts";
+import * as BootService from "../cloud/bootService.ts";
+import type { PinnedRuntimeProgress } from "../cloud/pinnedRuntime.ts";
+import * as ServiceProtection from "../cloud/serviceProtection.ts";
+import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -329,7 +329,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
               : status.otherBaseDir !== undefined
                 ? `The Onicode service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
                 : status.installed
-                  ? `An Onicode service definition was found, but its Onicode home could not be determined, so it was not restarted. Check ${status.unitPath}.`
+                  ? `A Onicode service definition was found, but its Onicode home could not be determined, so it was not restarted. Check ${status.unitPath}.`
                   : "Onicode service is not installed.",
         );
       }),

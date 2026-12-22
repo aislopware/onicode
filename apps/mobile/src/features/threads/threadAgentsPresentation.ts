@@ -11,11 +11,6 @@ import {
   type SubagentWorkflowGroup,
 } from "@onicode/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@onicode/client-runtime/state/thread-execution";
-export {
-  resolveSubagentStopTarget,
-  subagentThreadTarget,
-  type SubagentThreadTarget,
-} from "@onicode/client-runtime/state/thread-subagents";
 import {
   orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2Subagent,
@@ -210,25 +205,4 @@ export function workflowMemberDetail(
     detail: subagentCardPreview(member),
     error: member.status === "failed" ? subagentCardDetail(member.error) : null,
   };
-}
-
-export interface AgentBranchConnector {
-  readonly last: boolean;
-  readonly active: boolean;
-  readonly trunkActive: boolean;
-}
-
-/**
- * Computes each sibling's branch and continuing-trunk connector states.
- * The trunk behind a sibling is active whenever any later sibling has an active subtree.
- */
-export function agentBranchConnectors(
-  siblings: ReadonlyArray<{ readonly subtreeActive: boolean }>,
-): ReadonlyArray<AgentBranchConnector> {
-  const lastActiveIndex = siblings.findLastIndex((sibling) => sibling.subtreeActive);
-  return siblings.map((sibling, index) => ({
-    last: index === siblings.length - 1,
-    active: sibling.subtreeActive,
-    trunkActive: index < lastActiveIndex,
-  }));
 }

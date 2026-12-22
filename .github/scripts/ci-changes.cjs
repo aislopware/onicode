@@ -16,7 +16,7 @@ const INERT = [
   /^(cubic\.yaml|greptile\.json|socket\.yml|\.coderabbit\.(?:yaml|yml|config\.ts))$/,
   /^\.github\/(?:ISSUE_TEMPLATE|codeql)\//,
   /^\.github\/(?:pull_request_template|SECURITY)\.md$/,
-  /^\.github\/workflows\/(?:codeql|cache-prune|nightly-quality|farm-release|desktop-windows|windows-tests|mobile-fingerprint-check|toolchain-cache|ios-dev-client|release)\.yml$/,
+  /^\.github\/workflows\/(?:codeql|cache-prune|farm-release|desktop-windows|windows-tests|mobile-fingerprint-check|toolchain-cache|ios-dev-client|release)\.yml$/,
   // Self-hosted runner setup, applied by hand on the runner hosts.
   /^infra\/ci-runners\//,
 ];
@@ -42,7 +42,6 @@ const EXTRA_OWNERS = [
   [/^native\/browser-secret\//, ["@onicode/desktop"]],
   [/^native\/kde-snap-shot\//, ["@onicode/desktop"]],
   [/^native\/libghostty-vt\//, ["@onicode/web"]],
-  [/^native\/onicode-approver\//, ["@onicode/desktop"]],
   // Brand icons and tiles consumed via scripts/lib/brand-assets.ts by desktop, mobile, web, and scripts.
   [
     /^assets\/(?:dev|prod)\//,
@@ -53,7 +52,7 @@ const EXTRA_OWNERS = [
   // Standalone workflow helper scripts (codeql-changes is tested under @onicode/scripts).
   [/^\.github\/scripts\/(?:codeql-changes|scenario-changes)\./, ["@onicode/scripts"]],
 ];
-const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|onicode-broker)\//;
+const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
@@ -75,7 +74,7 @@ const TEST_ONLY_DEPS = {
 const BUILD_ONLY_DEPS = { onicode: ["@onicode/web"] };
 
 const MOBILE_NATIVE =
-  /^apps\/mobile\/.*\.(swift|kt|kts)$|^native\/apple-speech\/.*\.swift$|^native\/onicode-approver\/|^native\/onicode-broker\/crates\/(oni-vault-core|oni-proto)\/|^apps\/mobile\/modules\/[^/]+\/tests\/(run-(ios|android)\.sh|ios\/|android\/)|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
+  /^apps\/mobile\/.*\.(swift|kt|kts)$|^native\/apple-speech\/.*\.swift$|^apps\/mobile\/modules\/[^/]+\/tests\/(run-(ios|android)\.sh|ios\/|android\/)|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
 
 const OWN_TEST_JOB = new Set(["onicode", "@onicode/web", "@onicode/monorepo"]);
 

@@ -1,8 +1,5 @@
-import {
-  EnvironmentId,
-  VersionMismatchDetails,
-  type ExecutionEnvironmentDescriptor,
-} from "@onicode/contracts";
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@onicode/contracts";
+import { RelayEnvironmentEndpointFailure } from "@onicode/contracts/relay";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -29,6 +26,13 @@ export class BearerConnectionTarget extends Schema.TaggedClass<BearerConnectionT
   },
 ) {}
 
+export class RelayConnectionTarget extends Schema.TaggedClass<RelayConnectionTarget>()(
+  "RelayConnectionTarget",
+  {
+    ...ConnectionTargetBase,
+  },
+) {}
+
 export class SshConnectionTarget extends Schema.TaggedClass<SshConnectionTarget>()(
   "SshConnectionTarget",
   {
@@ -40,12 +44,14 @@ export class SshConnectionTarget extends Schema.TaggedClass<SshConnectionTarget>
 export const ConnectionTarget = Schema.Union([
   PrimaryConnectionTarget,
   BearerConnectionTarget,
+  RelayConnectionTarget,
   SshConnectionTarget,
 ]);
 export type ConnectionTarget = typeof ConnectionTarget.Type;
 
 export const PersistedConnectionTarget = Schema.Union([
   BearerConnectionTarget,
+  RelayConnectionTarget,
   SshConnectionTarget,
 ]);
 export type PersistedConnectionTarget = typeof PersistedConnectionTarget.Type;
@@ -57,7 +63,10 @@ export const ConnectionTransientReason = Schema.Literals([
   "timeout",
   "transport",
   "endpoint-unavailable",
+  "relay-unavailable",
   "remote-unavailable",
+  "session-pending",
+  "approval-pending",
 ]);
 export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 
@@ -69,22 +78,36 @@ export const ConnectionBlockedReason = Schema.Literals([
 ]);
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 
-/** A part of the path to an environment: this device, or Onicode on the host. */
-export const ConnectionHop = Schema.Literals(["device", "server"]);
+/** A part of the path to an environment: this device, T3 Connect, the host's tunnel, or Onicode on the host. */
+export const ConnectionHop = Schema.Literals(["device", "relay", "tunnel", "server"]);
 export type ConnectionHop = typeof ConnectionHop.Type;
 
-/** Specific authentication failure causes the client can name from server errors. */
+/** The relay's endpoint failures plus the causes the client can name from other errors. */
 export const ConnectionFailureCause = Schema.Literals([
+  ...RelayEnvironmentEndpointFailure.literals,
+  "clock_skew",
   "session_expired",
   "session_revoked",
   "missing_credential",
+  "dpop_proof_rejected",
+  "not_linked",
+  "relay_error",
+  "tunnel_pending",
+  "tunnel_not_enabled",
+  "approval_pending",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 
-/** Where and why a failure happened, when the code that saw it knows. See `presentConnectionDiagnosis`. */
+/**
+ * Where and why a failure happened, when the code that saw it knows. See
+ * `presentConnectionDiagnosis`. `via` names the route when the hop alone does
+ * not: Onicode on the host can fail behind the tunnel or on a direct route.
+ */
 const ConnectionFailureFields = {
   hop: Schema.optionalKey(ConnectionHop),
+  via: Schema.optionalKey(Schema.Literals(["relay", "direct"])),
   failureCause: Schema.optionalKey(ConnectionFailureCause),
+  httpStatus: Schema.optionalKey(Schema.Number),
 };
 
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(
@@ -94,6 +117,8 @@ export class ConnectionTransientError extends Schema.TaggedError<ConnectionTrans
     detail: Schema.String,
     i18nMessage: Schema.optionalKey(MarkedText),
     traceId: Schema.optionalKey(Schema.String),
+    /** The code this device shows while the host decides whether to trust it. */
+    verificationCode: Schema.optionalKey(Schema.String),
     ...ConnectionFailureFields,
   },
 ) {
@@ -112,10 +137,6 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
-    /** Structured version mismatch metadata when `reason === "unsupported"`. */
-    versionMismatch: Schema.optionalKey(VersionMismatchDetails),
-    /** A different Onicode than the saved environment answered. */
-    environmentMismatch: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -125,9 +146,25 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
 
 export type ConnectionAttemptError = ConnectionTransientError | ConnectionBlockedError;
 
-export interface PreparedHttpAuthorization {
-  readonly _tag: "Bearer";
-  readonly token: string;
+export const DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
+
+export type PreparedHttpAuthorization =
+  | {
+      readonly _tag: "Bearer";
+      readonly token: string;
+    }
+  | {
+      readonly _tag: "Dpop";
+      readonly accessToken: string;
+      readonly expiresAtEpochMs: number;
+      /** Set when the token renews directly with the host instead of through T3 Connect. */
+      readonly directConnection?: DirectDpopConnection;
+    };
+
+export interface DirectDpopConnection {
+  /** The credential store key. */
+  readonly connectionId: string;
+  readonly httpBaseUrl: string;
 }
 
 export interface PreparedConnection {
@@ -135,7 +172,8 @@ export interface PreparedConnection {
   readonly label: string;
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
-  readonly httpAuthorization: PreparedHttpAuthorization;
+  readonly socketHeaders?: Readonly<Record<string, string>>;
+  readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;

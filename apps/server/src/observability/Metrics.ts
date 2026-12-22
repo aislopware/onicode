@@ -16,12 +16,12 @@ export const rpcRequestDuration = Metric.timer("oni_rpc_request_duration", {
   description: "RPC request handling duration.",
 });
 
-export const orchestrationCommandsTotal = Metric.counter("oni_orchestration_commands_total", {
+const orchestrationCommandsTotal = Metric.counter("oni_orchestration_commands_total", {
   description: "Total orchestration commands dispatched, by outcome.",
   incremental: true,
 });
 
-export const orchestrationCommandDuration = Metric.timer("oni_orchestration_command_duration", {
+const orchestrationCommandDuration = Metric.timer("oni_orchestration_command_duration", {
   description: "Orchestration command handling duration, excluding thread dispatch lock wait.",
 });
 
@@ -48,12 +48,6 @@ export const otlpExportAttemptFailuresTotal = Metric.counter(
     incremental: true,
   },
 );
-
-// The exporter buffers at most 2048 pending items and drops new ones past that, logging nothing.
-export const otlpExportDroppedTotal = Metric.counter("oni_otlp_export_dropped_total", {
-  description: "OTLP items dropped by signal because the exporter's pending queue was full.",
-  incremental: true,
-});
 
 export const providerSessionsTotal = Metric.counter("oni_provider_sessions_total", {
   description: "Total provider session lifecycle operations.",
@@ -121,12 +115,17 @@ export const terminalSessionsTotal = Metric.counter("oni_terminal_sessions_total
 });
 
 export const webhookDeliveriesTotal = Metric.counter("oni_webhook_deliveries_total", {
-  description: "Webhook requests handled, by outcome.",
+  description: "Webhook requests handled, by outcome and source.",
   incremental: true,
 });
 
 export const webhookDeliveryDuration = Metric.timer("oni_webhook_delivery_duration", {
   description: "Time to verify, log, and enqueue one webhook request.",
+});
+
+export const webhookHeldDelay = Metric.timer("oni_webhook_held_delay", {
+  description:
+    "Time between the relay receiving a webhook request and the environment handling it.",
 });
 
 export const webhookRunsTotal = Metric.counter("oni_webhook_runs_total", {
@@ -141,21 +140,6 @@ export const secretRequestsTotal = Metric.counter("oni_secret_requests_total", {
 
 export const secretRefsConsumedTotal = Metric.counter("oni_secret_refs_consumed_total", {
   description: "Secret refs tools tried to use, by result.",
-  incremental: true,
-});
-
-export const secretLeasesTotal = Metric.counter("oni_secret_leases_total", {
-  description: "Zero-exposure broker secret leases created or resolved, by outcome.",
-  incremental: true,
-});
-
-export const secretDeferredTotal = Metric.counter("oni_secret_deferred_total", {
-  description: "Overnight/unattended secret requests deferred or woken, by outcome.",
-  incremental: true,
-});
-
-export const secretBrokerOpsTotal = Metric.counter("oni_secret_broker_ops_total", {
-  description: "Broker RPC operations executed by the server, by op and outcome.",
   incremental: true,
 });
 

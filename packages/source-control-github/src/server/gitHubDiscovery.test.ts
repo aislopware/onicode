@@ -1,25 +1,13 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  ServerSettings,
-  SourceControlProviderKind,
-  VcsProcessSpawnError,
-} from "@onicode/contracts";
-import * as FeatureFlags from "@onicode/shared/FeatureFlags";
+import { ServerSettings, SourceControlProviderKind } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as MacOsKeychain from "@onicode/shared/macosKeychain";
-import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { refineUnknownRemoteProvider } from "@onicode/source-control-core/server/discovery";
-import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 
@@ -119,6 +107,13 @@ it.effect.each([
     status: "authenticated",
     detail: "the token saved in Settings",
   },
+  // getWithSecrets leaves a reference its secret provider could not read in place.
+  {
+    name: "an unreadable",
+    token: { provider: "vault", reference: "op://v/gh" },
+    status: "unauthenticated",
+    detail: 'secret provider "vault"',
+  },
 ])("reports $name saved GitHub token instead of another credential", (scenario) =>
   Effect.gen(function* () {
     const paths: Array<string> = [];
@@ -147,13 +142,14 @@ it.effect.each([
                 ...host,
                 settings: {
                   ...host.settings,
-                  get: Effect.succeed(
-                    decodeSettings({
-                      sourceControlHosts: {
-                        github: { tokens: { "github.com": scenario.token } },
-                      },
-                    }),
-                  ),
+                  getWithSecrets: () =>
+                    Effect.succeed(
+                      decodeSettings({
+                        sourceControlHosts: {
+                          github: { tokens: { "github.com": scenario.token } },
+                        },
+                      }),
+                    ),
                 },
               };
             }),
@@ -187,83 +183,4 @@ it.effect.each([
     );
     assert.include(Option.getOrThrow(item.auth.detail), scenario.detail);
   }),
-);
-
-it.effect(
-  "settles unknown remote refinement as null without spawning gh when gh is absent and macOS keychain is locked with stale hosts.yml",
-  () =>
-    Effect.gen(function* () {
-      const spawns: Array<ReadonlyArray<string>> = [];
-      const hostsYaml = [
-        "code.example.test:",
-        "    user: personal",
-        "    users:",
-        "        personal:",
-      ].join("\n");
-      const hostLayer = TestSourceControlHost.layer({
-        process: {
-          run: (input) =>
-            Effect.suspend(() => {
-              spawns.push([input.command, ...input.args]);
-              return Effect.fail(
-                new VcsProcessSpawnError({
-                  operation: input.operation,
-                  command: input.command,
-                  cwd: input.cwd,
-                  cause: PlatformError.systemError({
-                    _tag: "NotFound",
-                    module: "ChildProcess",
-                    method: "spawn",
-                  }),
-                }),
-              );
-            }),
-        },
-      });
-      const fileSystemLayer = FileSystem.layerNoop({
-        readFileString: (filePath) =>
-          filePath === "/Users/dev/.config/gh/hosts.yml"
-            ? Effect.succeed(hostsYaml)
-            : Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "FileSystem",
-                  method: "readFileString",
-                  pathOrDescriptor: filePath,
-                }),
-              ),
-      });
-      const layer = GitHubRest.layerWithDependencies.pipe(
-        Layer.provideMerge(hostLayer),
-        Layer.provideMerge(fileSystemLayer),
-        Layer.provide(SourceControlRateLimit.layer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(FeatureFlags.layerTest()),
-        Layer.provide(
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) => Effect.die(`Unexpected request to ${request.url}`)),
-          ),
-        ),
-        Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/Users/dev")),
-        Layer.provide(Layer.succeed(HostProcess.Environment, {})),
-        Layer.provide(Layer.succeed(SpawnExecutableResolution, () => undefined)),
-        Layer.provide(MacOsKeychain.layerConstant("locked")),
-      );
-
-      const verdict = yield* Effect.gen(function* () {
-        const discovery = yield* GitHubSourceControlProvider.makeDiscovery;
-        const host = yield* SourceControlHost.SourceControlHost;
-        return yield* refineUnknownRemoteProvider({
-          specs: [discovery],
-          process: host.process,
-          cwd: "/repo",
-          context: unknownContext("https://code.example.test"),
-        });
-      }).pipe(Effect.provide(layer));
-
-      assert.deepStrictEqual(verdict, { provider: null, settled: true });
-      assert.deepStrictEqual(spawns, []);
-    }),
 );

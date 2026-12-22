@@ -124,7 +124,7 @@ const ProjectMonogramIcon = Schema.Struct({
 });
 export const ProjectFaviconPath = NonBlankString.check(
   Schema.isMaxLength(1024),
-  Schema.isPattern(/\.(?:avif|gif|icns|ico|jfif|jpe?g|png|svg|webp)$/i),
+  Schema.isPattern(/\.(?:avif|gif|icns|ico|jpe?g|png|svg|webp)$/i),
 );
 export type ProjectFaviconPath = typeof ProjectFaviconPath.Type;
 
@@ -208,7 +208,7 @@ export type ProjectSnapshot = typeof ProjectSnapshot.Type;
 
 export const ProjectCreatePayload = Schema.Struct({
   title: TrimmedNonEmptyString,
-  workspaceRoot: NonBlankString,
+  workspaceRoot: TrimmedNonEmptyString,
   createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
@@ -218,7 +218,7 @@ export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 
 export const ProjectUpdatePayload = Schema.Struct({
   title: Schema.optional(TrimmedNonEmptyString),
-  workspaceRoot: Schema.optional(NonBlankString),
+  workspaceRoot: Schema.optional(TrimmedNonEmptyString),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   autoPull: Schema.optional(Schema.Boolean),
   projectIcon: Schema.optional(Schema.NullOr(ProjectIconOverride)),
@@ -291,7 +291,7 @@ export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 
 // Paths keep the spaces a file name has, as in the file read and write results.
 export const ProjectEntry = Schema.Struct({
-  path: NonBlankString,
+  path: Schema.NonEmptyString,
   kind: ProjectEntryKind,
   ignored: Schema.optional(Schema.Boolean),
 });
@@ -324,7 +324,7 @@ export const ProjectContentMatchRange = Schema.Struct({
 export type ProjectContentMatchRange = typeof ProjectContentMatchRange.Type;
 
 export const ProjectContentMatch = Schema.Struct({
-  path: NonBlankString,
+  path: Schema.NonEmptyString,
   lineNumber: PositiveInt,
   lineContent: Schema.String,
   matchRanges: Schema.Array(ProjectContentMatchRange),
@@ -360,7 +360,7 @@ export const ProjectListIgnoredFilesInput = Schema.Struct({
 export type ProjectListIgnoredFilesInput = typeof ProjectListIgnoredFilesInput.Type;
 
 export const ProjectIgnoredFile = Schema.Struct({
-  path: NonBlankString,
+  path: Schema.NonEmptyString,
   byteLength: NonNegativeInt,
 });
 export type ProjectIgnoredFile = typeof ProjectIgnoredFile.Type;
@@ -506,6 +506,8 @@ export const ProjectFileFailure = Schema.Literals([
   "resolved_path_outside_root",
   "path_not_file",
   "binary_file",
+  // Only for a write that names `ifRevisions`.
+  "changed_on_disk",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -562,6 +564,10 @@ export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
+  // `fileContentRevision` of each text this write may replace. A file with any other text than these
+  // and `contents`, or a deleted one, stays as it is and the write fails with `changed_on_disk`.
+  // Omitted, it replaces what is there.
+  ifRevisions: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 

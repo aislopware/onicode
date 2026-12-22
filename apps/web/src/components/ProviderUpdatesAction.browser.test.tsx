@@ -28,10 +28,20 @@ const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
-vi.mock(import("~/state/environments"), () => ({
-  useEnvironments: (() => ({ environments: state.environments })) as never,
-  useEnvironmentProviders: () => state.providers,
-}));
+vi.mock(import("~/state/environments"), async () => {
+  const { reuseProviderUpdateCandidates } =
+    await import("./ProviderUpdateLaunchNotification.logic");
+  return {
+    useEnvironments: (() => ({ environments: state.environments })) as never,
+    useProviderUpdateCandidates: () =>
+      new Map(
+        [...state.providers].map(([environmentId, providers]) => [
+          environmentId,
+          reuseProviderUpdateCandidates(null, providers),
+        ]),
+      ),
+  };
+});
 vi.mock(import("@onicode/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
@@ -96,6 +106,8 @@ function session(
     auth: {
       policy: "remote-reachable",
       bootstrapMethods: ["one-time-token"],
+      sessionMethods: ["bearer-access-token"],
+      sessionCookieName: "oni_session",
     },
   });
 }

@@ -4,7 +4,7 @@ import {
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
-} from "~/icons";
+} from "lucide-react";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
@@ -79,8 +79,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const threadPanelControl = (
     <SharedTooltipTrigger
       render={<span className="flex shrink-0" data-thread-panel-toggle />}
-      label={gt`Toggle thread details`}
-      shortcut={threadPanelShortcutLabel}
+      label={
+        threadPanelShortcutLabel
+          ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
+          : gt`Toggle thread details`
+      }
       side="bottom"
     >
       {threadPanelPresentation === "popover" ? (
@@ -98,71 +101,70 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     >
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
-        // aria-disabled, not disabled: focus still reaches it, so the reason below is readable.
         <SharedTooltipTrigger
-          render={
-            <Toggle
-              className="shrink-0 [-webkit-app-region:no-drag]"
-              pressed={terminalOpen}
-              onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
-              onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
-              onPressedChange={terminalAvailable ? onToggleTerminal : undefined}
-              aria-label={gt`Toggle terminal drawer`}
-              variant="ghost"
-              size="sm"
-              aria-disabled={!terminalAvailable}
-            />
-          }
+          render={<span className="flex shrink-0" />}
           label={
-            terminalAvailable ? gt`Toggle terminal drawer` : gt`Terminal drawer is unavailable`
+            terminalAvailable
+              ? terminalShortcutLabel
+                ? gt`Toggle terminal drawer (${{ shortcut: terminalShortcutLabel }})`
+                : gt`Toggle terminal drawer`
+              : gt`Terminal drawer is unavailable`
           }
-          shortcut={terminalAvailable ? terminalShortcutLabel : null}
           side="bottom"
         >
-          <PanelBottomIcon className="size-4" />
+          <Toggle
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            pressed={terminalOpen}
+            onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+            onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+            onPressedChange={onToggleTerminal}
+            aria-label={gt`Toggle terminal drawer`}
+            variant="ghost"
+            size="sm"
+            disabled={!terminalAvailable}
+          >
+            <PanelBottomIcon className="size-4" />
+          </Toggle>
         </SharedTooltipTrigger>
       ) : null}
       {showRightPanelControl ? (
         <SharedTooltipTrigger
-          render={
-            <Toggle
-              className="shrink-0 [-webkit-app-region:no-drag]"
-              pressed={rightPanelOpen}
-              onPointerDown={() => {
-                // The press moves focus onto this button, so read where it was first.
-                closeFromPanelByPointer.current =
-                  rightPanelOpen &&
-                  ownerDocument.activeElement?.closest('[data-workspace-area="panel"]') != null;
-              }}
-              onPressedChange={
-                rightPanelAvailable
-                  ? (_pressed, { event }) => {
-                      // Not `instanceof MouseEvent`: a click in a thread pop-out is that window's event.
-                      const isPointerClick =
-                        "detail" in event && typeof event.detail === "number" && event.detail > 0;
-                      const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
-                      closeFromPanelByPointer.current = false;
-                      onToggleRightPanel();
-                      if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
-                    }
-                  : undefined
-              }
-              aria-label={gt`Toggle right panel`}
-              data-right-panel-toggle
-              variant="ghost"
-              size="sm"
-              aria-disabled={!rightPanelAvailable}
-            />
-          }
+          render={<span className="flex shrink-0" />}
           label={
             rightPanelAvailable
-              ? gt`Toggle right panel`
+              ? rightPanelShortcutLabel
+                ? gt`Toggle right panel (${{ shortcut: rightPanelShortcutLabel }})`
+                : gt`Toggle right panel`
               : (rightPanelUnavailableLabel ?? gt`Right panel is unavailable`)
           }
-          shortcut={rightPanelAvailable ? rightPanelShortcutLabel : null}
           side="bottom"
         >
-          <PanelRightIcon className="size-4" />
+          <Toggle
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            pressed={rightPanelOpen}
+            onPointerDown={() => {
+              // The press moves focus onto this button, so read where it was first.
+              closeFromPanelByPointer.current =
+                rightPanelOpen &&
+                ownerDocument.activeElement?.closest('[data-workspace-area="panel"]') != null;
+            }}
+            onPressedChange={(_pressed, { event }) => {
+              // Not `instanceof MouseEvent`: a click in a thread pop-out is that window's event.
+              const isPointerClick =
+                "detail" in event && typeof event.detail === "number" && event.detail > 0;
+              const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
+              closeFromPanelByPointer.current = false;
+              onToggleRightPanel();
+              if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
+            }}
+            aria-label={gt`Toggle right panel`}
+            data-right-panel-toggle
+            variant="ghost"
+            size="sm"
+            disabled={!rightPanelAvailable}
+          >
+            <PanelRightIcon className="size-4" />
+          </Toggle>
         </SharedTooltipTrigger>
       ) : null}
     </div>

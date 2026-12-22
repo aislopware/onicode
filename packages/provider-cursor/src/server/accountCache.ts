@@ -22,70 +22,43 @@ interface CursorFetchRange {
   readonly untilMs: number;
 }
 
-/** A partial forward read leaves `untilMs` behind the time it ran, so it is not complete. */
-export function isCursorCacheComplete(cache: CursorAccountCache, retentionStartMs: number) {
-  return cache.sinceMs <= retentionStartMs && cache.untilMs >= cache.fetchedAtMs;
-}
-
 export function isCursorCacheFresh(
   cache: CursorAccountCache | undefined,
   nowMs: number,
   retentionStartMs: number,
-): boolean {
+): cache is CursorAccountCache {
   return (
     cache !== undefined &&
-    isCursorCacheComplete(cache, retentionStartMs) &&
+    cache.sinceMs <= retentionStartMs &&
     nowMs - cache.fetchedAtMs < CURSOR_ACCOUNT_TTL_MS
   );
 }
 
-/** Wider than the refetch overlap, so a forward read keeps all of it and still moves on. */
-export const CURSOR_MIN_FETCH_SPAN_MS = 2 * REFETCH_OVERLAP_MS;
+/** Narrowest read a refresh falls back to after failed reads of wider ranges. */
+export const CURSOR_MIN_FETCH_SPAN_MS = 60 * 1000;
 
 /**
- * The span after a read of `widthMs` ran out of time. Such a read costs up to a minute, so narrow
- * hard and let finished reads widen back. Whole milliseconds: Cursor rejects a fractional date.
- */
-export function narrowedCursorSpan(widthMs: number) {
-  return Math.max(CURSOR_MIN_FETCH_SPAN_MS, Math.floor(widthMs / 8));
-}
-
-/**
- * The span after a full-width read finished: doubled, up to half a width that ran out of time.
- * Narrowing rounds down, so a bound of the failed width itself would probe it again.
- */
-export function widenedCursorSpan(spanMs: number, failedWidthMs: number) {
-  return spanMs * 2 <= failedWidthMs / 2 ? spanMs * 2 : spanMs;
-}
-
-/** Reads one refresh may make; a refresh that stops short resumes from the cache next time. */
-export const CURSOR_MAX_READS_PER_REFRESH = 8;
-
-/**
- * The next range to read, at most `maxSpanMs` wide, or null when the cache is complete: the newest
- * history first, then forward to now, then older history down to the retention start. Every range
- * touches a cache that still holds retained history, so a merge never drops it.
+ * The next range to read, at most `maxSpanMs` wide unless it only tops up a complete cache:
+ * the newest history first, then older history down to the retention start.
  */
 export function cursorFetchRange(
   cache: CursorAccountCache | undefined,
   retentionStartMs: number,
   nowMs: number,
-  maxSpanMs: number,
-): CursorFetchRange | null {
-  if (cache === undefined || cache.untilMs < retentionStartMs) {
+  maxSpanMs = Number.POSITIVE_INFINITY,
+): CursorFetchRange {
+  if (cache === undefined || cache.untilMs - REFETCH_OVERLAP_MS < retentionStartMs) {
     return { sinceMs: Math.max(retentionStartMs, nowMs - maxSpanMs), untilMs: nowMs };
   }
-  if (cache.untilMs < nowMs) {
-    const sinceMs = Math.max(retentionStartMs, cache.untilMs - REFETCH_OVERLAP_MS);
+  if (cache.untilMs < nowMs || cache.sinceMs <= retentionStartMs) {
+    // Overlap at most half the span so a narrow read still moves forward.
+    const sinceMs = cache.untilMs - Math.min(REFETCH_OVERLAP_MS, maxSpanMs / 2);
     return { sinceMs, untilMs: Math.min(nowMs, sinceMs + maxSpanMs) };
   }
-  if (cache.sinceMs > retentionStartMs) {
-    return {
-      sinceMs: Math.max(retentionStartMs, cache.sinceMs - maxSpanMs),
-      untilMs: cache.sinceMs,
-    };
-  }
-  return null;
+  return {
+    sinceMs: Math.max(retentionStartMs, cache.sinceMs - maxSpanMs),
+    untilMs: cache.sinceMs,
+  };
 }
 
 export function mergeCursorFetch(
@@ -111,27 +84,24 @@ export function mergeCursorFetch(
     if (inRange(record)) replacedKeys.add(record.dedupeKey);
     else if (record.timestampMs < retentionStartMs) pruned = true;
   }
-  const recordsChanged =
+  const changed =
+    base === undefined ||
+    base.sinceMs > retentionStartMs ||
     pruned ||
     replacedKeys.size !== added.length ||
     added.some((record) => !replacedKeys.has(record.dedupeKey));
   let records = previous;
-  if (base === undefined || recordsChanged) {
+  if (changed) {
     const kept = previous.filter(
       (record) => !inRange(record) && record.timestampMs >= retentionStartMs,
     );
     records = older ? added.concat(kept) : kept.concat(added);
   }
-  const sinceMs = Math.max(
-    retentionStartMs,
-    Math.min(base?.sinceMs ?? range.sinceMs, range.sinceMs),
-  );
   return {
-    // Only new records or older coverage are worth a write; a saved copy that lags only rereads more.
-    changed: base === undefined || recordsChanged || sinceMs < base.sinceMs,
+    changed,
     cache: {
       accountKey,
-      sinceMs,
+      sinceMs: Math.max(retentionStartMs, Math.min(base?.sinceMs ?? range.sinceMs, range.sinceMs)),
       untilMs: older ? base.untilMs : range.untilMs,
       fetchedAtMs: nowMs,
       records,
@@ -163,10 +133,7 @@ interface SerializedAccount {
   readonly records: readonly SerializedRecord[];
 }
 
-export function encodeCursorAccountCaches(
-  caches: ReadonlyMap<string, CursorAccountCache>,
-  spans: ReadonlyMap<string, number>,
-): string {
+export function encodeCursorAccountCaches(caches: ReadonlyMap<string, CursorAccountCache>): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
   const intern = (value: string) => {
@@ -198,39 +165,21 @@ export function encodeCursorAccountCaches(
       ]),
     };
   }
-  // Learned spans, also for credentials not read yet, so a restart need not relearn them.
-  return JSON.stringify({
-    version: CURSOR_ACCOUNT_CACHE_VERSION,
-    strings,
-    accounts,
-    spans: Object.fromEntries(spans),
-  });
+  return JSON.stringify({ version: CURSOR_ACCOUNT_CACHE_VERSION, strings, accounts });
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
 /** Drop a malformed account whole; surviving records would leave gaps in a range marked complete. */
-export function decodeCursorAccountCaches(document: unknown): {
-  readonly caches: Map<string, CursorAccountCache>;
-  readonly spans: Map<string, number>;
-} {
+export function decodeCursorAccountCaches(document: unknown): Map<string, CursorAccountCache> {
   const caches = new Map<string, CursorAccountCache>();
-  const spans = new Map<string, number>();
-  if (typeof document !== "object" || document === null) return { caches, spans };
+  if (typeof document !== "object" || document === null) return caches;
   const root = document as {
     readonly version?: unknown;
     readonly strings?: unknown;
     readonly accounts?: unknown;
-    readonly spans?: unknown;
   };
-  if (typeof root.spans === "object" && root.spans !== null) {
-    for (const [credentialKey, spanMs] of Object.entries(root.spans)) {
-      if (Number.isSafeInteger(spanMs) && spanMs >= CURSOR_MIN_FETCH_SPAN_MS) {
-        spans.set(credentialKey, spanMs);
-      }
-    }
-  }
   const strings = root.strings;
   if (
     root.version !== CURSOR_ACCOUNT_CACHE_VERSION ||
@@ -239,7 +188,7 @@ export function decodeCursorAccountCaches(document: unknown): {
     typeof root.accounts !== "object" ||
     root.accounts === null
   ) {
-    return { caches, spans };
+    return caches;
   }
   const stringAt = (index: unknown): string | undefined =>
     typeof index === "number" ? strings[index] : undefined;
@@ -318,5 +267,5 @@ export function decodeCursorAccountCaches(document: unknown): {
       records,
     });
   }
-  return { caches, spans };
+  return caches;
 }

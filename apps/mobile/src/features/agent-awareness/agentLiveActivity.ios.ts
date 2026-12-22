@@ -1,10 +1,14 @@
 import { addLiveActivityStartedListener, addPushToStartTokenListener } from "expo-widgets";
 
-import AgentActivity from "../../widgets/AgentActivity";
+import AgentActivity, { type AgentActivityProps } from "../../widgets/AgentActivity";
 
 export function getAgentLiveActivities() {
   AgentActivity.dismissEnded();
   return AgentActivity.getInstances();
+}
+
+export function startAgentLiveActivity(props: AgentActivityProps) {
+  return AgentActivity.start(props);
 }
 
 export function observeAgentLiveActivityStartToken(onToken: (token: string) => void): () => void {

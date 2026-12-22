@@ -9,10 +9,7 @@ import {
   type RuntimeSubagent,
 } from "@onicode/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@onicode/contracts";
-import type {
-  EnvironmentThread,
-  EnvironmentThreadStructure,
-} from "@onicode/client-runtime/state/shell";
+import type { EnvironmentThread } from "@onicode/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -21,22 +18,19 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { highlightedCodeNodes } from "./highlightedCodeNodes";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { SubagentRow } from "./SubagentRow";
 import { WorkLogBlock } from "./work-log-layout";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { withTokenStarts } from "../../lib/highlights";
 
 const FOLDED_SCRIPT_LINES = 10;
 
 const NO_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
-const NO_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>(null);
 
 export function useWorkflowOpening(ref: ScopedThreadRef | null) {
   const messages = useMessages();
-  // Quiet: a streamed reply would otherwise rescan the messages and re-render the feed.
-  const threadAtom =
-    ref === null ? NO_THREAD_STRUCTURE_ATOM : environmentThreadDetails.quietThreadAtom(ref);
+  const threadAtom = ref === null ? NO_THREAD_ATOM : environmentThreadDetails.threadAtom(ref);
   // Selected as a primitive so an ordinary thread's updates never change the result.
   const parentId = useAtomValue(threadAtom, (thread) =>
     thread === null
@@ -76,7 +70,6 @@ function memberRowSubagent(
     // A member's parent thread is the coordinator's thread, the one showing this opening.
     threadId: coordinatorThreadId,
     childThreadId: member.childThreadId as ThreadId | null,
-    origin: "provider_native" as const,
     model: member.model,
     modelSelection: workflowMemberModelSelection(member, opening.providerInstanceId!),
     driver: opening.driver!,
@@ -184,7 +177,21 @@ function WorkflowScript(props: { readonly script: string }) {
   const lineCount = script.split("\n").length;
   const canFold = lineCount > FOLDED_SCRIPT_LINES;
   const shownLines = canFold && !expanded ? FOLDED_SCRIPT_LINES : lineCount;
-  const highlighted = lines ? highlightedCodeNodes(lines.slice(0, shownLines)) : undefined;
+  const highlighted = (lines ? withTokenStarts(lines) : undefined)
+    ?.slice(0, shownLines)
+    .flatMap((line, lineIndex) => {
+      const separator = lineIndex > 0 ? "\n" : "";
+      return [
+        separator,
+        ...line.map(({ token, start }) => {
+          return (
+            <Text key={start} style={token.color ? { color: token.color } : undefined}>
+              {token.content}
+            </Text>
+          );
+        }),
+      ];
+    });
   return (
     <View className="gap-1">
       <View className="rounded-lg bg-subtle px-3 py-2.5">

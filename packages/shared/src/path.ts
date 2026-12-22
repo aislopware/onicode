@@ -44,17 +44,9 @@ function trimTrailingPathSeparators(value: string): string {
   if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
-  const posix = value.startsWith("/");
-  let end = value.length;
-  while (end > 0) {
-    const ch = value[end - 1];
-    if (ch === "/" || (!posix && ch === "\\")) {
-      end -= 1;
-    } else {
-      break;
-    }
-  }
-  const trimmed = value.slice(0, end);
+  const trimmed = value.startsWith("/")
+    ? value.replace(/\/+$/g, "")
+    : value.replace(/[\\/]+$/g, "");
   if (trimmed.length === 0) {
     return value;
   }
@@ -78,7 +70,6 @@ export function isSameOrInsideProjectPath(root: string, target: string): boolean
   const rootKey = normalizeProjectPathForComparison(root);
   const targetKey = normalizeProjectPathForComparison(target);
   if (targetKey === rootKey) return true;
-  if (rootKey.length === 0) return false;
   const separator = isWindowsAbsolutePath(rootKey) ? "\\" : "/";
   return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
 }
@@ -135,12 +126,17 @@ export function foldLatinDiacritics(text: string): string {
 }
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
-export function foldSearchText(text: string): string {
+export function foldLatinLowercase(text: string): string {
   if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
+/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
+export function foldSearchText(text: string): string {
+  return foldLatinLowercase(text).replace(/ς/g, "σ");
 }
 
 export function newProjectFolderName(name: string): string {
@@ -169,16 +165,7 @@ export function isPosixAbsolutePath(path: string): boolean {
 
 export function fileBasename(path: string): string {
   const isPosix = isPosixAbsolutePath(path);
-  let end = path.length;
-  while (end > 0) {
-    const ch = path[end - 1];
-    if (ch === "/" || (!isPosix && ch === "\\")) {
-      end -= 1;
-    } else {
-      break;
-    }
-  }
-  const trimmed = end === path.length ? path : path.slice(0, end);
+  const trimmed = path.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
   if (trimmed.length === 0) return path;
   const separatorIndex = isPosix
     ? trimmed.lastIndexOf("/")
@@ -235,9 +222,14 @@ export function isHostPath(value: string): boolean {
 // Explorer's `"C:\"` ends in a backslash, so Windows paths are matched before shell escapes are.
 const QUOTED_PATH_AT_END =
   /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
-const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=])/g;
+const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
+
+/** Decodes backslash escapes in an unquoted POSIX shell path. */
+export function unescapeShellPath(value: string): string {
+  return value.replace(SHELL_ESCAPE, "$1");
+}
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {
@@ -270,7 +262,14 @@ export function resolvePastedPath(previous: string, next: string): string {
   const path = afterFolder ? next.slice(previous.length) : next;
   if (!isPastedFolderPath(path)) return next;
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
-  return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
+  if (isWindowsAbsolutePath(path)) return path;
+  // A //host/share (or /\host/share, as Windows reads either separator) is ambiguous without the
+  // destination platform, so keep its `\,` rather than strip a possible Windows separator.
+  // Host names cannot contain a comma, which keeps the POSIX `/\,dir` escape decoding.
+  const hasNetworkShare = /^\/[/\\][^/\\,]+[/\\]+[^/\\]+(?:[/\\]|$)/.test(path);
+  return path.replace(SHELL_ESCAPE, (match, char: string) =>
+    char === "," && hasNetworkShare ? match : char,
+  );
 }
 
 export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {

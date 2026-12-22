@@ -1,6 +1,6 @@
 import * as ClientState from "@onicode/client-runtime/state/client-state";
 import { Connection } from "@onicode/client-runtime/connection";
-import { ClientCapabilities, ClientDiagnostics } from "@onicode/client-runtime/platform";
+import { ClientCapabilities } from "@onicode/client-runtime/platform";
 import { ShellSnapshotLoader } from "@onicode/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@onicode/client-runtime/state/pull-requests";
 import {
@@ -12,7 +12,6 @@ import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
-import { reportDiagnostic } from "../lib/crash-reporting";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -22,8 +21,6 @@ import * as ConnectionPlatform from "./platform";
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
-
-const layerDiagnostics = Layer.succeed(ClientDiagnostics, { report: reportDiagnostic });
 
 const layerSnapshotLoader = Layer.mergeAll(
   PullRequestDiffLoader.layer,
@@ -43,9 +40,7 @@ const serverConfigOptions = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
-  editorUpdates: true,
   modelCapabilityProfiles: true,
-  environmentThemes: true,
 };
 
 const layerClientState = ClientState.layer();
@@ -57,7 +52,6 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivity.layerObserver
-  | typeof layerDiagnostics
   | typeof BackgroundActivity.layerReporter;
 
 const layerProvidedClientConnection = layerClientState.pipe(
@@ -77,7 +71,6 @@ const layerProvidedClientConnection = layerClientState.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivity.layerObserver,
-      layerDiagnostics,
     ),
   ),
 );

@@ -7,15 +7,7 @@
 using namespace facebook::react;
 
 extern const char EffectUIStickyHeaderName[] = "EffectUIStickyHeader";
-
-namespace {
-class StickyHeaderProps final : public ViewProps {
- public:
-  using ViewProps::ViewProps;
-};
-} // namespace
-
-using HeaderNode = ConcreteViewShadowNode<EffectUIStickyHeaderName, StickyHeaderProps, ViewEventEmitter>;
+using HeaderNode = ConcreteViewShadowNode<EffectUIStickyHeaderName, ViewProps, ViewEventEmitter>;
 using HeaderDescriptor = ConcreteComponentDescriptor<HeaderNode>;
 
 @interface EffectUIStickyHeader : RCTViewComponentView <RCTMountingTransactionObserving>
@@ -23,14 +15,6 @@ using HeaderDescriptor = ConcreteComponentDescriptor<HeaderNode>;
 
 @implementation EffectUIStickyHeader {
   __weak NSClipView *_clip;
-}
-
-- (instancetype)initWithFrame:(CGRect)frame
-{
-  if (self = [super initWithFrame:frame]) {
-    _props = HeaderNode::defaultSharedProps();
-  }
-  return self;
 }
 
 + (void)load

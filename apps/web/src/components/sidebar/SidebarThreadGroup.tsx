@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
 import {
+  threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
 } from "@onicode/client-runtime/state/thread-groups";
@@ -39,7 +40,7 @@ import {
   SquarePenIcon,
   Undo2Icon,
   UngroupIcon,
-} from "~/icons";
+} from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadGroupIcon } from "../ProjectFavicon";
@@ -90,6 +91,7 @@ interface Outline {
 const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   input: 0,
   approval: 1,
+  request: 2,
   limited: 2,
   failed: 3,
   preparing: 4,
@@ -265,8 +267,6 @@ export function SidebarThreadGroup(props: {
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
-  // Pinning promotes snoozed and settled threads, so those sections do not offer it.
-  const pinnable = !settled && !snoozed;
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
@@ -362,7 +362,10 @@ export function SidebarThreadGroup(props: {
         transition,
         visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
       }}
-      // React bubbles contextmenu events from the portaled menu here; only the heading's own DOM counts.
+      // React bubbles events from the portaled menu here; only the heading's own DOM counts.
+      onPointerDown={(event) => {
+        if (event.currentTarget.contains(event.target as Node)) listeners?.onPointerDown?.(event);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         if (!event.currentTarget.contains(event.target as Node)) return;
@@ -385,9 +388,6 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
-        onPointerDown={(event) => {
-          listeners?.onPointerDown?.(event);
-        }}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -527,7 +527,7 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           )}
           <MenuSeparator />
-          {pinnable ? (
+          {threadGroupPinnable(section) ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
               {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}

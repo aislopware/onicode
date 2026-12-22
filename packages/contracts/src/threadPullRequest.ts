@@ -26,8 +26,8 @@ export const ThreadLinkedPullRequest = Schema.Struct({
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
 /**
- * stack-dismissed hides an unlinked native stack member or branch pull request, so neither sync
- * nor the branch fallback brings it back.
+ * stack-dismissed hides an unlinked pull request so neither stack sync, tracked-repository
+ * discovery, nor the branch fallback brings it back.
  */
 export const ThreadPullRequestLinkSource = Schema.Literals([
   "manual",
@@ -94,7 +94,7 @@ export const ThreadPullRequestWatch = Schema.Struct({
   ),
   /**
    * Marks one wake owed once every check has finished: the checks still pending when the required
-   * ones passed early, or the failed ones after a check failed while others ran or ran again.
+   * ones passed early, or the failed ones while a failure keeps the required ones from passing.
    */
   owedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Approval holds keyed by workflow run URL, or check name when no run URL is known. */
@@ -144,6 +144,7 @@ export const ThreadPullRequestLink = Schema.Struct({
   /** An actual browser or clone URL; older agent display URLs may be synthesized. */
   repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
   source: ThreadPullRequestLinkSource,
+  reviewTarget: Schema.optional(Schema.Boolean),
   linkedAt: IsoDateTime,
   snapshot: Schema.NullOr(ThreadPullRequestSnapshot),
   stack: Schema.NullOr(ThreadPullRequestStack),

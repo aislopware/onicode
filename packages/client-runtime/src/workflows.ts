@@ -10,6 +10,7 @@ import {
   type WorkflowRun,
   type WorkflowRunDetail,
   type WorkflowRunReference,
+  type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
   type WorkflowStep,
@@ -19,7 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@onicode/shared/markdownLinks";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
-import { graphemeCeil, wordCutEnd } from "@onicode/shared/String";
+import { graphemeCutIndex } from "@onicode/shared/String";
 import { parseUrl } from "@onicode/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -418,21 +419,20 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
 const CHIP_TONES = 5;
 const CHIP_WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
 
-// Scan a bounded prefix: a chip shows at most two graphemes, and real ones (ZWJ families with skin
-// tones) stay well under this many code points, avoiding work on long combining-mark runs.
+// graphemeCutIndex walks back over a cluster on every call, so scan a bounded prefix: a chip shows at
+// most two graphemes, and real ones (ZWJ families with skin tones) stay well under this many code points.
 const CHIP_SCAN_CODE_POINTS = 32;
 
 function firstGraphemes(value: string, count: number): string {
-  let prefixEnd = 0;
-  for (let cp = 0; cp < CHIP_SCAN_CODE_POINTS && prefixEnd < value.length; cp += 1) {
-    prefixEnd += (value.codePointAt(prefixEnd) ?? 0) > 0xffff ? 2 : 1;
-  }
-  const prefix = value.slice(0, prefixEnd);
+  const characters = [...value].slice(0, CHIP_SCAN_CODE_POINTS);
   let end = 0;
-  for (let taken = 0; taken < count && end < prefix.length; taken += 1) {
-    end = graphemeCeil(prefix, end + 1);
+  for (let taken = 0; taken < count && end < characters.length; taken += 1) {
+    end += 1;
+    while (end < characters.length && graphemeCutIndex(characters, end) !== end) {
+      end += 1;
+    }
   }
-  return prefix.slice(0, end);
+  return characters.slice(0, end).join("");
 }
 
 /** A workflow's mark in the list: two letters and one of a few colours, the same every time. */
@@ -608,8 +608,6 @@ export interface WorkflowBeat {
   /** When it ended, or `nowMs` while it is under way. */
   readonly endMs: number;
   readonly thread: { readonly threadId: string; readonly environmentId: string | null } | null;
-  /** The model an agent's thread runs, when the server says. */
-  readonly model: NonNullable<WorkflowStep["model"]> | null;
   /** The run this step invoked and waited for. */
   readonly childRun: WorkflowRun | null;
   /** Another beat was under way at the same time. */
@@ -702,7 +700,6 @@ export function buildWorkflowTimeline(input: {
         step.threadId === null
           ? null
           : { threadId: step.threadId, environmentId: step.environmentId },
-      model: step.model ?? null,
       childRun,
       parallel: false,
     };
@@ -957,7 +954,21 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     kept = `${kept}\n\n${paragraph}`;
   }
   // One paragraph that runs on is cut at a word, which can still split markup but not a word.
-  if (kept.length > limit * 2) kept = `${kept.slice(0, wordCutEnd(kept, limit))}…`;
+  // Text with no space before the limit, such as Chinese, is cut at the limit, never inside a
+  // character such as a flag or joined emoji.
+  if (kept.length > limit * 2) {
+    const space = kept.lastIndexOf(" ", limit);
+    if (space > 0) {
+      kept = `${kept.slice(0, space)}…`;
+    } else {
+      const characters = Array.from(kept.slice(0, Math.max(0, Math.ceil(limit)) + 2));
+      let end = 0;
+      for (let units = 0; units + characters[end]!.length <= limit; end++) {
+        units += characters[end]!.length;
+      }
+      kept = `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}…`;
+    }
+  }
   return kept === normalized ? null : kept;
 }
 
@@ -996,9 +1007,8 @@ export function workflowReferenceLabel(reference: WorkflowRunSubject): string {
   const issue = workflowReferenceIssue(reference);
   if (issue !== null) return /^\d+$/.test(issue.key) ? `#${issue.key}` : issue.key;
   if (reference.title !== "") return reference.title;
-  const host = reference.url === null ? undefined : parseUrl(reference.url)?.host;
-  if (host !== undefined) return host;
-  return reference.kind;
+  const url = reference.url === null ? null : parseUrl(reference.url);
+  return url?.host ?? reference.kind;
 }
 
 /** The references a step touched, in the order the run first touched them. */
@@ -1152,4 +1162,49 @@ export function workflowOneLine(text: string): string {
   const end = /(?<!(?:^|\s)["'“‘])[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
   const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
   return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
+}
+
+/**
+ * What asks a server for the runs about a pull request: its web address and its reference, with
+ * the host that address names when the reference has none, as the server keeps subjects by host.
+ */
+export function workflowRunsAboutPullRequest(
+  ref: Pick<PullRequestRef, "projectId" | "repository" | "number"> & {
+    readonly host?: string | undefined;
+  },
+  url: string,
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? parseUrl(url)?.hostname : ref.host;
+  return {
+    subject: url,
+    pullRequest: {
+      projectId: ref.projectId,
+      repository: ref.repository,
+      number: ref.number,
+      ...(host === undefined || host === "" ? {} : { host }),
+    },
+  };
+}
+
+/**
+ * What asks a server for the runs about an issue: its web address and its reference, with the
+ * host the issue was read from when the reference has none.
+ */
+export function workflowRunsAboutIssue(
+  ref: Pick<IssueRef, "projectId" | "tracker" | "scope" | "key"> & {
+    readonly host?: string | undefined;
+  },
+  detail: { readonly url: string; readonly host: string },
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? detail.host : ref.host;
+  return {
+    subject: detail.url,
+    issue: {
+      projectId: ref.projectId,
+      tracker: ref.tracker,
+      scope: ref.scope,
+      key: ref.key,
+      ...(host === "" ? {} : { host }),
+    },
+  };
 }

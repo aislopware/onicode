@@ -1,6 +1,9 @@
 import { collectComposerModelMentions } from "@onicode/client-runtime/composer-model-mentions";
-import { providerSkillInstructionsPath } from "@onicode/client-runtime/providerSkills";
-import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@onicode/contracts";
+import {
+  providerSkillHasFile,
+  type ProviderMentionSkill,
+} from "@onicode/client-runtime/providerSkills";
+import type { EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
 import { formatProviderSkillDisplayName } from "@onicode/shared/inlineSkills";
 import { T, useGT } from "gt-react";
 import { Children, cloneElement, isValidElement, type ReactNode } from "react";
@@ -15,7 +18,7 @@ import { ModelMentionChip } from "./ModelMentionChip";
 
 function SkillInlineText(props: {
   text: string;
-  skills: ReadonlyArray<ServerProviderSkill>;
+  skills: ReadonlyArray<ProviderMentionSkill>;
   threadRef: ScopedThreadRef | undefined;
   environmentId: EnvironmentId | null;
 }) {
@@ -72,7 +75,7 @@ function SkillInlineText(props: {
 
 export function renderSkillInlineMarkdownChildren(
   children: ReactNode,
-  skills: ReadonlyArray<ServerProviderSkill>,
+  skills: ReadonlyArray<ProviderMentionSkill>,
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
 ): ReactNode {
@@ -107,17 +110,17 @@ export function renderSkillInlineMarkdownChildren(
 }
 
 export function skillPopoverDescription(
-  skill: Pick<ServerProviderSkill, "description" | "shortDescription">,
+  skill: Pick<ProviderMentionSkill, "description" | "shortDescription">,
 ) {
   return skill.description?.trim() || skill.shortDescription?.trim() || null;
 }
 
 export function skillInstructionsOpener(
   threadRef: ScopedThreadRef | null | undefined,
-  skill: Pick<ServerProviderSkill, "path"> | undefined,
+  skill: Pick<ProviderMentionSkill, "path"> | undefined,
 ) {
-  const path = skill ? providerSkillInstructionsPath(skill) : undefined;
-  if (!threadRef || !path) return undefined;
+  const path = skill?.path;
+  if (!threadRef || !path || !providerSkillHasFile({ path })) return undefined;
   return () => useRightPanelStore.getState().openFile(threadRef, path);
 }
 

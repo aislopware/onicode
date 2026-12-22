@@ -8,20 +8,15 @@ import {
 import {
   appendPullRequestListPage,
   DEFAULT_PR_LIST_CONTROLS,
-  EMPTY_PULL_REQUEST_STATS_CACHE,
   filterPullRequestList,
   mergePullRequestListEntries,
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
   PR_LIST_PAGE_SIZE,
-  pullRequestLabelColors,
   pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
   scopedPullRequestListKey,
-  withAnsweredPullRequestStats,
-  withListedPullRequests,
-  withShownPullRequestStats,
 } from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
@@ -340,120 +335,5 @@ describe("mobile PR scan and filters", () => {
         covered,
       ).map((row) => row.number),
     ).toEqual([11]);
-  });
-
-  it("orders by each sort mode, treating unparsable dates as oldest", () => {
-    const dated = [
-      entry(1, {
-        repository: "aislopware/onicode",
-        createdAt: "2026-01-03T00:00:00Z",
-        updatedAt: "2026-02-01T00:00:00Z",
-        labels: [{ name: "Bug", color: null }],
-      }),
-      entry(2, {
-        repository: "aislopware/onicode",
-        createdAt: "2026-01-01T00:00:00Z",
-        updatedAt: "2026-02-03T00:00:00Z",
-      }),
-      entry(3, {
-        repository: "aislopware/onicode",
-        createdAt: "2026-01-02T00:00:00Z",
-        updatedAt: "not a date",
-        labels: [{ name: "docs", color: null }],
-      }),
-    ];
-    const numbers = (controls: Partial<typeof DEFAULT_PR_LIST_CONTROLS>, query = "") =>
-      filterPullRequestList(
-        dated,
-        { ...DEFAULT_PR_LIST_CONTROLS, ...controls },
-        {},
-        query,
-        new Set(),
-      ).map((pullRequest) => pullRequest.number);
-
-    expect(numbers({ sort: "updated" })).toEqual([2, 1, 3]);
-    expect(numbers({ sort: "oldest" })).toEqual([3, 1, 2]);
-    expect(numbers({ sort: "created" })).toEqual([1, 3, 2]);
-    expect(numbers({ filters: { labels: [["bug", "DOCS"]] } })).toEqual([1, 3]);
-    expect(numbers({}, "-label:BUG")).toEqual([2, 3]);
-  });
-});
-
-describe("shown PR diff stats", () => {
-  const cups = EnvironmentId.make("cups");
-  const stat = (number: number, additions: number, deletions: number) => ({
-    projectId: "project" as PullRequestListEntry["projectId"],
-    repository: "org/repo",
-    number,
-    additions,
-    deletions,
-  });
-
-  it("fills a repository's mirror on another host with that host's counts", () => {
-    const mirrors = [
-      { ...entry(1), environmentId: cups },
-      { ...entry(1, { host: "gitlab.com" }), environmentId: cups },
-    ];
-    const filled = withShownPullRequestStats(mirrors, [
-      {
-        environmentId: cups,
-        stats: [
-          { ...stat(1, 3, 2), host: "github.com" },
-          { ...stat(1, 9, 9), host: "gitlab.com" },
-        ],
-      },
-    ]);
-    expect(filled.map(({ additions, deletions }) => [additions, deletions])).toEqual([
-      [3, 2],
-      [9, 9],
-    ]);
-  });
-});
-
-describe("cached PR diff stats", () => {
-  const stat = (number: number, additions: number) => ({
-    projectId: "project" as PullRequestListEntry["projectId"],
-    repository: "org/repo",
-    number,
-    additions,
-    deletions: 0,
-  });
-
-  it("keeps the stats of a repository's mirror on another host apart", () => {
-    const mirrors = [entry(1), entry(1, { host: "gitlab.com", updatedAt: "2026-10-20T00:00:00Z" })];
-    const query = {
-      refs: mirrors.map(({ projectId, host, repository, number }) => ({
-        projectId,
-        host,
-        repository,
-        number,
-      })),
-    };
-    const listed = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, mirrors);
-    const answered = withAnsweredPullRequestStats(listed.cache, query, [
-      { ...stat(1, 5), host: "github.com" },
-      { ...stat(1, 7), host: "gitlab.com" },
-    ]);
-    expect(answered.stats.size).toBe(2);
-    expect(withListedPullRequests(answered, mirrors)).toEqual({ cache: answered, refresh: [] });
-  });
-});
-
-describe("pullRequestLabelColors", () => {
-  it("returns a plain Object-prototype map safe for string coercion and prototype-keyed label names", () => {
-    const colors = pullRequestLabelColors([
-      { name: "Bug", color: "d73a4a" },
-      { name: "bug", color: "000000" },
-      { name: "toString", color: "0075ca" },
-      { name: "constructor", color: "a2eeef" },
-      { name: "__proto__", color: "abcdef" },
-    ]);
-    expect(Object.getPrototypeOf(colors)).toBe(Object.prototype);
-    expect(() => String(colors)).not.toThrow();
-    expect(colors.bug).toBe("#d73a4a");
-    expect(colors.tostring).toBe("#0075ca");
-    expect(colors.constructor).toBe("#a2eeef");
-    expect(Object.hasOwn(colors, "__proto__")).toBe(true);
-    expect(Object.getOwnPropertyDescriptor(colors, "__proto__")?.value).toBe("#abcdef");
   });
 });

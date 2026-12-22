@@ -11,7 +11,6 @@ import {
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
-  hasPendingPromptLinkProject,
   pickPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
 } from "@onicode/client-runtime/prompt-links";
@@ -36,14 +35,14 @@ import { useMessages, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { newProjectId } from "~/lib/utils";
-import { readProjects, readThreadShells, useProjects, waitForProject } from "~/state/entities";
+import { readThreadShells, useProjects, waitForProject } from "~/state/entities";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
-import { environmentProjects } from "~/state/projects";
 import { allReachableShellsLiveAtom, environmentShell } from "~/state/shell";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -109,21 +108,12 @@ const pullRequestThreadLookupAtom = Atom.family((key: string) => {
 
 const NO_PULL_REQUEST_THREAD_LOOKUP = Atom.make(null);
 
-const pendingRepositoryLookupAtom = Atom.make((get) =>
-  hasPendingPromptLinkProject(
-    get(environmentProjects.projectsAtom).filter(
-      (project) => get(environmentShell.statusAtom(project.environmentId)) === "live",
-    ),
-  ),
-).pipe(Atom.withLabel("web-prompt-link-pending-repository-lookup"));
-
 export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const m = useMessages();
   const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
   const gt = useGT();
   const navigate = useNavigate();
   const ready = useAtomValue(allReachableShellsLiveAtom);
-  const repositoryLookupPending = useAtomValue(pendingRepositoryLookupAtom);
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -218,18 +208,6 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   };
 
   const cloneRepository = async (repository: PromptLinkRepository) => {
-    // The click handler's render can be a snapshot behind the store.
-    const liveProjects = readProjects().filter((project) => project.isScratch !== true);
-    const liveThreads = readThreadShells();
-    if (
-      findPromptLinkProjects(liveProjects, repository).length > 0 ||
-      (link.kind === "pull-request" &&
-        findPromptLinkPullRequestThread(liveThreads, link.pullRequest) !== undefined)
-    ) {
-      setStarted(false);
-      setState({ status: "opening" });
-      return;
-    }
     const canClone = (entry: (typeof environments)[number]) =>
       canCreateProjectInEnvironment(entry.connection.phase) &&
       entry.serverConfig?.newProjectsRoot != null;
@@ -331,46 +309,25 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       : NO_PULL_REQUEST_THREAD_LOOKUP,
   );
 
-  const readyToDecide = deciding && serverPullRequestThread !== undefined;
-  const linkRepository = link.kind === "new" ? link.repository : link.pullRequest.repository;
-  const linkPullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
-  const linkProject =
-    readyToDecide && linkRepository !== null
-      ? findPromptLinkProjects(recentProjects(decisionThreads), linkRepository)[0]
-      : undefined;
-  // A project still being looked up may be the repository; decide once its lookup ends.
-  const awaitingLookup =
-    linkPullRequestThread === undefined &&
-    linkRepository !== null &&
-    linkProject === undefined &&
-    repositoryLookupPending;
-  if (readyToDecide && !awaitingLookup) {
+  if (deciding && serverPullRequestThread !== undefined) {
     setStarted(true);
-    if (linkPullRequestThread !== undefined) {
+    const pullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
+    const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
+    const project =
+      repository === null
+        ? undefined
+        : findPromptLinkProjects(recentProjects(decisionThreads), repository)[0];
+    if (pullRequestThread !== undefined) {
       setState({ status: "opened" });
-      setLaunch({ kind: "thread", thread: linkPullRequestThread });
-    } else if (linkRepository === null) {
+      setLaunch({ kind: "thread", thread: pullRequestThread });
+    } else if (repository === null) {
       setLaunch({ kind: "scratch" });
-    } else if (linkProject === undefined) {
-      setState({ status: "missing-repository", repository: linkRepository });
+    } else if (project === undefined) {
+      setState({ status: "missing-repository", repository });
     } else if (link.kind === "pull-request") {
-      setState({ status: "pull-request-checkout", project: linkProject });
+      setState({ status: "pull-request-checkout", project });
     } else {
-      setLaunch({ kind: "draft", project: linkProject });
-    }
-  }
-
-  // A project's repository identity, or the PR's thread, can arrive after startup, so a decided
-  // "missing" re-decides.
-  if (ready && state.status === "missing-repository") {
-    const missingThreads = readThreadShells();
-    if (
-      (link.kind === "pull-request" &&
-        findPromptLinkPullRequestThread(missingThreads, link.pullRequest) !== undefined) ||
-      findPromptLinkProjects(recentProjects(missingThreads), state.repository).length > 0
-    ) {
-      setStarted(false);
-      setState({ status: "opening" });
+      setLaunch({ kind: "draft", project });
     }
   }
 
@@ -405,7 +362,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
 
   switch (state.status) {
     case "opening":
-      return <LinkPage title={gt`Opening the link…`} />;
+      return <LinkPage title={gt`Opening the link...`} />;
     case "opened":
       return (
         <LinkPage title={gt`This link is open`}>
@@ -493,7 +450,7 @@ function PullRequestLinkCheckout({
           if (result === "failed") openedLinkKeys.delete(locationKey);
         }}
       >
-        {handoff !== null ? gt`Checking out…` : gt`Check out`}
+        {handoff !== null ? gt`Checking out...` : gt`Check out`}
       </Button>
     </LinkPage>
   );
@@ -510,7 +467,7 @@ function LinkPage({
 }) {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <WorkspacePageHeader />
+      {isElectron ? <WorkspacePageHeader electron /> : null}
       <Empty className="flex-1">
         <EmptyHeader className="max-w-md">
           <EmptyTitle>{title}</EmptyTitle>

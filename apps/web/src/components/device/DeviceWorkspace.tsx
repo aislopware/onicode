@@ -41,8 +41,6 @@ export function DeviceWorkspace(props: {
   // Settings and tools run commands on the device's own machine, which Expo and Device Farm do not expose.
   const runsHostCommands = props.hostKind === "local" || props.hostKind === "ssh";
   const isFarm = props.hostKind === "farm";
-  const preferMjpeg =
-    isFarm && props.device.farm?.stream === false && props.device.farm?.mjpeg === true;
   const controls = useDeviceControls({
     ...props,
     access,
@@ -100,7 +98,9 @@ export function DeviceWorkspace(props: {
             visible={props.visible}
             serveSimOnly={isFarm}
             allowMjpeg={isFarm && props.device.farm?.mjpeg !== false}
-            preferMjpeg={preferMjpeg}
+            preferMjpeg={
+              isFarm && props.device.farm?.stream === false && props.device.farm?.mjpeg === true
+            }
             axOverlay={axOverlay}
             allowPhoneView
             renderControls={(view) => (

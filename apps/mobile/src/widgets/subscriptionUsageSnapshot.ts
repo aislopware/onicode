@@ -11,7 +11,6 @@ import { type M, mSource, msg, plural, part } from "gt-react-native";
 
 import type { MessageResolver } from "../i18n/messages";
 
-import { hourCycleOption } from "../features/threads/messageTimestamp";
 import { providerColors } from "../features/usage/providerColors";
 import type { WidgetTheme } from "./widgetTheme";
 
@@ -52,10 +51,6 @@ export interface SubscriptionUsageSnapshot {
   theme?: WidgetTheme;
   url?: string;
   text?: SubscriptionUsageText;
-  /** The system clock setting when known, which the widget runtime cannot read. */
-  is24Hour?: boolean;
-  /** The app's formatting locale, which the widget runtime cannot read either. */
-  locale?: string;
   checkedAt: number;
   providers: Array<{
     name: string;
@@ -112,26 +107,17 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
-function clockLabel(
-  at: number,
-  from: number,
-  is24Hour: boolean | undefined,
-  locale: string | undefined,
-) {
-  const time = { hour: "numeric", minute: "2-digit", ...hourCycleOption(is24Hour) } as const;
+function clockLabel(at: number, from: number) {
+  const time = { hour: "numeric", minute: "2-digit" } as const;
   if (new Date(at).toDateString() === new Date(from).toDateString())
-    return new Date(at).toLocaleTimeString(locale, time);
-  return at - from < 6 * 86_400_000
-    ? new Date(at).toLocaleString(locale, { weekday: "short", ...time })
-    : new Date(at).toLocaleDateString(locale, { month: "short", day: "numeric" });
+    return new Date(at).toLocaleTimeString(undefined, time);
+  return new Date(at).toLocaleString(
+    undefined,
+    at - from < 6 * 86_400_000 ? { weekday: "short", ...time } : { month: "short", day: "numeric" },
+  );
 }
 
-function widgetAccounts(
-  window: LimitPoolWindow,
-  resolve: MessageResolver,
-  is24Hour: boolean | undefined,
-  locale: string | undefined,
-): WidgetLimitAccount[] {
+function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
   const bases = window.columns.map((column) => accountName(column.account, resolve));
   // Redacted initials can collide, and the widget keys segments by name.
   const taken = new Set(bases);
@@ -160,7 +146,7 @@ function widgetAccounts(
       refill: reset ? column.refillPercent : 0,
       ...(reset && {
         resetsAt,
-        reset: clockLabel(resetsAt, checkedAt, is24Hour, locale),
+        reset: clockLabel(resetsAt, checkedAt),
       }),
       ...(column.window.windowDurationMins && {
         durationMs: column.window.windowDurationMins * 60_000,
@@ -173,13 +159,12 @@ function widgetAccounts(
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number, is24Hour: boolean | undefined, locale: string | undefined) =>
-  new Date(at).toLocaleString(locale, {
+const resetTime = (at: number) =>
+  new Date(at).toLocaleString(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
-    ...hourCycleOption(is24Hour),
   });
 
 function subscriptionUsageText(
@@ -206,13 +191,20 @@ function subscriptionUsageText(
       msg`${{ provider: "{provider}" }}. ${{ detail: "{detail}" }}.`,
     ),
     windowAccessibility: resolve(
+      // oxlint-disable-next-line onicode/no-untranslated-copy -- placeholders the widget fills in
       msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent remaining. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
     ),
     moreInApp: Object.fromEntries(
       Array.from({ length: maxHiddenWindows }, (_, index) => [
         String(index + 1),
         resolve(
-          msg`${plural({ count: index + 1 }, { one: part`${{ count: index + 1 }} more in ${{ app: "Onicode" }}`, other: part`${{ count: index + 1 }} more in ${{ app: "Onicode" }}` })}`,
+          msg`${plural(
+            { count: index + 1 },
+            {
+              one: part`${{ count: index + 1 }} more in ${{ app: "Onicode" }}`,
+              other: part`${{ count: index + 1 }} more in ${{ app: "Onicode" }}`,
+            },
+          )}`,
         ),
       ]),
     ),
@@ -225,31 +217,22 @@ function subscriptionUsageProps(
   configuredDrivers: ReadonlySet<string>,
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
-  is24Hour: boolean | undefined,
-  locale: string | undefined,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
-    .filter(
-      (account) =>
-        account.driver === "codex" ||
-        account.driver === "claudeAgent" ||
-        account.driver === "antigravity",
-    )
+    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
     .map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent", "antigravity"] as const)
+    providers: (["codex", "claudeAgent"] as const)
       .filter(
         (driver) =>
           configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
       )
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
-        const name =
-          driver === "codex" ? "Codex" : driver === "claudeAgent" ? "Claude" : "Antigravity";
-        const kind =
-          driver === "codex" ? "codex" : driver === "claudeAgent" ? "claude" : "antigravity";
+        const name = driver === "codex" ? "Codex" : "Claude";
+        const kind = driver === "codex" ? "codex" : "claude";
         const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
         if (!pool)
           return {
@@ -288,7 +271,13 @@ function subscriptionUsageProps(
             ? resolve(msg`Open ${{ app: "Onicode" }} to refresh`)
             : pool.accounts.length > 1
               ? resolve(
-                  msg`${plural({ count: pool.accounts.length }, { one: part`${{ count: pool.accounts.length }} account · pooled`, other: part`${{ count: pool.accounts.length }} accounts · pooled` })}`,
+                  msg`${plural(
+                    { count: pool.accounts.length },
+                    {
+                      one: part`${{ count: pool.accounts.length }} account · pooled`,
+                      other: part`${{ count: pool.accounts.length }} accounts · pooled`,
+                    },
+                  )}`,
                 )
               : resolve(msg("Subscription remaining")),
           expiresAt: fresh ? expiresAt : 0,
@@ -300,14 +289,10 @@ function subscriptionUsageProps(
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
                   ? isUpcoming(window.resets[0])
-                    ? resolve(
-                        msg`Next reset ${{ time: resetTime(window.resets[0].at, is24Hour, locale) }}`,
-                      )
-                    : resolve(
-                        msg`Reset ${{ time: resetTime(window.resets[0].at, is24Hour, locale) }}`,
-                      )
+                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
+                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
                   : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve, is24Hour, locale),
+                accounts: widgetAccounts(window, resolve),
               }))
             : [],
         };
@@ -320,9 +305,6 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = mSource,
-  is24Hour?: boolean,
-  locale?: string,
-  now = Date.now(),
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -338,20 +320,15 @@ export function buildSubscriptionUsageSnapshot(
     ),
   );
   const props = subscriptionUsageProps(
-    collectLimitAccounts(presentations, now),
+    collectLimitAccounts(presentations),
     0,
     configuredDrivers,
     maxWindowsPerProvider,
     resolve,
-    is24Hour,
-    locale,
   );
   return {
     ...props,
     url,
-    // expo-widgets cannot convert an explicit undefined into a Kotlin value.
-    ...(is24Hour !== undefined && { is24Hour }),
-    ...(locale !== undefined && { locale }),
     // The Android widget counts hidden rows across providers, a note row included.
     text: subscriptionUsageText(
       resolve,

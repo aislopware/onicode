@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Measures thread switching, right-panel cost and client memory/CPU in the real desktop app: a
-// production build on a seeded Onicode home, its window driven over CDP like a person.
+// Measures thread switching, right-panel cost and client memory/CPU in the real web app: a
+// production build served by a seeded server, driven by headless Chromium like a person. See
+// docs/internals/16_performance-regressions.md.
 // oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
@@ -64,20 +65,14 @@ import { prepareHome, SCENARIO_MACHINE_ENV } from "../../scenarios/start-app.ts"
 import { run } from "../../scenarios/shell.ts";
 import { DIFF_FILES, pullRequestDetail, sourceFile } from "../core/fixture.ts";
 import { serveFakeGitHub } from "../core/forge.ts";
+import { describeFailure, Floors, loadWarnings } from "../core/report.ts";
 import {
-  describeFailure,
-  descendantProcesses,
-  Floors,
-  loadWarnings,
-  unchangedProcesses,
-} from "../core/report.ts";
-import {
+  descendantsOf,
   freePort,
   machineLoad,
   MetricsError,
   nowMs,
   output,
-  processTable,
   runAbRounds,
   watchMachine,
 } from "../core/run.ts";
@@ -94,10 +89,6 @@ const decodeLaunched = decodeJson(Schema.Struct({ threadId: Schema.String }));
 const decodeThreadShown = decodeJson(
   Schema.Struct({ thread: Schema.Struct({ status: Schema.String }) }),
 );
-const decodeRuntime = decodeJson(Schema.Struct({ origin: Schema.String }));
-const decodeLaunch = decodeJson(
-  Schema.Struct({ electronPath: Schema.String, args: Schema.Array(Schema.String) }),
-);
 const decodeTrace = decodeJson(Trace);
 const decodeMetrics = decodeJson(ClientMetrics);
 const decodeFloors = decodeJson(Floors);
@@ -106,11 +97,6 @@ const encodeFloors = Schema.encodeEffect(fromJsonStringPretty(Floors));
 /** The harness's own replay agent, so an older checkout still plays the bench recordings. */
 const REPLAY_AGENT = new URL("../../../apps/server/scripts/dev-replay-agent.ts", import.meta.url);
 const VIEWPORT = { width: 1512, height: 900 };
-/** The production renderer's origin. Its router keeps the route in the hash. */
-const APP_ORIGIN = "onicode://app";
-/** The page's current route, as a page expression. */
-const ROUTE = `(location.hash.slice(1).split("?")[0] || "/")`;
-const appUrl = (route: string) => `${APP_ORIGIN}/#${route}`;
 /** How long a switch is watched: probes read the frames and long frames in this window. */
 const SETTLE_MS = 1_600;
 const IDLE_SECONDS = 10;
@@ -142,42 +128,27 @@ const serveFixturePage = Effect.gen(function* () {
   }).pipe(Effect.provide(context));
 });
 
-/**
- * Builds a checkout's desktop app for production, sourcemaps on. Unminified keeps component names:
- * the web app is rebuilt so and bundled into the server's client again.
- */
-const buildDesktop = Effect.fn("clientMetrics.buildDesktop")(function* (
-  checkout: string,
-  minify: boolean,
-) {
+/** Builds a checkout's web app for production, sourcemaps on; unminified keeps component names. */
+const buildWeb = Effect.fn("clientMetrics.buildWeb")(function* (checkout: string, minify: boolean) {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
-  const node = yield* HostProcess.ExecutablePath;
   const web = path.join(checkout, "apps/web");
-  yield* Console.error(`building the desktop app in ${checkout} for production...`);
+  yield* Console.error(`building ${web} for production...`);
   const env = Object.fromEntries(
     Object.entries(environment).filter(
       (entry): entry is [string, string] =>
         entry[1] !== undefined &&
-        !["ONICODE_WEB_SOURCEMAP", "VITE_HTTP_URL", "VITE_WS_URL", "VITE_DEV_SERVER_URL"].includes(
-          entry[0],
-        ),
+        !["ONICODE_WEB_SOURCEMAP", "VITE_HTTP_URL", "VITE_WS_URL"].includes(entry[0]),
     ),
   );
-  yield* run("vp", ["run", "build:desktop"], { cwd: checkout, env });
-  if (!minify) {
-    yield* run("vp", ["build", "--minify", "false"], { cwd: web, env });
-    yield* run(node, ["scripts/cli.ts", "build"], { cwd: path.join(checkout, "apps/server"), env });
-  }
-  for (const built of ["apps/web/dist/index.html", "apps/desktop/dist-electron/main.cjs"]) {
-    if (!(yield* fs.exists(path.join(checkout, built)))) {
-      return yield* new MetricsError({ message: `${checkout} has no ${built} after the build` });
-    }
+  yield* run("vp", minify ? ["build"] : ["build", "--minify", "false"], { cwd: web, env });
+  if (!(yield* fs.exists(path.join(web, "dist/index.html")))) {
+    return yield* new MetricsError({ message: `${web}/dist has no index.html after the build` });
   }
 });
 
-/** Whether the built web app's entry script is minified: its lines run long. */
+/** Whether the served build's entry script is minified: its lines run long. */
 const isMinified = Effect.fn("clientMetrics.isMinified")(function* (checkout: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -193,9 +164,9 @@ const isMinified = Effect.fn("clientMetrics.isMinified")(function* (checkout: st
 type ThreadName = SwitchCase | "hub" | "surfaces";
 
 interface Seeded {
-  /** The app's DevTools Protocol port. */
-  readonly cdpPort: number;
+  readonly origin: string;
   readonly environmentId: string;
+  readonly pairingUrl: string;
   readonly threads: Readonly<Record<ThreadName, string>>;
   readonly fixtureUrl: string;
   /** The working thread's status from the server, `running` while its replayed turn streams. */
@@ -203,7 +174,7 @@ interface Seeded {
 }
 
 /**
- * The checkout's built desktop app on a fresh Onicode home under `root`, its server holding one git
+ * A server on a fresh base dir under `root`, serving the checkout's built web app, with one git
  * project on a branch that has a large diff and an open PR on a fake GitHub. Stopped, with every
  * process below it, when the scope closes.
  */
@@ -211,7 +182,6 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   checkout: string,
   root: string,
   longTurns: number,
-  soaking: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -220,11 +190,12 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   const node = yield* HostProcess.ExecutablePath;
   const hostEnvironment = yield* HostProcess.Environment;
   const serverDir = path.join(checkout, "apps/server");
-  const desktopDir = path.join(checkout, "apps/desktop");
   const home = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: "run-" });
-  // prepareHome only recreates a directory named like a scenario home.
-  const baseDir = path.join(home, "scenarios-home");
+  const baseDir = path.join(home, "base");
   yield* prepareHome(baseDir);
+  // Every run shares one headless-shell install, so only the first run downloads it.
+  yield* fs.makeDirectory(path.join(root, "tools"), { recursive: true });
+  yield* fs.symlink(path.join(root, "tools"), path.join(baseDir, "tools"));
   const settingsFile = path.join(baseDir, "userdata/settings.json");
   const settings = yield* fs.readFileString(settingsFile).pipe(Effect.flatMap(decodeSettings));
   const providerInstances = yield* decodeObject(settings.providerInstances);
@@ -271,23 +242,13 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   }
   yield* forge.setupProject(project);
 
-  const dropped = new Set([
-    "ONICODE_HOME",
-    "XDG_CONFIG_HOME",
-    "VITE_HTTP_URL",
-    "VITE_WS_URL",
-    // These would start the app in development mode, as Node, or on another server.
-    "VITE_DEV_SERVER_URL",
-    "ELECTRON_RUN_AS_NODE",
-    "ONICODE_DESKTOP_WS_URL",
-  ]);
-  const hostEnv = Object.fromEntries(
-    Object.entries(hostEnvironment).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined && !dropped.has(entry[0]),
-    ),
-  );
+  const dropped = new Set(["ONICODE_HOME", "XDG_CONFIG_HOME", "VITE_HTTP_URL", "VITE_WS_URL"]);
   const env: Record<string, string> = {
-    ...hostEnv,
+    ...Object.fromEntries(
+      Object.entries(hostEnvironment).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined && !dropped.has(entry[0]),
+      ),
+    ),
     HOME: home,
     USERPROFILE: home,
     PATH: [path.join(baseDir, "bin"), hostEnvironment.PATH ?? ""].join(":"),
@@ -296,53 +257,25 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     ONICODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,
     ...forge.env,
+    // The fake GitHub's proxy only tunnels its host; the Browser case's headless shell downloads direct.
+    NO_PROXY: `${forge.env.NO_PROXY},storage.googleapis.com`,
+    no_proxy: `${forge.env.no_proxy},storage.googleapis.com`,
   };
-  const cdpPort = yield* freePort;
-  // The checkout's own launcher, as `start-electron.mjs` runs it; on macOS it prepares the bundle.
-  const launched = yield* run(
-    node,
-    [
-      "--input-type=module",
-      "-e",
-      'import { resolveElectronLaunchCommand } from "./scripts/electron-launcher.mjs";\nconsole.log(JSON.stringify(resolveElectronLaunchCommand(JSON.parse(process.argv[1]))));',
-      encodeJson([
-        `--remote-debugging-port=${cdpPort}`,
-        "--enable-gpu-rasterization",
-        "--enable-precise-memory-info",
-        // Playwright's own launch sets these: a window behind others must still draw every frame.
-        "--disable-backgrounding-occluded-windows",
-        "--disable-renderer-backgrounding",
-        "--disable-background-timer-throttling",
-        // Each checkout's Electron is a new Keychain client, which macOS holds on a prompt.
-        "--use-mock-keychain",
-        ...(soaking ? [NO_JIT_TIERS] : []),
-        "dist-electron/main.cjs",
-      ]),
-    ],
-    { cwd: desktopDir, env: hostEnv },
-  ).pipe(
-    Effect.flatMap(({ stdout }) => decodeLaunch(stdout.trim().split("\n").at(-1) ?? "")),
-    Effect.mapError(
-      (cause) => new MetricsError({ message: "resolve the Electron launch command", cause }),
-    ),
-  );
+  const port = yield* freePort;
   const child = yield* spawner.spawn(
-    ChildProcess.make(launched.electronPath, [...launched.args], {
-      cwd: desktopDir,
-      env: {
-        ...env,
-        ONICODE_HOME: baseDir,
-        // Its own Chromium profile, so it never takes the installed app's single-instance lock.
-        ONICODE_DESKTOP_APP_DATA_DIR: path.join(home, "profile"),
-        ONICODE_PORT: `${yield* freePort}`,
-        ONICODE_DISABLE_AUTO_UPDATE: "1",
+    ChildProcess.make(
+      node,
+      ["src/bin.ts", "serve", "--base-dir", baseDir, "--port", `${port}`, "--host", "127.0.0.1"],
+      {
+        cwd: serverDir,
+        env,
+        extendEnv: false,
+        forceKillAfter: Duration.seconds(10),
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "pipe",
       },
-      extendEnv: false,
-      forceKillAfter: Duration.seconds(10),
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "pipe",
-    }),
+    ),
   );
   const pid = Number(child.pid);
   const stderr = yield* Ref.make("");
@@ -354,46 +287,38 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   );
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
-      // The app's server, its replay agents and Chromium's helpers run below Electron.
-      const spawned = yield* processTable().pipe(
-        Effect.map((table) => descendantProcesses(table, pid)),
-        Effect.orElseSucceed(() => []),
-      );
+      // Replay agents and the server's headless shell run below the server.
+      const spawned = yield* descendantsOf(pid).pipe(Effect.orElseSucceed(() => []));
       yield* child
         .kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(10) })
         .pipe(Effect.timeout(Duration.seconds(15)), Effect.ignore);
       yield* child.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
-      // A PID freed while the app quit may already belong to another process.
-      const survivors =
-        spawned.length === 0
-          ? []
-          : unchangedProcesses(spawned, yield* processTable().pipe(Effect.orElseSucceed(() => [])));
-      if (survivors.length > 0) yield* output("kill", ["-9", ...survivors.map(String)]);
+      if (spawned.length > 0) yield* output("kill", ["-9", ...spawned.map(String)]);
     }).pipe(Effect.ignore),
   );
-  const runtimeFile = path.join(baseDir, "userdata/server-runtime.json");
-  const environmentId = yield* fs.readFileString(runtimeFile).pipe(
-    Effect.flatMap(decodeRuntime),
-    Effect.flatMap(({ origin }) => http.get(`${origin}/.well-known/onicode/environment`)),
+  const origin = `http://127.0.0.1:${port}`;
+  yield* http.get(`${origin}/`).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap(
-      HttpClientResponse.schemaBodyJson(Schema.Struct({ environmentId: Schema.String })),
-    ),
-    Effect.map(({ environmentId }) => environmentId),
     Effect.timeout(Duration.seconds(1)),
-    // A loaded machine can keep the app's server starting for minutes.
-    Effect.retry({ schedule: Schedule.spaced(Duration.millis(200)), times: 1_500 }),
+    Effect.retry({ schedule: Schedule.spaced(Duration.millis(200)), times: 600 }),
     Effect.catch((cause) =>
       Effect.gen(function* () {
         // Kept out of the message, which logs print; the file survives the run's temp home.
-        const log = path.join(root, "app-stderr.log");
+        const log = path.join(root, "server-stderr.log");
         const text = yield* Ref.get(stderr);
         yield* fs.writeFileString(log, text).pipe(Effect.ignore);
         return yield* new MetricsError({
-          message: `the app's server never answered; the app's last ${text.length} characters of stderr are in ${log}`,
+          message: `server never served the web app; its last ${text.length} characters of stderr are in ${log}`,
           cause,
         });
       }),
+    ),
+  );
+  yield* fs.exists(path.join(baseDir, "userdata/server-runtime.json")).pipe(
+    Effect.filterOrFail((recorded) => recorded),
+    Effect.retry({ schedule: Schedule.spaced(Duration.millis(100)), times: 3_000 }),
+    Effect.mapError(
+      (cause) => new MetricsError({ message: "server never recorded its runtime state", cause }),
     ),
   );
 
@@ -470,7 +395,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     plan,
     ([name, model, turns]) =>
       Effect.map(thread(`Bench ${name}`, model, turns), (id) => [name, id] as const),
-    { concurrency: 1 },
+    { concurrency: 4 },
   );
   // Its one turn streams for many minutes, so it is still working while every case is measured.
   const working = yield* startThread([
@@ -485,9 +410,30 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     "--json",
   ]).pipe(Effect.flatMap(({ stdout }) => threadIdOf(stdout)));
   const threads = Object.fromEntries([...ids, ["working", working]]) as Record<ThreadName, string>;
+  // Its output carries a pairing token, so errors name only its exit and length.
+  const pair = yield* cli(["pair", "--label", "client-metrics"]).pipe(
+    Effect.mapError(
+      (error) => new MetricsError({ message: "pair failed", cause: error.cause ?? error }),
+    ),
+  );
+  const pairingUrl = /https?:\/\/\S+\/pair#token=\S+/.exec(pair.stdout)?.[0];
+  if (!pairingUrl) {
+    return yield* new MetricsError({
+      message: `pair exited ${pair.exitCode} without a pairing URL (${pair.stdout.length} characters of output)`,
+    });
+  }
+  const environmentId = yield* http.get(`${origin}/.well-known/onicode/environment`).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(
+      HttpClientResponse.schemaBodyJson(Schema.Struct({ environmentId: Schema.String })),
+    ),
+    Effect.map(({ environmentId }) => environmentId),
+    Effect.mapError((error) => new MetricsError({ message: `environment id: ${error}` })),
+  );
   const seeded: Seeded = {
-    cdpPort,
+    origin,
     environmentId,
+    pairingUrl,
     threads,
     fixtureUrl: yield* serveFixturePage,
     workingStatus: cli(["thread", "show", working, "--messages", "0", "--json"]).pipe(
@@ -540,7 +486,7 @@ const INSTALL_PROBES = `(() => {
       watch.frames.push({
         ts,
         at: performance.now(),
-        moved: ${ROUTE} !== fromPath,
+        moved: location.pathname !== fromPath,
         rows: document.querySelectorAll("[data-timeline-row-id]").length,
         loading: document.querySelector("[data-timeline-loading]") !== null,
       });
@@ -592,7 +538,7 @@ const LOAF_WINDOW_MS = 1_500;
 const READ_SWITCH = `(() => {
   const bench = window.__clientMetrics;
   const watch = bench.last;
-  const at = ${ROUTE};
+  const at = location.pathname;
   if (watch.clickAt === null) {
     bench.record(false);
     return { clicked: false, at };
@@ -733,7 +679,7 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
     const selector = thread ? "[data-timeline-row-id]" : "#root h1";
     for (let round = 0; round < rounds; round++) {
       for (const cache of ["cold", "cached"] as const) {
-        const reading = yield* sampleLoad(page, appUrl(path), selector, cache);
+        const reading = yield* sampleLoad(page, seeded.origin + path, selector, cache);
         loads.push({ page: name, cache, ...reading });
       }
     }
@@ -828,7 +774,7 @@ const stopRenders = Effect.fn("clientMetrics.stopRenders")(function* (
   return rendersOf(reading);
 });
 
-/** Whether a route is a thread's; ids like `mcp:<uuid>` are percent-encoded in it. */
+/** Whether a page path is a thread's route; ids like `mcp:<uuid>` are percent-encoded in it. */
 const isThreadPath = (path: string, threadId: string) =>
   decodeURIComponent(path).endsWith(`/${threadId}`);
 
@@ -858,7 +804,9 @@ const clickRow = Effect.fn("clientMetrics.clickRow")(function* (
   yield* Effect.sleep(Duration.millis(350));
   if (mode.kind === "trace") yield* mark(page, `switch:${name}`);
   if (mode.kind === "measure") {
-    yield* browserPromise("watch", () => page.evaluate(`window.__clientMetrics.watch(${ROUTE})`));
+    yield* browserPromise("watch", () =>
+      page.evaluate(`window.__clientMetrics.watch(location.pathname)`),
+    );
     yield* startRenders(h);
   }
   yield* browserPromise("press", async () => {
@@ -884,7 +832,7 @@ const clickRow = Effect.fn("clientMetrics.clickRow")(function* (
 });
 
 const onThread = Effect.fn("clientMetrics.onThread")(function* (h: Harness, name: ThreadName) {
-  const at = evaluate(h.page, ROUTE, Schema.String);
+  const at = evaluate(h.page, "location.pathname", Schema.String);
   const opened = (path: string) => isThreadPath(path, h.seeded.threads[name]);
   if (opened(yield* at)) return;
   yield* clickRow(h, name, { kind: "plain" });
@@ -1194,7 +1142,7 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
           () => settings.click({ timeout: 10_000 }),
           1_200,
         );
-        const at = yield* evaluate(h.page, ROUTE, Schema.String);
+        const at = yield* evaluate(h.page, "location.pathname", Schema.String);
         if (!at.startsWith("/settings")) {
           return yield* new MetricsError({ message: `Settings opened ${at}` });
         }
@@ -1248,7 +1196,7 @@ const openPanel = Effect.fn("clientMetrics.openPanel")(function* (
   const { page, seeded } = h;
   const label = PANEL_LAUNCHERS[name]!;
   yield* browserPromise(`open the ${name} panel`, async () => {
-    await page.goto(appUrl(`/${seeded.environmentId}/${seeded.threads[name]}`));
+    await page.goto(`${seeded.origin}/${seeded.environmentId}/${seeded.threads[name]}`);
     await page.waitForSelector("[data-timeline-row-id]", { timeout: 60_000 });
     await page
       .getByRole("button", { name: /^Toggle right panel/ })
@@ -1260,7 +1208,7 @@ const openPanel = Effect.fn("clientMetrics.openPanel")(function* (
     await launcher.first().click({ timeout: 30_000 });
     if (name === "browser") {
       const address = page.getByRole("textbox", { name: "Search or enter URL" });
-      // Disabled until the browser is ready, which a first start can take a while for.
+      // Disabled until the server's headless shell is installed; the first run downloads it.
       await address.fill(seeded.fixtureUrl, { timeout: 300_000 });
       await address.press("Enter");
       await page.getByText("Bench fixture").first().waitFor({ timeout: 240_000 });
@@ -1383,14 +1331,14 @@ interface MeasureOptions {
 const NO_JIT_TIERS = "--js-flags=--no-opt --no-maglev --no-sparkplug";
 
 /**
- * One measured run on a fresh home and app. `--soak` repeats in a second pass whose app runs
- * its renderer's JS interpreted, so its heap tracks retained objects and not compiled code; that pass's
+ * One measured run on a fresh server and browser. `--soak` repeats in a second pass whose browser
+ * runs JS interpreted, so its heap tracks retained objects and not compiled code; that pass's
  * timings are discarded.
  */
 const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: MeasureOptions) {
   const measured = yield* measurePass({ ...options, soak: 0 });
   if (options.soak === 0) return measured;
-  yield* Console.error("soaking in a second app with V8's compiling tiers off...");
+  yield* Console.error("soaking in a second browser with V8's compiling tiers off...");
   const soaked = yield* measurePass({
     ...options,
     switchRounds: 1,
@@ -1422,53 +1370,40 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const machine = yield* watchMachine;
-  const seeded = yield* startSeededApp(options.checkout, options.root, options.longTurns, soaking);
+  const seeded = yield* startSeededApp(options.checkout, options.root, options.longTurns);
   if (options.artifacts !== undefined) {
     yield* fs.makeDirectory(options.artifacts, { recursive: true });
   }
   const browser = yield* Effect.acquireRelease(
-    browserPromise("attach to the app over CDP", () =>
-      chromium.connectOverCDP(`http://127.0.0.1:${seeded.cdpPort}`),
-    ).pipe(Effect.retry({ schedule: Schedule.spaced(Duration.millis(250)), times: 480 })),
-    (attached: Browser) => Effect.promise(() => attached.close()).pipe(Effect.ignore),
+    browserPromise("launch Chromium", () =>
+      chromium.launch({
+        headless: true,
+        args: [
+          "--enable-gpu-rasterization",
+          "--enable-precise-memory-info",
+          ...(soaking ? [NO_JIT_TIERS] : []),
+        ],
+      }),
+    ),
+    (launched: Browser) => Effect.promise(() => launched.close()).pipe(Effect.ignore),
   );
-  // The app's window, not its splash or a browser surface's page.
-  const page = yield* Effect.suspend(() => {
-    const appWindow = browser
-      .contexts()
-      .flatMap((each) => each.pages())
-      .find((candidate) => candidate.url().startsWith(APP_ORIGIN));
-    return appWindow === undefined
-      ? Effect.fail(new MetricsError({ message: "the app opened no window" }))
-      : Effect.succeed(appWindow);
-  }).pipe(Effect.retry({ schedule: Schedule.spaced(Duration.millis(250)), times: 480 }));
-  const context = page.context();
-  const cdp = yield* browserPromise("CDP session", () => context.newCDPSession(page));
-  yield* browserPromise("CDP domains", async () => {
-    await cdp.send("Performance.enable");
-    await cdp.send("Emulation.setDeviceMetricsOverride", {
-      ...VIEWPORT,
-      deviceScaleFactor: 2,
-      mobile: false,
-    });
-  });
-  // The window chose the welcome page on the empty, unseeded workspace, so it loads the app's root
-  // again (with the render probe, which did not exist at its first load).
-  yield* browserPromise("reload the seeded app", async () => {
-    if (options.renders) await page.addInitScript(RENDER_PROBE);
-    // A hash-only goto stays in the same document; the reload is what runs the init script.
-    await page.goto(`${APP_ORIGIN}/#/`);
-    await page.reload();
-  });
+  const context = yield* browserPromise("browser context", () =>
+    browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2 }),
+  );
+  const page = yield* browserPromise("page", () => context.newPage());
+  if (options.renders) {
+    yield* browserPromise("render probe", () => page.addInitScript(RENDER_PROBE));
+  }
   const h: Harness = {
     page,
     seeded,
     renders: options.renders ? { slotNames: options.slotNames } : undefined,
     probeLog: [],
   };
-  yield* browserPromise("load the app", () =>
-    page.waitForSelector("[data-sidebar-row]", { timeout: 90_000 }),
-  );
+  yield* browserPromise("pair", async () => {
+    await page.goto(seeded.pairingUrl);
+    await page.waitForSelector("[data-sidebar-row]", { timeout: 90_000 });
+  });
   // The soak's second pass repeats cases only.
   const loads = yield* measureLoads(
     page,
@@ -1507,8 +1442,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
 
   // A fresh document, so round 0 visits every thread for the first time in this page.
   yield* browserPromise("reload on the hub thread", async () => {
-    await page.goto(appUrl(`/${seeded.environmentId}/${seeded.threads.hub}`));
-    await page.reload();
+    await page.goto(`${seeded.origin}/${seeded.environmentId}/${seeded.threads.hub}`);
     await page.waitForSelector("[data-timeline-row-id]", { timeout: 60_000 });
     await page.waitForTimeout(3_000);
     await page.evaluate(INSTALL_PROBES);
@@ -1541,6 +1475,8 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     const shot = path.join(options.artifacts, "loaded.png");
     yield* browserPromise("screenshot", () => page.screenshot({ path: shot }));
   }
+  const cdp = yield* browserPromise("CDP session", () => context.newCDPSession(page));
+  yield* browserPromise("CDP domains", () => cdp.send("Performance.enable"));
   const memory: Memory[] = [{ label: "loaded", ...(yield* memoryAfterGc(page, cdp)) }];
   const switches: Switch[] = [];
   const steps: Step[] = [];
@@ -1868,13 +1804,13 @@ const measureFlags = {
   soak: Flag.Int("soak").pipe(
     Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
     Flag.withDescription(
-      "After measuring, repeat every case this many times in a second app launch with V8's compiling tiers off (so compiled code does not read as a leak) and record heap, DOM nodes and listeners after GC along the way, with their growth per iteration over the soak's later half.",
+      "After measuring, repeat every case this many times in a second browser with V8's compiling tiers off (so compiled code does not read as a leak) and record heap, DOM nodes and listeners after GC along the way, with their growth per iteration over the soak's later half.",
     ),
     Flag.withDefault(0),
   ),
   skipBuild: Flag.Boolean("skip-build").pipe(
     Flag.withDefault(false),
-    Flag.withDescription("Run the checkout's existing desktop build instead of building it."),
+    Flag.withDescription("Serve the checkout's existing apps/web/dist instead of building it."),
   ),
 };
 const thresholdFlag = Flag.Int("threshold").pipe(
@@ -1939,7 +1875,7 @@ const runCommand = Command.make(
     );
     const cases = yield* casesOf(input.cases);
     const meta = yield* metaFor(checkout);
-    if (!input.skipBuild) yield* buildDesktop(checkout, !input.unminified);
+    if (!input.skipBuild) yield* buildWeb(checkout, !input.unminified);
     const artifacts = Option.getOrUndefined(
       Option.map(input.out, (out) => `${path.resolve(out).replace(/\.json$/, "")}-artifacts`),
     );
@@ -1971,7 +1907,7 @@ const runCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Build a checkout's desktop app, seed its server with replayed threads, a large diff, a pull request on a fake GitHub and a local page, and measure thread switches, interactions, memory and renderer CPU in its window over CDP.",
+    "Build a checkout's web app, seed a server with replayed threads, a large diff, a pull request on a fake GitHub and a local page, and measure thread switches, interactions, memory and renderer CPU in headless Chromium.",
   ),
 );
 
@@ -2003,9 +1939,9 @@ const abCommand = Command.make(
     const checkouts = [path.resolve(input.checkoutA), path.resolve(input.checkoutB)] as const;
     const metas = [yield* metaFor(checkouts[0]), yield* metaFor(checkouts[1])] as const;
     if (!input.skipBuild) {
-      yield* buildDesktop(checkouts[0], !input.unminified);
+      yield* buildWeb(checkouts[0], !input.unminified);
       // The same checkout twice (an A/A run) builds once.
-      if (checkouts[1] !== checkouts[0]) yield* buildDesktop(checkouts[1], !input.unminified);
+      if (checkouts[1] !== checkouts[0]) yield* buildWeb(checkouts[1], !input.unminified);
     }
     const builds = [
       yield* measureMeta(checkouts[0], { ...input, cases }),
@@ -2171,7 +2107,7 @@ const summaryCommand = Command.make(
 
 const clientMetricsCommand = Command.make("client-metrics").pipe(
   Command.withDescription(
-    `Measure the desktop app's renderer in a production build on a seeded Onicode home, driving its window over CDP. Linux (with a display) and macOS.
+    `Measure the web client in headless Chromium against a production build and a seeded server. Linux and macOS.
 
 Page loads (--loads; each from a blank tab, with an empty HTTP cache and then from the cache):
   thread          A thread's URL: time until its timeline is there, requests, scripts, script bytes.

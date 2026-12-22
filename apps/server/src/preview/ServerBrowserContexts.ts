@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, BrowserType, CDPSession } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, CDPSession, Page } from "playwright-core";
 
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
@@ -21,20 +21,22 @@ interface CdpSession {
   createChildSession(...args: ReadonlyArray<unknown>): CdpSession;
 }
 
+/** Playwright's in-process object behind a client one. A Playwright update may move what it holds. */
+const implOf = <Impl>(client: Browser | BrowserContext | Page) => {
+  const { _connection: connection } = client as unknown as {
+    readonly _connection?: { readonly toImpl?: (client: unknown) => Impl | undefined };
+  };
+  return connection?.toImpl?.(client);
+};
+
 // The headless shell binds no BadgeService for service workers and kills the renderer of a
 // worker that calls navigator.setAppBadge. Playwright resumes each worker itself, so the stub
 // can only go in ahead of that resume through its in-process session; without it nothing is stubbed.
 const stubWorkerBadges = (client: Browser | BrowserContext) => {
-  const { _connection: connection } = client as unknown as {
-    readonly _connection?: {
-      readonly toImpl?: (
-        client: unknown,
-      ) =>
-        | { readonly _session?: CdpSession; readonly _browser?: { readonly _session?: CdpSession } }
-        | undefined;
-    };
-  };
-  const impl = connection?.toImpl?.(client);
+  const impl = implOf<{
+    readonly _session?: CdpSession;
+    readonly _browser?: { readonly _session?: CdpSession };
+  }>(client);
   const root = impl?._browser?._session ?? impl?._session;
   if (!root) return;
   const createChildSession = root.createChildSession.bind(root);
@@ -52,19 +54,8 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
 };
 
 interface Options {
-  /** The headless shell's persistent profiles. */
   readonly profilesDir: string;
-  /**
-   * Each installed browser's profiles, in a folder named for its app. Kept apart from the
-   * shell's, which can be an older Chromium than one that wrote a profile.
-   */
-  readonly browserProfilesDir: string;
-  /** The Chromium to launch; its version names Chrome in the browser's own user agent. */
-  readonly executable: () => Promise<{
-    readonly path: string;
-    readonly version: string;
-    readonly app?: string;
-  }>;
+  readonly executable: () => Promise<string>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
    * Released after the whole launch call, since Playwright retries the same path after a glibc race.
@@ -74,13 +65,13 @@ interface Options {
   ) => Promise<{ readonly path: string; readonly release: () => Promise<void> } | undefined>;
   readonly diagnose?: (executable: string, cause: unknown) => Promise<unknown>;
   readonly env?: NodeJS.ProcessEnv;
-  /** Names the host in the browser's own user agent, which is all a service worker ever sends. */
-  readonly platform: NodeJS.Platform;
+  /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
+  readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
   readonly browserType?: Pick<BrowserType, "launch" | "launchPersistentContext">;
-  readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm" | "readdir">;
+  readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm">;
 }
 
 const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -98,9 +89,9 @@ const UA_SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
 
 const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
 
-const chromeUserAgent = (version: string, platform: NodeJS.Platform) => {
-  const major = /^\d+/.exec(version)?.[0];
-  const system = UA_SYSTEMS[platform];
+const chromeUserAgent = (chrome: Options["chrome"]) => {
+  const major = /^\d+/.exec(chrome.version)?.[0];
+  const system = UA_SYSTEMS[chrome.platform];
   return major && system
     ? `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) ${chromeToken(major)} Safari/537.36`
     : null;
@@ -146,9 +137,94 @@ export const presentAsChrome = async (
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
-const profileFolder = (profileId: string) => {
-  const encoded = encodeURIComponent(profileId);
-  return profileId === "." || profileId === ".." ? encoded.replaceAll(".", "%2E") : encoded;
+const previewPermissions = new WeakMap<BrowserContext, Promise<void>>();
+
+/**
+ * Chromium drops a context's overrides when the session that set them detaches, and a later grant
+ * replaces the whole set, so one context-long session grants both at once. Loopback only, as on
+ * desktop: Playwright's `local-network-access` would also grant LAN, which the desktop denies.
+ */
+export const grantPreviewPermissions = (context: BrowserContext, page: Page) => {
+  let granted = previewPermissions.get(context);
+  if (!granted) {
+    granted = setPreviewPermissions(context, page);
+    previewPermissions.set(context, granted);
+    void granted.catch(() => previewPermissions.delete(context));
+  }
+  return granted;
+};
+
+const pageBrowserContextId = async (context: BrowserContext, page: Page) => {
+  const pageSession = await context.newCDPSession(page);
+  try {
+    const { targetInfo } = await pageSession.send("Target.getTargetInfo");
+    return targetInfo.browserContextId;
+  } finally {
+    await pageSession.detach().catch(constVoid);
+  }
+};
+
+const setPreviewPermissions = async (context: BrowserContext, page: Page) => {
+  const browser = context.browser();
+  if (!browser) throw new Error("The preview context has no browser.");
+  const browserContextId = await pageBrowserContextId(context, page);
+  // Registered before the session exists, so a close during its creation still detaches it.
+  let session: CDPSession | undefined;
+  let closed = false;
+  context.once("close", () => {
+    closed = true;
+    void session?.detach().catch(constVoid);
+  });
+  const created = await browser.newBrowserCDPSession();
+  session = created;
+  try {
+    if (closed) throw new Error("The preview context closed.");
+    await created.send("Browser.grantPermissions", {
+      ...(browserContextId ? { browserContextId } : {}),
+      permissions: ["clipboardSanitizedWrite", "loopbackNetwork"],
+    });
+  } catch (cause) {
+    await created.detach().catch(constVoid);
+    throw cause;
+  }
+};
+
+/**
+ * Stops and starts the frames of a headless page by hiding it like a background tab, so its timers
+ * and sockets go on. Chromium counts the focus emulation Playwright turns on for each page as
+ * someone watching it, and only the session that turned it on can turn it off. Without that session
+ * the page paints on.
+ */
+export const pagePainting = async (page: Page) => {
+  const session = implOf<{
+    readonly delegate?: { readonly _mainFrameSession?: { readonly _client?: CdpSession } };
+  }>(page)?.delegate?._mainFrameSession?._client;
+  const target = (await session?.send("Browser.getWindowForTarget").catch(constVoid)) as
+    | { readonly windowId: number }
+    | undefined;
+  if (!session || !target) return undefined;
+  const { windowId } = target;
+  const emulateFocus = (enabled: boolean) =>
+    session.send("Emulation.setFocusEmulationEnabled", { enabled }).catch(constVoid);
+  const setWindow = (windowState: "normal" | "minimized") =>
+    session.send("Browser.setWindowBounds", { windowId, bounds: { windowState } }).catch(constVoid);
+  let fullscreen = false;
+  // The commands leave at once, so whatever the caller sends next finds the page as it asked.
+  return (painting: boolean) => {
+    if (painting) {
+      if (!fullscreen) void setWindow("normal");
+      void emulateFocus(true);
+      return;
+    }
+    fullscreen = false;
+    void emulateFocus(false);
+    void setWindow("minimized");
+    // Chromium does not minimize a page in fullscreen, and "normal" would take it out of that.
+    void session.send("Browser.getWindowBounds", { windowId }).then((window) => {
+      const { bounds } = window as { readonly bounds: { readonly windowState?: string } };
+      fullscreen = bounds.windowState === "fullscreen";
+    }, constVoid);
+  };
 };
 
 export class ServerBrowserContexts {
@@ -173,13 +249,12 @@ export class ServerBrowserContexts {
   }
 
   private async launchOptions() {
-    const { path: executable, version, app } = await this.options.executable();
+    const executable = await this.options.executable();
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
-    const userAgent = chromeUserAgent(version, this.options.platform);
+    const userAgent = chromeUserAgent(this.options.chrome);
     return {
       executable,
-      app,
       env,
       args: [
         "--disable-gpu",
@@ -209,7 +284,7 @@ export class ServerBrowserContexts {
 
   private sharedBrowser() {
     if (!this.browser) {
-      const launched = this.launchOptions().then(async ({ executable, app: _app, ...options }) => {
+      const launched = this.launchOptions().then(async ({ executable, ...options }) => {
         const chromium = this.chromium();
         const browser = await this.launch(executable, (executablePath) =>
           chromium.launch({ ...options, executablePath }),
@@ -294,9 +369,9 @@ export class ServerBrowserContexts {
     if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
       return this.sharedContext(contextOptions);
     }
-    const { executable, app, ...options } = await this.launchOptions();
-    const directory = this.profileDirectory(profileId, app);
+    const directory = this.profileDirectory(profileId);
     await this.fs().mkdir(directory, { recursive: true });
+    const { executable, ...options } = await this.launchOptions();
     const chromium = this.chromium();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
@@ -309,12 +384,11 @@ export class ServerBrowserContexts {
     return context;
   }
 
-  private profileDirectory(profileId: string, app?: string) {
+  private profileDirectory(profileId: string) {
+    const encoded = encodeURIComponent(profileId);
     return NodePath.join(
-      app === undefined
-        ? this.options.profilesDir
-        : NodePath.join(this.options.browserProfilesDir, encodeURIComponent(app)),
-      profileFolder(profileId),
+      this.options.profilesDir,
+      profileId === "." || profileId === ".." ? encoded.replaceAll(".", "%2E") : encoded,
     );
   }
 
@@ -355,28 +429,7 @@ export class ServerBrowserContexts {
         const context = await pending.catch(() => undefined);
         await context?.close();
       }
-      const apps = await this.fs()
-        .readdir(this.options.browserProfilesDir, {
-          withFileTypes: true,
-        })
-        .catch((cause: NodeJS.ErrnoException) => {
-          if (cause.code === "ENOENT") return [];
-          throw cause;
-        });
-      const roots = [
-        this.options.profilesDir,
-        ...apps
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => NodePath.join(this.options.browserProfilesDir, entry.name)),
-      ];
-      await Promise.all(
-        roots.map((root) =>
-          this.fs().rm(NodePath.join(root, profileFolder(profileId)), {
-            recursive: true,
-            force: true,
-          }),
-        ),
-      );
+      await this.fs().rm(this.profileDirectory(profileId), { recursive: true, force: true });
     })();
     this.clearing.set(key, clearing);
     try {

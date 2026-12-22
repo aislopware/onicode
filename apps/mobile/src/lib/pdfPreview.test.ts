@@ -16,7 +16,7 @@ vi.mock("expo-file-system", () => ({
   FileMode: { ReadOnly: "r" },
 }));
 
-import { isPdfPreviewUri, pdfLinkUrl, pdfWebViewNavigation, preparePdfPreview } from "./pdfPreview";
+import { isPdfPreviewUri, pdfLinkUrl, preparePdfPreview } from "./pdfPreview";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -25,45 +25,12 @@ beforeEach(() => {
 });
 
 describe("PDF navigation", () => {
-  it("keeps the PDF's own load in the WebView and sends only tapped links outside", () => {
-    const pdf = "https://environment.test/api/assets/token/a.pdf";
-    const tap = (url: string) => ({ url, navigationType: "click", isTopFrame: true });
-    const script = (url: string) => ({ url, navigationType: "other", isTopFrame: true });
-    expect(pdfWebViewNavigation(script(`${pdf}?redirected`), null)).toEqual({ kind: "load" });
-    expect(pdfWebViewNavigation(tap(`${pdf}#page=3`), pdf)).toEqual({ kind: "load" });
-    expect(pdfWebViewNavigation(tap("https://example.com/docs"), pdf)).toEqual({
-      kind: "open",
-      url: "https://example.com/docs",
-    });
-    expect(pdfWebViewNavigation(tap("mailto:team@example.com"), pdf)).toEqual({
-      kind: "open",
-      url: "mailto:team@example.com",
-    });
-    expect(pdfWebViewNavigation(tap("javascript:alert(1)"), pdf)).toEqual({ kind: "block" });
-    expect(pdfWebViewNavigation(script("https://example.com/docs"), pdf)).toEqual({
-      kind: "block",
-    });
-    expect(pdfWebViewNavigation(script("mailto:team@example.com"), pdf)).toEqual({
-      kind: "block",
-    });
-    expect(
-      pdfWebViewNavigation(
-        { url: "https://example.com/docs", navigationType: "click", isTopFrame: false },
-        pdf,
-      ),
-    ).toEqual({ kind: "block" });
-  });
-
-  it.each([
-    "",
-    "javascript:alert(1)",
-    "data:text/html,hello",
-    "file:///private/a.pdf",
-    "intent://open",
-    "https://[",
-  ])("ignores unsupported or invalid PDF links: %s", (href) => {
-    expect(pdfLinkUrl(href, "https://environment.test/a.pdf")).toBeNull();
-  });
+  it.each(["javascript:alert(1)", "file:///private/a.pdf"])(
+    "ignores unsupported or invalid PDF links: %s",
+    (href) => {
+      expect(pdfLinkUrl(href, "https://environment.test/a.pdf")).toBeNull();
+    },
+  );
 
   it("recognizes signed PDF links with queries and page fragments", () => {
     expect(

@@ -11,7 +11,7 @@ import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import {
-  removeComposerContextReferences,
+  replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@onicode/shared/composerContextReferences";
 import {
@@ -63,12 +63,6 @@ export { queuedEditDraftKey } from "./queued-edit-draft-key";
 
 export const getQueuedRunEdit = queuedRunEdits.get;
 
-/** The draft the thread's composer shows now; resolve per call so late inserts follow an edit. */
-export function composerDraftKeyForThread(threadKey: string): string {
-  const edit = getQueuedRunEdit(threadKey);
-  return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
-}
-
 /** A paste into an edit reuses these instead of copying them, so a failed copy cannot lose one. */
 export function queuedEditAttachmentIds(draftKey: string): ReadonlySet<string> {
   for (const [threadKey, edit] of Object.entries(appAtomRegistry.get(queuedRunEdits.atom))) {
@@ -101,6 +95,11 @@ export function useQueuedRunEdit(threadKey: string | null): QueuedRunEdit | null
   return threadKey === null ? null : (edits[threadKey] ?? null);
 }
 
+export function useQueuedRunEditSaving(threadKey: string | null): boolean {
+  const saving = useAtomValue(queuedRunEdits.savingAtom);
+  return threadKey !== null && threadKey in saving;
+}
+
 /**
  * The run started or was cancelled elsewhere. A changed edit goes back into
  * the thread's composer when that is empty; otherwise it is dropped. Either
@@ -114,7 +113,9 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const startedIds = new Set(
     edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
   );
-  const recoveredText = removeComposerContextReferences(editDraft.text, startedIds).text;
+  const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
+    startedIds.has(ref.contextId) ? "" : ref.source,
+  );
   const editRestorable = recoveredText.trim().length > 0 || editDraft.attachments.length > 0;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
@@ -159,6 +160,7 @@ export function beginQueuedRunEdit(
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const previous = getQueuedRunEdit(threadKey);
   if (previous !== null && previous.runId !== edit.runId) {
     clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
@@ -207,6 +209,7 @@ export function endQueuedRunEdit(
   threadKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const edit = getQueuedRunEdit(threadKey);
   if (edit === null) return;
   clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), options);
@@ -258,8 +261,7 @@ export function resolveQueuedEditPayload(input: {
   readonly uploaded: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
 }): {
   readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-  /** Always set: an edit without one keeps the queued message's old records. */
-  readonly context: OrchestrationMessageContext;
+  readonly context: OrchestrationMessageContext | undefined;
 } {
   const attachments = [
     ...keptQueuedEditAttachments(input.edit, input.draftContext),
@@ -270,17 +272,18 @@ export function resolveQueuedEditPayload(input: {
     input.draftAttachments,
     input.uploaded,
   );
-  if (rebound === undefined) return { attachments, context: { version: 1, records: [] } };
   const liveIds = new Set(
     attachments.flatMap((attachment) =>
       "id" in attachment && attachment.id ? [attachment.id] : [],
     ),
   );
-  const records = rebound.records.filter(
+  const records = (rebound?.records ?? []).filter(
     (record) => !("attachmentId" in record) || liveIds.has(record.attachmentId),
   );
+  // An omitted context keeps the message's old records, so clearing the last one is sent explicitly.
+  const clearsRecords = records.length === 0 && (input.edit.context?.records.length ?? 0) > 0;
   return {
     attachments,
-    context: { version: 1, records },
+    context: records.length > 0 || clearsRecords ? { version: 1, records } : undefined,
   };
 }

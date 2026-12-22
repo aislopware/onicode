@@ -1,12 +1,17 @@
 import { useSyncExternalStore } from "react";
 import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
+import {
+  legacyReviewCommentSpans,
+  parseLegacyReviewCommentBody,
+  upgradeLegacyContextMessage,
+} from "@onicode/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   replaceComposerContextReferences,
 } from "@onicode/shared/composerContextReferences";
+
 import {
   buildReviewCommentContextRecord,
   formatReviewCommentContext,
@@ -15,8 +20,8 @@ import {
 } from "@onicode/shared/reviewCommentFormat";
 
 import type { ReviewRenderableFile, ReviewRenderableLineRow } from "./reviewModel";
-import { msg, plural, part, mSource } from "gt-react-native";
-import { type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 export {
   buildReviewCommentTarget,
@@ -77,13 +82,9 @@ export interface ReviewCommentSelection {
 const EMPTY_SELECTION: ReviewCommentSelection = { scope: null, target: null, pending: null };
 let selection = EMPTY_SELECTION;
 const listeners = new Set<() => void>();
-const REVIEW_COMMENT_OPENING_PATTERN = /<review_comment\b([^<>]*)>/g;
 const REVIEW_COMMENT_CLOSE = "</review_comment>";
-// Mirrors `ReviewCommentContextRecord.filePath`; a longer path never upgrades anywhere.
-const REVIEW_COMMENT_FILE_PATH_MAX_CHARS = 2_048;
 // The value is optional so a name without one is consumed whole, not retried at each letter.
 const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)(?:="([^"]*)")?/g;
-const REVIEW_COMMENT_FENCE_PATTERN = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
 
 function setSelection(next: ReviewCommentSelection) {
   selection = next;
@@ -220,32 +221,8 @@ function readNonNegativeInteger(value: string | undefined): number | null {
   return Number(value);
 }
 
-function extractReviewCommentBody(rawBody: string): {
-  text: string;
-  language: string;
-  contents: string;
-} {
-  const matches = Array.from(rawBody.matchAll(REVIEW_COMMENT_FENCE_PATTERN));
-  const match = matches.at(-1);
-  const fenceIndex = match?.index;
-  return {
-    text: rawBody.slice(0, fenceIndex ?? rawBody.length).trim(),
-    language: match?.[2]?.trim() || "diff",
-    contents: match?.[3] ?? "",
-  };
-}
-
-/** A stored "12 to 18", "line" or "3 lines" range label in the UI language. */
+/** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
-  if (rangeLabel === "line") return resolve(msg({ context: "review comment range" })`line`);
-  const count = /^(\d+) lines$/u.exec(rangeLabel)?.[1];
-  if (count !== undefined) {
-    return resolve(
-      msg({
-        context: "review comment range",
-      })`${plural({ count: Number(count) }, { one: part`${{ count: Number(count) }} line`, other: part`${{ count: Number(count) }} lines` })}`,
-    );
-  }
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
   return range === null
     ? rangeLabel
@@ -276,7 +253,7 @@ export function reviewCommentChipLabel(
   rangeLabel: string,
   resolve: MessageResolver,
 ): string {
-  return rangeLabel.length > 0 && label.endsWith(` ${rangeLabel}`)
+  return label.endsWith(` ${rangeLabel}`)
     ? `${label.slice(0, -rangeLabel.length)}${reviewCommentRangeText(rangeLabel, resolve)}`
     : label;
 }
@@ -297,35 +274,23 @@ function parseReviewCommentBlocks(
   resolve: MessageResolver,
 ): ReviewCommentBlock[] {
   const blocks: ReviewCommentBlock[] = [];
-  const openings = new RegExp(REVIEW_COMMENT_OPENING_PATTERN);
-  const lastClose = masked.lastIndexOf(REVIEW_COMMENT_CLOSE);
-  for (let opening = openings.exec(masked); opening; opening = openings.exec(masked)) {
-    const bodyStart = openings.lastIndex;
-    // Nothing past the last close can be a block, so unfinished tags are never validated.
-    if (bodyStart > lastClose) break;
+  for (const span of legacyReviewCommentSpans(masked)) {
+    const openingEnd = masked.indexOf(">", span.start);
+    const bodyStart = openingEnd + 1;
+    const bodyEnd = span.end - REVIEW_COMMENT_CLOSE.length;
     const attributes = readReviewCommentAttributes(
-      value.slice(opening.index + "<review_comment".length, bodyStart - 1),
+      value.slice(span.start + "<review_comment".length, openingEnd),
     );
     const startIndex = readNonNegativeInteger(attributes.startIndex);
     const endIndex = readNonNegativeInteger(attributes.endIndex);
     const filePath = attributes.filePath;
     const sectionId = attributes.sectionId;
-    // A tag without a usable target is prose; pairing it with a close would swallow a later block.
-    if (
-      !filePath ||
-      filePath.length > REVIEW_COMMENT_FILE_PATH_MAX_CHARS ||
-      !sectionId ||
-      startIndex === null ||
-      endIndex === null
-    ) {
+    if (!filePath || !sectionId || startIndex === null || endIndex === null) {
       continue;
     }
-    const bodyEnd = masked.indexOf(REVIEW_COMMENT_CLOSE, bodyStart);
-    const end = bodyEnd + REVIEW_COMMENT_CLOSE.length;
-    const body = extractReviewCommentBody(value.slice(bodyStart, bodyEnd));
     blocks.push({
-      start: opening.index,
-      end,
+      start: span.start,
+      end: span.end,
       comment: {
         id: `review-comment:${blocks.length}:${sectionId}:${filePath}:${startIndex}:${endIndex}`,
         sectionId,
@@ -338,12 +303,9 @@ function parseReviewCommentBlocks(
         rangeLabel: attributes.rangeLabel?.trim()
           ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
           : resolve(msg({ context: "review comment range" })`line`),
-        text: body.text,
-        diff: body.contents,
-        fenceLanguage: body.language,
+        ...parseLegacyReviewCommentBody(value.slice(bodyStart, bodyEnd)),
       },
     });
-    openings.lastIndex = end;
   }
   return blocks;
 }
@@ -357,7 +319,6 @@ export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment:
     ? { text: formatComposerContextReference(record), records: [record] }
     : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
 }
-
 export function parseReviewInlineComments(
   value: string,
   context?: OrchestrationMessageContext,
@@ -418,8 +379,7 @@ export function relocateDraftReviewComments(
       return record;
     }
     const file = files.find((candidate) => candidate.path === record.filePath);
-    const lines = file?.rows.filter((row): row is ReviewRenderableLineRow => row.kind === "line");
-    const relocated = lines && relocateReviewComment(record, lines);
+    const relocated = file && relocateReviewComment(record, file.rows);
     if (!relocated) return record;
     moved.set(record.contextId, relocated);
     return relocated;

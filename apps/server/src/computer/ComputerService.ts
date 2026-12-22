@@ -3,7 +3,6 @@ import type {
   ComputerAccessStatus,
   ServerSettings as ServerSettingsSnapshot,
 } from "@onicode/contracts";
-import type { McpStdioServer } from "@onicode/provider-core/server/mcpSession";
 import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -21,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import type { McpStdioServer } from "../mcp/onicodeMcpServers.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ComputerDriver from "./ComputerDriver.ts";
 
@@ -65,7 +65,7 @@ const DRIVER_ENVIRONMENT = {
   CUA_DRIVER_RS_UPDATE_CHECK: "false",
 };
 
-export const driverSpawnEnvironment = Effect.fnUntraced(function* (extra?: NodeJS.ProcessEnv) {
+const driverSpawnEnvironment = Effect.fnUntraced(function* (extra?: NodeJS.ProcessEnv) {
   const hostEnv = yield* HostProcess.Environment;
   const scrubbed = stripAppImageRuntimeEnv(hostEnv);
   return scrubbed === hostEnv

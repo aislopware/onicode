@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- The probe fixture uses a Node macrotask boundary.
-import * as NodeTimersPromises from "node:timers/promises";
 import {
   EnvironmentId,
   EventId,
@@ -14,7 +12,6 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,15 +20,10 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
-import { ConnectionBlockedError } from "./connection/model.ts";
-import { ConnectionPersistenceError } from "./platform/persistence.ts";
-
 import {
   connectLinkedEnvironment,
   followLinkedThread,
   LINKED_THREAD_RETRY_MS,
-  type LinkedPairingOutcome,
-  linkedPairingOutcome,
   type LinkedThreadView,
 } from "./linkedThread.ts";
 import { v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
@@ -59,11 +51,7 @@ const retitled = (sequence: number, title: string): OrchestrationV2ThreadStreamI
   },
 });
 
-const failure = (reason: string, certificate?: string) => ({
-  _tag: "PeerLinkThreadReadError",
-  reason,
-  ...(certificate === undefined ? {} : { certificate }),
-});
+const failure = (reason: string) => ({ _tag: "PeerLinkThreadReadError", reason });
 const titleOf = (view: LinkedThreadView) => view.thread.projection?.thread.title ?? null;
 
 it.effect("keeps what it read while a linked environment is out of reach, and asks it again", () =>
@@ -72,9 +60,7 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
       Stream.make(snapshot(1), retitled(2, "Renamed")).pipe(
         Stream.concat(Stream.fail(failure("unreachable"))),
       ),
-      Stream.make(snapshot(5)).pipe(
-        Stream.concat(Stream.fail(failure("unreachable", "DEPTH_ZERO_SELF_SIGNED_CERT"))),
-      ),
+      Stream.make(snapshot(5)).pipe(Stream.concat(Stream.fail(failure("expired")))),
     ];
     let opened = 0;
     const views = yield* Queue.unbounded<LinkedThreadView>();
@@ -102,10 +88,8 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
       null,
       5,
     ]);
-    // A certificate this machine rejected stays rejected, so the stream ends with it.
-    expect(yield* Fiber.join(following)).toEqual(
-      failure("unreachable", "DEPTH_ZERO_SELF_SIGNED_CERT"),
-    );
+    // A link that expired cannot come back by waiting, so the stream ends with it.
+    expect(yield* Fiber.join(following)).toEqual(failure("expired"));
     expect(opened).toBe(2);
   }),
 );
@@ -356,43 +340,20 @@ describe("connectLinkedEnvironment", () => {
   const connect = (
     pairing: PeerLinkClientPairingResult | null,
     reachable: ReadonlyArray<string> | ((host: string) => Promise<boolean>),
-    paired: LinkedPairingOutcome | ((host: string) => LinkedPairingOutcome) = "paired",
+    paired = true,
   ) => {
     const pairs: Array<{ host: string; pairingCode: string }> = [];
-    let requests = 0;
     return connectLinkedEnvironment({
       label: "vm (saved name)",
-      requestPairing: async () =>
-        pairing?.type === "credential" && requests++ > 0
-          ? { ...pairing, credential: `${pairing.credential}-${requests}` }
-          : pairing,
+      requestPairing: async () => pairing,
       reaches:
         typeof reachable === "function" ? reachable : async (host) => reachable.includes(host),
       pair: async (input) => {
         pairs.push(input);
-        return typeof paired === "function" ? paired(input.host) : paired;
+        return paired;
       },
-      signIn: async () => false,
     }).then((outcome) => ({ outcome, pairs }));
   };
-
-  it("reads a failed save as a code already spent, any other failure as refused", () => {
-    const failed = (error: unknown) => ({ _tag: "Failure" as const, cause: Cause.fail(error) });
-    expect(linkedPairingOutcome({ _tag: "Success" })).toBe("paired");
-    expect(
-      linkedPairingOutcome(
-        failed(
-          new ConnectionPersistenceError({ operation: "register-connection", message: "denied" }),
-        ),
-      ),
-    ).toBe("unsaved");
-    expect(
-      linkedPairingOutcome(
-        failed(new ConnectionBlockedError({ reason: "authentication", detail: "refused" })),
-      ),
-    ).toBe("refused");
-    expect(linkedPairingOutcome({ _tag: "Failure", cause: Cause.interrupt() })).toBe("refused");
-  });
 
   it("redeems the pairing at the first address this device reaches", async () => {
     expect(await connect(credential, [tailnet])).toEqual({
@@ -400,30 +361,6 @@ describe("connectLinkedEnvironment", () => {
       pairs: [{ host: tailnet, pairingCode: "ONE-TIME" }],
     });
     expect((await connect(credential, [tailnet, lan])).pairs[0]?.host).toBe(lan);
-    // A proxy that answers as the machine but refuses the code; the next address gets a fresh one.
-    expect(
-      await connect(credential, [lan, tailnet], (host) =>
-        host === tailnet ? "paired" : "refused",
-      ),
-    ).toEqual({
-      outcome: { type: "connected" },
-      pairs: [
-        { host: lan, pairingCode: "ONE-TIME" },
-        { host: tailnet, pairingCode: "ONE-TIME-2" },
-      ],
-    });
-    expect(await connect(credential, [lan, tailnet], "refused")).toEqual({
-      outcome: { type: "manual", label: "VM", host: lan },
-      pairs: [
-        { host: lan, pairingCode: "ONE-TIME" },
-        { host: tailnet, pairingCode: "ONE-TIME-2" },
-      ],
-    });
-    // Saving failed on this device after the code was redeemed; no second session elsewhere.
-    expect(await connect(credential, [lan, tailnet], "unsaved")).toEqual({
-      outcome: { type: "manual", label: "VM", host: lan },
-      pairs: [{ host: lan, pairingCode: "ONE-TIME" }],
-    });
   });
 
   it("says the machine is out of reach, and spends nothing, when no address answers", async () => {
@@ -449,41 +386,10 @@ describe("connectLinkedEnvironment", () => {
       host: null,
     });
     // The one-time pairing was refused where it was redeemed.
-    expect((await connect(credential, [lan], "refused")).outcome).toEqual({
+    expect((await connect(credential, [lan], false)).outcome).toEqual({
       type: "manual",
       label: "VM",
       host: lan,
     });
-  });
-
-  it("signs in over the tailnet where the link cannot pair this device", async () => {
-    const signIns: Array<string> = [];
-    const tailnetIpv4 = "http://100.101.1.2:3773";
-    const silentLan = Promise.withResolvers<boolean>();
-    const connecting = connectLinkedEnvironment({
-      label: "vm (saved name)",
-      requestPairing: async () => ({
-        type: "unsupported",
-        reason: "link_access",
-        ...target,
-        urls: [lan, tailnetIpv4, tailnet],
-      }),
-      // A LAN address that never answers, as away from home, must not hold up the tailnet.
-      reaches: (host) => (host === lan ? silentLan.promise : Promise.resolve(true)),
-      pair: async () => "paired",
-      signIn: async (host) => {
-        signIns.push(host);
-        return host === tailnet;
-      },
-    });
-    try {
-      // oxlint-disable-next-line onicode/no-real-time-wait-in-tests -- Let the runnable probe continuations finish while the LAN probe stays pending.
-      const pending = NodeTimersPromises.setImmediate("still waiting for the LAN address");
-      // Only tailnet addresses can sign a device in.
-      expect(await Promise.race([connecting, pending])).toEqual({ type: "connected" });
-      expect(signIns).toEqual([tailnetIpv4, tailnet]);
-    } finally {
-      silentLan.resolve(false);
-    }
   });
 });

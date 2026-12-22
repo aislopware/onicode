@@ -1,12 +1,7 @@
 import type { IssueListFilters, IssueProjectFilter } from "@onicode/client-runtime/issue-list";
 import { Atom } from "effect/reactivity";
 
-export {
-  issueSearchQuery,
-  unofferedIssueFilters,
-  type IssueListFilters,
-  type IssueProjectFilter,
-} from "@onicode/client-runtime/issue-list";
+export { issueSearchQuery, unofferedIssueFilters } from "@onicode/client-runtime/issue-list";
 
 /** Shared by the list and the sheets that search a tracker for a label or person. */
 export const issueListFiltersAtom = Atom.make<IssueListFilters>({

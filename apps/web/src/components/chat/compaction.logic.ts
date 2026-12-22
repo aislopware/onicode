@@ -1,8 +1,7 @@
 import type { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
 import { mSource, msg } from "gt-react";
 
-import { getFormattingLocale } from "../../i18n/runtime";
-import { type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
@@ -41,7 +40,7 @@ export function hasAvailableCompactionProvider(input: {
 export function formatContextWindowCompactionMessage(
   autoCompactThreshold?: number | null,
   resolve: MessageResolver = mSource,
-  locale: string | undefined = getFormattingLocale(),
+  locale?: string,
 ): string {
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {
     return resolve(

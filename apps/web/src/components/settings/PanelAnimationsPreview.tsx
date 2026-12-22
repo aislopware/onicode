@@ -13,7 +13,7 @@ export function PanelAnimationsPreview({ durationMs }: { durationMs: number }) {
     <button
       type="button"
       aria-label={gt`Replay panel animation preview`}
-      className="flex h-10 w-full cursor-pointer overflow-hidden rounded-lg border border-border bg-background p-1 outline-none focus-visible:outline-ring-inset"
+      className="flex h-10 w-full cursor-pointer overflow-hidden rounded-lg border border-border bg-background p-1 shadow-xs/5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
       onClick={() => setPanelsOpen((open) => !open)}
       style={{ "--preview-duration": `${durationMs}ms` } as CSSProperties}
     >
@@ -35,7 +35,7 @@ export function PanelAnimationsPreview({ durationMs }: { durationMs: number }) {
           className={cn(
             "flex shrink-0 items-center overflow-hidden bg-foreground/5 px-2",
             transitionClass,
-            panelsOpen ? "h-2 border-t border-border" : "h-0 border-t-0",
+            panelsOpen ? "h-2 border-t border-border/70" : "h-0 border-t-0",
           )}
         >
           <span className="h-px w-2/3 rounded-full bg-muted-foreground/25" />

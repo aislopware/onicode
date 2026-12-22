@@ -1,5 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ChevronDownIcon } from "~/icons";
+import { ChevronDownIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { useState, type ReactNode } from "react";
@@ -241,7 +241,7 @@ function itemSummary({
           <T>
             <Var>{item.label}</Var> is not authenticated on this server. Sign in or configure
             credentials using the{" "}
-            <code className="rounded-sm bg-muted px-1 py-px text-2xs">
+            <code className="rounded bg-muted px-1 py-px text-2xs">
               <Var>{item.executable}</Var>
             </code>{" "}
             tool on the server host to enable change request features.
@@ -299,7 +299,7 @@ function DiscoveryItemRow({
   return (
     <div
       className={cn(
-        "first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-accent/60",
+        "first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
         isVcsNotReady(item) && "opacity-80",
       )}
     >
@@ -321,7 +321,7 @@ function DiscoveryItemRow({
                 </Badge>
               ) : null}
             </div>
-            <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground">
+            <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground/80">
               {itemSummary({ item, auth, authAccount, resolve: messages })}
             </p>
           </div>
@@ -378,14 +378,16 @@ function DiscoveryItemRow({
 }
 
 function SourceControlSectionSkeleton({
+  id,
   title,
   headerAction,
 }: {
+  readonly id?: string | undefined;
   readonly title: ReactNode;
   readonly headerAction?: ReactNode;
 }) {
   return (
-    <SettingsSection title={title} headerAction={headerAction}>
+    <SettingsSection id={id} title={title} headerAction={headerAction}>
       {SOURCE_CONTROL_SKELETON_ROWS.map((row) => (
         <div key={row} className="first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -458,7 +460,7 @@ function EmptySourceControlDiscovery({
 export function SourceControlSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
@@ -586,7 +588,7 @@ export function SourceControlSettingsPanel() {
   return (
     <SettingsPageContainer>
       <ProjectDefaultsSettings category="source-control" />
-      {environmentId === null ? (
+      {environmentId === null && !configPending ? (
         <SettingsSection id={searchableSetting("source-control").id} title={gt`Server environment`}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
@@ -594,16 +596,17 @@ export function SourceControlSettingsPanel() {
             </T>
           </p>
         </SettingsSection>
-      ) : isInitialScanPending ? (
+      ) : environmentId === null || isInitialScanPending ? (
         <>
           <SourceControlSectionSkeleton
+            id={environmentId === null ? searchableSetting("source-control").id : undefined}
             title={
               <>
                 {gt`Version Control`}
                 {environmentSuffix}
               </>
             }
-            headerAction={scanButton}
+            headerAction={environmentId === null ? undefined : scanButton}
           />
           <SourceControlSectionSkeleton title={gt`Source control providers`} />
         </>

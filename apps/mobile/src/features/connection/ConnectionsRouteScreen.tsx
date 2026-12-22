@@ -30,15 +30,6 @@ export function ConnectionsRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
-  // Held here so the sheet outlives its environment disconnecting mid-batch and shows the failure.
-  const [linkSeveralFor, setLinkSeveralFor] = useState<EnvironmentId | null>(null);
-  // A removed environment unmounts its sheet without closing it; re-adding it must not reopen it.
-  if (
-    linkSeveralFor !== null &&
-    !connectedEnvironments.some((environment) => environment.environmentId === linkSeveralFor)
-  ) {
-    setLinkSeveralFor(null);
-  }
   const [draftUrls, setDraftUrls] = useState<Readonly<Partial<Record<EnvironmentId, string>>>>({});
   const handleToggle = (environmentId: EnvironmentId) => {
     setExpandedId((prev) => (prev === environmentId ? null : environmentId));
@@ -128,27 +119,20 @@ export function ConnectionsRouteScreen() {
             </View>
           ) : null}
         </View>
-        {connectedEnvironments.map((environment) => {
-          const connected = environment.connectionState === "connected";
-          const linkingSeveral = linkSeveralFor === environment.environmentId;
-          if (!connected && !linkingSeveral) return null;
-          return (
+        {connectedEnvironments
+          .filter((environment) => environment.connectionState === "connected")
+          .map((environment) => (
             <Fragment key={environment.environmentId}>
-              {connected ? (
-                <LinkedEnvironmentsSection
-                  environmentId={environment.environmentId}
-                  environmentLabel={environment.environmentLabel}
-                />
-              ) : null}
+              <LinkedEnvironmentsSection
+                environmentId={environment.environmentId}
+                environmentLabel={environment.environmentLabel}
+              />
               <LinkSeveralEnvironmentsAction
                 environmentId={environment.environmentId}
                 environmentLabel={environment.environmentLabel}
-                open={linkingSeveral}
-                onOpenChange={(open) => setLinkSeveralFor(open ? environment.environmentId : null)}
               />
             </Fragment>
-          );
-        })}
+          ))}
         <PullRequestRoutingSettings />
       </ScrollView>
     </View>

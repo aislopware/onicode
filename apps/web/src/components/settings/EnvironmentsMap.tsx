@@ -12,16 +12,19 @@ import {
   linkableMachines,
   offersLinkedEnvironments,
 } from "@onicode/client-runtime/link-request";
-import { offersLinkThrough, type PeerLinkHealth } from "@onicode/client-runtime/state/peerLinks";
+import { thrownErrorMessage } from "@onicode/client-runtime/errors";
+import type { PeerLinkHealth } from "@onicode/client-runtime/state/peerLinks";
 import { AuthAccessWriteScope, type EnvironmentId } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { useGT, useMessages, plural, part } from "gt-react";
+import { useGT, useMessages, plural, part, n } from "gt-react";
 import {
   AppWindowIcon,
   ArrowUpDownIcon,
   CheckIcon,
   CircleHelpIcon,
+  CloudIcon,
+  GlobeIcon,
   MaximizeIcon,
   MinusIcon,
   PlusIcon,
@@ -30,7 +33,7 @@ import {
   UnfoldVerticalIcon,
   FoldVerticalIcon,
   XIcon,
-} from "~/icons";
+} from "lucide-react";
 import {
   memo,
   type FocusEvent,
@@ -45,18 +48,27 @@ import {
   useState,
 } from "react";
 
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { type EnvironmentPresentation, useEnvironments } from "~/state/environments";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { textDirection } from "~/textDirection";
+import {
+  type EnvironmentPresentation,
+  useEnvironments,
+  useRelayEnvironmentDiscovery,
+  useRetainedRelayEnvironments,
+} from "~/state/environments";
+import { environmentIdsKey } from "~/state/environmentAtomList";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
+import { relayEnvironmentDiscovery } from "~/state/relay";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
-import { accessConfig } from "./linkAccess";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { accessConfig } from "../auth/ConnectAgentSurface";
 import { connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
@@ -83,7 +95,6 @@ import {
   fleetStackPartial,
   fleetStacks,
   fleetTwoWayLinks,
-  resolveOutgoingOffReason,
   type FleetArrow,
   type FleetColumn,
   type FleetDirection,
@@ -97,6 +108,7 @@ import {
   type FleetLinkAction,
   type FleetLinkEdge,
   type FleetLinkOffer,
+  type FleetNode,
   type FleetRect,
   type FleetRouteEdge,
   type FleetRouteState,
@@ -110,7 +122,7 @@ import {
   worseLinkHealth,
   zoomFleetView,
   nextFleetNode,
-} from "./environmentsMap.logic";
+} from "@onicode/client-runtime/environments-map";
 import {
   AccessMeter,
   accessLevel,
@@ -123,10 +135,9 @@ import {
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
-import { clearSearchOnEscape } from "./searchFieldEscape";
 import { SettingsSearchTarget } from "./settingsLayout";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { isPressMove } from "~/lib/pressPointer";
 
 type GT = ReturnType<typeof useGT>;
 type Messages = ReturnType<typeof useMessages>;
@@ -154,7 +165,7 @@ const APPEAR =
 /** Dashes repeat a link's health without colour, one pattern per kind of trouble. */
 function healthDash(health: PeerLinkHealth): string | undefined {
   if (health.kind === "expired") return "1 5";
-  if (health.kind === "failing" || health.kind === "version_mismatch") return "8 3 1 3";
+  if (health.kind === "failing") return "8 3 1 3";
   return health.kind === "unreachable" ? "5 4" : undefined;
 }
 
@@ -165,9 +176,7 @@ const byTrouble = (left: FleetLinkEdge, right: FleetLinkEdge) =>
 /** A machine's outline carries its link's health too. */
 function healthBorder(health: PeerLinkHealth): string {
   if (health.kind === "expired") return "border-dotted border-destructive/70";
-  if (health.kind === "failing" || health.kind === "version_mismatch") {
-    return "border-destructive/70";
-  }
+  if (health.kind === "failing") return "border-destructive/70";
   if (health.kind === "unreachable") return "border-dashed border-foreground/35";
   return health.expiresInDays === null ? "border-border" : "border-warning/70";
 }
@@ -192,10 +201,14 @@ const ROUTE_STYLES: Record<
     dash: "4 4",
     pill: "border-dashed border-destructive/60 text-destructive",
   },
+  offered: { wire: "text-muted-foreground/50", width: 1, dash: "1 4", pill: "border-dotted" },
 };
 
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
+    case "relay":
+      // oxlint-disable-next-line onicode/no-untranslated-copy -- product name; Onicode has no relay routes
+      return "T3 Connect";
     case "loopback":
       return gt`This device`;
     case "lan":
@@ -225,7 +238,35 @@ function routeStateLabel(state: FleetRouteState, gt: GT): string {
       return gt`Not in use`;
     case "refused":
       return gt`Sign-in refused`;
+    case "offered":
+      return gt`Not added`;
   }
+}
+
+/** Asks T3 Connect for the account's machines once, as the list's own rows do on mount. */
+function useConnectMachines() {
+  const gt = useGT();
+  const m = useMessages();
+  const discovery = useRelayEnvironmentDiscovery();
+  const refresh = useAtomCommand(relayEnvironmentDiscovery.refresh, { reportFailure: false });
+  const discoverIfUnasked = useEffectEvent(() => {
+    if (hasCloudPublicConfig() && !discovery.listed && !discovery.refreshing) void refresh();
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- one T3 Connect listing when the map mounts, the request the list makes on mount
+  useEffect(() => {
+    discoverIfUnasked();
+  }, []);
+  const machines = useRetainedRelayEnvironments();
+  // A failed listing is not an account with no machines: say so, with a way to ask again.
+  const message = discovery.refreshing
+    ? null
+    : discovery.offline && !discovery.listed
+      ? gt`You appear to be offline.`
+      : thrownErrorMessage(Option.getOrNull(discovery.error), m);
+  return {
+    machines,
+    problem: message === null ? null : { message, retry: () => void refresh() },
+  };
 }
 
 function useFleetGraph() {
@@ -255,10 +296,12 @@ function useFleetGraph() {
     ),
   );
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
+  const { machines: connect, problem: connectProblem } = useConnectMachines();
   const machines = linkableMachines({
     environments,
     threadEnvironmentId: null,
     links: [],
+    connect,
   });
   const machineById = new Map(machines.map((machine) => [machine.environmentId, machine]));
   const listByHost = new Map(hosts.map((host, index) => [host.environmentId, lists[index]]));
@@ -267,8 +310,6 @@ function useFleetGraph() {
     const connected = environment.connection.phase === "connected";
     const active = connected ? Option.getOrNull(prepared[index] ?? Option.none()) : null;
     const offersLinks = offersLinkedEnvironments(environment.serverConfig);
-    const offReason =
-      connected && !offersLinks ? resolveOutgoingOffReason(environment.serverConfig, m) : null;
     return {
       environmentId: environment.environmentId,
       label: environment.label,
@@ -288,12 +329,9 @@ function useFleetGraph() {
       offersLinks,
       canWriteAccess: writable.has(environment.environmentId),
       hasLinkAddress: (machineById.get(environment.environmentId)?.urls.length ?? 0) > 0,
-      offersLinkThrough: offersLinkThrough(environment.serverConfig),
       outgoing:
         list === undefined
-          ? offReason !== null
-            ? { state: "off", reason: offReason }
-            : { state: "unknown" }
+          ? { state: connected && !offersLinks ? "off" : "unknown" }
           : list._tag === "Success"
             ? { state: "loaded", links: list.value.links }
             : list._tag === "Failure"
@@ -302,11 +340,19 @@ function useFleetGraph() {
     };
   });
   const graph = buildFleetGraph({
-    clientLabel: gt`This device`,
+    clientLabel: isElectron ? gt`This device` : gt`This browser`,
     environments: inputs,
+    connectMachines: machines
+      .filter((machine) => machine.connectOnly)
+      .map((machine) => ({
+        environmentId: machine.environmentId,
+        label: machine.label,
+        machine: machine.machine,
+        availability: connect.get(machine.environmentId)?.availability ?? "checking",
+      })),
     now: DateTime.makeUnsafe(nowMinute),
   });
-  return { graph, environments };
+  return { graph, environments, connectProblem };
 }
 
 /**
@@ -345,18 +391,19 @@ interface BatchRequest {
 }
 
 /** A drop the client cannot link in one go, explained where it happened. */
-type OneByOneDrop = Extract<FleetLinkAction, { kind: "one-by-one" }>;
+type CodeOnlyDrop = Extract<FleetLinkAction, { kind: "code-only" }>;
 
 /**
  * Every machine this app knows about, how it reaches each one, and which of them are linked.
  * Selecting a machine shows the controls the list has for it.
  */
 export function EnvironmentsMap(
-  props: Pick<FleetDetailsProps, "renderSavedEnvironment" | "onAddEnvironment"> & {
-    readonly footerId?: string;
-  },
+  props: Pick<
+    FleetDetailsProps,
+    "renderSavedEnvironment" | "renderConnectMachine" | "onAddEnvironment"
+  > & { readonly footerId?: string },
 ) {
-  const { graph, environments } = useFleetGraph();
+  const { graph, environments, connectProblem } = useFleetGraph();
   const [expanded, setExpanded] = useState(NO_STACKS);
   const stacks = fleetStacks(graph, expanded);
   const key = fleetShapeKey(graph, stacks);
@@ -367,7 +414,7 @@ export function EnvironmentsMap(
   const [found, setFound] = useState<string | null>(null);
   const [linkRequest, setLinkRequest] = useState<LinkRequest | null>(null);
   const [batchRequest, setBatchRequest] = useState<BatchRequest | null>(null);
-  const [dropped, setDropped] = useState<OneByOneDrop | null>(null);
+  const [dropped, setDropped] = useState<CodeOnlyDrop | null>(null);
   const pairs = fleetTwoWayLinks(graph);
   const present =
     picked === null
@@ -438,7 +485,7 @@ export function EnvironmentsMap(
   const requestLink = (sourceId: string, targetId: string | null) => {
     const action = fleetLinkAction(graph, stacks, selected, sourceId, targetId);
     if (action === null) return;
-    if (action.kind === "one-by-one") {
+    if (action.kind === "code-only") {
       setDropped(action);
       return;
     }
@@ -501,6 +548,7 @@ export function EnvironmentsMap(
           graph={graph}
           stacks={stacks}
           environments={environments}
+          connectProblem={connectProblem}
           selection={selection}
           found={found}
           onSelect={select}
@@ -530,7 +578,6 @@ export function EnvironmentsMap(
           onOpenChange={(open) =>
             setBatchRequest((current) => (current === null ? null : { ...current, open }))
           }
-          onClosed={() => setBatchRequest((current) => (current?.open ? current : null))}
         />
       ) : null}
     </>
@@ -556,7 +603,7 @@ interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
   readonly shapeKey: string;
   readonly onClearTicked: () => void;
   readonly onLinkSeveral: (sourceId: string) => void;
-  readonly dropped: OneByOneDrop | null;
+  readonly dropped: CodeOnlyDrop | null;
   readonly onLinkOne: (sourceId: string, targetId: string) => void;
   readonly onDismissDropped: () => void;
   /** A search landed on a machine drawn only inside a stack. */
@@ -588,6 +635,7 @@ function FleetCanvas({
   const [box, setBox] = useState<FleetRect | null>(null);
   const drag = useRef<{
     readonly pointerId: number;
+    readonly pointerType: string;
     readonly key: string;
     readonly mode: "pan" | "box";
     readonly x: number;
@@ -756,6 +804,7 @@ function FleetCanvas({
     const bounds = event.currentTarget.getBoundingClientRect();
     drag.current = {
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       key: layoutKey,
       mode: event.shiftKey ? "box" : "pan",
       x: event.clientX,
@@ -775,7 +824,7 @@ function FleetCanvas({
   });
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
-    if (current === null || current.pointerId !== event.pointerId) return;
+    if (current === null || !isPressMove(current, event)) return;
     // The map was laid out again mid-drag, so the origin belongs to a view that is gone.
     if (current.key !== layoutKey) {
       drag.current = null;
@@ -824,8 +873,8 @@ function FleetCanvas({
     if (event.key === "+" || event.key === "=") zoom(1.25);
     else if (event.key === "-") zoom(0.8);
     else if (event.key === "0") fit();
-    else if (event.key === "Escape" && (selection !== null || event.repeat)) {
-      // An unhandled Escape closes the settings page.
+    else if (event.key === "Escape" && selection !== null) {
+      // Base UI's dialog closes on a document Esc listener.
       event.stopPropagation();
       onSelect(null);
     } else return;
@@ -849,10 +898,12 @@ function FleetCanvas({
             <InputGroupAddon>
               <SearchIcon aria-hidden />
             </InputGroupAddon>
+            {/* Native search inputs clear on Escape even during IME composition. */}
             <InputGroupInput
               size="sm"
               type="text"
               role="searchbox"
+              enterKeyHint="search"
               value={query}
               aria-label={gt`Find a machine on the map`}
               placeholder={gt`Find a machine`}
@@ -860,11 +911,19 @@ function FleetCanvas({
               autoComplete="off"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                // Enter and Escape that belong to an IME must not drive the map or close Settings.
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  event.stopPropagation();
+                  return;
+                }
                 if (event.key === "Enter") {
-                  if (isImeKeyDown(event.nativeEvent)) return;
                   event.preventDefault();
                   goToFirstMatch();
-                } else clearSearchOnEscape(event, query, () => setQuery(""));
+                } else if (event.key === "Escape" && query !== "") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setQuery("");
+                }
               }}
             />
           </InputGroup>
@@ -874,17 +933,25 @@ function FleetCanvas({
             ? null
             : matchIds.length === 0
               ? gt`No machine by that name`
-              : gt({
-                  context: "how many machines a search by name found",
-                })`${plural({ count: matchIds.length }, { one: part`${{ count: matchIds.length }} match`, other: part`${{ count: matchIds.length }} matches` })}`}
+              : gt({ context: "how many machines a search by name found" })`${plural(
+                  { count: matchIds.length },
+                  {
+                    one: part`${n} match`,
+                    other: part`${n} matches`,
+                  },
+                )}`}
         </p>
         <div className="ml-auto flex items-center gap-2">
           {selected.size > 0 ? (
             <span className="flex items-center gap-1 text-2xs text-foreground">
               <span role="status" className="tabular-nums">
-                {gt({
-                  context: "how many machines are selected on a map",
-                })`${plural({ count: selected.size }, { one: part`${{ count: selected.size }} selected`, other: part`${{ count: selected.size }} selected` })}`}
+                {gt({ context: "how many machines are selected on a map" })`${plural(
+                  { count: selected.size },
+                  {
+                    one: part`${n} selected`,
+                    other: part`${n} selected`,
+                  },
+                )}`}
               </span>
               <Button size="xs" variant="ghost-muted" onClick={onClearTicked}>
                 {gt({ context: "clears the selection of machines" })`Clear`}
@@ -949,7 +1016,7 @@ function FleetCanvas({
         </div>
       </div>
       {dropped === null ? null : (
-        <OneByOneNotice
+        <CodeOnlyNotice
           graph={graph}
           dropped={dropped}
           onLinkOne={onLinkOne}
@@ -976,6 +1043,12 @@ function FleetCanvas({
         onPointerUp={(event) => endDrag(event, false)}
         onPointerCancel={(event) => endDrag(event, true)}
         onLostPointerCapture={(event) => endDrag(event, true)}
+        // Safari does not focus a clicked button, so its keys would skip the map.
+        onClick={(event) =>
+          (event.target as Element)
+            .closest<HTMLElement>("button[data-fleet-item]")
+            ?.focus({ preventScroll: true })
+        }
         onKeyDown={onKeyDown}
       >
         {view === null ? null : (
@@ -1100,13 +1173,11 @@ function connectionStateText(
     case "connecting":
       return gt`Connecting…`;
     case "reconnecting":
-      return gt`Reconnecting…`;
+      return environment?.connection.awaitingApproval
+        ? gt`Waiting for approval`
+        : gt`Reconnecting…`;
     case "unsupported":
-      return environment?.connection.versionMismatch?.outdatedSide === "server"
-        ? gt`Server update required`
-        : environment?.connection.versionMismatch?.outdatedSide === "client"
-          ? gt`App update required`
-          : gt`Version mismatch`;
+      return gt`Client not supported`;
     case "error":
       return gt`Connection failed`;
     case "offline":
@@ -1130,13 +1201,34 @@ function environmentStatusText(
     case "error":
       return gt`Links could not be loaded`;
     case "off":
-      return node.outgoingOffReason?.kind === "policy"
-        ? gt`Disabled by policy`
-        : gt`Linked environments unavailable`;
+      return gt`Linked environments is off`;
     case "unknown":
       return gt`Links not readable from here`;
     case "loaded":
-      return gt`${plural({ count: linkCount }, { "=0": "No links out", one: part`${{ count: linkCount }} link out`, other: part`${{ count: linkCount }} links out` })}`;
+      return gt`${plural(
+        { count: linkCount },
+        {
+          "=0": "No links out",
+          one: part`${n} link out`,
+          other: part`${n} links out`,
+        },
+      )}`;
+  }
+}
+
+function connectAvailabilityText(
+  availability: Extract<FleetNode, { kind: "connect" }>["availability"],
+  gt: GT,
+): string {
+  switch (availability) {
+    case "online":
+      return gt`Relay online`;
+    case "offline":
+      return gt`Relay offline`;
+    case "checking":
+      return gt`Checking relay status…`;
+    case "error":
+      return gt`Relay status unavailable`;
   }
 }
 
@@ -1161,16 +1253,16 @@ function linkName(
 
 /**
  * Says in place why a drop cannot be linked in one go, and offers what works: one machine at
- * a time, with a pairing code from it where no environment can get one.
+ * a time, with a pairing code from it.
  */
-function OneByOneNotice({
+function CodeOnlyNotice({
   graph,
   dropped,
   onLinkOne,
   onDismiss,
 }: {
   readonly graph: FleetGraph;
-  readonly dropped: OneByOneDrop;
+  readonly dropped: CodeOnlyDrop;
   readonly onLinkOne: (sourceId: string, targetId: string) => void;
   readonly onDismiss: () => void;
 }) {
@@ -1184,14 +1276,15 @@ function OneByOneNotice({
       role="status"
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 bg-background/50 px-3 py-2 text-xs"
     >
-      <p className="min-w-0 flex-1 basis-64 text-muted-foreground">{oneByOneText(dropped, gt)}</p>
+      <p className="min-w-0 flex-1 basis-64 text-muted-foreground">
+        {needsCodeText(machines.length, gt)}
+      </p>
+      {/* Linking through an environment that already reaches these machines would be offered here. */}
       <Menu>
         <MenuTrigger
           render={
             <Button size="xs" variant="outline">
-              {dropped.needCode === dropped.machineIds.length
-                ? gt`Link one with a code…`
-                : gt`Link one…`}
+              {gt`Link one with a code…`}
             </Button>
           }
         />
@@ -1210,16 +1303,26 @@ function OneByOneNotice({
   );
 }
 
-const oneByOneText = ({ machineIds, needCode }: OneByOneDrop, gt: GT) =>
-  needCode === machineIds.length
-    ? gt`${plural({ count: needCode }, { one: part`${{ count: needCode }} machine needs a pairing code`, other: part`${{ count: needCode }} machines each need a pairing code` })}`
-    : gt`${plural({ count: needCode }, { "=0": "Link these one at a time. None needs a pairing code.", one: part`Link these one at a time. ${{ count: needCode }} needs a pairing code.`, other: part`Link these one at a time. ${{ count: needCode }} need a pairing code.` })}`;
+const needsCodeText = (count: number, gt: GT) =>
+  gt`${plural(
+    { count },
+    {
+      one: part`${n} machine needs a pairing code`,
+      other: part`${n} machines each need a pairing code`,
+    },
+  )}`;
 
 function actionText(action: FleetLinkAction | null, target: string, gt: GT): string {
   if (action === null) return gt`Cannot link to this`;
-  if (action.kind === "one-by-one") return oneByOneText(action, gt);
+  if (action.kind === "code-only") return needsCodeText(action.machineIds.length, gt);
   if (action.kind === "batch") {
-    return gt`${plural({ count: action.environmentIds.length }, { one: part`Link to ${{ count: action.environmentIds.length }} machine`, other: part`Link to ${{ count: action.environmentIds.length }} machines` })}`;
+    return gt`${plural(
+      { count: action.environmentIds.length },
+      {
+        one: part`Link to ${n} machine`,
+        other: part`Link to ${n} machines`,
+      },
+    )}`;
   }
   const { offer } = action;
   if (offer === null) return gt`Cannot link to this`;
@@ -1244,6 +1347,8 @@ function foldGroupLabel(group: FleetFoldGroup, gt: GT): string {
       return gt({
         context: "environments running a version this app cannot talk to",
       })`Need an update`;
+    case "not-added":
+      return gt`Not added`;
   }
 }
 
@@ -1285,6 +1390,7 @@ const FleetScene = memo(function FleetScene({
   const [linkDrag, setLinkDrag] = useState<LinkDrag | null>(null);
   const handleDrag = useRef<{
     readonly pointerId: number;
+    readonly pointerType: string;
     readonly x: number;
     readonly y: number;
     moved: boolean;
@@ -1446,6 +1552,7 @@ const FleetScene = memo(function FleetScene({
       swallowClick.current = false;
       handleDrag.current = {
         pointerId: event.pointerId,
+        pointerType: event.pointerType,
         x: event.clientX,
         y: event.clientY,
         moved: false,
@@ -1454,7 +1561,7 @@ const FleetScene = memo(function FleetScene({
     },
     onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
       const current = handleDrag.current;
-      if (current === null || current.pointerId !== event.pointerId) return;
+      if (current === null || !isPressMove(current, event)) return;
       if (!current.moved && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 4) {
         return;
       }
@@ -1804,7 +1911,10 @@ const FleetScene = memo(function FleetScene({
             >
               <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8">
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-xs leading-4 font-semibold text-foreground">
+                  <span
+                    dir="auto"
+                    className="truncate text-xs leading-4 font-semibold text-foreground"
+                  >
                     {group ?? rangeLabel}
                   </span>
                   {group === null ? null : (
@@ -1823,7 +1933,13 @@ const FleetScene = memo(function FleetScene({
                       <AccessMeter access={only.access} className="text-foreground/70" />
                     ) : null}
                     <span className="whitespace-nowrap tabular-nums">
-                      {gt`${plural({ machines: count }, { one: part`${{ machines: count }} machine`, other: part`${{ machines: count }} machines` })}`}
+                      {gt`${plural(
+                        { machines: count },
+                        {
+                          one: part`${n} machine`,
+                          other: part`${n} machines`,
+                        },
+                      )}`}
                     </span>
                   </span>
                 )}
@@ -1839,7 +1955,13 @@ const FleetScene = memo(function FleetScene({
                     {gt({
                       context:
                         "on a card for a group of linked machines: how many of them answer right now",
-                    })`${plural({ reachable: stack.reachable }, { "=0": "None reachable", other: part`${{ reachable: stack.reachable }} reachable` })}`}
+                    })`${plural(
+                      { reachable: stack.reachable },
+                      {
+                        "=0": "None reachable",
+                        other: part`${n} reachable`,
+                      },
+                    )}`}
                   </span>
                   <span className="h-1 min-w-0 flex-1 overflow-clip rounded-full bg-warning/25 forced-colors:hidden">
                     <span
@@ -1901,7 +2023,7 @@ const FleetScene = memo(function FleetScene({
         if (rect === undefined) return null;
         const target = { kind: "node", id: node.id } as const;
         if (node.kind === "client") {
-          const ClientIcon = AppWindowIcon;
+          const ClientIcon = isElectron ? AppWindowIcon : GlobeIcon;
           return (
             <button
               key={node.id}
@@ -1975,7 +2097,13 @@ const FleetScene = memo(function FleetScene({
                       ? gt({
                           context:
                             "how many machines hold a link to this machine; pairs with '# links out'",
-                        })`${plural({ count: incoming.length }, { one: part`${{ count: incoming.length }} link in`, other: part`${{ count: incoming.length }} links in` })}`
+                        })`${plural(
+                          { count: incoming.length },
+                          {
+                            one: part`${n} link in`,
+                            other: part`${n} links in`,
+                          },
+                        )}`
                       : first.health.kind === "reachable" && first.health.expiresInDays === null
                         ? m(accessConfig[first.link.access].label)
                         : `${m(accessConfig[first.link.access].label)} · ${healthLabel(first.health, gt)}`}
@@ -1990,7 +2118,10 @@ const FleetScene = memo(function FleetScene({
         }
         if (rect.height < 32) {
           // Inside an open group of environments: its name and state; the details have the rest.
-          const state = connectionStateText(node, environmentById.get(node.id), false, gt);
+          const state =
+            node.kind === "connect"
+              ? connectAvailabilityText(node.availability, gt)
+              : connectionStateText(node, environmentById.get(node.id), false, gt);
           return (
             <button
               key={node.id}
@@ -2012,6 +2143,36 @@ const FleetScene = memo(function FleetScene({
               />
               <span className="truncate text-2xs leading-none" dir={textDirection(node.label)}>
                 {node.label}
+              </span>
+            </button>
+          );
+        }
+        if (node.kind === "connect") {
+          const status = `${gt`Not added`} · ${connectAvailabilityText(node.availability, gt)}`;
+          return (
+            <button
+              key={node.id}
+              {...focusProps(
+                target,
+                rect,
+                gt`${{ label: node.label }}, on your T3 Connect account, not added to this app. ${{ status: connectAvailabilityText(node.availability, gt) }}`,
+              )}
+              className={cn(
+                nodeClass(node.id),
+                "gap-2 rounded-lg border border-dashed border-foreground/30 bg-card/60 px-2.5 hover:border-foreground/55",
+              )}
+            >
+              <CloudIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                <span
+                  className="block truncate text-xs leading-4 font-semibold text-foreground"
+                  dir={textDirection(node.label)}
+                >
+                  {node.label}
+                </span>
+                <span className="block truncate text-2xs leading-4 text-muted-foreground">
+                  {status}
+                </span>
               </span>
             </button>
           );

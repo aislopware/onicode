@@ -3,21 +3,29 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
-  selectEnvironmentQueryData,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
 import {
   EnvironmentId,
   ThreadId,
-  type ScopedThreadRef,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
 } from "@onicode/contracts";
 import { formatModelSlugName } from "@onicode/shared/model";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
-import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
+import {
+  getMessages,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  Var,
+  ordinal,
+  part as gtPart,
+  plural,
+} from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -29,7 +37,7 @@ import {
   HourglassIcon,
   MoonIcon,
   SquareIcon,
-} from "~/icons";
+} from "lucide-react";
 import { secondTick } from "@onicode/client-runtime/clock";
 import {
   createContext,
@@ -42,18 +50,18 @@ import {
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
+import { visibleClock } from "../../lib/visibleClock";
 import { useQuietThreadShellSelector } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
-import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
-import { threadFamilies } from "../../state/threads";
+import { useEnvironmentQuery } from "../../state/query";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@onicode/client-runtime/relative-time";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
@@ -89,38 +97,6 @@ import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
-const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.instanceId;
-const selectShellModel = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.modelSelection.model;
-
-/**
- * A step thread's model selection, without subscribing to non-displayed shell updates. The shell
- * list leaves an idle step's thread out, and the run names the model only for this environment's
- * agents, so a linked one's family read does.
- */
-function useStepThreadModel(
-  ref: ScopedThreadRef | null,
-  known: WorkflowBeat["model"],
-  includeModel: boolean,
-) {
-  const shellInstanceId = useQuietThreadShellSelector(ref, selectShellModelInstanceId);
-  const shellModel = useQuietThreadShellSelector(includeModel ? ref : null, selectShellModel);
-  const family = useEnvironmentQuerySelector(
-    ref !== null && shellInstanceId === null && known === null
-      ? threadFamilies.familyAtom(ref.environmentId, ref.threadId)
-      : null,
-    selectEnvironmentQueryData,
-  );
-  const row = family?.threads.find((thread) => thread.id === ref?.threadId);
-  return {
-    modelInstanceId: shellInstanceId ?? known?.instanceId ?? row?.modelSelection.instanceId ?? null,
-    modelSlug: includeModel
-      ? (shellModel ?? known?.model ?? row?.modelSelection.model ?? null)
-      : null,
-  };
-}
-
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
 export interface WorkflowThreadTarget {
   readonly threadId: string;
@@ -137,13 +113,15 @@ const revealOnMount = (element: HTMLElement | null) => {
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title,
-      description: String(squashAtomCommandFailure(result)),
-    }),
-  );
+  void getMessages().then((resolveMessage) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title,
+        description: atomCommandFailureMessage(result, resolveMessage),
+      }),
+    );
+  });
 }
 
 // Reads the minute tick because the compiler caches a render-time Date.now() on the timestamp.
@@ -162,8 +140,9 @@ const noTick = () => 0;
 /** The clock a run is told by: to the second while it is under way, to the minute after. */
 function useRunNowMs(live: boolean): number {
   const minute = useNowMs();
+  const clock = visibleClock(secondTick, useOwnerWindow());
   const second = useSyncExternalStore(
-    live ? secondTick.subscribe : never,
+    live ? clock.subscribe : never,
     live ? secondTick.getSnapshot : noTick,
     live ? secondTick.getSnapshot : noTick,
   );
@@ -172,7 +151,7 @@ function useRunNowMs(live: boolean): number {
 
 export function RelativeLabel({ value }: { readonly value: string }) {
   const m = useMessages();
-  return formatRelativeTimeLabel(value, useNowMs(), m);
+  return formatRelativeTimeLabel(value, m, useNowMs());
 }
 
 const CHIP_TONES = [
@@ -306,7 +285,6 @@ export function WorkflowRunFeed({
   const [openedAtMs] = useState(() => Date.now());
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
-    m,
   );
   const parentId = listedParent === null ? run.parentRunId : null;
   const parentDetail = useEnvironmentQuery(
@@ -926,6 +904,7 @@ function TimelineRow({
         <span className="flex max-w-[60%] min-w-0 shrink-0 items-baseline gap-1.5">
           {lead === undefined ? null : <span className="self-center">{lead}</span>}
           <span
+            dir="auto"
             className={cn(
               "min-w-0 truncate text-sm",
               live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
@@ -936,6 +915,7 @@ function TimelineRow({
         </span>
         {note || aside ? (
           <span
+            dir="auto"
             className={cn(
               "min-w-0 truncate text-xs",
               asideTone === "failed" ? "text-destructive" : "text-muted-foreground",
@@ -1280,6 +1260,10 @@ function WorkflowTimeline({
   );
 }
 
+const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+const selectShellModel = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.model;
 const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
   if (shell?.hasPendingUserInput === true) return "input";
   if (shell?.hasPendingApprovals === true) return "approval";
@@ -1327,18 +1311,20 @@ function WorkflowBeatRow({
     beat.kind === "agent" && beat.thread !== null
       ? scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId))
       : null;
-  const { modelInstanceId, modelSlug } = useStepThreadModel(
-    threadRef,
-    beat.kind === "agent" ? beat.model : null,
-    under || said === null,
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(
+    under || said === null ? threadRef : null,
+    selectShellModel,
   );
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
   );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === modelInstanceId);
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
@@ -1510,7 +1496,9 @@ function CardHead({
         {mark === null || mark === undefined ? null : (
           <span className="grid h-6 shrink-0 place-items-center">{mark}</span>
         )}
-        <div className="min-w-0 flex-1 truncate text-base leading-6 font-semibold">{name}</div>
+        <div dir="auto" className="min-w-0 flex-1 truncate text-base leading-6 font-semibold">
+          {name}
+        </div>
         {action === undefined || action === null ? null : <div className="shrink-0">{action}</div>}
       </div>
       {sub === undefined || sub === null || sub === "" ? null : (
@@ -1811,14 +1799,17 @@ function WorkflowAgentCard({
     beat.thread === null
       ? null
       : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
-  const { modelInstanceId, modelSlug } = useStepThreadModel(threadRef, beat.model, true);
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(threadRef, selectShellModel);
   const liveStatus = useQuietThreadShellSelector(
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
   );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === modelInstanceId);
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
@@ -1989,7 +1980,9 @@ function DecisionLink({
       <span className={cn("text-xs font-medium", WORKFLOW_TONE_CLASS.input)}>
         <T context="the workflow run waits on a person">Needs you</T>
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
+      <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
+        {view.title}
+      </span>
       <span className="text-xs text-muted-foreground">
         <RelativeLabel value={question.askedAt} />
       </span>

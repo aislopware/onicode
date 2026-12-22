@@ -1,21 +1,20 @@
 # Mobile notifications
 
-Your phone can tell you when an agent needs approval, asks a question, finishes, or fails, and
-show running agents on the Lock Screen, without the app being open or connected.
+Get push alerts, Live Activities, and home-screen widgets on iOS and Android when agents finish, fail, or need your approval or input.
 
-## Turn them on
+## Prerequisites
 
 On the phone, open **Settings → Notifications** and turn on **Notifications**. The setting
 belongs to the phone and covers every environment the app has added, including ones you add
 later. Choose which events alert you under **Notify me about**.
 
-Each environment shows whether the phone is registered with it. Tap a registered environment to
-send a test notification.
+## Live updates and widgets
 
-The machine running Onicode sends the notifications, so it has to be on and online. The phone
-does not need to reach it at that moment.
+- **Live progress**: Enable **Live Activity Updates** (iOS), **Agent Live Updates** (Android 16+, check **Live Update Settings** if missing), or **Ongoing Agent Activity** (older Android). Finished results stay visible for up to 15 minutes.
+- **Silent live updates (Android 8+)**: Keep **Ongoing agent activity** on and disable **Agent alerts** in Android system notification settings.
+- **iOS widget**: Add the **Agent Activity** widget to your Home Screen or Lock Screen (refreshes when you open Onicode; marks unfinished work stale after 10 minutes).
 
-## Follow work on the Lock Screen
+## Notes
 
 **Live Activity** on iOS, **Live Updates** on Android 16 and newer, and **Ongoing notification**
 on older Android show an environment's agents in the order they matter to you: the ones waiting

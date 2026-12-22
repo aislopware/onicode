@@ -1,10 +1,7 @@
 name: Scenarios
 
 # The end-to-end suites of scripts/scenarios: the dev Electron app under xvfb, and the iOS app on
-# a simulator. Pull requests and routine pushes to main run 100% Linux with the 2-tier desktop
-# selection (Tier-1 PR scenarios + changed scenarios + feature-area matches across 3 LPT shards).
-# Nightly schedule and workflow_dispatch run the full 370+ desktop suite (6 shards) and iOS
-# scenarios on demand. Neither suite is part of the `Check` gate.
+# a simulator. Runs only by hand, from the Actions tab: t3code tests the shared app itself.
 on:
   workflow_dispatch:
     inputs:
@@ -18,54 +15,14 @@ on:
         type: choice
         options: [all, desktop, ios]
         default: all
-  # Nightly full regression (all desktop scenarios + iOS scenarios), 45 minutes after
-  # ios-dev-client.yml (`30 19 * * *`) so native changes have a warm iOS dev client ready.
-  schedule:
-    - cron: "15 20 * * *"
-  push:
-    branches: [main]
-    paths:
-      - scripts/scenarios/**
-      - scripts/scenario-shard.ts
-      - scripts/lib/scenario-shards.ts
-      - scripts/lib/scenario-selection.ts
-      - scripts/e2e.config.ts
-      - scripts/prove-scenario.ts
-      - scripts/package.json
-      - scripts/dev-runner.ts
-      - scripts/mobile-native-client.ts
-      - apps/desktop/scripts/dev-electron.mjs
-      - apps/desktop/src/app/DesktopEnvironment.ts
-      - apps/server/src/environment/ServerEnvironmentLabel.ts
-      - .github/workflows/scenarios.yml
-      - .github/scripts/scenario-changes.cjs
-      - .github/scripts/*-ios-scenario*.sh
-  pull_request:
-    paths:
-      - scripts/scenarios/**
-      - scripts/scenario-shard.ts
-      - scripts/lib/scenario-shards.ts
-      - scripts/lib/scenario-selection.ts
-      - scripts/e2e.config.ts
-      - scripts/prove-scenario.ts
-      - scripts/package.json
-      - scripts/dev-runner.ts
-      - scripts/mobile-native-client.ts
-      - apps/desktop/scripts/dev-electron.mjs
-      - apps/desktop/src/app/DesktopEnvironment.ts
-      - apps/server/src/environment/ServerEnvironmentLabel.ts
-      - .github/workflows/scenarios.yml
-      - .github/scripts/scenario-changes.cjs
-      - .github/scripts/*-ios-scenario*.sh
 
 permissions:
   contents: read
 
-# A pull request cancels its older run. Runs on main wait for the run in progress, and the newest
-# replaces any run already waiting.
+# A run waits for the one in progress, and the newest replaces any run already waiting.
 concurrency:
-  group: scenarios-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: scenarios-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # Decides which platforms run, whether desktop runs the thin PR suite or the full suite, and how

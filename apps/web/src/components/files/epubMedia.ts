@@ -96,7 +96,6 @@ export function ttmlCaptions(root: XmlNode) {
     }
     const offset = /^(\d+(?:\.\d+)?)f$/.exec(time);
     const clock = continuousSmpte || clockMatch?.[2] !== undefined ? clockMatch : null;
-    if (timeBase === "smpte" && !clock) return;
     if (!offset && !clock) return mediaTime(value);
     if (!Number.isFinite(frameRate) || frameRate <= 0) return;
 
@@ -112,25 +111,20 @@ export function ttmlCaptions(root: XmlNode) {
     let seconds = clockSeconds + (frames + fractionalFrame) / frameRate;
     if (continuousSmpte) {
       const minutes = Math.floor(clockSeconds / 60);
-      const atMinuteStart = clock !== null && clockSeconds % 60 === 0;
+      const atMinuteStart = clock?.[2] !== undefined && clockSeconds % 60 === 0;
       let droppedFrames = 0;
-      let skippedLabels = 0;
       // TTML §N.3 counts skipped labels before applying the effective frame rate.
       if (dropMode === "dropNTSC") {
-        if (atMinuteStart && minutes % 10 !== 0) skippedLabels = 2;
+        if (atMinuteStart && minutes % 10 !== 0 && frames < 2) return;
         droppedFrames = (minutes - Math.floor(minutes / 10)) * 2;
       } else if (dropMode === "dropPAL") {
-        if (atMinuteStart && minutes % 2 === 0 && minutes % 20 !== 0) skippedLabels = 4;
+        if (atMinuteStart && minutes % 2 === 0 && minutes % 20 !== 0 && frames < 4) return;
         droppedFrames = (Math.floor(minutes / 2) - Math.floor(minutes / 20)) * 4;
       } else if (dropMode !== "nonDrop") {
         return;
       }
-      // A skipped label names no frame; a clock without one names the minute's first frame.
-      if (clock?.[2] !== undefined && frames < skippedLabels) return;
-      const frame = Math.max(frames, skippedLabels);
-      if (frame >= nominalFrameRate) return;
       seconds =
-        (clockSeconds * nominalFrameRate + frame - droppedFrames + fractionalFrame) / frameRate;
+        (clockSeconds * nominalFrameRate + frames - droppedFrames + fractionalFrame) / frameRate;
     }
     if (Number.isFinite(seconds * 1000)) return seconds;
   }

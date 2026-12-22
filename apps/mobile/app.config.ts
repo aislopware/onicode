@@ -33,7 +33,6 @@ const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 // The icon's scene, with the bleed Android masks; the colour only shows if the image fails to load.
 const androidAdaptiveBackgroundImage = "./assets/android-icon-background.png";
 const ICON_SKY = "#E55D7E";
-// `ONI_SPLASH_COLORS.hidden`, which the in-app splash blooms out of.
 const SPLASH_BACKDROP = "#C6375C";
 
 if (
@@ -150,11 +149,6 @@ const dmSansFonts = {
 const mesloFonts = {
   regular: "./assets/fonts/MesloLGS-NF-Regular.ttf",
   bold: "./assets/fonts/MesloLGS-NF-Bold.ttf",
-} as const;
-
-const terminalFonts = {
-  regular: "./assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf",
-  bold: "./assets/fonts/JetBrainsMonoNerdFontMono-Bold.ttf",
 } as const;
 
 const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
@@ -286,7 +280,7 @@ const config: ExpoConfig = {
     // Avoid Personal Team fallback: it cannot sign App Groups.
     ...(identity.appleTeamId === undefined ? {} : { appleTeamId: identity.appleTeamId }),
     entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
+      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
       // Personal Teams cannot sign push or App Attest; such builds report push unavailable.
       ...(iosPushEntitlements
         ? {
@@ -306,8 +300,6 @@ const config: ExpoConfig = {
       },
       NSLocalNetworkUsageDescription:
         "Allow Onicode to connect to Onicode servers on your local network or tailnet.",
-      NSFaceIDUsageDescription:
-        "Allow Onicode to verify your identity with Face ID before granting zero-exposure Bitwarden secret leases.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryAddUsageDescription:
@@ -337,7 +329,9 @@ const config: ExpoConfig = {
     versionCode: storeBuildNumber,
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
+      ...(variant.assets.androidAdaptiveBackgroundImage
+        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
+        : {}),
       foregroundImage: variant.assets.androidAdaptiveForeground,
       monochromeImage: variant.assets.androidMonochromeIcon,
     },
@@ -361,8 +355,6 @@ const config: ExpoConfig = {
             dmSansFonts.bold,
             mesloFonts.regular,
             mesloFonts.bold,
-            terminalFonts.regular,
-            terminalFonts.bold,
           ],
         },
         android: {
@@ -392,19 +384,15 @@ const config: ExpoConfig = {
                 { path: mesloFonts.bold, weight: 700 },
               ],
             },
-            {
-              fontFamily: "JetBrainsMonoNFM-Regular",
-              fontDefinitions: [
-                { path: terminalFonts.regular, weight: 400 },
-                { path: terminalFonts.bold, weight: 700 },
-              ],
-            },
           ],
         },
       },
     ],
     "expo-secure-store",
     "expo-sqlite",
+    ...(isIosPersonalTeamBuild
+      ? [sharingPlugin]
+      : ["./plugins/withShareExtensionDisplayName.cjs", sharingPlugin]),
     [
       "expo-notifications",
       {
@@ -413,9 +401,6 @@ const config: ExpoConfig = {
         mode: appleServicesEnvironment,
       },
     ],
-    ...(isIosPersonalTeamBuild
-      ? [sharingPlugin]
-      : ["./plugins/withShareExtensionDisplayName.cjs", sharingPlugin]),
     [
       "expo-quick-actions",
       {
@@ -423,7 +408,9 @@ const config: ExpoConfig = {
           shortcut_icon: {
             foregroundImage: variant.assets.androidAdaptiveForeground,
             backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
+            ...(variant.assets.androidAdaptiveBackgroundImage
+              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
+              : {}),
           },
         },
       },
@@ -458,8 +445,7 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        // The oni on the splash's wine backdrop in both appearances, which is the first frame of the in-app splash
-        // (LaunchSplash). 288 matches Android 12+'s splash icon canvas; the oni fills a third of it.
+        // 288 matches Android 12+'s splash icon canvas; the oni fills a third of it.
         image: "./assets/splash-icon.png",
         resizeMode: "contain",
         backgroundColor: SPLASH_BACKDROP,
@@ -479,8 +465,6 @@ const config: ExpoConfig = {
         },
         ios: {
           deploymentTarget: "18.0",
-          // A no-op unless ccache is installed; release builds keep its cache between runs.
-          ccacheEnabled: true,
           // AppCheckCore 11.3+ includes Swift and needs module maps for these Objective-C dependencies.
           extraPods: [
             { name: "GoogleUtilities", modular_headers: true },
@@ -496,7 +480,6 @@ const config: ExpoConfig = {
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
-    "./plugins/withAndroidSkipReleaseLint.cjs",
     "./plugins/withAndroidInputBackground.cjs",
     "./plugins/withAndroidModernPopupMenu.cjs",
     "./plugins/withAndroidModernAlertDialog.cjs",

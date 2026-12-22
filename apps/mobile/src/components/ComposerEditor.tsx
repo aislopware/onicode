@@ -1,5 +1,9 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { providerSkillInstructionsPath } from "@onicode/client-runtime/providerSkills";
+import { providerSkillHasFile } from "@onicode/client-runtime/providerSkills";
+import {
+  pastedSecretReferenceFiles,
+  secretRequestPrivacyNote,
+} from "@onicode/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
 import { ComposerContextId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -10,7 +14,6 @@ import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@onicode/contracts";
 import { encodeComposerContextFragment } from "@onicode/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@onicode/shared/composerContextReferences";
-import { restorePastedHtmlLinks } from "@onicode/shared/pastedMarkdownLinks";
 import { resolveComposerChipRange } from "@onicode/shared/composerInlineTokens";
 import {
   collectAssistantCitations,
@@ -85,9 +88,7 @@ export function ComposerEditor({
   const preferredEnterBehavior = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.composerEnterBehavior
     : undefined;
-  // Held in state: the compiler takes a value built in render as mutable, and leaves every
-  // handler that calls it uncached.
-  const [contextHistory] = useState(createComposerDraftContextHistory);
+  const contextHistory = createComposerDraftContextHistory();
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- releases the attachment file leases held for native text undo when the history is replaced or unmounts
   useEffect(() => () => contextHistory.dispose(), [contextHistory]);
   const changeText = (text: string) => {
@@ -116,17 +117,13 @@ export function ComposerEditor({
   const pasteContext = async (
     clipboard: Parameters<NonNullable<NativeComposerEditorProps["onPasteContext"]>>[0],
   ) => {
-    if ((props.readOnly && !acceptPendingContextPaste) || props.editable === false) return;
-    const pasted = { ...clipboard, text: restorePastedHtmlLinks(clipboard.text, clipboard.html) };
-    // Context needs a draft to hold its records; elsewhere the paste is text.
-    if (!draftKey) {
-      const { start, end } = clipboard.selection;
-      const caret = start + pasted.text.length;
-      changeText(clipboard.value.slice(0, start) + pasted.text + clipboard.value.slice(end));
-      props.onSelectionChange?.({ start: caret, end: caret });
+    if (
+      !draftKey ||
+      appAtomRegistry.get(composerContextImportsAtom)[draftKey] ||
+      (props.readOnly && !acceptPendingContextPaste) ||
+      props.editable === false
+    )
       return;
-    }
-    if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return;
     const insertion = { text: clipboard.value, ...clipboard.selection };
     const operation = startComposerDraftOperation(draftKey);
     const { signal } = operation;
@@ -136,7 +133,7 @@ export function ComposerEditor({
       const retained = getComposerDraftAfterSelection(draftKey, insertion);
       const cutImageIds = cutComposerDraftImageIds(retained, environmentId);
       const result = await importComposerContextClipboard(
-        pasted,
+        clipboard,
         retained.attachments.length,
         signal,
         retained.context?.records.length ?? 0,
@@ -146,7 +143,7 @@ export function ComposerEditor({
       );
       if (signal.aborted) return false;
       if (!result) {
-        insertComposerDraftText(draftKey, pasted.text, insertion);
+        insertComposerDraftText(draftKey, clipboard.text, insertion);
         return true;
       }
       const records = result.context.records.map((record) => {
@@ -230,9 +227,10 @@ export function ComposerEditor({
   const selectedSkill = selectedSkillName
     ? props.skills?.find((skill) => skill.name === selectedSkillName)
     : undefined;
-  const selectedSkillInstructions = selectedSkill
-    ? providerSkillInstructionsPath(selectedSkill)
-    : undefined;
+  const selectedSkillPath =
+    selectedSkill?.path && providerSkillHasFile({ path: selectedSkill.path })
+      ? selectedSkill.path
+      : undefined;
   const record = draft.context?.records.find(
     (entry) => entry.contextId === selectedReference?.contextId,
   );
@@ -258,9 +256,10 @@ export function ComposerEditor({
     const next = serializeAssistantCitation(
       withAssistantCitationComment(selectedCitation, comment),
     );
+    const hasTrailingSpace = range.current[range.end] === " ";
     return {
       text: range.current.slice(0, range.start) + next + range.current.slice(range.end),
-      cursor: range.start + next.length,
+      cursor: range.start + next.length + (hasTrailingSpace ? 1 : 0),
     };
   };
   const commentSelectedCitation =
@@ -304,6 +303,11 @@ export function ComposerEditor({
           const path = composerMentionPath(selection.source, draft.context);
           if (path && onOpenMention) {
             onOpenMention(path);
+            return;
+          }
+          const [secret] = pastedSecretReferenceFiles(selection.source);
+          if (secret) {
+            Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
             return;
           }
           const model = enrichedModelReference(selection.source, models);
@@ -370,11 +374,11 @@ export function ComposerEditor({
               : undefined)
           }
           {...(selectedSkill?.description ? { skillDescription: selectedSkill.description } : {})}
-          {...(selectedSkillInstructions && onOpenMention
+          {...(selectedSkillPath && onOpenMention
             ? {
                 onOpenSkill: () => {
                   setOpened(null);
-                  onOpenMention(selectedSkillInstructions);
+                  onOpenMention(selectedSkillPath);
                 },
               }
             : {})}
@@ -386,7 +390,6 @@ export function ComposerEditor({
           projectId={draft.project?.projectId}
           records={draft.context?.records}
           attachments={draft.attachments}
-          editableDraftKey={removeSelected ? draftKey : null}
           onClose={() => setOpened(null)}
           onRemove={removeSelected}
         />

@@ -3,6 +3,7 @@ import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@onicode/contracts";
 import type { ThreadUserInputQuestion } from "@onicode/client-runtime/state/thread-requests";
 import {
+  markdownFieldsDirection,
   markdownProseDirection,
   textDirection,
   type TextDirection,
@@ -41,7 +42,7 @@ import {
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
 } from "@onicode/client-runtime/state/pending-user-input";
-import type { PendingUserInput } from "../../lib/threadActivity";
+import type { PendingUserInput } from "@onicode/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -119,8 +120,7 @@ function QuestionText(props: {
     <SelectableMarkdownText
       markdown={markdown}
       textStyle={styles.nativeTextStyle}
-      // Android maps an explicit direction to first-strong, so it keeps the word-majority default.
-      writingDirection={Platform.OS === "android" ? undefined : markdownProseDirection(markdown)}
+      writingDirection={markdownProseDirection(markdown)}
       // Android's renderer aligns relative to each paragraph's direction.
       textAlign={
         Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
@@ -138,14 +138,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
-  const setDirection = markdownProseDirection(
-    props.pendingUserInput.questions
-      .flatMap((question) => [
-        question.header,
-        question.question,
-        ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
-      ])
-      .join(" "),
+  const setDirection = markdownFieldsDirection(
+    props.pendingUserInput.questions.flatMap((question) => [
+      question.header,
+      question.question,
+      ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
+    ]),
   );
 
   const { cardCoverage, cardProgress, maxHeight } = props;

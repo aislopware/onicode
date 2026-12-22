@@ -50,7 +50,6 @@ import {
   threadContextsReferencedByAnswer,
 } from "../../pendingUserInput";
 import {
-  captureQuestionAnswerSend,
   changeQuestionAttachmentPreparation,
   hasActiveVoiceInputForQuestionRequest,
   moveDraftAttachments,
@@ -493,6 +492,7 @@ export function usePendingThreadRequests(input: {
         );
         return;
       }
+      if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target, m))) return;
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
@@ -738,19 +738,6 @@ export function usePendingThreadRequests(input: {
     setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);
   };
   const onAdvanceActivePendingUserInputStable = useStableCallback(onAdvanceActivePendingUserInput);
-  // Pins the question open at the press: the chat view outlives a switch to another thread.
-  const captureQuestionAnswer = useStableCallback(() => {
-    const scope = draftScope;
-    if (!scope.activeThreadId || !scope.activePendingUserInput) return () => {};
-    return captureQuestionAnswerSend({
-      environmentId: scope.environmentId,
-      threadId: scope.activeThreadId,
-      requestId: scope.activePendingUserInput.requestId,
-      questionKeys: pendingUserInputDraftKeys(scope).questionKeys,
-      questionIndex: () => readPendingUserInputDraft(scope).activePendingProgress?.questionIndex,
-      advance: onAdvanceActivePendingUserInput,
-    });
-  });
 
   const onPreviousActivePendingUserInputQuestion = () => {
     const { activePendingProgress } = readPendingUserInputDraft(draftScope);
@@ -776,7 +763,6 @@ export function usePendingThreadRequests(input: {
     onChangeActivePendingUserInputCustomAnswer,
     onAdvanceActivePendingUserInput,
     onAdvanceActivePendingUserInputStable,
-    captureQuestionAnswer,
     onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
   };
 }

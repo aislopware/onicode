@@ -65,10 +65,12 @@ import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 
 export {
   type PullRequestDiffLoadError,
@@ -212,64 +214,6 @@ interface EditableReader {
 export const pullRequestPendingEditsAtom = Atom.family((_environmentId: EnvironmentId | null) =>
   Atom.make<ReadonlyArray<PullRequestPendingEdit>>([]).pipe(Atom.keepAlive),
 );
-// A pressed Watch waits on the server's CI read, then on the batched shell stream, so the row
-// shows it watching from the press until the link carries the watch or the start fails.
-const WATCH_START_SETTLE = "3 seconds";
-const pullRequestWatchStartsAtom = Atom.family((_thread: string) =>
-  Atom.make<ReadonlyArray<{ readonly url: string }>>([]).pipe(Atom.keepAlive),
-);
-
-/** The change requests a thread's Watch was pressed on and is still starting. */
-export const pullRequestWatchStartsFor = (environmentId: string, threadId: string) =>
-  pullRequestWatchStartsAtom(`${environmentId}\u0000${threadId}`);
-
-export function pullRequestWatchStarting(
-  starts: ReadonlyArray<{ readonly url: string }>,
-  link: { readonly url: string; readonly watch?: unknown },
-): boolean {
-  return link.watch === undefined && starts.some(({ url }) => url === link.url);
-}
-
-/** Tracks a pressed Watch until it starts; a pressed Stop ends that at once. */
-export async function trackPullRequestWatchStart<Result extends { readonly _tag: string }>(
-  registry: AtomRegistry.AtomRegistry,
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: string;
-    readonly url: string;
-    readonly watching: boolean;
-  },
-  pending: Promise<Result>,
-): Promise<Result> {
-  const atom = pullRequestWatchStartsFor(target.environmentId, target.threadId);
-  if (!target.watching) {
-    registry.set(
-      atom,
-      registry.get(atom).filter(({ url }) => url !== target.url),
-    );
-    return pending;
-  }
-  const start = { url: target.url };
-  registry.set(atom, [...registry.get(atom), start]);
-  const settle = Effect.sync(() =>
-    registry.set(
-      atom,
-      registry.get(atom).filter((held) => held !== start),
-    ),
-  );
-  const settleAfter = (succeeded: boolean) =>
-    Effect.runFork(
-      succeeded ? Effect.sleep(WATCH_START_SETTLE).pipe(Effect.andThen(settle)) : settle,
-    );
-  try {
-    const result = await pending;
-    settleAfter(result._tag === "Success");
-    return result;
-  } catch (error) {
-    settleAfter(false);
-    throw error;
-  }
-}
 const editableReaders = new WeakMap<object, EditableReader>();
 const editedReaders = new WeakMap<object, object>();
 const uneditedReaders = new WeakMap<object, object>();
@@ -308,23 +252,12 @@ function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unk
   );
 }
 
-function reconcileAutoMergeFields<
+function clearDisabledAutoMerge<
   T extends Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
->(
-  value: T,
-  reply: Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
-): T {
-  if (reply.autoMergeEnabled === undefined) return value;
-  let next: T = value;
-  if (reply.autoMergeEnabled === false || reply.autoMergeMethod === undefined) {
-    const { autoMergeMethod: _disarmed, ...rest } = next;
-    next = rest as T;
-  }
-  if (reply.autoMergeEnabled === false || reply.mergeQueue === undefined) {
-    const { mergeQueue: _dequeued, ...rest } = next;
-    next = rest as T;
-  }
-  return next;
+>(value: T) {
+  if (value.autoMergeEnabled !== false) return value;
+  const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...rest } = value;
+  return rest;
 }
 
 function withEdit<T extends object>(
@@ -469,6 +402,36 @@ function settleEdit(
     );
   }
 }
+
+export type PullRequestArtifactSelection = {
+  readonly revision: string;
+  readonly page: number;
+  readonly expanded: number | null;
+};
+
+export function pullRequestArtifactPage(
+  target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+  pr: PullRequestDetail | null,
+  selection: PullRequestArtifactSelection | null,
+) {
+  if (!pr?.capabilities.artifacts) return null;
+  const url = sourceControlClients.get(pr.provider).changeRequestArtifactsUrl?.(pr.url);
+  if (!url) return null;
+  const revision = `${url}:${pr.headSha}`;
+  const current = selection?.revision === revision ? selection : null;
+  return {
+    url,
+    provider: pr.provider,
+    revision,
+    expanded: current?.expanded ?? null,
+    target: {
+      environmentId: target.environmentId,
+      input: { ...target.input, headSha: pr.headSha, page: current?.page ?? 1 },
+    },
+  };
+}
+
+export type PullRequestArtifactPage = NonNullable<ReturnType<typeof pullRequestArtifactPage>>;
 
 function pullRequestReference(input: PullRequestRef): PullRequestRef {
   const { projectId, host, repository, number, expectedAccountId } = input;
@@ -686,33 +649,6 @@ export function patchPullRequestListEntries<Entry extends PullRequestListEntry>(
     : entries;
 }
 
-const observedMergeabilityOrderByEntry = new WeakMap<
-  PullRequestListEntry,
-  PullRequestStatusOrder
->();
-
-function isNewerObservedMergeability(
-  entry: PullRequestListEntry,
-  observed: Pick<
-    PullRequestSummary,
-    "state" | "mergeability" | "headBranch" | "baseBranch" | "updatedAt" | "observedAt"
-  >,
-): boolean {
-  if (
-    entry.state !== "open" ||
-    observed.state !== "open" ||
-    observed.mergeability === undefined ||
-    observed.mergeability === "unknown" ||
-    observed.headBranch !== entry.headBranch ||
-    observed.baseBranch !== entry.baseBranch
-  )
-    return false;
-  const baseline = observedMergeabilityOrderByEntry.get(entry) ?? entry;
-  // Without server timestamps the observation is the later arrival.
-  const order = comparePullRequestSummaries(baseline, observed);
-  return order > 0 || (order === 0 && baseline.observedAt === undefined);
-}
-
 /**
  * Whether a row should take a detail read's merge verdict: hosts calculate it lazily, so a list
  * read can say unknown while a later detail read of the same open pull request knows.
@@ -724,9 +660,19 @@ export function acceptsObservedMergeability(
     "state" | "mergeability" | "headBranch" | "baseBranch" | "updatedAt" | "observedAt"
   >,
 ): boolean {
-  return (
-    observed.mergeability !== entry.mergeability && isNewerObservedMergeability(entry, observed)
-  );
+  if (
+    entry.state !== "open" ||
+    observed.state !== "open" ||
+    observed.mergeability === undefined ||
+    observed.mergeability === "unknown" ||
+    observed.mergeability === entry.mergeability ||
+    observed.headBranch !== entry.headBranch ||
+    observed.baseBranch !== entry.baseBranch
+  )
+    return false;
+  // Without server timestamps the observation is the later arrival.
+  const order = comparePullRequestSummaries(entry, observed);
+  return order > 0 || (order === 0 && entry.observedAt === undefined);
 }
 
 /** Listing rows with a detail read's newer merge verdict; the same array when none change. */
@@ -740,22 +686,11 @@ export function withObservedPullRequestMergeability<Entry extends PullRequestLis
     if (
       !samePullRequest(entry, reference) ||
       observed.mergeability === undefined ||
-      !isNewerObservedMergeability(entry, observed)
+      !acceptsObservedMergeability(entry, observed)
     )
       return entry;
-    const order: PullRequestStatusOrder = {
-      state: observed.state,
-      updatedAt: observed.updatedAt,
-      observedAt: observed.observedAt,
-    };
-    if (observed.mergeability === entry.mergeability) {
-      observedMergeabilityOrderByEntry.set(entry, order);
-      return entry;
-    }
     changed = true;
-    const updated = { ...entry, mergeability: observed.mergeability };
-    observedMergeabilityOrderByEntry.set(updated, order);
-    return updated;
+    return { ...entry, mergeability: observed.mergeability };
   });
   return changed ? next : entries;
 }
@@ -1302,7 +1237,7 @@ function createScopedRefreshAtom<Input>(
   }
   const states = Atom.family((key: string) => {
     const [environmentId, input] = JSON.parse(key) as [EnvironmentId, Input];
-    const logAtom = refreshLog({ environmentId, input: {} });
+    const logAtom = refreshLog({ environmentId, input: { scoped: true } });
     return Atom.make((get): ScopedPullRequestRefreshState => {
       const previous = Option.getOrUndefined(get.self<ScopedPullRequestRefreshState>());
       const result = get(logAtom);
@@ -1501,17 +1436,14 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       patch: (_input, value, _reference, reply) =>
         isStalePullRequestReply(value, reply)
           ? value
-          : reconcileAutoMergeFields(
-              {
-                ...value,
-                ...reply,
-                projectId: value.projectId,
-                repository: value.repository,
-                number: value.number,
-                ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
-              },
-              reply,
-            ),
+          : clearDisabledAutoMerge({
+              ...value,
+              ...reply,
+              projectId: value.projectId,
+              repository: value.repository,
+              number: value.number,
+              ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
+            }),
       edit: (_input, value, edits) =>
         edits.reduce(
           (current, edit) =>
@@ -1607,17 +1539,24 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const refreshesForRef = normalizePullRequestQuery((target) =>
     refreshesForRefFamily(refRefreshKey(target.environmentId, target.input)),
   );
+  const sessions = createEnvironmentSessionAtoms(runtime);
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
-  const linkChanges = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get): unknown => get(linkedThreadSignals(environmentId))),
-  );
+  // Servers without `linkedThreadRefreshes` never signal link changes, so poll them instead.
   const linkedThreadsRefreshes = Atom.family((key: string) => {
     const [environmentId, input] = JSON.parse(key) as [EnvironmentId, PullRequestRef];
     const refRefresh = refRefreshTrigger({ environmentId, input });
-    return Atom.make((get): unknown => [
-      get(refRefresh),
-      get(linkedThreadSignals(environmentId)),
-    ]).pipe(Atom.withEquality(sameData));
+    let legacyPollTick = 0;
+    return Atom.make((get): unknown => {
+      const signal = get(refRefresh);
+      const config = get(sessions.initialConfigValueAtom(environmentId));
+      if (config?.environment.capabilities.linkedThreadRefreshes === true) {
+        return [signal, get(linkedThreadSignals(environmentId))];
+      }
+      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
+      const handle = setTimeout(() => get.refreshSelf(), 10_000);
+      get.addFinalizer(() => clearTimeout(handle));
+      return (legacyPollTick += 1);
+    }).pipe(Atom.withEquality(sameData));
   });
   const commandScheduler = createAtomCommandScheduler();
   const routedRequest = createPullRequestRouter({
@@ -1709,7 +1648,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "mergeQueue",
             ]),
           };
-          return reconcileAutoMergeFields(patched, reply);
+          return clearDisabledAutoMerge(patched);
         },
         edit: (_input, value, edits) =>
           edits.reduce(
@@ -1733,9 +1672,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       detail({ ...target, input: { ...target.input, allowStale: undefined } }),
       detail({ ...target, input: { ...target.input, allowStale: false } }),
     ].filter((atom) => registry.getNodes().has(atom));
-  // Keyed by the pair: a nested family is held only weakly, and a rebuilt atom loses its version.
-  const detailReadVersions = Atom.family(
-    ([source, answer]: readonly [ReturnType<typeof detail>, ReturnType<typeof detailAnswers>]) =>
+  const detailReadVersions = Atom.family((source: ReturnType<typeof detail>) =>
+    Atom.family((answer: ReturnType<typeof detailAnswers>) =>
       Atom.make((get) => {
         const result = get(source);
         const latest = get(answer);
@@ -1743,9 +1681,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           ? latest.version
           : Option.getOrElse(get.self<number>(), () => 0);
       }).pipe(Atom.setIdleTTL(5 * 60_000)),
+    ),
   );
   const detailReadVersion = normalizePullRequestQuery((target) =>
-    detailReadVersions([detail(target), detailAnswers(target)] as const),
+    detailReadVersions(detail(target))(detailAnswers(target)),
   );
   const previewPersistence = persistQuery(PullRequestPreview);
   const previewQuery = (label: string) =>
@@ -1882,12 +1821,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       const { projectId, host, repository, number } = actionInput;
       const reference = { projectId, host, repository, number, allowStale: false };
       const detail = yield* routedRequest(WS_METHODS.pullRequestsDetail, reference);
-      if (
-        detail.state !== "open" ||
-        detail.isDraft ||
-        !detail.capabilities.actions.includes("merge") ||
-        !detail.viewerPermissions.actions.includes("merge")
-      ) {
+      if (!canPerformPullRequestAction(detail, "merge")) {
         return yield* new PullRequestOperationError({
           operation: "runAction",
           detail: "This pull request cannot be merged.",
@@ -1919,7 +1853,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           : {}),
       };
     }
-    return yield* routedRequest(WS_METHODS.pullRequestsRunAction, preparedInput);
+    return yield* routedRequest(WS_METHODS.pullRequestsRunAction, {
+      ...preparedInput,
+      replyWithSummary: true,
+    });
   });
   const actionReplyReaders = (registry: AtomRegistry.AtomRegistry) =>
     Array.from(registry.getNodes().keys()).flatMap((atom) => {
@@ -1995,8 +1932,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
 
   return {
     refreshes,
-    /** When a link may have changed; issue atoms share it, for one stream per environment. */
-    linkChanges,
     refreshesForRef,
     linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:linked-threads",
@@ -2072,6 +2007,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     previewCard,
     checks,
     activity,
+    artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:artifacts",
+      tag: WS_METHODS.pullRequestsArtifacts,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsArtifacts, input),
+      staleTimeMs: 60_000,
+    }),
     threadComments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:thread-comments",
       tag: WS_METHODS.pullRequestsThreadComments,
@@ -2118,14 +2059,18 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           ]),
       },
     }),
-    filesViewed: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:pull-requests:files-viewed",
-      ...(onAnswer.filesViewed === undefined ? {} : { onAnswer: onAnswer.filesViewed }),
-      persistence: persistQuery(PullRequestFilesViewedResult),
-      tag: WS_METHODS.pullRequestsFilesViewed,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsFilesViewed, input),
-      staleTimeMs: 15_000,
-    }),
+    // Normalized like `detail`, whose answer handlers refresh this query when the head moves:
+    // queries are keyed by the serialized input, so another field order is another query.
+    filesViewed: normalizePullRequestQuery(
+      createEnvironmentRpcQueryAtomFamily(runtime, {
+        label: "environment-data:pull-requests:files-viewed",
+        ...(onAnswer.filesViewed === undefined ? {} : { onAnswer: onAnswer.filesViewed }),
+        persistence: persistQuery(PullRequestFilesViewedResult),
+        tag: WS_METHODS.pullRequestsFilesViewed,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsFilesViewed, input),
+        staleTimeMs: 15_000,
+      }),
+    ),
     changeBreakdown: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:change-breakdown",
       persistence: persistQuery(PullRequestChangeBreakdown),

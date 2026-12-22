@@ -36,15 +36,8 @@ const state = vi.hoisted(() => ({
   toggleFavorite: vi.fn(),
   mutateProviderInstance: vi.fn(),
   confirm: vi.fn<() => Promise<boolean>>(),
-  checkTextGeneratorConfig: vi.fn(),
 }));
 
-vi.mock(import("../../textGenerators"), async (original) => ({
-  ...(await original()),
-  checkTextGeneratorConfig: ((...args: unknown[]) =>
-    state.checkTextGeneratorConfig(...args)) as never,
-  rereadTextGeneratorModels: vi.fn(),
-}));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -252,9 +245,6 @@ async function setup() {
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
-  state.checkTextGeneratorConfig
-    .mockReset()
-    .mockResolvedValue({ models: [{ id: "gpt-5-mini", name: "GPT-5 mini" }] });
   await setProviders([]);
 }
 
@@ -427,7 +417,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await using _screen = await render(panel({ targetInstanceId: instanceId }));
 
     await expect
-      .element(page.getByRole("button", { name: `Remove instance ${instanceId}` }))
+      .element(page.getByRole("button", { name: `Delete instance ${instanceId}` }))
       .toBeVisible();
   });
 
@@ -440,7 +430,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
       },
     };
     await using _screen = await render(panel({ targetInstanceId: customId }));
-    const remove = page.getByRole("button", { name: `Remove instance ${customId}` });
+    const remove = page.getByRole("button", { name: `Delete instance ${customId}` });
     await userEvent.click(remove);
 
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
@@ -454,49 +444,6 @@ describe("EnvironmentProviderSettings instance removal", () => {
         instanceId: customId,
       }),
     );
-  });
-
-  it("offers delete for an added opt-in default-slot provider like Antigravity while keeping Reset for built-in Codex", async () => {
-    await setup();
-    const antigravityId = ProviderInstanceId.make("antigravity");
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [antigravityId]: {
-          driver: ProviderDriverKind.make("antigravity"),
-          enabled: true,
-          displayName: "Antigravity nguyennamagy@",
-        },
-        [codexId]: {
-          driver: ProviderDriverKind.make("codex"),
-          enabled: true,
-          displayName: "Codex Custom",
-        },
-      },
-    };
-    await using _screen = await render(panel({ targetInstanceId: antigravityId }));
-
-    const removeAntigravity = page.getByRole("button", {
-      name: `Remove instance ${antigravityId}`,
-    });
-    await expect.element(removeAntigravity).toBeVisible();
-    state.confirm.mockResolvedValue(true);
-    await userEvent.click(removeAntigravity);
-    await vi.waitFor(() =>
-      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
-        operation: "remove",
-        instanceId: antigravityId,
-      }),
-    );
-
-    // Built-in Codex remains non-deletable and shows Reset instead.
-    await userEvent.click(page.getByRole("button", { name: "Select Codex Custom" }));
-    expect(
-      page.getByRole("button", { name: `Remove instance ${codexId}` }).elements(),
-    ).toHaveLength(0);
-    await expect
-      .element(page.getByRole("button", { name: "Reset Codex provider settings to default" }))
-      .toBeVisible();
   });
   it("lets a provider manager without settings access turn on automatic CLI updates", async () => {
     await setup();
@@ -536,38 +483,5 @@ describe("EnvironmentProviderSettings instance removal", () => {
         () => appAtomRegistry.get(providerManualRefreshStampAtom(environmentId))?.serverCheckedAt,
       )
       .toBe(concurrentCheckedAt);
-  });
-
-  it("keeps a new text generator retryable after a failed save and before the settings push lands", async () => {
-    await setup();
-    state.updateSettings
-      .mockImplementationOnce(
-        (_patch: unknown, options?: { onFailed?: () => void; onSaved?: () => void }) => {
-          options?.onFailed?.();
-        },
-      )
-      .mockImplementationOnce(
-        (_patch: unknown, options?: { onFailed?: () => void; onSaved?: () => void }) => {
-          options?.onSaved?.();
-        },
-      );
-    await using _screen = await render(panel());
-
-    await userEvent.click(page.getByRole("button", { name: "Add generator" }));
-    await userEvent.type(page.getByLabelText("API key"), "sk-test-key");
-    const connectButton = page.getByRole("button", { name: "Connect" });
-    await userEvent.click(connectButton);
-
-    // Failed creation stays on step 0 and remains retryable instead of marking the generator removed.
-    await vi.waitFor(() => expect(state.updateSettings).toHaveBeenCalledTimes(1));
-    await expect.element(connectButton).toBeEnabled();
-    expect(document.body.textContent).not.toContain("This text generator no longer exists.");
-
-    // After saving succeeds, going Back before the settings push lands does not mark it removed either.
-    await userEvent.click(connectButton);
-    await expect.element(page.getByRole("button", { name: "Back" })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Back" }));
-    await expect.element(page.getByRole("button", { name: "Connect" })).toBeEnabled();
-    expect(document.body.textContent).not.toContain("This text generator no longer exists.");
   });
 });

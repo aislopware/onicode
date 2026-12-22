@@ -18,11 +18,10 @@
  * reset({ code: "TEN", status: "Applied" }) // => { code: "TEN", status: "Idle" }
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import { dual } from "../Function.ts"
-import * as InternalRecord from "../internal/record.ts"
 import type * as Types from "../Types.ts"
 
 /**
@@ -41,7 +40,7 @@ import type * as Types from "../Types.ts"
  * member), an array, a primitive or function, or unknown, as for a
  * data-last `evolve` with nowhere to take its type from.
  *
- * @stability experimental
+ * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
@@ -63,11 +62,11 @@ const applyFields = (self: any, fields: Record<PropertyKey, unknown>) => {
   let out = self
   for (const key of Reflect.ownKeys(fields)) {
     const field = fields[key]
-    const previous = Object.hasOwn(self, key) ? self[key] : undefined
+    const previous = self[key]
     const value = typeof field === "function" ? field(previous) : field
     if (!Object.is(value, previous)) {
       if (out === self) out = { ...self }
-      InternalRecord.assignProperty(out, key, value)
+      out[key] = value
     }
   }
   return out
@@ -142,7 +141,7 @@ const applyFields = (self: any, fields: Record<PropertyKey, unknown>) => {
  * })
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @category combinators
  * @since 4.2.0
  */

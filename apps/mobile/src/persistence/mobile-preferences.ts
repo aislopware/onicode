@@ -10,6 +10,10 @@ import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@onicode/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@onicode/client-runtime/search-query-history";
 import {
+  PullRequestListControls,
+  PullRequestSavedView,
+} from "@onicode/client-runtime/pull-request-list";
+import {
   HostPressureDismissal,
   type HostPressureDismissals,
 } from "@onicode/client-runtime/host-pressure-dismissals";
@@ -19,12 +23,9 @@ import {
   IssueListSort,
   IssueListState,
   ProjectId,
-  PullRequestInvolvement,
-  PullRequestListFilters,
-  PullRequestListState,
-  PushDevicePreferences,
   type ProviderInstanceId,
   PullRequestMergeMethod,
+  PushDevicePreferences,
   type SidebarProjectGroupingMode,
 } from "@onicode/contracts";
 import { ToolCallVisibility } from "@onicode/contracts/settings";
@@ -34,7 +35,7 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
-import { isValidMobileThemeId, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -43,23 +44,7 @@ const PREFERENCES_KEY = "onicode.preferences";
 const PREFERENCES_FALLBACK_KEY = "onicode.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-export const PullRequestListControls = Schema.Struct({
-  state: PullRequestListState,
-  involvement: PullRequestInvolvement,
-  filters: PullRequestListFilters,
-  projectId: Schema.optional(Schema.String),
-  projectEnvironmentId: Schema.optional(Schema.String),
-  sort: Schema.Literals(["updated", "created", "oldest"]),
-});
-export type PullRequestListControls = typeof PullRequestListControls.Type;
-
-export const PullRequestSavedView = Schema.Struct({
-  ...SavedViewIdentity.fields,
-  environmentId: Schema.NullOr(Schema.String),
-  controls: PullRequestListControls,
-  query: Schema.String,
-});
-export type PullRequestSavedView = typeof PullRequestSavedView.Type;
+export { PullRequestListControls, PullRequestSavedView };
 const isThreadSwipePreferences = Schema.is(ThreadSwipePreferences);
 const isPullRequestSavedView = Schema.is(PullRequestSavedView);
 
@@ -122,7 +107,6 @@ const WorkspaceSelections = Schema.Struct({
       host: Schema.optional(Schema.String),
       scope: Schema.String,
       issueKey: Schema.String,
-      workspace: Schema.optional(Schema.String),
       key: Schema.optional(Schema.String),
     }),
   ),
@@ -170,6 +154,9 @@ export interface Preferences {
   /** Which hidden-by-default PR activity is shown: bot comments and resolved or dismissed ones. */
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
+  readonly liveActivitiesEnabled?: boolean;
+  /** Push only approvals, questions and failures; finished turns stay quiet. */
+  readonly notificationsOnlyWhenNeeded?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -184,8 +171,15 @@ export interface Preferences {
   readonly codeWordBreak?: boolean;
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
+  /** Unset means on: crash reports are sent unless the user turns them off. */
+  readonly crashReportsEnabled?: boolean;
+  /** Unset means on: connection traces are sent unless the user turns them off. */
+  readonly connectionTracesEnabled?: boolean;
+  readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
   readonly dismissedDatabaseStorageNotices?: readonly string[];
+  /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
+  readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
@@ -210,6 +204,7 @@ export interface Preferences {
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
   readonly threadRowLayoutSetAt?: string;
+  readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
   /** Set once the Labs page's unstable-features warning is accepted. */
@@ -217,8 +212,6 @@ export interface Preferences {
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
-  /** Unset asks, as desktop's `confirmThreadDelete` does. */
-  readonly confirmThreadDelete?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
@@ -234,9 +227,9 @@ export interface Preferences {
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
-  readonly agentNotifications?: AgentNotificationPreferences;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
+  readonly agentNotifications?: AgentNotificationPreferences;
   /** Whether this device sends error reports in builds that have Sentry. Unset means on. */
   readonly errorReportingEnabled?: boolean;
   /** Whether shaking the device opens a bug report. Unset means on. */
@@ -296,6 +289,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestHideViewedFiles?: boolean;
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
+    liveActivitiesEnabled?: boolean;
+    notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -310,8 +305,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeWordBreak?: boolean;
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
+    crashReportsEnabled?: boolean;
+    connectionTracesEnabled?: boolean;
+    connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
     dismissedDatabaseStorageNotices?: readonly string[];
+    connectDevicesSeenThrough?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
@@ -329,12 +328,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     threadRowLayoutSetAt?: string;
+    sidebarThreadGroupTint?: boolean;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
-    confirmThreadDelete?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
@@ -346,12 +345,23 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
-    agentNotifications?: AgentNotificationPreferences;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
+    agentNotifications?: AgentNotificationPreferences;
     errorReportingEnabled?: boolean;
     shakeToReportEnabled?: boolean;
   } = {};
+
+  if (isAgentNotificationPreferences(parsed.agentNotifications)) {
+    preferences.agentNotifications = parsed.agentNotifications;
+  }
+  if (parsed.errorReportingEnabled !== undefined) {
+    // An unreadable consent counts as an opt-out, so the next save keeps reporting off.
+    preferences.errorReportingEnabled = parsed.errorReportingEnabled === true;
+  }
+  if (typeof parsed.shakeToReportEnabled === "boolean") {
+    preferences.shakeToReportEnabled = parsed.shakeToReportEnabled;
+  }
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
 
@@ -387,14 +397,29 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
-  if (isValidMobileThemeId(parsed.themeId)) {
-    preferences.themeId = parsed.themeId;
+  if (typeof parsed.liveActivitiesEnabled === "boolean") {
+    preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }
-  if (isValidMobileThemeId(parsed.lightThemeId)) {
-    preferences.lightThemeId = parsed.lightThemeId;
+  if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
+    preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
   }
-  if (isValidMobileThemeId(parsed.darkThemeId)) {
-    preferences.darkThemeId = parsed.darkThemeId;
+  if (
+    typeof parsed.themeId === "string" &&
+    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.themeId)
+  ) {
+    preferences.themeId = parsed.themeId as MobileThemeId;
+  }
+  if (
+    typeof parsed.lightThemeId === "string" &&
+    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.lightThemeId)
+  ) {
+    preferences.lightThemeId = parsed.lightThemeId as MobileThemeId;
+  }
+  if (
+    typeof parsed.darkThemeId === "string" &&
+    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.darkThemeId)
+  ) {
+    preferences.darkThemeId = parsed.darkThemeId as MobileThemeId;
   }
   if (
     parsed.themeMode === "system" ||
@@ -425,6 +450,17 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
+  if (typeof parsed.crashReportsEnabled === "boolean") {
+    preferences.crashReportsEnabled = parsed.crashReportsEnabled;
+  }
+  if (typeof parsed.connectionTracesEnabled === "boolean") {
+    preferences.connectionTracesEnabled = parsed.connectionTracesEnabled;
+  }
+  if (Array.isArray(parsed.connectOnboardingOptOutAccounts)) {
+    preferences.connectOnboardingOptOutAccounts = parsed.connectOnboardingOptOutAccounts.filter(
+      (account): account is string => typeof account === "string",
+    );
+  }
   if (Array.isArray(parsed.collapsedProjectGroups)) {
     preferences.collapsedProjectGroups = parsed.collapsedProjectGroups.filter(
       (key): key is string => typeof key === "string",
@@ -433,6 +469,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.dismissedDatabaseStorageNotices)) {
     preferences.dismissedDatabaseStorageNotices = parsed.dismissedDatabaseStorageNotices.filter(
       (value): value is string => typeof value === "string",
+    );
+  }
+  if (
+    typeof parsed.connectDevicesSeenThrough === "object" &&
+    parsed.connectDevicesSeenThrough !== null
+  ) {
+    preferences.connectDevicesSeenThrough = Object.fromEntries(
+      Object.entries(parsed.connectDevicesSeenThrough).filter(
+        (entry): entry is [string, number] => typeof entry[1] === "number",
+      ),
     );
   }
   if (Array.isArray(parsed.hostPressureDismissals)) {
@@ -503,6 +549,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.threadRowLayoutSetAt === "string") {
     preferences.threadRowLayoutSetAt = parsed.threadRowLayoutSetAt;
   }
+  if (typeof parsed.sidebarThreadGroupTint === "boolean") {
+    preferences.sidebarThreadGroupTint = parsed.sidebarThreadGroupTint;
+  }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
   }
@@ -517,16 +566,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;
-  }
-  if (typeof parsed.confirmThreadDelete === "boolean") {
-    preferences.confirmThreadDelete = parsed.confirmThreadDelete;
-  }
-  if (parsed.errorReportingEnabled !== undefined) {
-    // An unreadable consent counts as an opt-out, so the next save keeps reporting off.
-    preferences.errorReportingEnabled = parsed.errorReportingEnabled === true;
-  }
-  if (typeof parsed.shakeToReportEnabled === "boolean") {
-    preferences.shakeToReportEnabled = parsed.shakeToReportEnabled;
   }
   if (isThreadProject(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;
@@ -574,9 +613,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isWorkspaceSelections(parsed.workspaceSelections)) {
     preferences.workspaceSelections = parsed.workspaceSelections;
   }
-  if (isAgentNotificationPreferences(parsed.agentNotifications)) {
-    preferences.agentNotifications = parsed.agentNotifications;
-  }
   if (Array.isArray(parsed.pullRequestSavedViews)) {
     preferences.pullRequestSavedViews = parsed.pullRequestSavedViews.filter(isPullRequestSavedView);
   }
@@ -591,6 +627,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
   const lock = yield* Semaphore.make(1);
   const lastUpdatedAt = yield* Ref.make(0);
+  // Last committed preferences, kept only after a clean read (a valid SQLite row, or no row and
+  // no legacy key, with no fallback) or a SQLite write on top of one. Only this store writes
+  // these keys.
+  let clean: Preferences | null = null;
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
@@ -654,6 +694,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const saveJson = Effect.fn("MobilePreferencesStore.saveJson")(function* (
     payload: string,
     updatedAt?: number,
+    fallbackAbsent = false,
   ) {
     const timestamp = updatedAt ?? (yield* nextUpdatedAt);
     yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, timestamp));
@@ -664,8 +705,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
       const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, { payload, updatedAt: timestamp });
       yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-      return;
+      return false;
     }
+    if (fallbackAbsent) return true;
     yield* secureStorage
       .removeItem(PREFERENCES_FALLBACK_KEY)
       .pipe(
@@ -675,9 +717,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
           ),
         ),
       );
+    return true;
   });
 
-  const loadUnlocked = Effect.gen(function* () {
+  const readUnlocked = Effect.gen(function* () {
     const databaseResult = yield* Effect.result(database.loadPreferencesJson);
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
@@ -731,9 +774,11 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
+    let legacyAbsent = false;
     let legacyJson: string | null = null;
     if (parsed === null) {
       legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
+      legacyAbsent = legacyJson === null;
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
       if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
@@ -750,61 +795,57 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    // `consentUnknown`: a store that could not be read now may hold an opt-out. Loading keeps
-    // reporting off without saving, so a recovered store restores an opt-in; a save keeps it off.
-    if (parsed !== null) {
-      const preferences = sanitizePreferences(parsed);
-      // A damaged fallback is replaced by the next save and may hold a newer opt-out: save it.
-      if (
-        fallbackJson !== null &&
-        fallback === null &&
-        preferences.errorReportingEnabled !== false
-      ) {
-        const optedOut = { ...preferences, errorReportingEnabled: false };
-        yield* saveJson(yield* encode(PREFERENCES_KEY, optedOut)).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not save the error reporting opt-out.").pipe(
-              Effect.annotateLogs({ error }),
-            ),
-          ),
-        );
-        return { preferences: optedOut, consentUnknown: false };
+    const preferences = parsed === null ? {} : sanitizePreferences(parsed);
+    // A store that is damaged or cannot be read may hold an error reporting opt-out. Damaged ones
+    // are replaced by the next save, so keep reporting off there too.
+    const damaged =
+      (fallbackJson !== null && fallback === null) ||
+      (parsed === null && (Option.isSome(storedJson) || legacyJson !== null));
+    if (
+      preferences.errorReportingEnabled !== false &&
+      (damaged || fallbackResult._tag === "Failure" || (parsed === null && !databaseAvailable))
+    ) {
+      const optedOut = { ...preferences, errorReportingEnabled: false };
+      if (damaged && parsed !== null) {
+        yield* saveJson(yield* encode(PREFERENCES_KEY, optedOut));
       }
-      return { preferences, consentUnknown: fallbackResult._tag === "Failure" };
+      return optedOut;
     }
-    // Damaged stored preferences are replaced by the next save; keep any opt-out they held.
-    const damaged = Option.isSome(storedJson) || fallbackJson !== null || legacyJson !== null;
-    return {
-      preferences: damaged ? { errorReportingEnabled: false } : {},
-      consentUnknown: !databaseAvailable,
-    };
+    const fallbackAbsent = fallbackResult._tag === "Success" && fallbackJson === null;
+    const freshInstall = databaseAvailable && Option.isNone(storedJson) && legacyAbsent;
+    if (fallbackAbsent && (freshInstall || (parsed !== null && parsed === storedPreferences))) {
+      clean = preferences;
+    }
+    return preferences;
   });
+
+  const loadUnlocked = Effect.suspend(() =>
+    clean === null ? readUnlocked : Effect.succeed(clean),
+  );
 
   const load = lock
     .withPermits(1)(loadUnlocked)
-    .pipe(
-      Effect.map(({ preferences, consentUnknown }) =>
-        consentUnknown ? { ...preferences, errorReportingEnabled: false } : preferences,
-      ),
-      Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })),
-    );
+    .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
 
   const update = Effect.fn("MobilePreferencesStore.update")(
     (transform: (current: Preferences) => Partial<Preferences>) =>
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const loaded = yield* loadUnlocked;
-            const current = loaded.consentUnknown
-              ? { ...loaded.preferences, errorReportingEnabled: false }
-              : loaded.preferences;
+            const current = yield* loadUnlocked;
+            const wasClean = clean !== null;
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
-            yield* saveJson(payload);
+            clean = null;
+            const savedToDatabase = yield* saveJson(payload, undefined, wasClean);
+            if (wasClean && savedToDatabase) {
+              const stored = parsePayload(payload);
+              clean = stored === null ? null : sanitizePreferences(stored);
+            }
             return next;
           }),
         )

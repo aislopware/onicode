@@ -137,7 +137,10 @@ export function snapShotUnavailableMessage(
   hasBridge: boolean,
   resolve: MessageResolver = mSource,
 ): string | undefined {
-  return hasBridge ? undefined : resolve(msg("Update the desktop app to use snapshots."));
+  if (hasBridge) return undefined;
+  return typeof window !== "undefined" && window.desktopBridge
+    ? resolve(msg("Update the desktop app to use snapshots."))
+    : resolve(msg("Only available in the desktop app."));
 }
 
 export function snapShotSoundPatch(sound: SnapShotSoundSelection): ClientSettingsPatch {
@@ -154,6 +157,9 @@ export function createRecordingRequestTracker() {
       if (currentRequest) return null;
       currentRequest = Symbol();
       return currentRequest;
+    },
+    isActive() {
+      return currentRequest !== null;
     },
     clear() {
       currentRequest = null;

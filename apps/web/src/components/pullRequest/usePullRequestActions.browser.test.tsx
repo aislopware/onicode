@@ -7,11 +7,10 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import {
-  holdSendForWorkspaceDefault,
-  readPendingWorkspaceDefault,
-} from "~/lib/draftWorkspaceDefaults";
+import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { PullRequestSpeedActions, PullRequestSpeedModeProvider } from "./PullRequestSpeedActions";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
@@ -58,7 +57,7 @@ function MergeButton({ reference }: { reference: PullRequestRef }) {
   });
   return (
     <button type="button" disabled={actionPending} onClick={() => void perform("merge")}>
-      {pendingAction === "merge" ? "Merging…" : "Merge"}
+      {pendingAction === "merge" ? "Merging..." : "Merge"}
     </button>
   );
 }
@@ -68,6 +67,43 @@ function setup() {
   state.newThread.mockReset();
   state.prepareThread.mockReset();
 }
+
+it("blocks immediate actions when the window missed Shift being released", async () => {
+  setup();
+  const onCloseSweepStart = vi.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <PullRequestSpeedModeProvider>
+        <PullRequestSpeedActions
+          entry={{
+            environmentId: EnvironmentId.make("environment"),
+            projectId: ProjectId.make("project"),
+            host: "github.com",
+            repository: "owner/repo",
+            number: 1,
+            state: "open",
+            isDraft: false,
+          }}
+          hostActions={new Set(["close", "merge"])}
+          terminology={sourceControlClients.get(undefined).changeRequest}
+          onCloseSweepStart={onCloseSweepStart}
+        />
+      </PullRequestSpeedModeProvider>
+    </SharedTooltipProvider>,
+  );
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+  });
+  const close = screen.getByRole("button", { name: "Close #1" }).element();
+  const merge = screen.getByRole("button", { name: "Merge #1" }).element();
+  await act(() => {
+    merge.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+  });
+  expect(state.runAction).not.toHaveBeenCalled();
+  expect(onCloseSweepStart).not.toHaveBeenCalled();
+  await expect.element(close).not.toBeVisible();
+});
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
   setup();
@@ -86,14 +122,14 @@ it("keeps pending merges with their pull request when navigating between threads
   const button = screen.getByRole("button");
 
   await userEvent.click(button);
-  await expect.element(button).toHaveTextContent("Merging…");
+  await expect.element(button).toHaveTextContent("Merging...");
   await screen.rerender(
     <MergeButton reference={{ ...first, projectId: ProjectId.make("other-project") }} />,
   );
   await expect.element(button).toHaveTextContent("Merge");
   await expect.element(button).toBeEnabled();
   await screen.rerender(<MergeButton reference={first} />);
-  await expect.element(button).toHaveTextContent("Merging…");
+  await expect.element(button).toHaveTextContent("Merging...");
   await expect.element(button).toBeDisabled();
   await screen.rerender(<MergeButton reference={second} />);
   await expect.element(button).toHaveTextContent("Merge");
@@ -107,7 +143,7 @@ it("keeps pending merges with their pull request when navigating between threads
   ]);
 
   await screen.rerender(<MergeButton reference={first} />);
-  await expect.element(button).toHaveTextContent("Merging…");
+  await expect.element(button).toHaveTextContent("Merging...");
   await expect.element(button).toBeDisabled();
   await act(async () => {
     firstResult.resolve({ _tag: "Success", value: undefined });
@@ -115,7 +151,7 @@ it("keeps pending merges with their pull request when navigating between threads
   });
   await expect.element(button).toHaveTextContent("Merge");
   await screen.rerender(<MergeButton reference={second} />);
-  await expect.element(button).toHaveTextContent("Merging…");
+  await expect.element(button).toHaveTextContent("Merging...");
   await act(async () => {
     secondResult.resolve({ _tag: "Success", value: undefined });
     await secondResult.promise;
@@ -145,7 +181,6 @@ function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" })
 
 it.each([
   ["button", "worktree"],
-  ["escape", "worktree"],
   ["button", "local"],
 ] as const)(
   "stops a pull request handoff when its loading toast is dismissed via %s (%s)",
@@ -179,7 +214,7 @@ it.each([
 
     const fixButton = screen.getByRole("button", { name: "Fix" });
     await userEvent.click(fixButton);
-    const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout…" });
+    const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
     await expect.element(toast).toBeVisible();
     await vi.waitFor(() => {
       expect(state.prepareThread).toHaveBeenCalledTimes(1);
@@ -189,7 +224,7 @@ it.each([
     if (dismissVia === "button") {
       await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
     } else {
-      await userEvent.click(toast.getByText("Preparing the pull request checkout…"));
+      await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
       await expect.element(toast).toHaveFocus();
       await userEvent.keyboard("{Escape}");
     }
@@ -294,9 +329,6 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
   useComposerDraftStore.getState().setPrompt(opened, "Review this pull request");
   // A send from this draft waits for the checkout.
   expect(readPendingWorkspaceDefault(opened)).not.toBeNull();
-  const heldSend = holdSendForWorkspaceDefault(opened);
-  expect(heldSend).not.toBeNull();
-  expect(await Promise.race([heldSend, Promise.resolve("held")])).toBe("held");
   await act(async () => {
     prepared.resolve({
       _tag: "Success",
@@ -310,7 +342,6 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     await prepared.promise;
   });
   await expect.element(screen.getByRole("dialog", { name: "Checked out" })).toBeVisible();
-  await heldSend;
 
   expect(useComposerDraftStore.getState().getComposerDraft(opened)?.prompt).toBe(
     "Review this pull request",

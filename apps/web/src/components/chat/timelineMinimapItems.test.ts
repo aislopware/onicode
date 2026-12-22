@@ -6,7 +6,7 @@ import {
   toComposerContextId,
 } from "@onicode/shared/composerContextReferences";
 
-import { resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import { markdownPlainText, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
 
 describe("resolveTimelineMinimapPreview", () => {
   it("previews a quote, a context chip and a file link in the user's message as their text", () => {
@@ -27,20 +27,14 @@ describe("resolveTimelineMinimapPreview", () => {
       contextId: toComposerContextId("init"),
       label: "__init__.py",
     });
-    const nfdFile = formatComposerContextReference({
-      kind: "file",
-      contextId: toComposerContextId("hangul"),
-      label: "한글.ts".normalize("NFD"),
-    });
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
-      // macOS writes file names decomposed (NFD); the chip and link show them composed.
-      userText: `${quote}\nWhere do ${file}, ${nfdFile}, and [${"한글.ts".normalize("NFD")}](src/한글.ts) cover this **now**?`,
+      userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this **now**?`,
       assistantText: null,
     });
     expect(preview?.userText).toBe(
-      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py, 한글.ts, and 한글.ts cover this now?",
+      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now?",
     );
   });
   it("keeps single tildes as the user message bubble shows them", () => {
@@ -61,6 +55,7 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.userText).toBe("Run the tests first.");
     expect(preview?.assistantText).toBe("Done. The cache is cold. [!TIP] Keep this.");
+    expect(markdownPlainText("> \\[!NOTE\\]\n> Literal.")).toBe("[!NOTE] Literal.");
   });
   it("runs the text inside inline HTML together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({
@@ -120,6 +115,16 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.assistantText).toBe("--force: Skips the check.");
   });
 
+  it("keeps raised and lowered numbers apart from the digits before them", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "Capacity is 10<sup>6</sup> rows of H<sub>2</sub>O, decay 10<sup>-3</sup>",
+    });
+    expect(preview?.assistantText).toBe("Capacity is 10⁶ rows of H₂O, decay 10⁻³");
+  });
+
   it("keeps paragraphs inside a definition's details apart", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
@@ -130,13 +135,25 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.assistantText).toBe("Term One. Two.");
   });
 
-  it("keeps text separated around horizontal rules and sections inside inline HTML parents", () => {
+  it("keeps task list markers, as copied text does", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: "- [x] Ship it\n- [ ] Tell people",
+      assistantText: "- [x] Tests\n\n- [ ] Docs",
+    });
+    expect(preview?.userText).toBe("[x] Ship it [ ] Tell people");
+    expect(preview?.assistantText).toBe("[x] Tests [ ] Docs");
+  });
+
+  it("keeps adjacent badge labels apart, linked or not", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
       userText: null,
-      assistantText: "<dl><dt>Term</dt><dd>One<hr>Two<section>Three</section>Four</dd></dl>",
+      assistantText:
+        "[![build](https://x/b.svg)](https://x/ci)[![coverage](https://x/c.svg)](https://x/cov)![](https://x/e.svg)![license](https://x/l.svg)",
     });
-    expect(preview?.assistantText).toBe("Term One Two Three Four");
+    expect(preview?.assistantText).toBe("build coverage license");
   });
 });

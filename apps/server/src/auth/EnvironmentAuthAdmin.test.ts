@@ -1,4 +1,4 @@
-import { AuthStandardClientScopes, type ManagedPolicyDocument } from "@onicode/contracts";
+import { type ManagedPolicyDocument } from "@onicode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
@@ -49,7 +49,7 @@ const layerEnvironmentAuth = (
 const desktopAndLocalOnly: ManagedPolicyDocument = {
   schemaVersion: 1,
   organization: "Example Corp",
-  limits: { clients: ["desktop", "local"] },
+  limits: { clients: ["desktop", "local-browser"] },
 };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
@@ -77,29 +77,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const phone = yield* sessions.issue({ subject: "one-time-token" });
         const bot = yield* sessions.issue({ subject: "cli-issued-session" });
-        const outsideAgent = yield* sessions.issue({ subject: "outside-agent" });
         const startup = (ipAddress: string) =>
           sessions.issue({
             subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
             client: { deviceType: "unknown", ipAddress },
           });
         const startupPhone = yield* startup("192.168.1.20");
-        const startupLocal = yield* startup("127.0.0.1");
+        const startupBrowser = yield* startup("127.0.0.1");
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
-        yield* environmentAuth.issuePairingCredential({ purpose: "agent", access: "read-only" });
+        yield* environmentAuth.issuePairingCredential({ access: "auto" });
 
-        yield* Layer.build(EnvironmentAuth.layerRevokeClientsThePolicyDisallows).pipe(
-          Effect.provide(ManagedPolicy.layerTest(desktopAndLocalOnly)),
-          Effect.scoped,
+        yield* EnvironmentAuth.make.pipe(
+          Effect.provide(
+            Layer.merge(ManagedPolicy.layerTest(desktopAndLocalOnly), layerServerConfig()),
+          ),
         );
 
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.notInclude(remaining, phone.sessionId);
         assert.notInclude(remaining, startupPhone.sessionId);
-        assert.notInclude(remaining, outsideAgent.sessionId);
-        assert.include(remaining, startupLocal.sessionId);
+        assert.include(remaining, startupBrowser.sessionId);
         assert.include(remaining, bot.sessionId);
         assert.lengthOf(yield* pairingLinks.listActive(), 0);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("revokes only T3 Connect clients when the policy keeps remote clients", () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const phone = yield* sessions.issue({ subject: "one-time-token" });
+        const connect = yield* sessions.issue({ subject: "cloud-connect" });
+
+        yield* EnvironmentAuth.make.pipe(
+          Effect.provide(
+            Layer.merge(
+              ManagedPolicy.layerTest({
+                schemaVersion: 1,
+                organization: "Example Corp",
+                limits: { connect: false },
+              }),
+              layerServerConfig(),
+            ),
+          ),
+        );
+
+        const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
+        assert.include(remaining, phone.sessionId);
+        assert.notInclude(remaining, connect.sessionId);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
@@ -112,6 +136,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           subject: "one-time-token",
           label: "CI phone",
         });
+        // An app approval code is never listed.
+        yield* environmentAuth.issuePairingCredential({ access: "auto" });
         const listedBeforeRevoke = yield* environmentAuth.listPairingLinks();
         const revoked = yield* environmentAuth.revokePairingLink(created.id);
         const listedAfterRevoke = yield* environmentAuth.listPairingLinks();
@@ -122,32 +148,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         expect(listedBeforeRevoke[0]?.id).toBe(created.id);
         expect(listedBeforeRevoke[0]?.label).toBe("CI phone");
         expect(listedBeforeRevoke[0]).not.toHaveProperty("credential");
-        expect(revoked).toBe(true);
-        expect(listedAfterRevoke).toHaveLength(0);
-      }).pipe(Effect.provide(layerEnvironmentAuth())),
-    );
-
-    it.effect("issues bearer access token sessions without exposing raw tokens", () =>
-      Effect.gen(function* () {
-        const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const sessionCredentials = yield* SessionStore.SessionStore;
-
-        const issued = yield* environmentAuth.issueSession({
-          label: "deploy-bot",
-        });
-        const verified = yield* sessionCredentials.verify(issued.token);
-        const listedBeforeRevoke = yield* environmentAuth.listSessions();
-        const revoked = yield* environmentAuth.revokeSession(issued.sessionId);
-        const listedAfterRevoke = yield* environmentAuth.listSessions();
-
-        expect(issued.scopes).toEqual(AuthStandardClientScopes);
-        expect(issued.client.deviceType).toBe("bot");
-        expect(issued.client.label).toBe("deploy-bot");
-        expect(verified.sessionId).toBe(issued.sessionId);
-        expect(verified.scopes).toEqual(AuthStandardClientScopes);
-        expect(listedBeforeRevoke).toHaveLength(1);
-        expect(listedBeforeRevoke[0]?.sessionId).toBe(issued.sessionId);
-        expect("token" in (listedBeforeRevoke[0] ?? {})).toBe(false);
         expect(revoked).toBe(true);
         expect(listedAfterRevoke).toHaveLength(0);
       }).pipe(Effect.provide(layerEnvironmentAuth())),

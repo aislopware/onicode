@@ -3,6 +3,10 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import trackCompositionScript from "./trackComposition.js?raw";
+import saveHostFocusScript from "./saveHostFocus.js?raw";
+import restoreHostFocusScript from "./restoreHostFocus.js?raw";
+
 const FOCUS_ROUTED_INPUT = new Set([
   "Input.insertText",
   "Input.dispatchKeyEvent",
@@ -32,29 +36,14 @@ const FOCUSED_UNREADABLE_FRAME = `function () {
 }`;
 
 /** Electron runs editing commands only for CDP keys; exclude clipboard commands to preserve the user's clipboard. */
-type EditingCommand = "selectAll" | "undo" | "redo";
-
-const EDITING_COMMANDS: ReadonlyMap<unknown, EditingCommand> = new Map([
-  ["selectAll", "selectAll"],
-  ["undo", "undo"],
-  ["redo", "redo"],
-]);
-
-const EDITING_COMMAND_LITERALS: Record<EditingCommand, string> = {
-  selectAll: '"selectAll"',
-  undo: '"undo"',
-  redo: '"redo"',
-};
+const EDITING_COMMANDS = new Set(["selectAll", "undo", "redo"]);
 
 /** The queued key's keydown watch, read once its key events have reached the page. */
 const KEY_DOWN = "globalThis.__oniPreviewKeyDown";
 
-const editingCommands = (params: Record<string, unknown>): Array<EditingCommand> | undefined =>
+const editingCommands = (params: Record<string, unknown>) =>
   Array.isArray(params["commands"])
-    ? params["commands"].flatMap((command) => {
-        const canonical = EDITING_COMMANDS.get(command);
-        return canonical === undefined ? [] : [canonical];
-      })
+    ? params["commands"].filter((command) => EDITING_COMMANDS.has(command))
     : undefined;
 
 const CROSS_SITE_FOCUS_MESSAGE =
@@ -155,25 +144,9 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
   debuggee.sendCommand("Runtime.releaseObject", { objectId }, sessionId).catch(() => {});
 };
 
-const HOST_COMPOSITION = "globalThis.__oniPreviewComposition";
-
 /** A first press may arrive mid-composition, before we have ever captured focus. */
 export const trackHostComposition = (host: Electron.WebContents) =>
-  host.executeJavaScript(`(() => {
-    const finish = () => {
-      ${HOST_COMPOSITION}?.resolve();
-      delete ${HOST_COMPOSITION};
-    };
-    document.addEventListener("compositionstart", () => {
-      finish();
-      ${HOST_COMPOSITION} = Promise.withResolvers();
-    }, true);
-    document.addEventListener("compositionend", finish, true);
-    document.addEventListener("blur", finish, true);
-  })()`);
-
-/** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
-const HOST_FOCUS = "globalThis.__oniPreviewFocus";
+  host.executeJavaScript(trackCompositionScript);
 
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
@@ -185,50 +158,15 @@ const sendPointerPress = async (
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
-  await host.executeJavaScript(`(async () => {
-    const composition = ${HOST_COMPOSITION};
-    if (composition) {
-      const field = document.activeElement;
-      let timer;
-      try {
-        await Promise.race([composition.promise, new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Text composition is still active. Retry the pointer action.")), 3000);
-        })]);
-      } finally {
-        clearTimeout(timer);
-      }
-      if (document.activeElement !== field || ${HOST_COMPOSITION}) {
-        throw new Error("The active input changed. Retry the pointer action.");
-      }
-    }
-    const state = (${HOST_FOCUS} ??= { saved: null, presses: [] });
-    const active = document.activeElement;
-    let pressed = false;
-    try {
-      pressed = active?.tagName === "WEBVIEW" && state.presses.includes(active.getWebContentsId());
-    } catch {}
-    if (!pressed) {
-      state.saved = active && active !== document.body && active.tagName !== "WEBVIEW" ? active : null;
-    }
-    state.presses.push(${webContents.id});
-  })()`);
+  await host.executeJavaScript(saveHostFocusScript.replace("__guestId__", String(webContents.id)));
   try {
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
       // Membership check: a host reload starts a new state without this press.
-      await host.executeJavaScript(`(() => {
-        const state = ${HOST_FOCUS};
-        const index = state ? state.presses.indexOf(${webContents.id}) : -1;
-        if (index < 0) return;
-        state.presses.splice(index, 1);
-        if (state.presses.length === 0) delete ${HOST_FOCUS};
-        const current = document.activeElement;
-        try {
-          if (state.saved?.isConnected && current?.tagName === "WEBVIEW" &&
-              current.getWebContentsId() === ${webContents.id}) state.saved.focus({ preventScroll: true });
-        } catch {}
-      })()`);
+      await host.executeJavaScript(
+        restoreHostFocusScript.replace("__guestId__", String(webContents.id)),
+      );
     }
   }
 };
@@ -549,13 +487,12 @@ const sendKeyCommand = async (
         throw error;
       }
       // Runs after the page handles the keys, so the reply also waits for them.
-      const commandList = `[${commands.map((name) => EDITING_COMMAND_LITERALS[name]).join(",")}]`;
       await callOnDocument(
         debuggee,
         commands.length === 0
           ? "function () { return 0; }"
           : `function () { if (${release}?.event?.defaultPrevented) return 0; const doc = (${FOCUSED_DOCUMENT}).call(this);
-              for (const name of ${commandList}) doc?.execCommand(name); return 0; }`,
+              for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; }`,
         document,
       );
       return {};

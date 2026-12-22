@@ -2,7 +2,6 @@ import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { MessageResolver } from "../../i18n/messages";
 import { isThemeColor, themeColorToHex, type ThemeColorRole } from "../../themePalette";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { cn } from "../../lib/utils";
 import { hexToHsv, hsvToHex, type HsvColor } from "../../lib/color";
 import { ColorHueSlider, ColorSaturationValuePlane } from "../ui/color-picker";
@@ -170,7 +169,7 @@ function ThemeColorPickerPanel({
 
   return (
     <div className="w-72">
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+      <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
         <div className="min-w-0">
           <p className="truncate text-xs font-semibold text-foreground">{label}</p>
           <p className="text-2xs text-muted-foreground">
@@ -197,7 +196,7 @@ function ThemeColorPickerPanel({
         />
         <div className="grid grid-cols-[1fr_1.2fr] gap-2">
           <label className="grid min-w-0 gap-1">
-            <span className="px-1 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="px-1 text-3xs font-semibold uppercase tracking-widest text-muted-foreground">
               HEX
             </span>
             <span className="flex min-w-0 items-center gap-2 rounded-lg border border-input bg-background px-2 focus-within:border-ring">
@@ -223,7 +222,7 @@ function ThemeColorPickerPanel({
             </span>
           </label>
           <label className="grid min-w-0 gap-1">
-            <span className="px-1 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="px-1 text-3xs font-semibold uppercase tracking-widest text-muted-foreground">
               RGB
             </span>
             <span className="flex min-w-0 items-center rounded-lg border border-input bg-background px-2 focus-within:border-ring">
@@ -281,7 +280,7 @@ function ThemeColorPicker({
           !open &&
           eventDetails.reason === "escape-key" &&
           eventDetails.event instanceof KeyboardEvent &&
-          isImeKeyDown(eventDetails.event)
+          eventDetails.event.keyCode === 229
         ) {
           return eventDetails.cancel();
         }

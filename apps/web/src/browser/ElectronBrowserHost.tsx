@@ -12,6 +12,7 @@ import { type ComponentProps, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
+import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
 import {
@@ -28,7 +29,6 @@ import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
-import { PreviewAuthDialog } from "./PreviewAuthDialog";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
@@ -137,6 +137,7 @@ export function ElectronBrowserHost() {
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
 
+  if (!isElectron) return null;
   return (
     <div className="contents" data-electron-browser-host>
       {sessions.map(({ threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor }) => {
@@ -164,15 +165,6 @@ export function ElectronBrowserHost() {
           />
         );
       })}
-      <PreviewAuthDialog
-        tabTitle={(tabId) => {
-          const navStatus = sessions.find((session) => session.runtimeTabId === tabId)?.snapshot
-            .navStatus;
-          return navStatus && navStatus._tag !== "Idle" && navStatus.title.trim().length > 0
-            ? navStatus.title
-            : null;
-        }}
-      />
     </div>
   );
 }

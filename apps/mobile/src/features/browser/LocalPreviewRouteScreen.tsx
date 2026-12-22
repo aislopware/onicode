@@ -1,27 +1,21 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@onicode/contracts";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
-import { msg, useGT, useMessages } from "gt-react-native";
-import { useRef, useState, type ComponentProps, type RefObject } from "react";
+import { useMessages, msg, useGT } from "gt-react-native";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { SignInDialog } from "../../components/ui/SignInDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
+
+import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { localPreviewUrlForDevice } from "./browserTabs";
-import {
-  TunnelWebView,
-  type TunnelAuthRequest,
-  type TunnelNavigation,
-  type TunnelWebViewRef,
-} from "./TunnelWebView";
-import { tunnelAuthServer } from "./tunnelAuthServer";
-import { useLocalPreviewBlocker } from "./useOpenLocalPreview";
+import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -57,16 +51,15 @@ export function LocalPreviewScreen(props: {
     useEnvironments().presentationById.get(environmentId)?.entry.target.label ??
     gt({ context: "stands in for an environment name in a sentence" })`the environment`;
   const { themeVariables } = useAppearancePreferences();
+  const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const webView = useRef<TunnelWebViewRef>(null);
   const [requested, setRequested] = useState(initialUrl);
   const [page, setPage] = useState<TunnelNavigation | null>(null);
   const [failed, setFailed] = useState(false);
   const [disconnected, setDisconnected] = useState(false);
-  const [refusal, setRefusal] = useState<"address" | "conflict" | "outdated" | null>(null);
+  const [outdated, setOutdated] = useState(false);
   const [debug, setDebug] = useState<string | undefined>(undefined);
-  const [unsupported, setUnsupported] = useState(false);
-  // A chat link, a deep link or a remembered pane can land here when the page can't open.
-  const blocker = useLocalPreviewBlocker(environmentId);
+  const [unsupported, setUnsupported] = useState<string | null>(null);
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
   const current = (!failed && page?.url) || requested;
 
@@ -87,8 +80,7 @@ export function LocalPreviewScreen(props: {
   };
   const back = () => void webView.current?.goBack();
   const canGoBack = page?.canGoBack ?? false;
-  const pageColor = failed || unsupported || blocker ? null : page?.pageColor || null;
-  const failure = refusal ?? (disconnected ? "environment" : "port");
+  const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
 
   return (
     // Full screen spans the Duo's rail, so it insets its own sides; the pane is inset already.
@@ -102,7 +94,7 @@ export function LocalPreviewScreen(props: {
         holdExpanded={failed}
         bar={{
           url: current,
-          editable: blocker === null,
+          editable: true,
           canGoBack,
           onClose: props.onClose,
           onBack: back,
@@ -112,160 +104,99 @@ export function LocalPreviewScreen(props: {
           pageColor,
         }}
       >
-        {({ topInset, onScrollDirection }) =>
-          blocker ? (
-            <View className="flex-1 items-center justify-center">
-              <View className="w-full max-w-md">
-                <EmptyState
-                  variant="plain"
-                  title={
-                    blocker === "off"
-                      ? gt`${{ environment: environmentLabel }} doesn't share its localhost`
-                      : gt`Can't open ${{ environment: environmentLabel }}’s localhost pages here`
-                  }
-                  detail={
-                    blocker === "off"
-                      ? gt`The preview tunnel is off there, so its local servers only open in the streamed browser.`
-                      : gt`This connection needs the Use terminals permission. Pair again using a new link with the permissions you need.`
-                  }
-                />
+        {({ topInset, onScrollDirection }) => (
+          <>
+            <TunnelWebView
+              key={environmentId}
+              ref={webView}
+              className="flex-1"
+              environmentId={environmentId}
+              url={initialUrl}
+              topInset={topInset}
+              onNavigationChange={(next) => {
+                if (next.loading) setFailed(false);
+                setPage(next);
+              }}
+              onScrollDirection={onScrollDirection}
+              onAccess={(available) => setDisconnected(!available)}
+              onLoadError={(failure) => {
+                if (failure.unsupported) return setUnsupported(failure.description);
+                // A link to another port fails with that port's address, not the one typed earlier.
+                if (failure.url) setRequested(failure.url);
+                setDebug(failure.debug);
+                // Without a cause, a refused tunnel request reported through onAccess stands in.
+                if (failure.cause) setDisconnected(failure.cause === "environment");
+                setOutdated(failure.cause === "outdated");
+                setFailed(true);
+              }}
+            />
+            {tunnelOff ? (
+              <View
+                className="absolute inset-0 items-center justify-center"
+                style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
+              >
+                <View className="w-full max-w-md">
+                  <EmptyState
+                    variant="plain"
+                    title={gt`${{ environment: environmentLabel }} doesn't share its localhost`}
+                    detail={gt`The preview tunnel is off there, so its local servers only open in the streamed browser.`}
+                  />
+                </View>
               </View>
-            </View>
-          ) : (
-            <>
-              <TunnelPage
-                key={environmentId}
-                ref={webView}
-                className="flex-1"
-                environmentId={environmentId}
-                url={initialUrl}
-                topInset={topInset}
-                onNavigationChange={(next) => {
-                  if (next.loading) setFailed(false);
-                  setPage(next);
-                }}
-                onScrollDirection={onScrollDirection}
-                onAccess={(available) => setDisconnected(!available)}
-                onLoadError={(failure) => {
-                  if (failure.unsupported) return setUnsupported(true);
-                  // A link to another port fails with that port's address, not the one typed earlier.
-                  if (failure.url) setRequested(failure.url);
-                  setDebug(failure.debug);
-                  setRefusal(
-                    failure.cause === "address" ||
-                      failure.cause === "conflict" ||
-                      failure.cause === "outdated"
-                      ? failure.cause
-                      : null,
-                  );
-                  // Without a cause, a refused tunnel request reported through onAccess stands in.
-                  if (failure.cause === "environment" || failure.cause === "port") {
-                    setDisconnected(failure.cause === "environment");
-                  }
-                  setFailed(true);
-                }}
-              />
-              {unsupported ? (
-                <View
-                  className="absolute inset-0 items-center justify-center"
-                  style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
-                >
-                  <View className="w-full max-w-md">
-                    <EmptyState
-                      variant="plain"
-                      title={gt`This device can't open localhost pages`}
-                      detail={gt`Update Android System WebView to open them here. You can still use the streamed browser for this tab.`}
-                    />
-                  </View>
+            ) : unsupported !== null ? (
+              <View
+                className="absolute inset-0 items-center justify-center"
+                style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
+              >
+                <View className="w-full max-w-md">
+                  <EmptyState
+                    variant="plain"
+                    title={gt`This device can't open localhost pages`}
+                    detail={gt`${{ reason: unsupported }} You can still use the streamed browser for this tab.`}
+                  />
                 </View>
-              ) : failed ? (
-                // Opaque, so the webview's own error page never shows through the sheet color.
-                <View
-                  className="absolute inset-0 items-center justify-center"
-                  style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
-                >
-                  <View className="w-full max-w-md">
-                    <EmptyState
-                      variant="plain"
-                      title={
-                        failure === "outdated"
-                          ? gt`Can't open ${{ environment: environmentLabel }}’s localhost pages here`
-                          : failure === "conflict"
-                            ? gt`Another environment’s page is open`
-                            : failure === "environment"
-                              ? gt`Not connected to ${{ environment: environmentLabel }}`
-                              : gt`Can't reach ${{ host: hostOf(current) }}`
-                      }
-                      detail={
-                        failure === "outdated"
-                          ? gt`Update Onicode on ${{ environment: environmentLabel }} to open them on this device.`
-                          : failure === "conflict"
-                            ? gt`This device shows one environment’s localhost pages at a time. Close the other page, then try again.`
-                            : failure === "address"
-                              ? gt`This device reaches ${{ environment: environmentLabel }} only at localhost and 127.0.0.1. Open this address in the streamed browser instead.`
-                              : failure === "environment"
-                                ? gt`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`
-                                : gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
-                      }
-                      actionLabel={gt`Try again`}
-                      onAction={retry}
-                    />
-                    {debug ? (
-                      <AppText
-                        selectable
-                        className="px-6 text-center font-mono text-xs text-foreground-muted"
-                      >
-                        {debug}
-                      </AppText>
-                    ) : null}
-                  </View>
+              </View>
+            ) : failed ? (
+              // Opaque, so the webview's own error page never shows through the sheet color.
+              <View
+                className="absolute inset-0 items-center justify-center"
+                style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
+              >
+                <View className="w-full max-w-md">
+                  <EmptyState
+                    variant="plain"
+                    title={
+                      outdated
+                        ? gt`Update Onicode on ${{ environment: environmentLabel }}`
+                        : disconnected
+                          ? gt`Not connected to ${{ environment: environmentLabel }}`
+                          : gt`Can't reach ${{ host: hostOf(current) }}`
+                    }
+                    detail={
+                      outdated
+                        ? gt`${{ environment: environmentLabel }} runs a version of Onicode that can't open its localhost pages on this device. Update it there, then try again.`
+                        : disconnected
+                          ? gt`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`
+                          : gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
+                    }
+                    actionLabel={gt`Try again`}
+                    onAction={retry}
+                  />
+                  {debug ? (
+                    <AppText
+                      selectable
+                      className="px-6 text-center font-mono text-xs text-foreground-muted"
+                    >
+                      {debug}
+                    </AppText>
+                  ) : null}
                 </View>
-              ) : null}
-            </>
-          )
-        }
+              </View>
+            ) : null}
+          </>
+        )}
       </BrowserChrome>
     </SafeAreaView>
-  );
-}
-
-/**
- * The webview and its sites' sign-in prompts, one at a time. A prompt closes once its challenge
- * ends, answered here or given up natively when the page moves on, and goes with the page.
- */
-function TunnelPage({
-  ref,
-  ...props
-}: Omit<ComponentProps<typeof TunnelWebView>, "ref" | "onAuthRequest" | "onAuthCancel"> & {
-  readonly ref: RefObject<TunnelWebViewRef | null>;
-}) {
-  const gt = useGT();
-  const [asks, setAsks] = useState<readonly TunnelAuthRequest[]>([]);
-  const ask = asks[0];
-  const end = (requestIds: readonly string[]) =>
-    setAsks((current) => current.filter((pending) => !requestIds.includes(pending.requestId)));
-  const answer = (requestId: string, username: string | null, password: string | null) => {
-    end([requestId]);
-    void ref.current?.resolveAuth(requestId, username, password);
-  };
-  return (
-    <>
-      <TunnelWebView
-        {...props}
-        ref={ref}
-        onAuthRequest={(request) => setAsks((current) => [...current, request])}
-        onAuthCancel={end}
-      />
-      {ask ? (
-        <SignInDialog
-          key={ask.requestId}
-          title={gt`Sign in to ${{ server: tunnelAuthServer(ask) }}`}
-          message={ask.realm || undefined}
-          onSignIn={(username, password) => answer(ask.requestId, username, password)}
-          onCancel={() => answer(ask.requestId, null, null)}
-        />
-      ) : null}
-    </>
   );
 }
 

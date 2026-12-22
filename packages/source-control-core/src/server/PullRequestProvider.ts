@@ -7,6 +7,8 @@ import type {
   PullRequestStackHead,
   PullRequestActivity,
   PullRequestActor,
+  PullRequestArtifacts,
+  PullRequestArtifactsInput,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
   PullRequestBaseComparison,
@@ -251,7 +253,11 @@ export function tailLogLines(
   text: string,
   lines: number,
 ): { readonly log: string; readonly truncated: boolean } {
-  const all = text.replace(/\n$/, "").split("\n");
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  // Earlier lines cannot survive the character cap. Retain the preceding code unit
+  // so clipping still knows whether the first visible character splits a surrogate pair.
+  const window = lines > 0 && Number.isInteger(lines) ? body.slice(-LOG_TAIL_MAX_CHARS - 1) : body;
+  const all = window.split("\n");
   const log = all.slice(-lines).join("\n");
   if (log.length <= LOG_TAIL_MAX_CHARS) return { log, truncated: all.length > lines };
   const start = log.length - LOG_TAIL_MAX_CHARS;
@@ -277,7 +283,6 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly checks: ReadonlyArray<ProviderCheck>;
-  readonly checksTruncated?: boolean;
   readonly mergeCapabilities: PullRequestMergeCapabilities;
   readonly viewerPermissions: PullRequestViewerPermissions;
   readonly baseComparison?: PullRequestBaseComparison;
@@ -295,8 +300,6 @@ export interface ProviderRemarkCursor {
 }
 
 export interface ProviderChangeRequestActivity extends PullRequestActivity {
-  /** False only when `commits` is known to hold every commit; absent when the host cannot tell. */
-  readonly commitsTruncated?: boolean;
   /** Host time in milliseconds at the first page, independent of the watch machine's clock. */
   readonly remarksReadAt?: number;
   /** Watches finish top-level remarks before advancing their watermark. */
@@ -360,6 +363,22 @@ export interface ProviderRepositoryRef {
   readonly host: string;
 }
 
+export type ProviderArtifactsInput = ProviderRepositoryRef &
+  Pick<PullRequestArtifactsInput, "number" | "page" | "headSha">;
+
+export interface ProviderArtifacts {
+  readonly items: ReadonlyArray<
+    PullRequestArtifacts["items"][number] & {
+      readonly type: string;
+      readonly updatedAt: string;
+      readonly body: string;
+      readonly truncated: boolean;
+      readonly html?: string;
+    }
+  >;
+  readonly hasNextPage: boolean;
+}
+
 export interface PullRequestProviderApi {
   readonly withVerifiedCredential?: <A, E, R>(
     /** `repository` lets a host pick the credential that can reach it. */
@@ -373,6 +392,7 @@ export interface PullRequestProviderApi {
   readonly getRoutingIdentity?: (input: {
     readonly cwd: string;
     readonly host: string;
+    readonly repository?: string;
   }) => Effect.Effect<
     { readonly accountId: string; readonly viewer: string },
     PullRequestProviderError
@@ -404,9 +424,21 @@ export interface PullRequestProviderApi {
    */
   readonly servesHost?: (host: string) => boolean;
 
+  /**
+   * Which credential a repository is read with, for a host whose settings choose one per
+   * repository rather than once. Repositories with the same scope share a viewer and may share
+   * one batched read. Absent means one account for the whole host.
+   */
+  readonly credentialScope?: (input: {
+    readonly host: string;
+    readonly repository: string;
+  }) => Effect.Effect<string>;
+
+  /** `repository` picks the account for a host with a `credentialScope`. */
   readonly getViewer: (input: {
     readonly cwd: string;
     readonly host?: string;
+    readonly repository?: string;
   }) => Effect.Effect<string, PullRequestProviderError>;
 
   readonly listChangeRequests: (
@@ -423,7 +455,10 @@ export interface PullRequestProviderApi {
     },
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
-  /** Newest `limit` rows total across repositories, under one cursor boundary. */
+  /**
+   * Newest `limit` rows total across repositories, under one cursor boundary. Every repository
+   * named reads as the same viewer, which grouping by `credentialScope` ensures.
+   */
   readonly listChangeRequestsAcross?: (input: {
     readonly cwd: string;
     readonly host: string;
@@ -437,6 +472,13 @@ export interface PullRequestProviderApi {
     readonly filters?: PullRequestListFilters | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
+  /**
+   * For a provider that keeps what belongs to a row of a listing until the row moves. Called when
+   * somebody refreshes, because a renamed label moves no row. A finished turn does not call it.
+   */
+  readonly forgetListedChangeRequests?: Effect.Effect<void>;
+
+  /** One call reads as one account, like `listChangeRequestsAcross`. */
   readonly listChangeRequestStats?: (input: {
     readonly cwd: string;
     readonly host: string;
@@ -511,6 +553,10 @@ export interface PullRequestProviderApi {
     mode?: "conversation" | ProviderRemarkCursor,
   ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestProviderError>;
 
+  readonly getChangeRequestArtifacts?: (
+    input: ProviderArtifactsInput,
+  ) => Effect.Effect<ProviderArtifacts, PullRequestProviderError>;
+
   readonly getReviewThreadComments?: (
     input: ProviderRepositoryRef & {
       readonly number: number;
@@ -520,13 +566,20 @@ export interface PullRequestProviderApi {
     mode?: "conversation",
   ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestProviderError>;
 
+  /** Whether a background read would go out now, past any quota reserve or pause. Sends nothing. */
+  readonly admitsRead?: (input: ProviderRepositoryRef) => Effect.Effect<boolean>;
+
   /** Read fresh before writes; client permissions may be stale or bypassed. */
   readonly getViewerPermissions: (
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
     },
-  ) => Effect.Effect<PullRequestViewerPermissions, PullRequestProviderError>;
+  ) => Effect.Effect<
+    /** `headSha` is the head in this same read, from a host whose answer includes it. */
+    PullRequestViewerPermissions & { readonly headSha?: string | null | undefined },
+    PullRequestProviderError
+  >;
 
   readonly getDiff: (
     input: ProviderRepositoryRef & {
@@ -555,14 +608,6 @@ export interface PullRequestProviderApi {
       readonly newPath: string;
     },
   ) => Effect.Effect<ProviderDiffFileContents, PullRequestProviderError>;
-
-  /**
-   * Whether the change request contains a commit, named by its full oid, that its activity's
-   * commit list does not name. A commit the host does not know is not contained.
-   */
-  readonly hasCommit?: (
-    input: ProviderRepositoryRef & { readonly number: number; readonly commit: string },
-  ) => Effect.Effect<boolean, PullRequestProviderError>;
 
   readonly getFilesViewed?: (
     input: ProviderRepositoryRef & { readonly number: number },

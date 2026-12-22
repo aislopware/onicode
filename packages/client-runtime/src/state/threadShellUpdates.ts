@@ -1,15 +1,15 @@
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 
 import type {
+  DeleteThreadInput,
   PinThreadInput,
   ReorderActiveThreadInput,
   ReorderPinnedThreadInput,
   SetThreadAutoSettleInput,
+  SetThreadGroupInput,
   SnoozeThreadInput,
   UnsettleThreadInput,
   UpdateThreadMetadataInput,
-  VisitThreadInput,
 } from "../operations/commands.ts";
 import type { ThreadShellUpdate } from "./threadCommandQueue.ts";
 
@@ -108,42 +108,39 @@ export const reorderActive =
 
 // Shown at once, so a composer that releases its accepted pick keeps showing it.
 export const setModelSelection =
-  (
-    input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">> &
-      Pick<UpdateThreadMetadataInput, "accountRouting">,
-  ): ThreadShellUpdate =>
-  (thread) => ({
-    ...thread,
-    modelSelection: input.modelSelection,
-    ...(input.accountRouting !== undefined ? { accountRouting: input.accountRouting } : {}),
-  });
+  (input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">>): ThreadShellUpdate =>
+  (thread) => ({ ...thread, modelSelection: input.modelSelection });
 
-export const visit =
-  (input: Pick<VisitThreadInput, "visitedAt">): ThreadShellUpdate =>
-  (thread) => {
-    // Legacy servers omit lastVisitedAt so clients fall back to local visit tracking.
-    if (thread.lastVisitedAt === undefined) return thread;
-    const parsed = DateTime.make(input.visitedAt);
-    if (Option.isNone(parsed)) return thread;
-    if (
-      thread.lastVisitedAt !== null &&
-      DateTime.toEpochMillis(parsed.value) <= DateTime.toEpochMillis(thread.lastVisitedAt)
-    ) {
-      return thread;
-    }
-    return { ...thread, lastVisitedAt: parsed.value };
-  };
+export const rename =
+  (input: Pick<UpdateThreadMetadataInput, "title">): ThreadShellUpdate =>
+  (thread) =>
+    input.title === undefined ? thread : { ...thread, title: input.title };
 
-export const markUnread: ThreadShellUpdate = (thread, now) => {
-  if (thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null) return thread;
-  const snoozeExpired =
-    thread.snoozedUntil != null &&
-    DateTime.toEpochMillis(thread.snoozedUntil) <= DateTime.toEpochMillis(now);
-  return {
-    ...thread,
-    lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
-    ...(snoozeExpired
-      ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: thread.snoozedUntil }
-      : {}),
-  };
-};
+// As the server does it: seen just before the latest completion, and a snooze that is over ends,
+// or the row would say "Woke" again.
+export const markUnread: ThreadShellUpdate = (thread, now) =>
+  thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null
+    ? thread
+    : {
+        ...thread,
+        lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+        ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
+          ? { snoozedUntil: null, snoozedAt: null }
+          : {}),
+      };
+
+export const setGroup =
+  (input: Pick<SetThreadGroupInput, "group">): ThreadShellUpdate =>
+  (thread) => ({ ...thread, group: input.group });
+
+// Lists leave archived rows out. Until accepted, a thread with tasks at work stays: the server
+// refuses it.
+export const archive: ThreadShellUpdate = (thread, now, accepted) =>
+  !accepted && (thread.runningSubagentCount ?? 0) > 0 ? thread : { ...thread, archivedAt: now };
+
+// Hides the row as an archive does: `deletedAt` would also close the open thread, before the
+// server can refuse. The server keeps a thread in use without an error when asked `onlyIfUnused`.
+export const remove =
+  (input: Pick<DeleteThreadInput, "onlyIfUnused">): ThreadShellUpdate =>
+  (thread, now) =>
+    input.onlyIfUnused === true ? thread : { ...thread, archivedAt: now };

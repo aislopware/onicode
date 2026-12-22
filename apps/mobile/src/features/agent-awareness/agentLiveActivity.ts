@@ -6,6 +6,12 @@ export function getAgentLiveActivities(): Array<LiveActivity<AgentActivityProps>
   return [];
 }
 
+export function startAgentLiveActivity(
+  _props: AgentActivityProps,
+): LiveActivity<AgentActivityProps> | null {
+  return null;
+}
+
 export function observeAgentLiveActivityStartToken(_onToken: (token: string) => void): () => void {
   return () => undefined;
 }

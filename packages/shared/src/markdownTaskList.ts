@@ -28,8 +28,8 @@ function renderedTexts(item: ListItem): string[] {
 }
 
 /**
- * Marker offset of the task a native checkbox tap names. The index counts every task in the
- * document; null when that task has another text or state, so a stale tap changes nothing.
+ * Marker offset of the task at the native renderer's document-wide task index, or null unless its
+ * text and pre-tap state match the tap.
  */
 export function markdownTaskMarkerOffset(
   markdown: string,
@@ -37,7 +37,7 @@ export function markdownTaskMarkerOffset(
   renderedText: string,
   checked: boolean,
 ): number | null {
-  // Native attachments replace their labels, so the remaining text cannot confirm the task.
+  // Native attachments replace their labels, so the remaining text could name another task.
   if (renderedText.includes("\uFFFC")) return null;
   const tasks: Array<{ readonly item: ListItem; readonly offset: number }> = [];
   const collect = (node: Nodes) => {
@@ -64,11 +64,8 @@ export function markdownTaskMarkerOffset(
   };
   collect(parser.parse(markdown));
   const task = tasks[index];
-  if (
-    !task ||
-    task.item.checked !== !checked ||
-    !renderedTexts(task.item).includes(lettersAndDigits(renderedText))
-  )
-    return null;
-  return task.offset;
+  return task?.item.checked === !checked &&
+    renderedTexts(task.item).includes(lettersAndDigits(renderedText))
+    ? task.offset
+    : null;
 }

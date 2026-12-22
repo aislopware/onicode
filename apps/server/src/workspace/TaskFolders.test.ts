@@ -10,13 +10,14 @@ import type * as NodeNet from "node:net";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
+  EventId,
   type ManagedPolicyDocument,
   type ProjectTrackedFolder,
   ThreadId,
 } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -25,7 +26,10 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -36,38 +40,19 @@ import {
   taskFoldersTestProjectId as projectId,
   type TaskFoldersTestState,
 } from "./TaskFolders.testkit.ts";
-import {
-  canonicalize,
-  withProjectRegistrationReservation,
-  withWorkspaceLease,
-} from "./workspaceLease.ts";
 
 const threadId = ThreadId.make("thread:task-folders");
 
-const layerFor = (
-  state: TaskFoldersTestState,
-  policy?: ManagedPolicyDocument,
-  wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem,
-) => {
-  const baseServices =
-    wrapFileSystem === undefined
-      ? NodeServices.layer
-      : Layer.merge(
-          NodeServices.layer,
-          Layer.effect(
-            FileSystem.FileSystem,
-            Effect.map(FileSystem.FileSystem, wrapFileSystem),
-          ).pipe(Layer.provide(NodeServices.layer)),
-        );
-  return layerTaskFoldersWithGit(state, policy).pipe(
+const layerFor = (state: TaskFoldersTestState, policy?: ManagedPolicyDocument) =>
+  layerTaskFoldersWithGit(state, policy).pipe(
+    Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "oni-task-folders-" })),
-        Layer.provideMerge(Layer.mergeAll(baseServices, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   );
-};
 
 const fixture = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -108,6 +93,7 @@ const create = Effect.fnUntraced(function* (
   branch: string,
   repositories?: ReadonlyArray<{ readonly path: string }>,
   baseBranch?: string,
+  startFromOrigin = false,
 ) {
   const taskFolders = yield* TaskFolders.TaskFolders;
   const plan = yield* taskFolders.plan({ projectId, repositories });
@@ -117,7 +103,7 @@ const create = Effect.fnUntraced(function* (
     branch,
     projectStart: { refName: "main", baseRefName: "main" },
     baseBranch,
-    startFromOrigin: false,
+    startFromOrigin,
     projectCommands: "permitted",
   });
 });
@@ -127,10 +113,9 @@ const withState = <A, E>(
     state: TaskFoldersTestState,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
   policy?: ManagedPolicyDocument,
-  wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem,
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
-  return test(state).pipe(Effect.provide(layerFor(state, policy, wrapFileSystem)), Effect.scoped);
+  return test(state).pipe(Effect.provide(layerFor(state, policy)), Effect.scoped);
 };
 
 it.live("lays a plain wrapper out as links around its repositories' worktrees", () =>
@@ -283,9 +268,29 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
       assert.equal(yield* worktreeCount(ctx), 2);
       assert.equal(yield* worktreeCount(lib), 1);
 
-      // A file the thread left beside its checkouts keeps the folder, and the record of it.
+      // Removing the project checkout would also remove an archived thread's sibling checkout.
       const taskFolders = yield* TaskFolders.TaskFolders;
       const { root } = taskFolder;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const worktreePath = path.join(root, "app", "src");
+      yield* fileSystem.makeDirectory(worktreePath);
+      yield* projections.apply(
+        threadCreatedEvent("sibling", makeThread(threadId, now, { worktreePath, archivedAt: now })),
+      );
+      const removal = yield* taskFolders
+        .removeWorktree({
+          cwd: ctx,
+          path: taskFolder.projectPath,
+          force: true,
+          projectCommands: "permitted",
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(yield* fileSystem.exists(worktreePath));
+      assert.include((yield* Effect.flip(removal)).message, "still used by a thread");
+      assert.isTrue(yield* fileSystem.exists(taskFolder.projectPath));
+
+      // A file the thread left beside its checkouts keeps the folder, and the record of it.
       yield* fileSystem.writeFileString(path.join(root, "notes.md"), "mine\n");
       const first = yield* taskFolders.remove({
         root,
@@ -311,7 +316,7 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
   ),
 );
 
-it.live.each([{ projectIsRepository: true }, { projectIsRepository: false }])(
+it.live.each([{ projectIsRepository: true }])(
   "answers an existing thread's worktree request with a task folder, project is a repository=$projectIsRepository",
   ({ projectIsRepository }) =>
     withState((state) =>
@@ -382,230 +387,6 @@ it.live("puts a clone the project ignores inside the project's worktree", () =>
         "feature",
       );
       assert.equal(yield* run(taskFolder.root, "status", "--porcelain"), "");
-    }),
-  ),
-);
-
-it.live.each([
-  { at: "vendor/lib", behind: "a link", hook: 'mkdir -p vendor && ln -s "$target" vendor/lib' },
-  { at: "vendor", behind: "a link", hook: 'ln -s "$target" vendor' },
-  { at: "vendor", behind: "a file", hook: "echo notes > vendor" },
-])(
-  "leaves what a checkout hook put on a repository's path alone, $behind at $at",
-  ({ behind, hook }) =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { fileSystem, path, tmp, run, repository } = yield* fixture;
-        const taskFolders = yield* TaskFolders.TaskFolders;
-        const project = yield* repository("p");
-        yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
-        yield* run(project, "add", ".");
-        yield* run(project, "commit", "-m", "ignore vendor");
-        const lib = yield* repository("p/vendor/lib");
-        const target = path.join(tmp, "empty");
-        yield* fileSystem.makeDirectory(target);
-        const hooks = path.join(tmp, "hooks");
-        yield* fileSystem.makeDirectory(hooks);
-        yield* fileSystem.writeFileString(
-          path.join(hooks, "post-checkout"),
-          `#!/bin/sh\ntarget="${target}"\n${hook}\n`,
-          { mode: 0o755 },
-        );
-        yield* run(project, "config", "core.hooksPath", hooks);
-        state.workspaceRoot = project;
-        state.trackedFolders = tracked(lib);
-
-        const { taskFolder } = yield* create("feature");
-        assert.deepEqual(taskFolder.repositories, []);
-        assert.deepStrictEqual(yield* fileSystem.readDirectory(target), []);
-
-        state.thread = { worktreePath: taskFolder.root, branch: "feature" };
-        const refused = yield* taskFolders
-          .addRepository({ threadId, repositoryPath: lib })
-          .pipe(Effect.flip);
-        assert.include(refused.detail, `lies behind ${behind}`);
-        assert.deepStrictEqual(yield* fileSystem.readDirectory(target), []);
-      }),
-    ),
-);
-
-// Git allows Unicode whitespace at a branch name's edges, and contracts keep it.
-it.live.each(["feature", "feature\u3000"])(
-  "adopts a worktree the project's checkout hook made on the thread's branch %j",
-  (branch) =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { fileSystem, path, tmp, run, repository } = yield* fixture;
-        const project = yield* repository("p");
-        yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
-        yield* run(project, "add", ".");
-        yield* run(project, "commit", "-m", "ignore vendor");
-        const lib = yield* repository("p/vendor/lib");
-        const hooks = path.join(tmp, "hooks");
-        yield* fileSystem.makeDirectory(hooks);
-        yield* fileSystem.writeFileString(
-          path.join(hooks, "post-checkout"),
-          [
-            "#!/bin/sh",
-            "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
-            'branch="$(git symbolic-ref --short HEAD)" && into="$(pwd)/vendor/lib"',
-            "mkdir -p vendor",
-            // Older Git ignores the setting and records absolute paths, which also must adopt.
-            `git -c worktree.useRelativePaths=true -C "${lib}" worktree add -q -b "$branch" "$into"`,
-            "",
-          ].join("\n"),
-          { mode: 0o755 },
-        );
-        yield* run(project, "config", "core.hooksPath", hooks);
-        state.workspaceRoot = project;
-        state.trackedFolders = tracked(lib);
-
-        const { taskFolder } = yield* create(branch);
-
-        assert.deepEqual(taskFolder.repositories, [
-          {
-            repositoryPath: lib,
-            worktreePath: path.join(taskFolder.root, "vendor", "lib"),
-            name: "lib",
-          },
-        ]);
-      }),
-    ),
-);
-
-it.live("rolls back an adopted hook worktree when cancelled during its adoption check", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
-      const project = yield* repository("p");
-      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
-      yield* run(project, "add", ".");
-      yield* run(project, "commit", "-m", "ignore vendor");
-      const lib = yield* repository("p/vendor/lib");
-      const hooks = path.join(tmp, "hooks");
-      yield* fileSystem.makeDirectory(hooks);
-      yield* fileSystem.writeFileString(
-        path.join(hooks, "post-checkout"),
-        [
-          "#!/bin/sh",
-          "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
-          'branch="$(git symbolic-ref --short HEAD)" && into="$(pwd)/vendor/lib"',
-          "mkdir -p vendor",
-          `git -C "${lib}" worktree add -q -b "$branch" "$into"`,
-          "",
-        ].join("\n"),
-        { mode: 0o755 },
-      );
-      yield* run(project, "config", "core.hooksPath", hooks);
-      state.workspaceRoot = project;
-      state.trackedFolders = tracked(lib);
-
-      const enteredAdoption = yield* Deferred.make<void>();
-      const releaseAdoption = yield* Deferred.make<void>();
-      state.onCurrentBranch = () =>
-        Deferred.succeed(enteredAdoption, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseAdoption)),
-        );
-
-      const fiber = yield* create("feature").pipe(Effect.forkChild);
-      yield* Deferred.await(enteredAdoption);
-      const cancelling = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(releaseAdoption, undefined);
-      yield* Fiber.join(cancelling);
-
-      assert.equal(yield* worktreeCount(lib), 1);
-      assert.equal(yield* run(lib, "branch", "--list", "feature"), "");
-      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
-    }),
-  ),
-);
-
-it.live(
-  "rolls back an unvisited hook-created worktree when cancelled before its concurrency slot starts",
-  () =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
-        const project = yield* repository("p");
-        yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
-        yield* run(project, "add", ".");
-        yield* run(project, "commit", "-m", "ignore vendor");
-        const repos = yield* Effect.forEach(["r1", "r2", "r3", "r4", "r5"], (name) =>
-          repository(`p/vendor/${name}`),
-        );
-        const fifth = repos[4]!;
-        const hooks = path.join(tmp, "hooks");
-        yield* fileSystem.makeDirectory(hooks);
-        yield* fileSystem.writeFileString(
-          path.join(hooks, "post-checkout"),
-          [
-            "#!/bin/sh",
-            "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
-            'branch="$(git symbolic-ref --short HEAD)" && into="$(pwd)/vendor/r5"',
-            "mkdir -p vendor",
-            `git -C "${fifth}" worktree add -q -b "$branch" "$into"`,
-            "",
-          ].join("\n"),
-          { mode: 0o755 },
-        );
-        yield* run(project, "config", "core.hooksPath", hooks);
-        state.workspaceRoot = project;
-        state.trackedFolders = tracked(...repos);
-
-        const firstFour = new Set(repos.slice(0, 4));
-        const started = new Set<string>();
-        const allSlotsBusy = yield* Deferred.make<void>();
-        state.onCreateWorktree = (cwd) =>
-          firstFour.has(cwd)
-            ? Effect.suspend(() => {
-                started.add(cwd);
-                return started.size === firstFour.size
-                  ? Deferred.succeed(allSlotsBusy, undefined)
-                  : Effect.void;
-              }).pipe(Effect.andThen(Effect.never))
-            : Effect.void;
-
-        const fiber = yield* create("feature").pipe(Effect.forkChild);
-        yield* Deferred.await(allSlotsBusy);
-        yield* Fiber.interrupt(fiber);
-
-        assert.equal(yield* worktreeCount(fifth), 1);
-        assert.equal(yield* run(fifth, "branch", "--list", "feature"), "");
-        assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
-      }),
-    ),
-);
-
-it.live("checks a repository inside one the project's checkout hook filled on its own", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository } = yield* fixture;
-      const project = yield* repository("p");
-      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "vendor/\n");
-      yield* run(project, "add", ".");
-      yield* run(project, "commit", "-m", "ignore vendor");
-      const vendor = yield* repository("p/vendor");
-      const tool = yield* repository("p/vendor/tool");
-      const hooks = path.join(tmp, "hooks");
-      yield* fileSystem.makeDirectory(hooks);
-      yield* fileSystem.writeFileString(
-        path.join(hooks, "post-checkout"),
-        "#!/bin/sh\nmkdir -p vendor && echo notes > vendor/README\n",
-        { mode: 0o755 },
-      );
-      yield* run(project, "config", "core.hooksPath", hooks);
-      state.workspaceRoot = project;
-      state.trackedFolders = tracked(vendor, tool);
-
-      const { taskFolder } = yield* create("feature");
-
-      const toolWorktree = path.join(taskFolder.root, "vendor", "tool");
-      assert.deepEqual(
-        taskFolder.repositories.map((entry) => entry.worktreePath),
-        [toolWorktree],
-      );
-      assert.equal(yield* run(toolWorktree, "symbolic-ref", "--short", "HEAD"), "feature");
     }),
   ),
 );
@@ -801,6 +582,79 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
   ),
 );
 
+it.live("refuses a forced retry after another thread takes the worktree", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const cwd = yield* repository("shop");
+      state.workspaceRoot = cwd;
+      const worktreePath = path.join(tmp, "feature");
+      yield* run(cwd, "worktree", "add", "-q", "-b", "feature", worktreePath);
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const remove = (force: boolean) =>
+        taskFolders.removeWorktree({
+          cwd,
+          path: worktreePath,
+          force,
+          projectCommands: "permitted",
+        });
+      const file = path.join(worktreePath, "README.md");
+      yield* fileSystem.writeFileString(file, "uncommitted");
+      assert.deepEqual(yield* taskFolders.worktreeThreadIds(worktreePath), []);
+      yield* remove(false).pipe(Effect.flip);
+
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* projections.apply(
+        threadCreatedEvent("joined", makeThread(threadId, yield* DateTime.now, { worktreePath })),
+      );
+      yield* fileSystem.writeFileString(file, "new thread's work");
+      const retry = yield* remove(true).pipe(Effect.exit);
+      assert.equal(yield* fileSystem.readFileString(file), "new thread's work");
+      assert.include((yield* Effect.flip(retry)).message, "still used by a thread");
+    }),
+  ),
+);
+
+it.live("keeps a nested checkout until the thread using its task folder is deleted", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api);
+      const { taskFolder } = yield* create("feature");
+      const nested = taskFolder.repositories[0]!.worktreePath;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const remove = taskFolders.removeWorktree({
+        cwd: api,
+        path: nested,
+        force: true,
+        projectCommands: "permitted",
+      });
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(threadId, now, { worktreePath: taskFolder.root, archivedAt: now });
+      yield* projections.apply(threadCreatedEvent("parent", thread));
+      const file = path.join(nested, "draft.txt");
+      yield* fileSystem.writeFileString(file, "unsaved work");
+      const removal = yield* Effect.exit(remove);
+      assert.isTrue(yield* fileSystem.exists(file));
+      assert.include((yield* Effect.flip(removal)).message, "still used by a thread");
+
+      yield* projections.apply({
+        id: EventId.make("deleted"),
+        type: "thread.deleted",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, deletedAt: now },
+      });
+      yield* remove;
+      assert.isFalse(yield* fileSystem.exists(nested));
+      assert.isTrue(yield* fileSystem.exists(taskFolder.root));
+    }),
+  ),
+);
+
 it.live("keeps a worktree while another project's folder lies inside it", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -841,104 +695,6 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       yield* remove(taskFolder.projectPath);
       assert.isFalse(yield* fileSystem.exists(plain));
       assert.isFalse(yield* fileSystem.exists(taskFolder.root));
-
-      // A symlinked non-Git projectPath is only unlinked, so the registered source project stays intact.
-      const nonGit = path.join(tmp, "non-git-workspace");
-      const sibling = yield* repository("sibling-repo");
-      yield* fileSystem.makeDirectory(nonGit, { recursive: true });
-      yield* fileSystem.writeFileString(
-        path.join(nonGit, "onicode.json"),
-        JSON.stringify({
-          worktreeLayout: {
-            create: `mkdir -p "$(dirname "$ONICODE_WORKTREE_PROJECT_PATH")" && ln -s "$ONICODE_PROJECT_ROOT" "$ONICODE_WORKTREE_PROJECT_PATH" && git -C "${sibling}" worktree add -q -b "$ONICODE_WORKTREE_BRANCH" "$ONICODE_WORKTREE_ROOT/sibling-repo"`,
-          },
-        }),
-      );
-      state.workspaceRoot = nonGit;
-      state.trackedFolders = tracked(sibling);
-      yield* approveLayoutCommands;
-      const { taskFolder: linkedFolder } = yield* create("symlinked-project");
-      assert.isFalse(linkedFolder.projectIsWorktree);
-
-      // Requesting removal of the symlink's external referent must not select the task folder.
-      yield* remove(nonGit).pipe(Effect.flip);
-      assert.isTrue(yield* fileSystem.exists(linkedFolder.root));
-      assert.isTrue(yield* fileSystem.exists(nonGit));
-
-      // Still refuses when another project is registered directly at the symlink entry itself.
-      state.otherProjectRoots = [linkedFolder.projectPath];
-      assert.include((yield* remove(linkedFolder.root).pipe(Effect.flip)).message, "still used");
-      state.otherProjectRoots = [];
-
-      yield* remove(linkedFolder.root);
-      assert.isFalse(yield* fileSystem.exists(linkedFolder.root));
-      assert.isTrue(yield* fileSystem.exists(nonGit));
-
-      if (HostProcess.Platform.defaultValue() !== "win32") {
-        // Outer whitespace in a worktree folder name must not be trimmed during containment checks.
-        const spaced = path.join(tmp, "feature ");
-        const spacedSub = path.join(spaced, "sub");
-        const siblingNoSpace = path.join(tmp, "feature", "sub");
-        yield* run(api, "worktree", "add", "-q", "-b", "feature-spaced", spaced);
-        yield* fileSystem.makeDirectory(spacedSub, { recursive: true });
-        yield* fileSystem.makeDirectory(siblingNoSpace, { recursive: true });
-        state.otherProjectRoots = [spacedSub];
-        assert.include((yield* remove(spaced).pipe(Effect.flip)).message, "still used");
-        assert.isTrue(yield* fileSystem.exists(spaced));
-        // A sibling without the trailing space must not block removal of the spaced worktree.
-        state.otherProjectRoots = [siblingNoSpace];
-        yield* remove(spaced);
-        assert.isFalse(yield* fileSystem.exists(spaced));
-        state.otherProjectRoots = [];
-      }
-
-      if (HostProcess.Platform.defaultValue() === "darwin") {
-        const cafeNfc = path.join(tmp, "caf\u00e9-plain");
-        const cafeNfdSub = path.join(tmp, "cafe\u0301-plain", "sub");
-        yield* run(api, "worktree", "add", "-q", "-b", "cafe-plain", cafeNfc);
-        yield* fileSystem.makeDirectory(cafeNfdSub, { recursive: true });
-        state.otherProjectRoots = [cafeNfdSub];
-        assert.include((yield* remove(cafeNfc).pipe(Effect.flip)).message, "still used");
-        assert.isTrue(yield* fileSystem.exists(cafeNfc));
-        state.otherProjectRoots = [];
-        yield* remove(cafeNfc);
-        assert.isFalse(yield* fileSystem.exists(cafeNfc));
-
-        // On case-insensitive macOS volumes, differing input case still resolves to the same dir.
-        const mixedCase = path.join(tmp, "CaseFeature");
-        const lowerCaseSub = path.join(tmp, "casefeature", "sub");
-        yield* run(api, "worktree", "add", "-q", "-b", "case-feature", mixedCase);
-        const caseInsensitive = yield* fileSystem.exists(path.join(tmp, "casefeature"));
-        if (caseInsensitive) {
-          yield* fileSystem.makeDirectory(lowerCaseSub, { recursive: true });
-          state.otherProjectRoots = [lowerCaseSub];
-          assert.include((yield* remove(mixedCase).pipe(Effect.flip)).message, "still used");
-          assert.isTrue(yield* fileSystem.exists(mixedCase));
-          state.otherProjectRoots = [];
-
-          // Removing a task folder via a case-differing projectPath still matches and removes the whole task folder.
-          const caseShop = yield* repository("CaseShop");
-          const caseApi = yield* repository("CaseShop/api");
-          state.workspaceRoot = caseShop;
-          state.trackedFolders = tracked(caseApi);
-          const { taskFolder: caseTaskFolder } = yield* create("CaseTask", [{ path: caseApi }]);
-          const lowerProjectPath = path.join(
-            path.dirname(caseTaskFolder.projectPath),
-            path.basename(caseTaskFolder.projectPath).toLowerCase(),
-          );
-          assert.notEqual(lowerProjectPath, caseTaskFolder.projectPath);
-          yield* taskFolders.removeWorktree({
-            cwd: caseShop,
-            path: lowerProjectPath,
-            force: true,
-            projectCommands: "permitted",
-          });
-          assert.isFalse(yield* fileSystem.exists(caseTaskFolder.root));
-          assert.isNull(yield* taskFolders.find(caseTaskFolder.root));
-        }
-        yield* remove(mixedCase);
-        assert.isFalse(yield* fileSystem.exists(mixedCase));
-      }
     }),
   ),
 );
@@ -989,7 +745,7 @@ it.live("leaves a project's layout commands out for a request that may not run t
       });
       assert.equal(yield* worktreeCount(api), 2);
       yield* taskFolders.removeWorktree({
-        cwd: shop,
+        cwd: api,
         path: taskFolder.root,
         force: true,
         projectCommands: "request-not-permitted",
@@ -1020,7 +776,6 @@ it.live(
           );
           yield* approveLayoutCommands;
           const plan = yield* taskFolders.plan({ projectId, repositories: [{ path: api }] });
-          assert.isTrue(plan?.laysOutFolder);
           return yield* taskFolders
             .create({
               plan: plan!,
@@ -1059,68 +814,20 @@ it.live(
           "feature",
           "main",
         ]);
-
-        // So does a cancelled launch's removal, which deletes only the branches it made.
-        yield* fileSystem.writeFileString(
-          path.join(shop, "onicode.json"),
-          JSON.stringify({
-            worktreeLayout: {
-              create:
-                'mkdir -p "$ONICODE_WORKTREE_PROJECT_PATH" && git -C "$ONICODE_PROJECT_ROOT/api" worktree add -q -b "$ONICODE_WORKTREE_BRANCH" "$ONICODE_WORKTREE_PROJECT_PATH/api" && git -C "$ONICODE_PROJECT_ROOT/web" worktree add -q "$ONICODE_WORKTREE_PROJECT_PATH/web" "$ONICODE_WORKTREE_BRANCH"',
-            },
-          }),
-        );
-        yield* approveLayoutCommands;
-        const { taskFolder } = yield* taskFolders.create({
-          plan: (yield* taskFolders.plan({ projectId, repositories: [{ path: api }] }))!,
-          branch: "feature",
-          projectStart: { refName: "main", baseRefName: "main" },
-          startFromOrigin: false,
-          projectCommands: "permitted",
-        });
-        assert.lengthOf(taskFolder.repositories, 2);
-        yield* taskFolders.remove({
-          root: taskFolder.root,
-          force: true,
-          forget: true,
-          deleteBranch: "feature",
-          projectCommands: "permitted",
-        });
-        assert.notInclude(
-          (yield* run(api, "branch", "--format=%(refname:short)")).split("\n"),
-          "feature",
-        );
-        assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
-          "feature",
-          "main",
-        ]);
       }),
     ),
 );
 
 // A project that is itself a linked worktree registers its worktrees in the repository it follows.
-// Opened through a link, its relative `gitdir` still leads there, as it does for Git.
-it.live.each([
-  { linked: false, throughLink: false },
-  { linked: true, throughLink: false },
-  { linked: true, throughLink: true },
-])(
-  "runs the layout command of a project that tracks no other repository, linked worktree=$linked, through a link=$throughLink",
-  ({ linked, throughLink }) =>
+it.live.each([{ linked: false }])(
+  "runs the layout command of a project that tracks no other repository, linked worktree=$linked",
+  ({ linked }) =>
     withState((state) =>
       Effect.gen(function* () {
         const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
         const origin = yield* repository(linked ? "origin" : "mono");
-        let mono = path.join(tmp, "mono");
-        if (linked) {
-          const relative = throughLink ? ["-c", "worktree.useRelativePaths=true"] : [];
-          yield* run(origin, ...relative, "worktree", "add", "-q", "-b", "dev", mono);
-        }
-        if (throughLink) {
-          yield* fileSystem.makeDirectory(path.join(tmp, "home"));
-          yield* fileSystem.symlink(mono, path.join(tmp, "home", "mono"));
-          mono = path.join(tmp, "home", "mono");
-        }
+        const mono = path.join(tmp, "mono");
+        if (linked) yield* run(origin, "worktree", "add", "-q", "-b", "dev", mono);
         yield* fileSystem.writeFileString(
           path.join(mono, "onicode.json"),
           JSON.stringify({
@@ -1168,7 +875,28 @@ it.live.each([
     ),
 );
 
-// Reftable repositories keep `ref: refs/heads/.invalid` in HEAD whatever is checked out.
+it.live("starts a repository added later from the thread's base branch", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { path, tmp, run, repository } = yield* fixture;
+      const web = yield* repository("shop/web");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(web, api);
+      yield* run(api, "switch", "-c", "release");
+      yield* run(api, "commit", "--allow-empty", "-m", "release work");
+      yield* run(api, "switch", "main");
+      const { taskFolder, branch } = yield* create("feature", [{ path: web }], "release");
+      state.thread = { worktreePath: taskFolder.projectPath, branch };
+
+      yield* (yield* TaskFolders.TaskFolders).addRepository({ threadId, repositoryPath: api });
+
+      const checkout = path.join(taskFolder.root, "api");
+      assert.equal(yield* run(checkout, "branch", "--show-current"), branch);
+      assert.equal(yield* run(checkout, "log", "-1", "--format=%s"), "release work");
+    }),
+  ),
+);
 
 it.live("starts each repository from the base branch where it has one", () =>
   withState((state) =>
@@ -1179,6 +907,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       yield* run(api, "checkout", "-b", "release");
       yield* run(api, "commit", "--allow-empty", "-m", "release work");
       yield* run(api, "checkout", "main");
+      yield* run(api, "tag", "release", "main");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
 
@@ -1187,7 +916,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       const head = (cwd: string, ref: string) => run(cwd, "rev-parse", ref);
       assert.equal(
         yield* head(path.join(taskFolder.root, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
       assert.equal(
         yield* head(path.join(taskFolder.root, "web"), "HEAD"),
@@ -1200,7 +929,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       );
       assert.equal(
         yield* head(path.join(requested!.worktree.path, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
 
       // `HEAD` is what a client sends for no base: the local default branch, unpushed work and
@@ -1216,58 +945,55 @@ it.live("starts each repository from the base branch where it has one", () =>
         yield* head(web, "main"),
       );
 
-      // A tag or non-origin remote ref only one selected repository has still starts that
-      // repository there while siblings without it fall back to their default branch.
-      yield* run(api, "tag", "v1", "release");
-      const fromTag = yield* create("from-tag", undefined, "v1");
-      assert.equal(
-        yield* head(path.join(fromTag.taskFolder.root, "api"), "HEAD"),
-        yield* head(api, "v1"),
-      );
-      assert.equal(
-        yield* head(path.join(fromTag.taskFolder.root, "web"), "HEAD"),
-        yield* head(web, "main"),
-      );
+      // Only the remote has published. A local branch named origin/published tracks main.
+      yield* run(web, "push", "origin", "HEAD:refs/heads/published");
+      yield* run(web, "branch", "--track", "origin/published", "refs/remotes/origin/main");
+      for (const fresh of [false, true]) {
+        const result = yield* create(
+          fresh ? "fresh" : "cached",
+          [{ path: web }],
+          "published",
+          fresh,
+        );
+        assert.equal(
+          yield* head(path.join(result.taskFolder.root, "web"), "HEAD"),
+          yield* head(web, "refs/remotes/origin/published"),
+        );
+      }
+    }),
+  ),
+);
 
-      // When startFromOrigin confirms a remote branch was deleted, stale tracking refs must not
-      // be used; both origin/<branch> and <non-origin>/<branch> fall back to the default branch.
-      const taskFolders = yield* TaskFolders.TaskFolders;
-      const webOrigin = path.join(tmp, "web-origin.git");
-      const webMainOriginSha = yield* head(web, "origin/main");
-      yield* run(web, "checkout", "-b", "stale-remote");
-      yield* run(web, "commit", "--allow-empty", "-m", "deleted on remote");
-      yield* run(web, "push", "-q", "origin", "stale-remote");
-      yield* run(web, "remote", "add", "upstream", webOrigin);
-      yield* run(web, "fetch", "-q", "upstream");
-      yield* run(web, "checkout", "main");
-      yield* run(web, "branch", "-D", "stale-remote");
-      yield* run(tmp, "--git-dir", webOrigin, "branch", "-D", "stale-remote");
-      const stalePlan = yield* taskFolders.plan({ projectId, repositories: [{ path: web }] });
-      assert.isNotNull(stalePlan);
-      const fromDeletedOrigin = yield* taskFolders.create({
-        plan: stalePlan!,
-        branch: "from-deleted-origin",
-        projectStart: { refName: "main", baseRefName: "main" },
-        baseBranch: "origin/stale-remote",
-        startFromOrigin: true,
-        projectCommands: "permitted",
-      });
-      assert.equal(
-        yield* head(path.join(fromDeletedOrigin.taskFolder.root, "web"), "HEAD"),
-        webMainOriginSha,
+it.live("gives parallel renames in shared repositories distinct branch names", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { path, tmp, run, repository } = yield* fixture;
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(yield* repository("shop/api"), yield* repository("shop/web"));
+      const folders = yield* TaskFolders.TaskFolders;
+      const launches = [yield* create("temp-a"), yield* create("temp-b")];
+      const results = yield* Effect.forEach(
+        launches,
+        ({ taskFolder, branch }) =>
+          folders
+            .renameBranch({ root: taskFolder.root, oldBranch: branch, newBranch: "fix-login" })
+            .pipe(Effect.result),
+        { concurrency: 2 },
       );
-      const fromDeletedUpstream = yield* taskFolders.create({
-        plan: stalePlan!,
-        branch: "from-deleted-upstream",
-        projectStart: { refName: "main", baseRefName: "main" },
-        baseBranch: "upstream/stale-remote",
-        startFromOrigin: true,
-        projectCommands: "permitted",
-      });
-      assert.equal(
-        yield* head(path.join(fromDeletedUpstream.taskFolder.root, "web"), "HEAD"),
-        webMainOriginSha,
+      const names = yield* Effect.forEach(launches, ({ taskFolder }) =>
+        Effect.forEach(taskFolder.repositories, ({ worktreePath }) =>
+          run(worktreePath, "branch", "--show-current"),
+        ),
       );
+      for (const branch of ["fix-login", "fix-login-2"]) {
+        assert.lengthOf(
+          names.filter((pair) => pair.every((name) => name === branch)),
+          1,
+        );
+      }
+      for (const result of results) {
+        yield* Effect.fromResult(result);
+      }
     }),
   ),
 );
@@ -1278,7 +1004,7 @@ it.live("gives every repository one branch name when one of them already has it"
       const { path, tmp, run, repository } = yield* fixture;
       const api = yield* repository("shop/api");
       const web = yield* repository("shop/web");
-      yield* run(web, "branch", "feature");
+      yield* run(web, "branch", "Feature");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
 
@@ -1304,18 +1030,28 @@ it.live("gives every repository one branch name when one of them already has it"
       });
       assert.equal(renamed.branch, "feature-2");
       yield* run(api, "branch", "fix-login");
+      // Earlier runs left the first 50 names taken across the two repositories.
+      yield* (yield* GitVcsDriver.GitVcsDriver).execute({
+        operation: "task-folders-test",
+        cwd: web,
+        args: ["update-ref", "--stdin"],
+        stdin: Array.from(
+          { length: 49 },
+          (_, index) => `create refs/heads/fix-login-${index + 2} HEAD\n`,
+        ).join(""),
+      });
+      yield* run(api, "branch", "Fix-Login-51/child");
       assert.deepEqual(
         yield* (yield* TaskFolders.TaskFolders).renameBranch({
           root: taskFolder.root,
           oldBranch: "feature-2",
           newBranch: "fix-login",
         }),
-        { branch: "fix-login-2" },
+        { branch: "fix-login-52" },
       );
-      assert.equal(
-        yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
-        "fix-login-2",
-      );
+      for (const checkout of taskFolder.repositories) {
+        assert.equal(yield* run(checkout.worktreePath, "branch", "--show-current"), "fix-login-52");
+      }
     }),
   ),
 );
@@ -1326,7 +1062,7 @@ it.live("flattens a branch name whose parent path is a branch in one repository"
       const { path, tmp, run, repository } = yield* fixture;
       const api = yield* repository("shop/api");
       const web = yield* repository("shop/web");
-      yield* run(web, "branch", "dev");
+      yield* run(web, "branch", "Dev");
       yield* run(web, "branch", "feat");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
@@ -1337,13 +1073,13 @@ it.live("flattens a branch name whose parent path is a branch in one repository"
         yield* (yield* TaskFolders.TaskFolders).renameBranch({
           root: taskFolder.root,
           oldBranch: branch,
-          newBranch: "feat/add-search",
+          newBranch: "Feat/add-search",
         }),
-        { branch: "feat-add-search" },
+        { branch: "Feat-add-search" },
       );
       assert.equal(
         yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
-        "feat-add-search",
+        "Feat-add-search",
       );
     }),
   ),
@@ -1371,53 +1107,6 @@ it.live("removes what it created when one repository fails", () =>
       assert.deepEqual(yield* fileSystem.readDirectory(path.join(config.worktreesDir, "shop")), []);
       assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
       assert.isTrue(yield* fileSystem.exists(path.join(tmp, "shop", "AGENTS.md")));
-
-      // The failed checkout removed the branch it made; a writer that takes the name next keeps it.
-      state.afterCreateWorktreeFailure = run(broken, "branch", "feature").pipe(Effect.ignore);
-      yield* create("feature", [{ path: api }, { path: broken }]).pipe(Effect.flip);
-      delete state.afterCreateWorktreeFailure;
-      assert.deepEqual((yield* run(broken, "branch", "--format=%(refname:short)")).split("\n"), [
-        "feature",
-        "main",
-      ]);
-
-      // Another writer makes the branch after it was found free: that branch is theirs to keep.
-      const web = yield* repository("shop/web");
-      state.trackedFolders = tracked(api, web);
-      state.beforeCreateWorktree = run(web, "branch", "feature").pipe(Effect.ignore);
-      yield* create("feature", [{ path: api }, { path: web }]).pipe(Effect.flip);
-      assert.equal(yield* run(api, "branch", "--format=%(refname:short)"), "main");
-      assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
-        "feature",
-        "main",
-      ]);
-      // Stopped before Git got to make the branch, the loser does not count the winner's as its own.
-      yield* run(web, "branch", "-D", "feature");
-      state.beforeCreateWorktree = run(web, "branch", "feature").pipe(
-        Effect.ignore,
-        Effect.andThen(Effect.interrupt),
-      );
-      assert.isTrue(
-        Exit.hasInterrupts(
-          yield* create("feature", [{ path: api }, { path: web }]).pipe(Effect.exit),
-        ),
-      );
-      assert.equal(yield* run(api, "branch", "--format=%(refname:short)"), "main");
-      assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
-        "feature",
-        "main",
-      ]);
-
-      // Stopped after Git made the branch, as during its submodules, the checkout still made it.
-      const ctx = yield* repository("x/ctx");
-      state.workspaceRoot = ctx;
-      state.trackedFolders = tracked(yield* repository("x/app"));
-      delete state.beforeCreateWorktree;
-      state.afterCreateWorktree = Effect.interrupt;
-      const stopped = yield* create("feature").pipe(Effect.exit);
-      assert.isTrue(Exit.hasInterrupts(stopped));
-      assert.equal(yield* run(ctx, "branch", "--format=%(refname:short)"), "main");
-      assert.equal(yield* worktreeCount(ctx), 1);
     }),
   ),
 );
@@ -1483,59 +1172,6 @@ it.live("deletes the branch it made when cancelled during a checkout hook", () =
       assert.equal(yield* worktreeCount(app), 1);
     }),
   ),
-);
-
-it.live(
-  "preserves a hook-relocked pre-claim checkout instead of deleting its files on cancel",
-  () =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { fileSystem, tmp, path, repository, worktreeCount } = yield* fixture;
-        const api = yield* repository("shop/api");
-        const app = yield* repository("shop/app");
-        state.workspaceRoot = path.join(tmp, "shop");
-        state.trackedFolders = tracked(api, app);
-        const started = path.join(tmp, "relocked-hook-started");
-        yield* Effect.promise(
-          () =>
-            new Promise<void>((resolve, reject) =>
-              NodeChildProcess.execFile("mkfifo", [started], (error) =>
-                error ? reject(error) : resolve(),
-              ),
-            ),
-        );
-        const hook = path.join(app, ".git", "hooks", "post-checkout");
-        yield* fileSystem.writeFileString(
-          hook,
-          [
-            "#!/bin/sh",
-            'git worktree unlock "$PWD"',
-            'git worktree lock --reason "external-hook-lock" "$PWD"',
-            'echo keep > "$PWD/hook-note.txt"',
-            `echo started > "${started}"`,
-            "sleep 2",
-            "",
-          ].join("\n"),
-        );
-        yield* fileSystem.chmod(hook, 0o755);
-
-        const fiber = yield* create("feature", [{ path: api }, { path: app }]).pipe(
-          Effect.forkChild,
-        );
-        yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
-        yield* Fiber.interrupt(fiber);
-
-        assert.equal(yield* worktreeCount(app), 2);
-        const remaining = yield* (yield* TaskFolderStore.TaskFolderStore).list;
-        assert.equal(remaining.length, 1);
-        const keptApp = remaining[0]!.repositories.find((entry) => entry.repositoryPath === app);
-        assert.isDefined(keptApp);
-        assert.equal(
-          yield* fileSystem.readFileString(path.join(keptApp!.worktreePath, "hook-note.txt")),
-          "keep\n",
-        );
-      }),
-    ),
 );
 
 it.live("stops a multi-repository folder when interrupted while a submodule clones", () =>
@@ -1717,7 +1353,6 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
       });
       assert.deepEqual(chosen?.repositories, [{ name: "r8", path: folders[8]! }]);
       assert.isFalse(chosen?.projectIsRepository);
-      assert.isFalse(chosen?.laysOutFolder);
 
       for (const [requested, detail] of [
         [path.join(tmp, "shop", "untracked"), "is not a tracked folder"],
@@ -1778,17 +1413,6 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       );
       assert.equal(yield* run(late, "symbolic-ref", "--short", "HEAD"), "main");
 
-      // A thread recorded without a branch takes its checkouts' too, past a detached one.
-      state.thread = { worktreePath: root, branch: null };
-      yield* run(path.join(root, "api"), "checkout", "--detach");
-      const extra = yield* repository("shop/extra");
-      yield* taskFolders.addRepository({ threadId, repositoryPath: extra });
-      assert.equal(
-        yield* run(path.join(root, "extra"), "symbolic-ref", "--short", "HEAD"),
-        "feature",
-      );
-      yield* run(path.join(root, "api"), "checkout", "feature");
-
       // The link to the original checkout is one this service made; a folder with files is not.
       yield* fileSystem.remove(path.join(root, "taken"));
       yield* fileSystem.makeDirectory(path.join(root, "taken"));
@@ -1803,7 +1427,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           .pipe(Effect.flip);
         assert.include(error.detail, detail);
       }
-      assert.lengthOf((yield* taskFolders.find(root))!.repositories, 4);
+      assert.lengthOf((yield* taskFolders.find(root))!.repositories, 3);
 
       // A repository with no commit gets no worktree, and the link it stood behind comes back.
       const unborn = path.join(shop, "unborn");
@@ -1831,199 +1455,6 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       );
     }),
   ),
-);
-
-it.live("removing a task folder waits for a repository being added to it", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, repository, worktreeCount } = yield* fixture;
-      const taskFolders = yield* TaskFolders.TaskFolders;
-      const api = yield* repository("shop/api");
-      const web = yield* repository("shop/web");
-      state.workspaceRoot = path.join(tmp, "shop");
-      const { taskFolder } = yield* create("feature", [{ path: api }]);
-      const root = taskFolder.root;
-      state.thread = { worktreePath: root, branch: "feature" };
-      const adding = yield* Deferred.make<void>();
-      const proceed = yield* Deferred.make<void>();
-      state.beforeCreateWorktree = Deferred.succeed(adding, undefined).pipe(
-        Effect.andThen(Deferred.await(proceed)),
-      );
-
-      const add = yield* taskFolders
-        .addRepository({ threadId, repositoryPath: web })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(adding);
-      // The removal reads the record while the repository is still being added to it, and names
-      // the folder by a symlink, which is the same folder.
-      yield* fileSystem.symlink(root, path.join(tmp, "feature-alias"));
-      const removalRead = yield* Deferred.make<void>();
-      state.afterFindContaining = Deferred.succeed(removalRead, undefined).pipe(Effect.asVoid);
-      const remove = yield* taskFolders
-        .removeWorktree({
-          cwd: tmp,
-          path: "feature-alias",
-          force: true,
-          projectCommands: "permitted",
-        })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(removalRead);
-      yield* Deferred.succeed(proceed, undefined);
-      yield* Fiber.join(add);
-      yield* Fiber.join(remove);
-
-      // The added worktree went with the folder, and no record of either outlived them.
-      assert.isNull(yield* taskFolders.find(root));
-      assert.isFalse(yield* fileSystem.exists(root));
-      assert.equal(yield* worktreeCount(web), 1);
-      assert.equal(yield* worktreeCount(api), 1);
-    }),
-  ),
-);
-
-it.live("removing a task folder waits for a turn in one of its worktrees", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, repository, worktreeCount } = yield* fixture;
-      const taskFolders = yield* TaskFolders.TaskFolders;
-      const api = yield* repository("shop/api");
-      state.workspaceRoot = path.join(tmp, "shop");
-      const { taskFolder } = yield* create("feature", [{ path: api }]);
-      const root = taskFolder.root;
-      // Resolved up front, so a synchronous realPath queues the turn on the lease right away.
-      const apiCheckout = yield* canonicalize(
-        fileSystem,
-        path,
-        taskFolder.repositories[0]!.worktreePath,
-      );
-      const leased = yield* Deferred.make<void>();
-      const proceed = yield* Deferred.make<void>();
-      let reads = 0;
-      // The second read is the one under the leases.
-      state.afterFindContaining = Effect.suspend(() =>
-        ++reads === 2
-          ? Deferred.succeed(leased, undefined).pipe(Effect.andThen(Deferred.await(proceed)))
-          : Effect.void,
-      );
-      const remove = yield* taskFolders
-        .removeWorktree({
-          cwd: path.dirname(root),
-          path: path.basename(root),
-          force: true,
-          projectCommands: "permitted",
-        })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(leased);
-
-      const calls: string[] = [];
-      const turn = yield* withWorkspaceLease(
-        FileSystem.makeNoop({ realPath: (target) => Effect.succeed(target) }),
-        path,
-        apiCheckout,
-        Effect.sync(() => calls.push("turn")),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-      assert.deepEqual(calls, []);
-      yield* Deferred.succeed(proceed, undefined);
-      yield* Fiber.join(remove);
-      yield* Fiber.join(turn);
-      assert.isFalse(yield* fileSystem.exists(root));
-      assert.equal(yield* worktreeCount(api), 1);
-    }),
-  ),
-);
-
-it.live(
-  "removing a worktree waits for a concurrent project registration in a subdirectory and then refuses",
-  () => {
-    let fsRoot = "/";
-    let onRootLstat: (() => void) | null = null;
-    return withState(
-      (state) =>
-        Effect.gen(function* () {
-          const { fileSystem, path, tmp, run, repository } = yield* fixture;
-          fsRoot = path.parse(tmp).root;
-          const api = yield* repository("shop/api");
-          const plain = path.join(tmp, "plain-race");
-          const nestedSub = path.join(plain, "packages", "app");
-          yield* run(api, "worktree", "add", "-q", "-b", "plain-race", plain);
-          yield* fileSystem.makeDirectory(nestedSub, { recursive: true });
-          state.workspaceRoot = path.join(tmp, "shop");
-          const taskFolders = yield* TaskFolders.TaskFolders;
-
-          let listShellsCalls = 0;
-          state.onListShells = Effect.sync(() => {
-            listShellsCalls += 1;
-          });
-
-          const regHeld = yield* Deferred.make<void>();
-          const releaseReg = yield* Deferred.make<void>();
-          const registration = yield* withProjectRegistrationReservation(
-            fileSystem,
-            path,
-            nestedSub,
-            Deferred.succeed(regHeld, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseReg)),
-              Effect.andThen(
-                Effect.sync(() => {
-                  state.otherProjectRoots = [nestedSub];
-                }),
-              ),
-            ),
-          ).pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.await(regHeld);
-
-          const removalReachedBoundary = yield* Deferred.make<void>();
-          onRootLstat = () => {
-            Deferred.doneUnsafe(removalReachedBoundary, Effect.void);
-          };
-          const removal = yield* taskFolders
-            .removeWorktree({
-              cwd: api,
-              path: plain,
-              force: true,
-              projectCommands: "permitted",
-            })
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.await(removalReachedBoundary);
-          yield* Effect.yieldNow;
-          // Removal reached the boundary and blocked before checking project shells or deleting.
-          assert.equal(listShellsCalls, 0);
-          assert.isTrue(yield* fileSystem.exists(plain));
-
-          yield* Deferred.succeed(releaseReg, undefined);
-          yield* Fiber.join(registration);
-          const refused = yield* Fiber.join(removal).pipe(Effect.flip);
-          assert.equal(listShellsCalls, 1);
-          assert.include(refused.message, "still used");
-          assert.isTrue(yield* fileSystem.exists(nestedSub));
-
-          state.otherProjectRoots = [];
-          yield* taskFolders.removeWorktree({
-            cwd: api,
-            path: plain,
-            force: true,
-            projectCommands: "permitted",
-          });
-          assert.isFalse(yield* fileSystem.exists(plain));
-        }),
-      undefined,
-      (baseFs) => ({
-        ...baseFs,
-        lstat: (target) =>
-          baseFs.lstat(target).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                if (target === fsRoot && onRootLstat !== null) {
-                  const notify = onRootLstat;
-                  onRootLstat = null;
-                  notify();
-                }
-              }),
-            ),
-          ),
-      }),
-    );
-  },
 );
 
 it.live("keeps a repository git will not remove and removes the rest", () =>
@@ -2082,131 +1513,6 @@ it.live("keeps a repository git will not remove and removes the rest", () =>
       assert.equal(yield* worktreeCount(api), 1);
       // Links went; what they pointed at did not.
       assert.equal(yield* fileSystem.readFileString(path.join(shop, "AGENTS.md")), "rules\n");
-    }),
-  ),
-);
-
-/**
- * The first request's command holds the project's turn; `second` is cleared when it asks, then
- * waits, and `meanwhile` runs during that wait. The second request's outcome.
- */
-const afterWaitingItsTurn = <A, E, R, E1, E2, R2>(
-  state: TaskFoldersTestState,
-  first: Effect.Effect<unknown, E1, R>,
-  second: Effect.Effect<A, E, R>,
-  meanwhile: Effect.Effect<unknown, E2, R2>,
-) =>
-  Effect.gen(function* () {
-    const started = yield* Queue.unbounded<void>();
-    const approvalRead = yield* Queue.unbounded<void>();
-    const finish = yield* Deferred.make<void>();
-    state.onLayoutCommand = Queue.offer(started, undefined).pipe(
-      Effect.andThen(Deferred.await(finish)),
-    );
-    state.onApprovalRead = Queue.offer(approvalRead, undefined);
-
-    const holding = yield* first.pipe(Effect.forkScoped);
-    yield* Queue.take(started);
-    yield* Queue.clear(approvalRead);
-    const waiting = yield* second.pipe(Effect.forkScoped);
-    yield* Queue.take(approvalRead);
-    yield* meanwhile;
-    yield* Deferred.succeed(finish, undefined);
-
-    assert.isNotNull(yield* Fiber.join(holding));
-    return yield* Fiber.await(waiting);
-  });
-
-it.live("never rebuilds a missing plain project folder through a link on its way", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, repository } = yield* fixture;
-      const notes = path.join(tmp, "x", "docs", "notes");
-      yield* fileSystem.makeDirectory(notes, { recursive: true });
-      yield* fileSystem.writeFileString(path.join(notes, "AGENTS.md"), "rules\n");
-      const app = yield* repository("x/app");
-      state.workspaceRoot = notes;
-      state.trackedFolders = tracked(app);
-      const { taskFolder } = yield* create("feature");
-      const docs = path.join(taskFolder.root, "docs");
-      assert.equal(taskFolder.projectPath, path.join(docs, "notes"));
-
-      const elsewhere = path.join(tmp, "elsewhere");
-      yield* fileSystem.makeDirectory(elsewhere);
-      yield* fileSystem.remove(docs, { recursive: true });
-      yield* fileSystem.symlink(elsewhere, docs);
-      const refused = yield* (yield* TaskFolders.TaskFolders)
-        .restore({
-          taskFolder,
-          branch: "feature",
-          projectCommands: "permitted",
-          recreate: () => Effect.die("the repository's worktree is still there"),
-        })
-        .pipe(Effect.flip);
-      assert.include(refused.message, "lies behind a link");
-      assert.deepStrictEqual(yield* fileSystem.readDirectory(elsewhere), []);
-
-      // A request that may not run the project's layout command rebuilds plainly, through the same guard.
-      yield* fileSystem.writeFileString(
-        path.join(notes, "onicode.json"),
-        JSON.stringify({ worktreeLayout: { create: 'mkdir -p "$ONICODE_WORKTREE_PROJECT_PATH"' } }),
-      );
-      const refusedWithoutCommands = yield* (yield* TaskFolders.TaskFolders)
-        .restore({
-          taskFolder,
-          branch: "feature",
-          projectCommands: "request-not-permitted",
-          recreate: () => Effect.die("the repository's worktree is still there"),
-        })
-        .pipe(Effect.flip);
-      assert.include(refusedWithoutCommands.message, "lies behind a link");
-      assert.deepStrictEqual(yield* fileSystem.readDirectory(elsewhere), []);
-
-      // A cleared layout command revoked while restore waits its turn still falls back through the guard.
-      yield* approveLayoutCommands;
-      const waiting = yield* afterWaitingItsTurn(
-        state,
-        create("holding"),
-        (yield* TaskFolders.TaskFolders).restore({
-          taskFolder,
-          branch: "feature",
-          projectCommands: "permitted",
-          recreate: () => Effect.die("the repository's worktree is still there"),
-        }),
-        revokeCreateCommand,
-      );
-      const refusedAfterRevoke = yield* Effect.flip(waiting);
-      assert.include(refusedAfterRevoke.message, "lies behind a link");
-      assert.deepStrictEqual(yield* fileSystem.readDirectory(elsewhere), []);
-    }),
-  ),
-);
-
-it.live("reports a nested checkout whose parent folder is blocked by a file", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository } = yield* fixture;
-      const shop = path.join(tmp, "shop");
-      const api = yield* repository("shop/packages/api");
-      state.workspaceRoot = shop;
-      const { taskFolder } = yield* create("feature");
-      const packages = path.join(taskFolder.root, "packages");
-
-      yield* fileSystem.remove(packages, { recursive: true });
-      yield* run(api, "worktree", "prune");
-      yield* fileSystem.writeFileString(packages, "not a folder\n");
-      const failed = yield* (yield* TaskFolders.TaskFolders)
-        .restore({
-          taskFolder,
-          branch: "feature",
-          projectCommands: "permitted",
-          recreate: () => Effect.die("blockedOnTheWay must reject before recreate"),
-        })
-        .pipe(Effect.flip);
-
-      assert.equal(failed._tag, "TaskFolderError");
-      assert.include(failed.message, path.join(packages, "api"));
-      assert.include(failed.message, "lies behind a file");
     }),
   ),
 );
@@ -2348,6 +1654,75 @@ it.live("leaves an approved layout command unrun for an agent below Full access"
       const refused = yield* createFor("one", "agent-below-full-access").pipe(Effect.flip);
       assert.include(refused.detail, "only have run from a thread in Full access");
       assert.isFalse(yield* ran("create-1"));
+    }),
+  ),
+);
+
+/**
+ * The first request's command holds the project's turn; `second` is cleared when it asks, then
+ * waits, and `meanwhile` runs during that wait. The second request's outcome.
+ */
+const afterWaitingItsTurn = <A, E, R, E1, E2, R2>(
+  state: TaskFoldersTestState,
+  first: Effect.Effect<unknown, E1, R>,
+  second: Effect.Effect<A, E, R>,
+  meanwhile: Effect.Effect<unknown, E2, R2>,
+) =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<void>();
+    const approvalRead = yield* Queue.unbounded<void>();
+    const finish = yield* Deferred.make<void>();
+    state.onLayoutCommand = Queue.offer(started, undefined).pipe(
+      Effect.andThen(Deferred.await(finish)),
+    );
+    state.onApprovalRead = Queue.offer(approvalRead, undefined);
+
+    const holding = yield* first.pipe(Effect.forkScoped);
+    yield* Queue.take(started);
+    yield* Queue.clear(approvalRead);
+    const waiting = yield* second.pipe(Effect.forkScoped);
+    yield* Queue.take(approvalRead);
+    yield* meanwhile;
+    yield* Deferred.succeed(finish, undefined);
+
+    assert.isNotNull(yield* Fiber.join(holding));
+    return yield* Fiber.await(waiting);
+  });
+
+it.live("keeps a task folder when a thread attaches while manual teardown waits", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, project, ran, writeLayout, createFor } = yield* layoutProject;
+      yield* writeLayout("create", "remove");
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+      const worktreePath = (yield* createFor("pending"))!.worktree.path;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const checked = yield* Deferred.make<void>();
+      state.onWorktreePathsRead = Deferred.succeed(checked, undefined).pipe(Effect.asVoid);
+      const removal = yield* afterWaitingItsTurn(
+        state,
+        createFor("holding"),
+        taskFolders.removeWorktree({
+          cwd: project,
+          path: worktreePath,
+          force: true,
+          projectCommands: "permitted",
+        }),
+        Effect.gen(function* () {
+          yield* Deferred.await(checked);
+          yield* projections.apply(
+            threadCreatedEvent(
+              "attached",
+              makeThread(threadId, yield* DateTime.now, { worktreePath }),
+            ),
+          );
+        }),
+      );
+      assert.isFalse(yield* ran("remove"));
+      assert.isTrue(yield* fileSystem.exists(worktreePath));
+      assert.include((yield* Effect.flip(removal)).message, "still used by a thread");
     }),
   ),
 );

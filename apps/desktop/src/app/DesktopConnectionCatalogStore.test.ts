@@ -3,10 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ConnectionCatalogDocument } from "@onicode/client-runtime/platform";
 import { EnvironmentId, type PersistedSavedEnvironmentRecord } from "@onicode/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
@@ -31,15 +29,12 @@ const encodeLegacySavedEnvironments = Schema.encodeEffect(
   ),
 );
 // `key` models Electron's os_crypt key: replacing it orphans everything encrypted before.
-function layerSafeStorageFor(
-  available: boolean | Effect.Effect<boolean>,
-  key: Ref.Ref<string> | null = null,
-) {
+function layerSafeStorageFor(available: boolean, key: Ref.Ref<string> | null = null) {
   const prefix = Effect.gen(function* () {
     return key === null ? "encrypted:" : `encrypted:${yield* Ref.get(key)}:`;
   });
   return Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
-    isEncryptionAvailable: typeof available === "boolean" ? Effect.succeed(available) : available,
+    isEncryptionAvailable: Effect.succeed(available),
     encryptString: (value) =>
       prefix.pipe(Effect.map((current) => textEncoder.encode(`${current}${value}`))),
     decryptString: (value) => {
@@ -60,7 +55,7 @@ function layerSafeStorageFor(
 
 function layerFor(
   baseDir: string,
-  encryptionAvailable: boolean | Effect.Effect<boolean> = true,
+  encryptionAvailable = true,
   key: Ref.Ref<string> | null = null,
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
 ) {
@@ -99,7 +94,7 @@ function layerFor(
 
 const withStore = <A, E, R>(
   effect: Effect.Effect<A, E, R | DesktopConnectionCatalogStore.DesktopConnectionCatalogStore>,
-  encryptionAvailable: boolean | Effect.Effect<boolean> = true,
+  encryptionAvailable = true,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -111,7 +106,7 @@ const withStore = <A, E, R>(
 
 describe("DesktopConnectionCatalogStore", () => {
   const emptyCatalog =
-    '{"schemaVersion":1,"targets":[],"profiles":[],"credentials":[],"disabledEnvironmentIds":[]}';
+    '{"schemaVersion":1,"targets":[],"profiles":[],"credentials":[],"remoteDpopTokens":[],"disabledEnvironmentIds":[]}';
 
   it.effect("persists and reads an encrypted connection catalog", () =>
     withStore(
@@ -136,25 +131,22 @@ describe("DesktopConnectionCatalogStore", () => {
     ),
   );
 
-  it.effect(
-    "reads an empty catalog without asking secure storage, which can wait on the user",
-    () =>
-      withStore(
-        Effect.gen(function* () {
-          const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-          assert.deepStrictEqual(yield* store.get, Option.none());
-        }),
-        Effect.die("secure storage was asked"),
-      ),
-  );
-
-  it.effect("migrates legacy SSH, bearer profile, and credential data", () =>
+  it.effect("migrates legacy relay, SSH, bearer profile, and credential data", () =>
     withStore(
       Effect.gen(function* () {
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const records: readonly PersistedSavedEnvironmentRecord[] = [
+          {
+            environmentId: EnvironmentId.make("relay-environment"),
+            label: "Relay",
+            httpBaseUrl: "https://relay.example.com/",
+            wsBaseUrl: "wss://relay.example.com/",
+            createdAt: "2026-06-01T00:00:00.000Z",
+            lastConnectedAt: null,
+            relayManaged: { relayUrl: "https://relay-control.example.com/" },
+          },
           {
             environmentId: EnvironmentId.make("ssh-environment"),
             label: "SSH",
@@ -203,14 +195,18 @@ describe("DesktopConnectionCatalogStore", () => {
         }
         const catalog = yield* decodeConnectionCatalog(migrated.value);
 
-        assert.equal(catalog.targets.length, 2);
         assert.deepInclude(catalog.targets[0], {
+          _tag: "RelayConnectionTarget",
+          environmentId: EnvironmentId.make("relay-environment"),
+          label: "Relay",
+        });
+        assert.deepInclude(catalog.targets[1], {
           _tag: "SshConnectionTarget",
           environmentId: EnvironmentId.make("ssh-environment"),
           label: "SSH",
           connectionId: "ssh:ssh-environment",
         });
-        assert.deepInclude(catalog.targets[1], {
+        assert.deepInclude(catalog.targets[2], {
           _tag: "BearerConnectionTarget",
           environmentId: EnvironmentId.make("bearer-environment"),
           label: "Bearer",
@@ -284,71 +280,12 @@ describe("DesktopConnectionCatalogStore", () => {
         }
         return backups;
       });
-      const backups = yield* findBackups;
-      assert.equal(backups.length, 1);
-      assert.deepStrictEqual(yield* store.takeResetBackupPath, Option.some(backups[0]!));
-      assert.deepStrictEqual(yield* store.takeResetBackupPath, Option.none());
-      assert.deepStrictEqual(yield* store.get, Option.none());
-      assert.deepStrictEqual(yield* store.takeResetBackupPath, Option.none());
+      assert.equal((yield* findBackups).length, 1);
 
       const fresh = '{"schemaVersion":1,"targets":[],"profiles":[]}';
       assert.isTrue(yield* store.set(fresh));
       assert.deepStrictEqual(yield* store.get, Option.some(fresh));
       assert.equal((yield* findBackups).length, 1);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("announces a reset once when concurrent reads both find no backup", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "oni-desktop-connection-catalog-test-",
-      });
-      const key = yield* Ref.make("original-key");
-      const writer = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
-        Effect.provide(layerFor(baseDir, true, key)),
-      );
-      assert.isTrue(yield* writer.set(emptyCatalog));
-      const readerKey = yield* Ref.make("regenerated-key");
-      const checks = yield* Ref.make(0);
-      const firstChecked = yield* Deferred.make<void>();
-      const bothChecked = yield* Deferred.make<void>();
-      const taken = yield* Deferred.make<void>();
-      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
-        Effect.provide(
-          layerFor(
-            baseDir,
-            true,
-            readerKey,
-            Layer.succeed(FileSystem.FileSystem, {
-              ...fileSystem,
-              exists: (entryPath) =>
-                entryPath.endsWith(".undecryptable")
-                  ? Effect.gen(function* () {
-                      const exists = yield* fileSystem.exists(entryPath);
-                      if ((yield* Ref.updateAndGet(checks, (count) => count + 1)) === 1) {
-                        yield* Deferred.succeed(firstChecked, undefined);
-                        yield* Deferred.await(bothChecked);
-                      } else {
-                        yield* Deferred.succeed(bothChecked, undefined);
-                        yield* Deferred.await(taken);
-                      }
-                      return exists;
-                    })
-                  : fileSystem.exists(entryPath),
-            }),
-          ),
-        ),
-      );
-      // The first read to check is the one joined first, before the other may finish.
-      const first = yield* Effect.forkChild(store.get);
-      yield* Deferred.await(firstChecked);
-      const second = yield* Effect.forkChild(store.get);
-      assert.deepStrictEqual(yield* Fiber.join(first), Option.none());
-      assert.isTrue(Option.isSome(yield* store.takeResetBackupPath));
-      yield* Deferred.succeed(taken, undefined);
-      assert.deepStrictEqual(yield* Fiber.join(second), Option.none());
-      assert.deepStrictEqual(yield* store.takeResetBackupPath, Option.none());
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -374,7 +311,7 @@ describe("DesktopConnectionCatalogStore", () => {
         const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
         assert.isTrue(
           yield* store.set(
-            '{"schemaVersion":1,"targets":[{"_tag":"FutureConnectionTarget","environmentId":"remote"}],"profiles":[],"credentials":[],"disabledEnvironmentIds":[]}',
+            '{"schemaVersion":1,"targets":[{"_tag":"FutureConnectionTarget","environmentId":"remote"}],"profiles":[],"credentials":[],"remoteDpopTokens":[],"disabledEnvironmentIds":[]}',
           ),
         );
         const original = yield* fileSystem.readFileString(catalogPath);

@@ -1,11 +1,14 @@
 import { useMessages } from "gt-react";
-import { type ReactNode } from "react";
+import { createContext, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@onicode/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const MESSAGE_HEADING_LEVEL = 3;
+
+/** How headings name the thread owner's messages. Unset, the reader is the owner: "You". */
+export const OwnerMessageAuthorContext = createContext<string | undefined>(undefined);
 
 export function MessageAuthorHeading({ children }: { children: string }) {
   return <h3 className="sr-only select-none">{children}</h3>;
@@ -16,14 +19,11 @@ export function TimelineRowTimestamp({
   timestampFormat,
   className,
   alwaysVisible = false,
-  reserveSpace = false,
 }: {
   createdAt: string;
   timestampFormat: TimestampFormat;
   className?: string;
   alwaysVisible?: boolean;
-  /** Keeps its width at rest, so revealing it never narrows a row that measures its label. */
-  reserveSpace?: boolean;
 }) {
   const m = useMessages();
   return (
@@ -33,7 +33,6 @@ export function TimelineRowTimestamp({
         <span
           className={cn(
             "pointer-events-none absolute me-1 shrink-0 whitespace-nowrap rounded-md text-muted-foreground text-xs tabular-nums opacity-0 group-hover/timeline-row:pointer-events-auto group-hover/timeline-row:static group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:pointer-events-auto group-focus-within/timeline-row:static group-focus-within/timeline-row:opacity-100",
-            reserveSpace && "static",
             alwaysVisible && "pointer-events-auto static opacity-100",
             className,
           )}

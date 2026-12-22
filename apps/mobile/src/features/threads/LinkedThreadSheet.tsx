@@ -22,9 +22,9 @@ import {
 } from "@onicode/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
-import { memo, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
-import { AccessibilityInfo, AppState, Platform, Pressable, ScrollView, View } from "react-native";
+import { AppState, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -39,7 +39,7 @@ import {
   formatItemFullDetail,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
-} from "../../lib/threadActivity";
+} from "@onicode/client-runtime/work-log/thread-feed";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -151,9 +151,8 @@ function ActivityRow(props: {
 /**
  * One entry of the thread's feed, as the thread screen's own feed model has it. Only reading
  * rows are drawn: what needs the thread's environment (files, visuals, apps) is left out.
- * The feed cache keeps unchanged entries identical, so a streamed item re-renders only its row.
  */
-const LinkedThreadEntry = memo(function LinkedThreadEntry(props: {
+function LinkedThreadEntry(props: {
   readonly entry: ThreadFeedEntry;
   readonly target: LinkedThreadTarget;
 }) {
@@ -182,15 +181,6 @@ const LinkedThreadEntry = memo(function LinkedThreadEntry(props: {
   ) : (
     <SelectableMarkdownText markdown={entry.message.text} textStyle={styles.nativeTextStyle} />
   );
-});
-
-// Live regions reach TalkBack; VoiceOver needs an explicit announcement when a notice appears.
-function AnnounceOnIOS(props: { readonly message: string }) {
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- announces the notice to VoiceOver through AccessibilityInfo
-  useEffect(() => {
-    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
-  }, [props.message]);
-  return null;
 }
 
 function FailureCard(props: {
@@ -296,7 +286,6 @@ export function LinkedThreadView(props: {
       : buildThreadFeed(projection.visibleTurnItems, {
           attempts: projection.attempts,
           nodes: projection.nodes,
-          plans: projection.plans,
           cache: feedCache,
           resolve: m,
           locale,
@@ -306,11 +295,7 @@ export function LinkedThreadView(props: {
   const atEnd = useRef(true);
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
-  const lastLayout = useRef<{ historyError: boolean; tail: unknown; ending: string | null }>({
-    historyError: false,
-    tail: undefined,
-    ending: null,
-  });
+  const lastLayoutHadHistoryError = useRef(false);
   const linkedThreadKey = `${target.viaEnvironmentId}:${target.environmentId}:${target.threadId}`;
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
@@ -457,9 +442,6 @@ export function LinkedThreadView(props: {
         title={projection?.thread.title || target.title || gt`Thread on ${{ label }}`}
       />
       <ScreenContent>
-        {/* Here, not in the card, so a card that moves from the loading state to the feed is
-            announced once. */}
-        {failure === null ? null : <AnnounceOnIOS message={`${failure.title} ${failure.detail}`} />}
         <ScrollView
           ref={scroll}
           nestedScrollEnabled
@@ -529,15 +511,9 @@ export function LinkedThreadView(props: {
                 currentHistoryCursor !== previousHistoryCursorRef.current);
             previousFeedStartIdRef.current = firstFeedId;
             previousHistoryCursorRef.current = currentHistoryCursor;
-            // A page error can resize the top of a short feed whose reader is also near the end;
-            // only that resize stays put, not one that also changes what ends the feed.
-            const tail = feed.at(-1);
-            const ending = failure === null ? null : `${failure.title} ${failure.detail}`;
-            const onlyHistoryErrorChanged =
-              lastLayout.current.historyError !== showHistoryError &&
-              lastLayout.current.tail === tail &&
-              lastLayout.current.ending === ending;
-            lastLayout.current = { historyError: showHistoryError, tail, ending };
+            // A page error can resize the top of a short feed whose reader is also near the end.
+            const historyErrorChanged = lastLayoutHadHistoryError.current !== showHistoryError;
+            lastLayoutHadHistoryError.current = showHistoryError;
             if (historyAutoLoadRef.current.phase === "settling") {
               cancelAutoLoadSettleFrame();
               autoLoadSettleFrameRef.current = requestAnimationFrame(() => {
@@ -554,7 +530,7 @@ export function LinkedThreadView(props: {
             }
             if (
               atEnd.current &&
-              !onlyHistoryErrorChanged &&
+              !historyErrorChanged &&
               (historyAutoLoadRef.current.phase === "idle" ||
                 historyAutoLoadRef.current.phase === "paused-error")
             ) {
@@ -595,7 +571,6 @@ export function LinkedThreadView(props: {
                       accessibilityRole="alert"
                       className="w-full text-center text-xs text-danger-foreground"
                     >
-                      <AnnounceOnIOS message={gt`Could not load earlier turns. Try again.`} />
                       {gt`Could not load earlier turns. Try again.`}
                     </Text>
                   ) : null}
@@ -635,17 +610,13 @@ export function LinkedThreadView(props: {
                   accessibilityLiveRegion="polite"
                   className="px-2 text-xs text-foreground-muted"
                 >
-                  <AnnounceOnIOS message={gt`Connecting to ${{ environment: label }}…`} />
-                  {gt`Connecting to ${{ environment: label }}…`}
+                  {gt`Connecting to ${{ environment: label }}...`}
                 </Text>
               ) : connectState.phase === "unreachable" ? (
                 <View
                   accessibilityLiveRegion="polite"
                   className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
                 >
-                  <AnnounceOnIOS
-                    message={gt`${{ label: connectState.label }} is not reachable from this device`}
-                  />
                   <Text className="font-oni-medium text-sm text-danger-foreground">
                     {gt`${{ label: connectState.label }} is not reachable from this device`}
                   </Text>

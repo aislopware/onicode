@@ -12,7 +12,7 @@ export function ComposerEditor({
   skills: _skills,
   selection,
   onPasteImages,
-  onPasteImagesRead: _onPasteImagesRead,
+  onPasteImagesPending: _onPasteImagesPending,
   onPasteText: _onPasteText,
   style,
   textStyle,
@@ -21,7 +21,6 @@ export function ComposerEditor({
   placeholderHint: _placeholderHint,
   enterBehavior: _enterBehavior,
   readResetGeneration: _readResetGeneration,
-  onRecallPrompt: _onRecallPrompt,
   readOnly = false,
   onContentSizeChange,
   ...props
@@ -29,9 +28,7 @@ export function ComposerEditor({
   const inputRef = useRef<TextInputInstance>(null);
   const bodyText = useScaledTextRole("body");
   const fontFamily = useAppearancePreferences().fontFamilies.regular;
-  const paste = useNativePaste(() => (uris) => {
-    if (uris.length > 0) onPasteImages?.(uris);
-  });
+  const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
 
   useImperativeHandle(
     ref,
@@ -46,7 +43,7 @@ export function ComposerEditor({
   );
 
   return (
-    <TextInputWrapper {...paste} style={[{ minHeight: 0 }, style]}>
+    <TextInputWrapper onPaste={handlePaste} style={[{ minHeight: 0 }, style]}>
       <TextInput
         ref={inputRef}
         {...props}

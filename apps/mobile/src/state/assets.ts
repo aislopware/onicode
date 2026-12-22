@@ -1,9 +1,7 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { MarkedText, messageFromError, translatableMessage } from "@onicode/client-runtime/errors";
-import type { ProjectFaviconTarget } from "@onicode/client-runtime/project-favicon-cache";
 import { resolveFilesystemReadAccess } from "@onicode/client-runtime/state/filesystem";
 import {
-  assetFileRevisionKey,
   assetUrlStateFromResult,
   blockedAssetUrlState,
   createAssetEnvironmentAtoms,
@@ -13,11 +11,7 @@ import {
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@onicode/client-runtime/state/assets";
-import {
-  executeAtomQuery,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@onicode/client-runtime/state/runtime";
+import { executeAtomQuery, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react-native";
 import { useState } from "react";
 import type { AssetResource, EnvironmentId } from "@onicode/contracts";
@@ -33,7 +27,7 @@ import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentProjectCloneListAtom } from "./projectClones";
 import { environmentSession, usePreparedConnection } from "./session";
-import { useEnvironmentPresentation } from "./presentation";
+import { useEnvironmentConnection } from "./presentation";
 import { useEnvironmentQuery } from "./query";
 import { useAtomQueryRunner } from "./use-atom-query-runner";
 
@@ -47,25 +41,7 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   projectClones: environmentProjectCloneListAtom,
 });
 
-export function refreshProjectFaviconUrl(target: ProjectFaviconTarget) {
-  void runAtomCommand(appAtomRegistry, projectFaviconUrlAtom.refresh, target, {
-    reportFailure: false,
-  });
-}
-
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
-
-/** `assetFileRevisionKey` of the host file behind `resource`, read again for each `revision`. */
-export function assetFileRevision(
-  get: Atom.AtomContext,
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-  revision: string | null,
-): string | null {
-  return assetFileRevisionKey(
-    get(revisionedAssetUrl({ environmentId, input: { resource }, revision })),
-  );
-}
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
@@ -111,11 +87,11 @@ function useDerivedAssetUrlState(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
   const messages = useMessages();
-  const fileEnvironment = useEnvironmentPresentation(environmentId);
+  const fileEnvironment = useEnvironmentConnection(environmentId);
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
+      connection: fileEnvironment.connection,
       session: fileAccessSession.data,
       sessionError: fileAccessSession.error,
     },
@@ -123,7 +99,7 @@ function useDerivedAssetUrlState(
   );
   const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
-  const connectionPhase = fileEnvironment.presentation?.connection.phase ?? "available";
+  const connectionPhase = fileEnvironment.connection?.phase ?? "available";
   const result = useAtomValue(
     blocked !== null || environmentId === null || resource === null
       ? EMPTY_ASSET_URL_ATOM
@@ -241,7 +217,7 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
           : await refreshAssetUrl(key.environmentId, key.resource, signal).catch(() => null),
       catch: (cause) =>
         new AssetUrlUnavailableError({
-          ...(cause instanceof Error && cause.message.trim().length > 0
+          ...(cause instanceof Error
             ? messageFromError(cause)
             : translatableMessage(msg("The attachment is unavailable."))),
           cause,
@@ -254,9 +230,9 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
               authorizedAt,
             }))
           : Effect.fail(
-              new AssetUrlUnavailableError(
-                translatableMessage(msg("Reconnect to this environment and try again.")),
-              ),
+              new AssetUrlUnavailableError({
+                ...translatableMessage(msg("Reconnect to this environment and try again.")),
+              }),
             ),
       ),
     ),

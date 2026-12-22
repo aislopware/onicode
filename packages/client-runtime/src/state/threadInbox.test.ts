@@ -99,15 +99,8 @@ describe("createInboxReturnTracker", () => {
 
   it.each([
     { hasPendingApprovals: true },
-    { hasPendingUserInput: true },
-    { pendingSubagentRequest: "approval" as const },
-    { pendingSubagentRequest: "user_input" as const },
-    { interactionMode: "plan" as const, hasActionableProposedPlan: true },
-    { runtime: { ...thread("a", true).runtime!, status: "failed" as const, lastError: "failed" } },
+    { runtime: thread("a", true).runtime, pendingGuestMessageCount: 1 },
     { pinnedAt: "2026-06-01T00:00:01Z" },
-    { settledOverride: "settled" as const },
-    { snoozedUntil: "2026-06-02T00:00:00Z" },
-    { activeOrderKey: "manual-order" },
   ])("ends a grace immediately for attention or manual placement: %j", (change) => {
     const tracker = createInboxReturnTracker();
     tracker.observe([thread("a", true)]);

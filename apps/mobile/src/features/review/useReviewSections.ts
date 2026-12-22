@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@onicode/client-runtime/state/filesystem";
 import {
+  branchChangesStatusRevision,
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@onicode/client-runtime/state/revisionedQuery";
@@ -15,9 +16,10 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useCheckpointDiff } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
-import { lastReviewTurnDiffsAtom, reviewTurnDiffText } from "../../state/reviewTurnDiffs";
+import { reviewTurnDiffText } from "@onicode/client-runtime/state/thread-repositories";
+import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -29,7 +31,6 @@ import {
   getReviewSectionIdForCheckpoint,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
-  reviewGitPreviewInput,
   reviewTurnDiffsBySectionId,
   type ReviewGitSectionKind,
   type ReviewSectionItem,
@@ -62,11 +63,11 @@ export function useReviewSections(input: {
   const fileAccessSession = useEnvironmentQuery(
     environmentId === undefined ? null : environmentSession.sessionStateAtom(environmentId),
   );
-  const fileEnvironment = useEnvironmentPresentation(environmentId ?? null);
+  const fileEnvironment = useEnvironmentConnection(environmentId ?? null);
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
+      connection: fileEnvironment.connection,
       session: fileAccessSession.data,
       sessionError: fileAccessSession.error,
     },
@@ -81,7 +82,7 @@ export function useReviewSections(input: {
     canReadFiles && enabled && environmentId !== undefined && selectedThreadCwd !== null
       ? reviewEnvironment.diffPreview({
           environmentId,
-          input: reviewGitPreviewInput(selectedThreadCwd, sourceKind),
+          input: { cwd: selectedThreadCwd, sourceKind },
         })
       : null;
   const gitStatus = useEnvironmentQuery(
@@ -89,17 +90,16 @@ export function useReviewSections(input: {
       ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
       : null,
   );
-  const workingTreeQuery = diffPreviewQuery("working-tree");
-  const statusRevision = workingTreeStatusRevision(gitStatus.data);
-  const workingTreePreview = useEnvironmentQuery(
-    workingTreeQuery &&
-      revisionedQuery(
-        workingTreeQuery,
-        null,
-        statusRevision === undefined ? {} : { detail: statusRevision },
-      ),
-  );
-  const branchPreview = useEnvironmentQuery(diffPreviewQuery("branch-range"));
+  const statusRevisionedPreview = (kind: ReviewGitSectionKind) => {
+    const query = diffPreviewQuery(kind);
+    const detail =
+      kind === "working-tree"
+        ? workingTreeStatusRevision(gitStatus.data)
+        : branchChangesStatusRevision(gitStatus.data);
+    return query && revisionedQuery(query, null, detail === undefined ? {} : { detail });
+  };
+  const workingTreePreview = useEnvironmentQuery(statusRevisionedPreview("working-tree"));
+  const branchPreview = useEnvironmentQuery(statusRevisionedPreview("branch-range"));
   const lastGitSections = useAtomValue(
     environmentId !== undefined && selectedThreadCwd !== null
       ? lastReviewGitSectionsAtom(environmentId, selectedThreadCwd)

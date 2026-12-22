@@ -1,7 +1,7 @@
 import { msg, useGT, useMessages } from "gt-react";
 import type { VoiceInputErrorCode } from "@onicode/client-runtime/voice-input";
 import { useNavigate } from "@tanstack/react-router";
-import { CircleAlertIcon, XIcon } from "~/icons";
+import { CircleAlertIcon, XIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { VoiceInputPill } from "./VoiceInputPill";
@@ -66,8 +66,11 @@ export function VoiceInputErrorPill(props: {
             <XIcon />
           </Button>
         }
-        label={gt`Dismiss`}
-        shortcut={props.cancelShortcutLabel}
+        label={
+          props.cancelShortcutLabel
+            ? gt`Dismiss (${{ shortcut: props.cancelShortcutLabel }})`
+            : gt`Dismiss`
+        }
       />
       <SharedTooltipTrigger
         render={

@@ -38,14 +38,6 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
 
-import {
-  PROCESS_TABLE_PS_ARGS,
-  PROCESS_TABLE_PS_ENV,
-  makeSharedProcessDescendantPoll,
-  parseProcessTable,
-  type ProcessTableRow,
-  type SharedProcessDescendantPoll,
-} from "@onicode/provider-core/server/processDescendants";
 import { signalProcessGroup } from "@onicode/provider-core/server/processGroup";
 import {
   AcpProcessGroupTerminationError,
@@ -140,8 +132,6 @@ export interface AcpSessionRuntimeOptions {
   readonly cwd: string;
   readonly resumeSessionId?: string;
   readonly resumeMethod?: "load" | "resume";
-  /** Runs right before session/load or session/resume, once the agent is initialized. */
-  readonly onSessionResume?: Effect.Effect<void>;
   readonly sessionLoadTimeout?: Duration.Input;
   readonly sessionLoadReplayIdleGap?: Duration.Input;
   // Treat replay going quiet as loaded, for agents whose session/load may never reply.
@@ -158,8 +148,6 @@ export interface AcpSessionRuntimeOptions {
   ) => Effect.Effect<void, AcpProcessGroupTerminationError>;
   readonly posixProcessTreeController?: AcpPosixProcessTreeController;
   readonly linuxCgroupController?: AcpLinuxCgroupController | null;
-  readonly darwinDescendantProcessTableReader?: Effect.Effect<ReadonlyArray<ProcessTableRow>>;
-  readonly darwinDescendantSignal?: (pid: number, signal: NodeJS.Signals) => void;
   readonly cancelBehavior?: "interrupt" | "wait-for-prompt";
   readonly cancelTimeout?: Duration.Input;
   readonly clientCapabilities?: EffectAcpSchema.InitializeRequest["clientCapabilities"];
@@ -168,7 +156,10 @@ export interface AcpSessionRuntimeOptions {
     readonly title?: string;
     readonly version: string;
   };
-  readonly authMethodId?: string;
+  /** A function picks the method from the negotiated agent's advertised `authMethods`. */
+  readonly authMethodId?:
+    | string
+    | ((initializeResult: EffectAcpSchema.InitializeResponse) => string | undefined);
   /** Authenticate before opening: Antigravity selects its credential source from the method. */
   readonly authenticateEagerly?: boolean;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -193,6 +184,8 @@ export interface AcpSessionRuntimeOptions {
   ) => Effect.Effect<void, never>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  /** Only for dedicated first-party flavors whose agent takes HTTP MCP servers without advertising them. */
+  readonly acceptsUnadvertisedHttpMcp?: boolean;
   readonly requestLogger?: (event: AcpSessionRequestLogEvent) => Effect.Effect<void, never>;
   readonly protocolLogging?: {
     readonly logIncoming?: boolean;
@@ -841,11 +834,23 @@ export function terminatePosixOwnedProcessTree(input: {
     const ledgerByPid = new Map(
       [...ledger.values()].map((process) => [process.pid, process] as const),
     );
+    // Keyed by object: a queued candidate can predate a reparent recorded for its pid.
+    const depths = new Map<AcpPosixProcessIdentity, number>();
+    const depthOf = (candidate: AcpPosixProcessIdentity) => {
+      let depth = depths.get(candidate);
+      if (depth === undefined) {
+        depth = processDepth(candidate, ledgerByPid);
+        depths.set(candidate, depth);
+      }
+      return depth;
+    };
+    const sortPending = () => pending.sort((left, right) => depthOf(right) - depthOf(left));
     const pending = [...ledger.values()].filter(
       (candidate) =>
         (includeRoot || candidate.pid !== input.rootPid) &&
         samePosixProcessIdentity(candidate, byPid.get(candidate.pid)),
     );
+    sortPending();
     const retainedByPid = new Map(
       [...ledger.values()]
         .filter((owned) => samePosixProcessIdentity(owned, byPid.get(owned.pid)))
@@ -853,9 +858,6 @@ export function terminatePosixOwnedProcessTree(input: {
     );
     const signalled = new Set<number>();
     while (pending.length > 0) {
-      pending.sort(
-        (left, right) => processDepth(right, ledgerByPid) - processDepth(left, ledgerByPid),
-      );
       const candidate = pending.shift();
       if (candidate === undefined || signalled.has(candidate.pid)) continue;
       const observed = input.controller.identity(candidate.pid);
@@ -869,6 +871,7 @@ export function terminatePosixOwnedProcessTree(input: {
       ) {
         continue;
       }
+      let resort = false;
       for (const child of input.controller.childrenOf(candidate.pid)) {
         if (child.ppid !== candidate.pid) continue;
         const reservedPid = retainedByPid.get(child.pid);
@@ -881,6 +884,10 @@ export function terminatePosixOwnedProcessTree(input: {
                 parentStartTime: observed.startTime,
               }
             : { ...reservedPid, ...child };
+        if (ledgerByPid.get(child.pid)?.ppid !== owned.ppid) {
+          depths.clear();
+          resort = true;
+        }
         ledger.set(processIdentityKey(child), owned);
         ledgerByPid.set(child.pid, owned);
         retainedByPid.set(child.pid, owned);
@@ -891,8 +898,10 @@ export function terminatePosixOwnedProcessTree(input: {
           samePosixProcessIdentity(owned, input.controller.identity(child.pid))
         ) {
           pending.push(owned);
+          resort = true;
         }
       }
+      if (resort) sortPending();
       try {
         // Node lacks pidfd_send_signal, so starttime checks still leave a read-to-kill race.
         input.controller.signalProcess(candidate.pid, signal);
@@ -993,69 +1002,6 @@ const terminateWindowsProcessTreeWithTaskkill = (
     ),
   );
 
-export const readDarwinProcessTable = (
-  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
-): Effect.Effect<ReadonlyArray<ProcessTableRow>> =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const child = yield* spawner.spawn(
-        ChildProcess.make("ps", [...PROCESS_TABLE_PS_ARGS], {
-          env: PROCESS_TABLE_PS_ENV,
-          extendEnv: true,
-          stderr: "ignore",
-          forceKillAfter: "1 second",
-        }),
-      );
-      const [stdout, exitCode] = yield* Effect.all(
-        [
-          Stream.decodeText(child.stdout).pipe(Stream.mkString),
-          child.exitCode.pipe(Effect.map(Number)),
-        ],
-        { concurrency: "unbounded" },
-      );
-      return exitCode === 0 ? parseProcessTable(stdout) : [];
-    }),
-  ).pipe(
-    Effect.timeout("5 seconds"),
-    Effect.orElseSucceed(() => []),
-  );
-
-const darwinDescendantPollsByClock = new WeakMap<
-  Clock.Clock,
-  WeakMap<ChildProcessSpawner.ChildProcessSpawner["Service"], SharedProcessDescendantPoll>
->();
-const darwinDescendantPollsByReader = new WeakMap<
-  Effect.Effect<ReadonlyArray<ProcessTableRow>>,
-  SharedProcessDescendantPoll
->();
-
-function sharedDarwinDescendantPoll(input: {
-  readonly clock: Clock.Clock;
-  readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
-  readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>;
-  readonly reader?: Effect.Effect<ReadonlyArray<ProcessTableRow>>;
-}): SharedProcessDescendantPoll {
-  if (input.reader !== undefined) {
-    let poll = darwinDescendantPollsByReader.get(input.reader);
-    if (poll === undefined) {
-      poll = makeSharedProcessDescendantPoll(input.reader, input.runFork);
-      darwinDescendantPollsByReader.set(input.reader, poll);
-    }
-    return poll;
-  }
-  let bySpawner = darwinDescendantPollsByClock.get(input.clock);
-  if (bySpawner === undefined) {
-    bySpawner = new WeakMap();
-    darwinDescendantPollsByClock.set(input.clock, bySpawner);
-  }
-  let poll = bySpawner.get(input.spawner);
-  if (poll === undefined) {
-    poll = makeSharedProcessDescendantPoll(readDarwinProcessTable(input.spawner), input.runFork);
-    bySpawner.set(input.spawner, poll);
-  }
-  return poll;
-}
-
 export function selectAcpAgentAuthMethod(
   authMethods: ReadonlyArray<EffectAcpSchema.AuthMethod> | undefined,
   preferredMethodId?: string,
@@ -1071,16 +1017,23 @@ function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
   return error._tag === "AcpRequestError" && error.code === -32000;
 }
 
+export const acceptsHttpMcpServers = (
+  initializeResult: EffectAcpSchema.InitializeResponse,
+  acceptsUnadvertisedHttpMcp?: boolean,
+): boolean =>
+  initializeResult.agentCapabilities?.mcpCapabilities?.http === true ||
+  acceptsUnadvertisedHttpMcp === true;
+
 export interface AcpSessionRuntimeStartResult {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
-  readonly protocolGeneration?: 1 | 2;
   readonly sessionSetupResult:
     | EffectAcpSchema.ForkSessionResponse
     | EffectAcpSchema.LoadSessionResponse
     | EffectAcpSchema.NewSessionResponse
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
+  readonly acceptsHttpMcpServers?: boolean;
 }
 
 export interface AcpSessionActivationOptions {
@@ -1170,8 +1123,6 @@ export class AcpSessionRuntime extends Context.Service<
       options?: {
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
-        /** False for mid-turn steers / resends / outcome-resumes so per-turn repair state survives. */
-        readonly freshTurn?: boolean;
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -1242,6 +1193,7 @@ interface EnsureActiveAssistantSegmentResult {
 }
 
 interface AcpActivePrompt {
+  readonly sessionId: string;
   readonly fiber: Fiber.Fiber<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
   readonly completed: Deferred.Deferred<void>;
   /** Settles once the prompt is queued to the agent, or its call has ended without that. */
@@ -1292,13 +1244,28 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const stderrFailure = yield* Deferred.make<never, EffectAcpErrors.AcpError>();
   const stderrTailRef = yield* Ref.make("");
   const homeDirectory = yield* HostProcess.HomeDirectory;
-  const hostEnvironment = yield* HostProcess.Environment;
   const stderrDrained = yield* Deferred.make<void>();
   const runtimeClosed = yield* Deferred.make<void>();
   const promptSerializationSemaphore = yield* Semaphore.make(1);
   const sessionLoadSemaphore = yield* Semaphore.make(1);
   const promptDispatchSemaphore = yield* Semaphore.make(1);
-  const activePromptRef = yield* Ref.make<Option.Option<AcpActivePrompt>>(Option.none());
+  const inFlightPromptsRef = yield* Ref.make<ReadonlySet<AcpActivePrompt>>(new Set());
+  const removeInFlightPrompt = (prompt: AcpActivePrompt) =>
+    Ref.update(inFlightPromptsRef, (current) => {
+      if (!current.has(prompt)) return current;
+      const next = new Set(current);
+      next.delete(prompt);
+      return next;
+    });
+  const hasInFlightPromptForSession = (
+    prompts: ReadonlySet<AcpActivePrompt>,
+    sessionId: string,
+  ) => {
+    for (const prompt of prompts) {
+      if (prompt.sessionId === sessionId) return true;
+    }
+    return false;
+  };
   const assistantUpdatesOpenRef = yield* Ref.make(true);
   const sessionLoadGateRef = yield* Ref.make<Option.Option<SessionLoadGate>>(Option.none());
   // When replay idle makes a loaded session usable first, the agent's real
@@ -1342,7 +1309,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           Effect.ignore,
           Effect.andThen(Ref.get(stderrTailRef)),
           Effect.map((tail) => {
-            const stderr = sanitizeAcpStderrExcerpt(tail, homeDirectory, hostEnvironment);
+            const stderr = sanitizeAcpStderrExcerpt(tail, homeDirectory);
             return stderr.length === 0
               ? error
               : new EffectAcpErrors.AcpProcessExitedError({
@@ -1416,7 +1383,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     logRequest({ method, payload, status: "started" }).pipe(
       Effect.flatMap(() =>
         (options.onStderr ? Effect.raceFirst(effect, Deferred.await(stderrFailure)) : effect).pipe(
-          // A request that reaches the client after the agent exited is interrupted by its shutdown.
+          // Termination closes the runtime scope, and the RPC client interrupts pending requests
+          // when that close beats its delivery of the termination error.
           Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
             Ref.get(terminationErrorRef).pipe(
               Effect.flatMap(
@@ -1455,7 +1423,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           extendEnv: spawnExtendsEnv(options.spawn),
         });
   const commandLookupEnv = spawnExtendsEnv(options.spawn)
-    ? { ...hostEnvironment, ...options.spawn.env }
+    ? { ...process.env, ...options.spawn.env }
     : (options.spawn.env ?? {});
   const linuxCgroupLease =
     options.ownDescendantProcessGroups === true && options.processGroupPlatform === "linux"
@@ -1529,20 +1497,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           ELECTRON_RUN_AS_NODE: "1",
           ONICODE_ACP_CGROUP_WRAPPER: "1",
         };
-  const useDarwinDescendantTracking =
-    options.ownDescendantProcessGroups === true &&
-    options.posixProcessTreeController === undefined &&
-    options.processGroupPlatform === "darwin";
-  // Registered before spawning so LIFO finalizers reap detached leftovers after the agent exits.
-  let stopDarwinDescendants: Effect.Effect<void> = Effect.void;
-  if (useDarwinDescendantTracking) {
-    yield* Scope.addFinalizer(
-      runtimeScope,
-      Effect.suspend(() => Effect.uninterruptible(stopDarwinDescendants)).pipe(
-        Effect.ignoreCause({ log: true }),
-      ),
-    );
-  }
   const child = yield* spawner
     .spawn(
       ChildProcess.make(containedSpawnCommand.command, containedSpawnCommand.args, {
@@ -1580,40 +1534,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     );
   }
 
-  const clock = yield* Clock.Clock;
-  // The poll outlives this runtime and is shared, so it keeps only the clock, not this context.
-  const runFork = Effect.runForkWith(Context.make(Clock.Clock, clock));
-  let inFlightDarwinWork = 0;
-  const darwinDescendantTracker = useDarwinDescendantTracking
-    ? sharedDarwinDescendantPoll({
-        clock,
-        spawner,
-        runFork,
-        ...(options.darwinDescendantProcessTableReader === undefined
-          ? {}
-          : { reader: options.darwinDescendantProcessTableReader }),
-      }).track(Number(child.pid), options.darwinDescendantSignal)
-    : undefined;
-  if (darwinDescendantTracker !== undefined) {
-    stopDarwinDescendants = yield* Effect.cached(
-      Effect.uninterruptible(darwinDescendantTracker.stop),
-    );
-    // Detached children can keep stdout open, delaying protocol termination.
-    yield* child.exitCode.pipe(
-      Effect.matchEffect({
-        onFailure: () => stopDarwinDescendants,
-        onSuccess: () => stopDarwinDescendants,
-      }),
-      Effect.forkIn(runtimeScope),
-    );
-  }
-
   const posixOwnershipLedger = new Map<string, AcpOwnedPosixProcess>();
   const posixOwnershipFrontier = new Map<number, AcpOwnedPosixProcess>();
   const posixOwnershipChildQueues = new Map<number, Array<number>>();
   const posixOwnershipRoot: AcpPosixOwnershipRoot = { value: undefined };
   const posixController =
-    options.ownDescendantProcessGroups === true && !useDarwinDescendantTracking
+    options.ownDescendantProcessGroups === true
       ? yield* Effect.try({
           try: () => {
             if (options.posixProcessTreeController !== undefined) {
@@ -1661,11 +1587,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const signalOwnedProcessGroup = (signal: NodeJS.Signals) =>
     Effect.try({
       try: () => {
-        if (options.darwinDescendantSignal !== undefined) {
-          options.darwinDescendantSignal(-Number(child.pid), signal);
-        } else {
-          signalProcessGroup(Number(child.pid), signal);
-        }
+        signalProcessGroup(Number(child.pid), signal);
         return true;
       },
       catch: (cause) =>
@@ -1736,26 +1658,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       if (grace !== 0) yield* Effect.sleep(grace);
       return yield* terminateLinuxCgroupLease(linuxCgroupLease);
     }
-    if (options.ownDescendantProcessGroups === true && !useDarwinDescendantTracking) {
+    if (options.ownDescendantProcessGroups === true) {
       return yield* terminatePosixProcessTree(options.processGroupTerminationGrace ?? "1 second");
     }
-    if (darwinDescendantTracker !== undefined) {
-      yield* darwinDescendantTracker.refresh;
-    }
     const groupExisted = yield* signalOwnedProcessGroup("SIGTERM");
-    if (groupExisted) {
-      const grace = options.processGroupTerminationGrace ?? "1 second";
-      if (grace !== 0) {
-        yield* Effect.sleep(grace);
-      }
-      if (darwinDescendantTracker !== undefined) {
-        yield* darwinDescendantTracker.refresh;
-      }
-      yield* signalOwnedProcessGroup("SIGKILL");
+    if (!groupExisted) return;
+    const grace = options.processGroupTerminationGrace ?? "1 second";
+    if (grace !== 0) {
+      yield* Effect.sleep(grace);
     }
-    if (darwinDescendantTracker !== undefined) {
-      yield* stopDarwinDescendants;
-    }
+    yield* signalOwnedProcessGroup("SIGKILL");
   }).pipe(withWallClock);
   const terminateProcessGroup = yield* Effect.cached(
     Effect.uninterruptible(terminateOwnedProcessGroupImpl),
@@ -1768,24 +1680,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           )
         : linuxCgroupLease !== undefined
           ? terminateLinuxCgroupLease(linuxCgroupLease)
-          : useDarwinDescendantTracking
-            ? signalOwnedProcessGroup("SIGKILL").pipe(Effect.asVoid)
-            : options.ownDescendantProcessGroups === true
-              ? terminatePosixProcessTree(0, hostPlatform)
-              : signalOwnedProcessGroup("SIGKILL").pipe(Effect.asVoid);
+          : options.ownDescendantProcessGroups === true
+            ? terminatePosixProcessTree(0, hostPlatform)
+            : signalOwnedProcessGroup("SIGKILL").pipe(Effect.asVoid);
     yield* Scope.addFinalizer(
       runtimeScope,
       Effect.uninterruptible(forceTerminateOwnedProcessGroup).pipe(
-        Effect.ignoreCause({ log: true }),
-      ),
-    );
-  }
-  // Runs before process-group SIGKILL and child teardown (LIFO) so jobs started since the last
-  // poll are recorded while the agent is still alive.
-  if (darwinDescendantTracker !== undefined) {
-    yield* Scope.addFinalizer(
-      runtimeScope,
-      Effect.uninterruptible(darwinDescendantTracker.refresh).pipe(
         Effect.ignoreCause({ log: true }),
       ),
     );
@@ -1873,15 +1773,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       Effect.gen(function* () {
         if (Option.isSome(yield* Ref.get(terminationErrorRef))) {
           return;
-        }
-        // Tools can run with no prompt open, such as after a background job wakes the agent;
-        // the next prompt's end settles the tracker again.
-        if (
-          darwinDescendantTracker !== undefined &&
-          inFlightDarwinWork === 0 &&
-          notification.update.sessionUpdate === "tool_call"
-        ) {
-          darwinDescendantTracker.work();
         }
         const gate = yield* Ref.get(sessionLoadGateRef);
         // A different session can still have an in-flight prompt while this
@@ -2109,11 +2000,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const nextState = {
       sessionId,
       initializeResult: current.initializeResult,
-      ...(current.protocolGeneration === undefined
-        ? {}
-        : { protocolGeneration: current.protocolGeneration }),
       sessionSetupResult,
       modelConfigId: nextModelConfigId,
+      acceptsHttpMcpServers: acceptsHttpMcpServers(
+        current.initializeResult,
+        options.acceptsUnadvertisedHttpMcp,
+      ),
     } satisfies AcpStartedState;
     yield* Ref.set(toolCallsRef, new Map());
     yield* Ref.set(assistantSegmentRef, { nextSegmentIndex: 0 });
@@ -2462,7 +2354,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    return mcpCapabilities?.http === true
+    return acceptsHttpMcpServers(initializeResult, options.acceptsUnadvertisedHttpMcp)
       ? selected
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
@@ -2483,12 +2375,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
+    const configuredAuthMethodId = (
+      typeof options.authMethodId === "function"
+        ? options.authMethodId(initializeResult)
+        : options.authMethodId
+    )?.trim();
 
     const authenticateAfterRequired = Effect.fn("AcpSessionRuntime.authenticateAfterRequired")(
       function* (
         authRequiredError: EffectAcpErrors.AcpError,
       ): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
-        const configuredAuthMethodId = options.authMethodId?.trim();
         const authMethod = selectAcpAgentAuthMethod(
           initializeResult.authMethods,
           configuredAuthMethodId,
@@ -2549,7 +2445,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
-          if (options.onSessionResume) yield* options.onSessionResume;
           sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
         } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
           const resumePayload = {
@@ -2558,14 +2453,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
-          if (options.onSessionResume) yield* options.onSessionResume;
           sessionSetupResult = yield* runLoggedRequest(
             "session/resume",
             resumePayload,
             withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
           );
         } else {
-          // Named after the request it stands in for, so callers know no prompt went out.
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
             method: options.resumeMethod === "resume" ? "session/resume" : "session/load",
@@ -2594,7 +2487,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       // The configured method is authoritative here: Antigravity accepts
       // methods (API key, Vertex) it does not list in `initialize`.
       const authenticatePayload = {
-        methodId: options.authMethodId ?? "",
+        methodId: configuredAuthMethodId ?? "",
       } satisfies EffectAcpSchema.AuthenticateRequest;
       yield* runLoggedRequest(
         "authenticate",
@@ -2613,13 +2506,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
     yield* SubscriptionRef.set(configOptionsRef, sessionConfigOptionsFromSetup(sessionSetupResult));
 
-    const protocolGeneration = yield* acp.protocolGeneration;
     const nextState = {
       sessionId,
       initializeResult,
-      ...(protocolGeneration === undefined ? {} : { protocolGeneration }),
       sessionSetupResult,
       modelConfigId: extractModelConfigId(sessionSetupResult),
+      acceptsHttpMcpServers: acceptsHttpMcpServers(
+        initializeResult,
+        options.acceptsUnadvertisedHttpMcp,
+      ),
     } satisfies AcpStartedState;
     return nextState;
   });
@@ -2677,7 +2572,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const acknowledge = yield* Deferred.make<void>();
     yield* notificationSemaphore.withPermit(
       Effect.gen(function* () {
-        if (Option.isNone(yield* Ref.get(activePromptRef))) {
+        const startState = yield* Ref.get(startStateRef);
+        const currentSessionId =
+          startState._tag === "Started" ? startState.result.sessionId : undefined;
+        if (
+          currentSessionId === undefined ||
+          !hasInFlightPromptForSession(yield* Ref.get(inFlightPromptsRef), currentSessionId)
+        ) {
           yield* Ref.set(assistantUpdatesOpenRef, false);
           yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
         }
@@ -2707,43 +2608,85 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const cancel = Effect.gen(function* () {
     const started = yield* getStartedState;
-    const activePrompt = yield* Ref.get(activePromptRef);
+    const activePrompts = Array.from(yield* Ref.get(inFlightPromptsRef)).filter(
+      (prompt) => prompt.sessionId === started.sessionId,
+    );
     const cancelPayload = {
       sessionId: started.sessionId,
       ...(options.cancelMeta === undefined ? {} : { _meta: options.cancelMeta }),
     } satisfies EffectAcpSchema.CancelNotification;
+    const sendCancel = (ignoreSendFailure: boolean) =>
+      Effect.raceFirst(
+        ignoreSendFailure
+          ? acp.agent.cancel(cancelPayload).pipe(Effect.ignore)
+          : acp.agent.cancel(cancelPayload),
+        Deferred.await(runtimeClosed).pipe(
+          Effect.andThen(Ref.get(terminationErrorRef)),
+          Effect.flatMap((error) =>
+            Effect.fail(
+              Option.getOrElse(
+                error,
+                () =>
+                  new EffectAcpErrors.AcpTransportError({
+                    operation: "call-rpc",
+                    method: "session/cancel",
+                    detail: "The ACP runtime closed before session/cancel completed.",
+                    cause: undefined,
+                  }),
+              ),
+            ),
+          ),
+        ),
+      );
     // An agent drops a cancel that reaches it before the prompt it targets, so the cancel waits
-    // until the prompt is queued, for at most the cancel timeout.
-    const promptQueued = Option.isSome(activePrompt)
-      ? awaitPromptQueued(activePrompt.value).pipe(
-          Effect.timeoutOption(options.cancelTimeout ?? defaultCancelTimeout),
-        )
-      : Effect.void;
+    // until every in-flight prompt for this session is queued, for at most the cancel timeout.
+    const promptQueued =
+      activePrompts.length > 0
+        ? Effect.forEach(activePrompts, awaitPromptQueued, {
+            concurrency: "unbounded",
+            discard: true,
+          }).pipe(Effect.timeoutOption(options.cancelTimeout ?? defaultCancelTimeout))
+        : Effect.void;
     if (options.cancelBehavior !== "wait-for-prompt") {
       if (options.interruptPromptOnCancel === false) {
         yield* promptQueued;
-        return yield* acp.agent.cancel(cancelPayload);
+        return yield* sendCancel(false);
       }
-      if (Option.isSome(activePrompt)) {
-        yield* Fiber.interrupt(activePrompt.value.fiber).pipe(Effect.ignore);
+      if (activePrompts.length > 0) {
+        yield* Effect.forEach(
+          activePrompts,
+          (prompt) =>
+            Fiber.interrupt(prompt.fiber).pipe(
+              Effect.ignore,
+              Effect.andThen(removeInFlightPrompt(prompt)),
+              Effect.andThen(Deferred.succeed(prompt.completed, undefined)),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
       }
       // Write cancel before a replacement prompt can reach the agent.
-      yield* acp.agent.cancel(cancelPayload).pipe(Effect.ignore);
+      yield* sendCancel(true);
       return;
     }
 
     yield* promptQueued;
-    yield* acp.agent.cancel(cancelPayload);
-    if (Option.isNone(activePrompt)) {
+    yield* sendCancel(false);
+    if (activePrompts.length === 0) {
       return;
     }
     const completed = yield* Effect.gen(function* () {
-      const result = yield* Fiber.await(activePrompt.value.fiber);
-      yield* Deferred.await(activePrompt.value.completed);
+      const results: Array<Exit.Exit<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>> =
+        [];
+      for (const prompt of activePrompts) {
+        const result = yield* Fiber.await(prompt.fiber);
+        yield* removeInFlightPrompt(prompt);
+        yield* Effect.raceFirst(Deferred.await(prompt.completed), Deferred.await(runtimeClosed));
+        results.push(result);
+      }
       if (Option.isNone(yield* Ref.get(terminationErrorRef))) {
         yield* drainEvents;
       }
-      return result;
+      return results;
     }).pipe(Effect.timeoutOption(options.cancelTimeout ?? defaultCancelTimeout));
     if (Option.isNone(completed)) {
       const error = new EffectAcpErrors.AcpTransportError({
@@ -2755,27 +2698,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       yield* retireRuntime(error);
       return yield* error;
     }
-    if (Exit.isFailure(completed.value)) {
-      return yield* Effect.failCause(completed.value.cause);
+    const failed = completed.value.find(Exit.isFailure);
+    if (failed !== undefined) {
+      return yield* Effect.failCause(failed.cause);
     }
   });
-
-  // Startup counts too: the agent starts its MCP servers during session setup.
-  const trackDarwinDescendants = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
-    darwinDescendantTracker === undefined
-      ? effect
-      : Effect.acquireUseRelease(
-          Effect.sync(() => {
-            inFlightDarwinWork += 1;
-            darwinDescendantTracker.work();
-          }),
-          () => effect,
-          () =>
-            Effect.suspend(() => {
-              inFlightDarwinWork = Math.max(0, inFlightDarwinWork - 1);
-              return inFlightDarwinWork === 0 ? darwinDescendantTracker.settle : Effect.void;
-            }),
-        );
 
   return {
     handleRequestPermission: acp.handleRequestPermission,
@@ -2805,7 +2732,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
         Effect.asVoid,
       ),
-    start: () => trackDarwinDescendants(start),
+    start: () => start,
     getEvents: () => Stream.fromQueue(eventQueue),
     drainEvents,
     getModeState: Ref.get(modeStateRef),
@@ -2823,7 +2750,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoggedRequest(
             "session/new",
             requestPayload,
-            withStartupTimeout("session/new", acp.agent.createSession(requestPayload)),
+            acp.agent.createSession(requestPayload),
           );
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),
@@ -2855,7 +2782,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoggedRequest(
             "session/resume",
             requestPayload,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(requestPayload)),
+            acp.agent.resumeSession(requestPayload),
           );
         }),
         Effect.flatMap((response) => adoptSession(sessionId, response)),
@@ -2874,7 +2801,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoggedRequest(
             "session/fork",
             requestPayload,
-            withStartupTimeout("session/fork", acp.agent.forkSession(requestPayload)),
+            acp.agent.forkSession(requestPayload),
           );
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),
@@ -3005,20 +2932,38 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 } satisfies EffectAcpSchema.PromptRequest;
                 const completed = yield* Deferred.make<void>();
                 const queued = yield* Deferred.make<void>();
-                const fiber = yield* trackDarwinDescendants(
-                  runLoggedRequest(
-                    "session/prompt",
-                    requestPayload,
-                    acp.agent
-                      .prompt(requestPayload)
-                      .pipe(
-                        Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
-                        Effect.ensuring(Deferred.succeed(queued, undefined)),
-                      ),
-                  ),
-                ).pipe(Effect.forkIn(runtimeScope));
-                const active = { fiber, completed, queued } satisfies AcpActivePrompt;
-                yield* Ref.set(activePromptRef, Option.some(active));
+                let active: AcpActivePrompt | undefined;
+                let exited = false;
+                const finishPrompt = Effect.suspend(() => {
+                  exited = true;
+                  return (active === undefined ? Effect.void : removeInFlightPrompt(active)).pipe(
+                    Effect.andThen(Deferred.succeed(completed, undefined)),
+                  );
+                });
+                const fiber = yield* runLoggedRequest(
+                  "session/prompt",
+                  requestPayload,
+                  acp.agent
+                    .prompt(requestPayload)
+                    .pipe(
+                      Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
+                      Effect.ensuring(Deferred.succeed(queued, undefined)),
+                    ),
+                ).pipe(Effect.ensuring(finishPrompt), Effect.forkIn(runtimeScope));
+                active = {
+                  sessionId: started.sessionId,
+                  fiber,
+                  completed,
+                  queued,
+                } satisfies AcpActivePrompt;
+                const registered = active;
+                if (!exited) {
+                  yield* Ref.update(inFlightPromptsRef, (current) => {
+                    const next = new Set(current);
+                    next.add(registered);
+                    return next;
+                  });
+                }
                 if (promptOptions?.dispatched) {
                   yield* Deferred.succeed(promptOptions.dispatched, undefined);
                 }
@@ -3044,8 +2989,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             (activePrompt, result) =>
               Effect.gen(function* () {
                 if (Exit.isSuccess(result) && result.value._tag === "Released") {
-                  yield* Ref.set(activePromptRef, Option.none());
-                  yield* Deferred.succeed(activePrompt.completed, undefined);
                   return;
                 }
                 if (
@@ -3062,7 +3005,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   );
                 }
                 yield* Fiber.interrupt(activePrompt.fiber).pipe(Effect.ignore);
-                yield* Ref.set(activePromptRef, Option.none());
+                yield* removeInFlightPrompt(activePrompt);
                 yield* Deferred.succeed(activePrompt.completed, undefined);
               }),
           ),
@@ -3074,12 +3017,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
               : joinPrompt(outcome.fiber),
           ),
         ),
-    // A cancel that waits for its prompt holds the dispatch permit, so a next prompt cannot reach
-    // the agent ahead of it and take the cancel meant for the prompt before.
-    cancel:
-      options.cancelBehavior === "wait-for-prompt" || options.interruptPromptOnCancel === false
-        ? promptDispatchSemaphore.withPermit(cancel)
-        : cancel,
+    // Cancel holds the dispatch permit so a replacement prompt cannot reach the agent ahead of
+    // it and take the cancel meant for the prompt before.
+    cancel: promptDispatchSemaphore.withPermit(cancel),
     ...(options.ownDetachedProcessGroup === true ? { terminateProcessGroup } : {}),
     // A session's mode is its `category: "mode"` config option. ACP v1 agents
     // that only advertise `modes` (gemini-cli) take `session/set_mode`

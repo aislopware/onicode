@@ -1,19 +1,13 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@onicode/contracts";
-import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import { describe, it } from "@effect/vitest";
 
-import type { ConnectionCatalogEntry } from "../src/connection/catalog.ts";
-import { PrimaryConnectionTarget } from "../src/connection/model.ts";
-import { ClientAppVersion } from "../src/platform/capabilities.ts";
-import type { HostRef } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
 
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
-    "ignores offline for primary, gates remote while offline, honors retryNow, and prioritizes disconnect over wakeups",
+    "ignores offline for primary, gates relay while offline, honors retryNow, and prioritizes disconnect over wakeups",
     () => {
       const primary = Story.Host.define("env-primary", {
         label: "Local Mac",
@@ -27,21 +21,23 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       return Story.make({
         name: "startup-offline-gating-and-disconnect-priority",
         initialNetworkStatus: "offline",
+        initialCloudAccount: { accountId: "account-1" },
         hosts: [primary, remote],
       })(
+        Story.Relay.linkHost(remote),
         Story.Client.setPlatformPrimary(primary),
-        Story.Client.registerBearer(remote),
+        Story.Client.registerRelay(remote),
 
         Story.Client.awaitConnected(primary, { minGeneration: 1 }),
         Story.Client.awaitPhase(remote, "offline"),
-        Connection.expectTransport(remote, { socketCount: 0 }),
+        Connection.expectTransport(remote, { relayConnectCalls: 0, socketCount: 0 }),
 
         Story.Client.retryNow(remote),
         Story.Client.awaitConnected(remote, { minGeneration: 1 }),
 
         // Explicit disconnect beats concurrent wakeups and closes socket.
         Story.Network.wakeup("application-active"),
-        Story.Network.wakeup("network-changed"),
+        Story.Network.wakeup("credentials-changed"),
         Story.Client.setEnabled(remote, false),
         Story.Client.awaitPhase(remote, "available"),
         Connection.expectStorage(remote, { disabled: true }),
@@ -61,9 +57,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       return Story.make({
         name: "self-healing-connectivity-and-involuntary-close",
         initialNetworkStatus: "offline",
+        initialCloudAccount: { accountId: "account-1" },
         hosts: [remote],
       })(
-        Story.Client.registerBearer(remote),
+        Story.Relay.linkHost(remote),
+        Story.Client.registerRelay(remote),
         Story.Client.awaitPhase(remote, "offline"),
 
         Story.Network.crashConnectivityStream(),
@@ -93,6 +91,64 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("1 second"),
         Story.Client.awaitConnected(remote, { minGeneration: 2 }),
         Connection.expectStorage(remote, { hasServerConfigCache: true }),
+      );
+    },
+  );
+
+  it.effect(
+    "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
+    () => {
+      const direct = Story.Host.define("env-direct", {
+        label: "Direct Box",
+        httpBaseUrl: "https://direct.example.test",
+      });
+
+      return Story.make({
+        name: "direct-header-diagnosis-and-backoff",
+        connection: { directWebSocketHeaders: true },
+        hosts: [direct],
+      })(
+        Connection.setEndpoint(direct, { failSocketOpen: true }),
+        Auth.setHostFault(direct, {
+          wsTicket: {
+            status: 401,
+            credentialFailureReason: "session_revoked",
+            traceId: "trace-revoked-1",
+          },
+        }),
+        Story.Client.registerBearer(direct),
+        Story.Client.awaitPhase(direct, "blocked"),
+        Connection.expectState(direct, {
+          phase: "blocked",
+          failure: {
+            tag: "ConnectionBlockedError",
+            reason: "authentication",
+            failureCause: "session_revoked",
+            traceId: "trace-revoked-1",
+          },
+        }),
+        Connection.expectTransport(direct, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
+        }),
+
+        // Blocked stays idle across 1 hour with zero retries.
+        Story.advance("1 hour"),
+        Connection.expectTransport(direct, { socketCount: 1 }),
+
+        // 200 probe confirms valid auth so handshake failure stays transient in backoff.
+        Auth.setHostFault(direct, { wsTicket: null }),
+        Story.Client.retryNow(direct),
+        Story.Client.awaitPhase(direct, "backoff"),
+        Connection.expectState(direct, {
+          phase: "backoff",
+          failure: { tag: "ConnectionTransientError" },
+        }),
+
+        // Recover handshake and trigger network-changed to reconnect within 2s.
+        Connection.setEndpoint(direct, { failSocketOpen: false }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("2 seconds"),
+        Story.Client.awaitConnected(direct, { minGeneration: 1 }),
       );
     },
   );
@@ -176,7 +232,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "races LAN vs remote bearer, tracks refused preferred routes, restores on auth recovery, and saves learned tailnet endpoints",
+    "races LAN vs relay, tracks refused preferred routes, restores on auth recovery, and saves learned tailnet endpoints",
     () => {
       const box = Story.Host.define("env-routes", {
         label: "Multi-route Box",
@@ -186,9 +242,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
 
       return Story.make({
         name: "multi-route-racing-refusal-and-learning",
+        initialCloudAccount: { accountId: "account-1" },
         hosts: [box],
       })(
-        // Slow LAN (>500ms head-start) yields to fallback remote route.
+        Story.Relay.linkHost(box, { httpBaseUrl: "https://tunnel-routes.example.test" }),
+
+        // Slow LAN (>500ms head-start) yields to Relay.
         Connection.setEndpoint(box, {
           origin: "http://192.168.1.50:3773",
           httpDelay: "2500 millis",
@@ -197,17 +256,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           httpBaseUrl: "http://192.168.1.50:3773",
           connectionId: "bearer:lan-routes",
         }),
-        Story.Client.registerBearer(box, {
-          httpBaseUrl: "https://tunnel-routes.example.test",
-          connectionId: "bearer:remote-routes",
-        }),
+        Story.Client.registerRelay(box),
         Story.advance("600 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Connection.expectState(box, {
-          prepared: { httpBaseUrl: "https://tunnel-routes.example.test" },
-        }),
+        Connection.expectState(box, { prepared: { targetTag: "RelayConnectionTarget" } }),
 
-        // Fast LAN refusing auth keeps remote route active and records refusedRouteIds.
+        // Fast LAN refusing auth keeps Relay active and records refusedRouteIds.
         Connection.setEndpoint(box, { origin: "http://192.168.1.50:3773", httpDelay: null }),
         Auth.setHostFault(box, {
           wsTicket: {
@@ -222,7 +276,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           phase: "connected",
           generation: 1,
           hasRefusedRoutes: true,
-          prepared: { httpBaseUrl: "https://tunnel-routes.example.test" },
+          prepared: { targetTag: "RelayConnectionTarget" },
         }),
 
         // Restored LAN auth switches back to preferred LAN and clears refusedRouteIds.
@@ -232,7 +286,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitConnected(box, { minGeneration: 2 }),
         Connection.expectState(box, {
           hasRefusedRoutes: false,
-          prepared: { httpBaseUrl: "http://192.168.1.50:3773" },
+          prepared: { targetTag: "BearerConnectionTarget" },
         }),
 
         // Learned tailnet endpoint from discoveryUpdated is saved without churning active session.
@@ -252,7 +306,49 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "honors routeOrder: saved across restarts instead of racing to remote route after 500ms",
+    "blocks publish-only relay alone but backs off transiently alongside silent LAN",
+    () => {
+      const publishOnly = Story.Host.define("env-publish-only", {
+        label: "Publish Only Box",
+        httpBaseUrl: "http://192.168.1.51:3773",
+        aliasOrigins: ["https://tunnel-publish-only.example.test"],
+      });
+
+      return Story.make({
+        name: "publish-only-relay-vs-silent-lan",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [publishOnly],
+      })(
+        Story.Relay.linkHost(publishOnly, {
+          httpBaseUrl: "https://tunnel-publish-only.example.test",
+        }),
+        Auth.setRelay(publishOnly, { connectFault: { kind: "tunnel_not_enabled" } }),
+        Story.Client.registerRelay(publishOnly),
+        Story.Client.awaitPhase(publishOnly, "blocked"),
+        Connection.expectState(publishOnly, {
+          failure: { tag: "ConnectionBlockedError", failureCause: "tunnel_not_enabled" },
+        }),
+
+        Connection.setEndpoint(publishOnly, {
+          origin: "http://192.168.1.51:3773",
+          httpSilent: true,
+        }),
+        Story.Client.registerBearer(publishOnly, {
+          httpBaseUrl: "http://192.168.1.51:3773",
+          connectionId: "bearer:publish-only-lan",
+        }),
+        Story.advance("1 second"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitPhase(publishOnly, "backoff"),
+        Connection.expectState(publishOnly, {
+          failure: { tag: "ConnectionTransientError" },
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "honors routeOrder: saved across restarts instead of racing to relay after 500ms",
     () => {
       const box = Story.Host.define("env-route-order", {
         label: "Route Order Box",
@@ -263,16 +359,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       return Story.make({
         name: "saved-route-order-across-restart",
         connection: { routeOrder: "saved" },
+        initialCloudAccount: { accountId: "account-1" },
         hosts: [box],
       })(
+        Story.Relay.linkHost(box, { httpBaseUrl: "https://tunnel-routes.example.test" }),
         Story.Client.registerBearer(box, {
           httpBaseUrl: "http://192.168.1.50:3773",
           connectionId: "bearer:lan-routes",
         }),
-        Story.Client.registerBearer(box, {
-          httpBaseUrl: "https://tunnel-routes.example.test",
-          connectionId: "bearer:remote-routes",
-        }),
+        Story.Client.registerRelay(box),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
         Connection.setEndpoint(box, {
@@ -284,9 +379,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("700 millis"),
         Story.advance("700 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Connection.expectState(box, {
-          prepared: { httpBaseUrl: "http://192.168.1.50:3773" },
-        }),
+        Connection.expectState(box, { prepared: { targetTag: "BearerConnectionTarget" } }),
       );
     },
   );
@@ -456,6 +549,81 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "recovers upgraded relay compatibility via discovery, wakes backed-off relays on fresh online status, and leaves manual bearer unadopted",
+    () => {
+      const relayWatch = Story.Host.define("env-relay-watch", {
+        label: "Watched Relay",
+        httpBaseUrl: "https://watched-relay.example.test",
+        dpopEnabled: true,
+        orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
+      });
+      const relayWake = Story.Host.define("env-relay-wake", {
+        label: "Wake Relay",
+        httpBaseUrl: "https://wake-relay.example.test",
+        dpopEnabled: true,
+      });
+      const manualNoAdopt = Story.Host.define("env-manual-no-adopt", {
+        label: "Manual Saved",
+        httpBaseUrl: "https://manual-saved.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "discovery-watchers-compatibility-and-wake",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [relayWatch, relayWake, manualNoAdopt],
+      })(
+        Story.Client.registerBearer(manualNoAdopt, { bearerToken: "manual-only" }),
+        Story.Client.awaitConnected(manualNoAdopt, { minGeneration: 1 }),
+        Story.Relay.linkHost(manualNoAdopt, {
+          status: "online",
+          checkedAt: "2026-06-06T00:00:00Z",
+        }),
+        Story.Relay.linkHost(relayWatch, { status: "online", checkedAt: "2026-06-06T00:00:00Z" }),
+        Story.Relay.linkHost(relayWake, { status: "offline", checkedAt: "2026-06-06T00:00:00Z" }),
+        Connection.setEndpoint(relayWake, { failSocketOpen: true }),
+        Story.Client.registerRelay(relayWatch),
+        Story.Client.registerRelay(relayWake),
+        Story.advance("10 seconds"),
+        Story.Relay.refreshDiscovery(),
+
+        Connection.expectEntry(manualNoAdopt, {
+          targetTag: "BearerConnectionTarget",
+          alternateRouteCount: 0,
+        }),
+        Connection.expectEntry(relayWatch, { unsupported: true }),
+
+        Connection.upgradeProtocol(relayWatch, {
+          serverVersion: "0.0.1-upgraded",
+          syncRelayCheckedAt: "2026-06-06T00:05:00Z",
+        }),
+        Story.Relay.refreshDiscovery(),
+        Story.Client.awaitConnected(relayWatch, { minGeneration: 1 }),
+
+        // Disabled plus unsupported stays disabled when compatibility clears.
+        Story.Client.setEnabled(relayWatch, false),
+        Connection.setCompatibility(relayWatch, {
+          reason: "unsupported",
+          detail: "Update server",
+          serverUpdateRequired: true,
+        }),
+        Connection.setCompatibility(relayWatch, null),
+        Connection.expectEntry(relayWatch, { enabled: false }),
+
+        // Backed-off relay stays backed off on stale offline refresh, then wakes on fresh online check.
+        Story.Client.awaitPhase(relayWake, "backoff"),
+        Story.Relay.refreshDiscovery(),
+        Story.settle(1),
+        Story.Client.expectPhase(relayWake, "backoff"),
+        Connection.setEndpoint(relayWake, { failSocketOpen: false }),
+        Story.Relay.setStatus(relayWake, { status: "online", checkedAt: "2026-06-06T00:10:00Z" }),
+        Story.Relay.refreshDiscovery(),
+        Story.Client.awaitConnected(relayWake, { minGeneration: 1 }),
+      );
+    },
+  );
+
+  it.effect(
     "keeps followStream alive across in-place updates and route replacement while preserving PR consent on reorder",
     () => {
       const followBox = Story.Host.define("env-follow", {
@@ -583,7 +751,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
         Connection.setEndpoint(mobileBox, { httpDelay: null }),
 
-        // timed-out foreground probe is rescued by follow-up probe at 15s.
+        // credentials-changed skips healthy direct; timed-out foreground probe is rescued by follow-up probe at 15s.
+        Connection.remember(mobileBox),
+        Story.Network.wakeup("credentials-changed"),
+        Story.advance("100 millis"),
+        Connection.expectTransport(mobileBox, { socketCountUnchanged: true }),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
         Story.Network.wakeup("application-active"),
         Story.settle(1),
@@ -604,77 +778,156 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "exempts PrimaryConnectionTarget from a higher minClientVersion floor while enforcing exact parity, gates updateOnly=1, and refuses missing desktop credentials",
+    "reconnects relay on credentials-changed, upgrades to learned LAN, switches back on dead LAN, and manages learned routes from discovery",
     () => {
-      const modernPrimary = Story.Host.define("env-primary-floor", {
-        label: "Primary Floor",
-        httpBaseUrl: "http://127.0.0.1:3778",
-        serverVersion: "0.40.0",
-        minClientVersion: "0.41.0",
-        capabilities: { serverSelfUpdate: "boot-service" },
-      });
-      const legacyPrimary = Story.Host.define("env-primary-legacy", {
-        label: "Primary Legacy",
-        httpBaseUrl: "http://127.0.0.1:3779",
-        serverVersion: "0.40.0",
-        capabilities: { serverSelfUpdate: "boot-service" },
-      });
-
-      const primaryEntry = (host: HostRef): ConnectionCatalogEntry => ({
-        target: new PrimaryConnectionTarget({
-          environmentId: host.environmentId,
-          label: host.options.label ?? "Primary",
-          httpBaseUrl: host.options.httpBaseUrl,
-          wsBaseUrl: host.options.httpBaseUrl.replace(/^http/, "ws"),
-        }),
-        profile: Option.none(),
-        enabled: true,
+      const relayLanBox = Story.Host.define("env-relay-lan-deep", {
+        label: "Relay LAN Deep",
+        httpBaseUrl: "https://relay-lan-deep.example.test",
+        aliasOrigins: ["http://192.168.1.61:3773"],
+        dpopEnabled: true,
       });
 
       return Story.make({
-        name: "primary-version-sync-floor-and-update-only",
-        hosts: [modernPrimary, legacyPrimary],
+        name: "relay-lan-upgrade-fallback-and-learned-routes",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [relayLanBox],
       })(
-        Story.do(
-          "verify primary floor exemption, exact parity, updateOnly=1, and missing credential refusal",
-          (state) =>
-            Effect.gen(function* () {
-              const resolver = state.resolver();
-              const modern = primaryEntry(modernPrimary);
-              const legacy = primaryEntry(legacyPrimary);
+        Story.Relay.linkHost(relayLanBox, { httpBaseUrl: "https://relay-lan-deep.example.test" }),
+        Story.Client.registerRelay(relayLanBox),
+        Story.Client.awaitConnected(relayLanBox, { minGeneration: 1 }),
 
-              // Primary target with exact serverVersion parity bypasses minClientVersion floor > serverVersion.
-              const prepared = yield* resolver
-                .prepare(modern)
-                .pipe(Effect.provideService(ClientAppVersion, "0.40.0"));
-              expect(prepared.socketUrl).toContain("clientVersion=0.40.0");
+        Story.Network.wakeup("credentials-changed"),
+        Story.settle(1),
+        Story.advance("2 seconds"),
+        Story.Client.awaitConnected(relayLanBox, { minGeneration: 2 }),
 
-              // Mismatched clientAppVersion is still rejected as client_outdated.
-              const outdated = yield* Effect.flip(
-                resolver.prepare(modern).pipe(Effect.provideService(ClientAppVersion, "0.39.0")),
-              );
-              expect(outdated).toMatchObject({
-                _tag: "ConnectionBlockedError",
-                reason: "unsupported",
-                versionMismatch: { reason: "client_outdated" },
-              });
+        Connection.pushDiscovery(relayLanBox, {
+          directEndpoints: [{ httpBaseUrl: "http://192.168.1.61:3773", kind: "lan" }],
+        }),
+        Connection.stepUntil(relayLanBox, {
+          step: "100 millis",
+          maxSteps: 10,
+          preparedUrlIncludes: "http://192.168.1.61:3773",
+        }),
+        Connection.expectState(relayLanBox, {
+          prepared: { httpBaseUrlContains: "http://192.168.1.61:3773" },
+        }),
 
-              // prepareForUpdate appends updateOnly=1 only for version-sync servers advertising minClientVersion.
-              const modernUpdate = yield* resolver.prepareForUpdate(modern);
-              expect(modernUpdate.prepared.socketUrl).toContain("updateOnly=1");
-              const legacyUpdate = yield* resolver.prepareForUpdate(legacy);
-              expect(legacyUpdate.prepared.socketUrl).not.toContain("updateOnly=1");
+        // Omitted directEndpoints preserves learned route.
+        Connection.pushDiscovery(relayLanBox, { availableEditors: ["zed"] }),
+        Story.settle(2),
+        Connection.expectEntry(relayLanBox, { hasLearnedBearerRoute: true }),
 
-              // Primary environment without the desktop bearer token is refused with authentication error.
-              state.platform.setPrimaryBearerToken(null);
-              const missingCred = yield* Effect.flip(resolver.prepare(modern));
-              expect(missingCred).toMatchObject({
-                _tag: "ConnectionBlockedError",
-                reason: "authentication",
-              });
-            }),
-        ),
+        // Silent LAN switches back to Relay.
+        Connection.setEndpoint(relayLanBox, {
+          origin: "http://192.168.1.61:3773",
+          httpSilent: true,
+          socketSilent: true,
+        }),
+        Story.Network.wakeup("network-changed"),
+        Connection.stepUntil(relayLanBox, {
+          step: "1 second",
+          maxSteps: 6,
+          preparedUrl: "https://relay-lan-deep.example.test",
+          connected: true,
+        }),
+        Connection.expectState(relayLanBox, {
+          phase: "connected",
+          prepared: { httpBaseUrl: "https://relay-lan-deep.example.test" },
+        }),
+
+        // Explicit empty directEndpoints clears learned route.
+        Connection.pushDiscovery(relayLanBox, { directEndpoints: [] }),
+        Story.settle(2),
+        Connection.expectEntry(relayLanBox, { hasLearnedBearerRoute: false }),
       );
     },
   );
+
+  it.effect(
+    "ignores in-flight wakeups during hung setup, times out at 15s, and cancels cleanly on offline",
+    () => {
+      const setupTimeoutBox = Story.Host.define("env-setup-timeout", {
+        label: "Setup Timeout",
+        httpBaseUrl: "https://setup-timeout.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "hung-setup-timeout-and-offline-cancel",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [setupTimeoutBox],
+      })(
+        Story.Relay.linkHost(setupTimeoutBox),
+        Connection.setOAuthTokenBehavior(setupTimeoutBox, "hang"),
+        Story.Client.registerRelay(setupTimeoutBox),
+        Story.Client.awaitPhase(setupTimeoutBox, "connecting"),
+        Story.settle(12),
+        Connection.expectTransport(setupTimeoutBox, {
+          httpRequests: { pathname: "/oauth/token", count: 1 },
+        }),
+        Connection.remember(setupTimeoutBox),
+
+        Story.Network.wakeup("application-active"),
+        Story.advance("5 seconds"),
+        Connection.expectTransport(setupTimeoutBox, {
+          httpRequests: { pathname: "/oauth/token", count: 1 },
+        }),
+        Connection.expectState(setupTimeoutBox, { phase: "connecting", failure: null }),
+
+        Story.advance("10 seconds"),
+        Connection.expectState(setupTimeoutBox, { failure: { reason: "timeout" } }),
+        Story.advance("1 second"),
+        Connection.expectTransport(setupTimeoutBox, {
+          httpRequests: { pathname: "/oauth/token", increased: true },
+        }),
+
+        Story.Network.setStatus("offline"),
+        Story.Client.awaitPhase(setupTimeoutBox, "offline"),
+        Connection.setOAuthTokenBehavior(setupTimeoutBox, "ok"),
+        Story.Network.setStatus("online"),
+      );
+    },
+  );
+
+  it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
+    const approvalBox = Story.Host.define("env-approval-poll", {
+      label: "Approval Box",
+      httpBaseUrl: "https://approval-poll.example.test",
+      dpopEnabled: true,
+    });
+
+    return Story.make({
+      name: "approval-pending-4s-cadence",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [approvalBox],
+    })(
+      Story.Relay.linkHost(approvalBox),
+      Connection.setOAuthTokenBehavior(approvalBox, {
+        kind: "approval-pending",
+        traceId: "trace-approval-pending",
+      }),
+      Story.Client.registerRelay(approvalBox),
+      Connection.stepUntil(approvalBox, {
+        step: "200 millis",
+        maxSteps: 6,
+        phase: ["backoff", "blocked"],
+      }),
+      Connection.expectState(approvalBox, {
+        phase: "backoff",
+        failure: { reason: "approval-pending" },
+      }),
+      Connection.remember(approvalBox),
+      Story.advance("4 seconds"),
+      Story.Client.awaitPhase(approvalBox, "backoff"),
+      Story.advance("4 seconds"),
+      Story.Client.awaitPhase(approvalBox, "backoff"),
+      Story.advance("4 seconds"),
+      Story.Client.awaitPhase(approvalBox, "backoff"),
+      Connection.expectTransport(approvalBox, {
+        httpRequests: { pathname: "/oauth/token", minIncrease: 3 },
+      }),
+      Connection.expectState(approvalBox, { minAttempt: 4 }),
+    );
+  });
 });

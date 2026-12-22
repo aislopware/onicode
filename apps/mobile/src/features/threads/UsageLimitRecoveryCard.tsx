@@ -4,9 +4,8 @@ import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   limitRecoveryOwnsSnooze,
-  limitRecoveryResumeTiming,
+  threadLimitNoticeResetAt,
 } from "@onicode/client-runtime/state/thread-execution";
-import { isIndefiniteSnooze } from "@onicode/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@onicode/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -15,19 +14,17 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@onicode/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
-import { T, useGT, useMessages } from "gt-react-native";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useMessages, T, useGT } from "gt-react-native";
+
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useDeadlinePassed } from "../../lib/clock";
+import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { hourCycleOption } from "./messageTimestamp";
-import { useSystem24HourClock } from "./useMessageTimeFormatter";
 
 export interface MobileLimitRecoverySwitchSuggestion {
   readonly targetName: string;
@@ -46,29 +43,31 @@ export function UsageLimitRecoveryCard({
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
   requestPending?: boolean;
-  /** Optional earliest reset timestamp across the Auto pool for display only; recovery identity stays runtime.usageLimitResetAt. */
+  /** Earliest reset across the Auto pool, shown only; recovery itself keys on the thread's own. */
   displayResetAt?: string | null;
   switchSuggestion?: MobileLimitRecoverySwitchSuggestion | null;
 }) {
   const m = useMessages();
   const gt = useGT();
-  const is24Hour = useSystem24HourClock();
-  const locale = useFormattingLocale();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const resetAt = thread.runtime?.usageLimitResetAt ?? null;
-  const shownResetAt = displayResetAt ?? resetAt;
+  const runId = thread.latestRun?.runId;
+  const recovery = thread.limitRecovery;
+  const nowMs = useNowAfter(thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null);
+  const resetAt = threadLimitNoticeResetAt(thread, nowMs);
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
-    Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
+    Date.parse(resetAt) >
+      Date.parse(
+        thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
+      );
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
+  const shownResetAt = displayResetAt ?? resetAt;
   const shownResetPassed = useDeadlinePassed(
     shownResetAt === null ? null : Date.parse(shownResetAt),
   );
-  const runId = thread.latestRun?.runId;
-  const recovery = thread.limitRecovery;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
   const displayAt =
@@ -80,9 +79,6 @@ export function UsageLimitRecoveryCard({
       ? thread.snoozedUntil
       : resetAt;
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
-  const snoozePassed = useDeadlinePassed(
-    thread.snoozedUntil == null ? null : Date.parse(thread.snoozedUntil),
-  );
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -99,19 +95,19 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
+  const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
+  const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : shownResetAt;
   const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(locale, {
+    ? new Date(shownAt).toLocaleString(undefined, {
         month: "short",
         day: "numeric",
         hour: "numeric",
         minute: "2-digit",
-        ...hourCycleOption(is24Hour),
       })
     : null;
-  const resumesWhenWoken = resumesUpcoming && displayAt !== null && isIndefiniteSnooze(displayAt);
-  const resetText = resumesWhenWoken
-    ? gt({ context: "an indefinitely snoozed thread" })`Resumes when woken.`
+  const resetText = retryPending
+    ? gt`Waiting to retry.`
     : resetDate === null
       ? null
       : resumesUpcoming
@@ -126,15 +122,6 @@ export function UsageLimitRecoveryCard({
       recovery,
       snoozedUntil: thread.snoozedUntil,
     }) && !resetPassed;
-  const resumeTiming =
-    resetAt === null
-      ? "atReset"
-      : limitRecoveryResumeTiming({
-          resetAt,
-          snoozedUntil: thread.snoozedUntil,
-          resetPassed,
-          snoozePassed,
-        });
   async function toggle(action: "resume" | "snooze") {
     if (!resetAt || !runId || !canSchedule) return;
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
@@ -236,10 +223,8 @@ export function UsageLimitRecoveryCard({
               : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : chatGptLimit
               ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : resumesWhenWoken
-                ? gt({
-                    context: "an indefinitely snoozed thread",
-                  })`Usage limit reached. Resumes when woken.`
+              : retryPending
+                ? gt`Usage limit reached. Waiting to retry.`
                 : resetDate !== null
                   ? resumesUpcoming
                     ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
@@ -251,6 +236,9 @@ export function UsageLimitRecoveryCard({
             ? ` ${gt`Switching starts a fresh session with a summary.`}`
             : ""}
         </Text>
+        {workspaceLimit && isRetry && resumes && resetText !== null ? (
+          <Text className="text-sm text-foreground-muted">{resetText}</Text>
+        ) : null}
         {canSwitch || chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
@@ -275,11 +263,9 @@ export function UsageLimitRecoveryCard({
                   label={
                     scheduled
                       ? gt`Cancel auto-resume`
-                      : resumeTiming === "afterSnooze"
-                        ? gt`Resume after snooze`
-                        : resumeTiming === "now"
-                          ? gt`Resume now`
-                          : gt`Resume at reset`
+                      : resetPassed
+                        ? gt`Resume now`
+                        : gt`Resume at reset`
                   }
                   disabled={pending || switching}
                   onPress={() => void toggle("resume")}

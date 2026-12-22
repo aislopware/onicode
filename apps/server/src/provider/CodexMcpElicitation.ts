@@ -200,6 +200,110 @@ export function persistableCodexMcpTool(
   return metadata.tool_name;
 }
 
+// The Claude SDK drops the server's `_meta.persist`, so the schema is the only session signal it passes on.
+// Fail closed: require either a bare session-scope token or an explicit approving word with no negation.
+const SESSION_SCOPE_WORDS = new Set([
+  "current",
+  "during",
+  "entire",
+  "for",
+  "in",
+  "only",
+  "session",
+  "the",
+  "this",
+  "whole",
+]);
+
+const APPROVING_CHOICE_WORDS = new Set([
+  "accept",
+  "accepted",
+  "allow",
+  "allowed",
+  "approve",
+  "approved",
+  "enable",
+  "enabled",
+  "grant",
+  "granted",
+  "ok",
+  "permit",
+  "permitted",
+  "persist",
+  "remember",
+  "trust",
+  "trusted",
+  "unblock",
+  "unblocked",
+  "yes",
+]);
+
+const NEGATED_CHOICE_WORDS = new Set([
+  "ban",
+  "banned",
+  "block",
+  "blocked",
+  "cancel",
+  "canceled",
+  "cancelled",
+  "cannot",
+  "cant",
+  "decline",
+  "declined",
+  "deny",
+  "denied",
+  "disable",
+  "disabled",
+  "disallow",
+  "disallowed",
+  "dismiss",
+  "dismissed",
+  "dont",
+  "forbid",
+  "forbidden",
+  "never",
+  "no",
+  "not",
+  "prevent",
+  "prevented",
+  "prohibit",
+  "prohibited",
+  "refuse",
+  "refused",
+  "reject",
+  "rejected",
+  "revoke",
+  "revoked",
+  "skip",
+  "skipped",
+  "stop",
+  "wont",
+]);
+
+// Whole words only, camelCase split first, so "unblock" is not read as a denial.
+function isApprovingSessionChoice(value: string): boolean {
+  if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
+  const words = value
+    .replace(/['’]/g, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0 || words.some((word) => NEGATED_CHOICE_WORDS.has(word))) {
+    return false;
+  }
+  return (
+    words.every((word) => SESSION_SCOPE_WORDS.has(word)) ||
+    words.some((word) => APPROVING_CHOICE_WORDS.has(word))
+  );
+}
+
+export function mcpElicitationOffersSessionApproval(payload: McpElicitationResponseInput): boolean {
+  return Object.values(mcpElicitationFormFields(payload)?.properties ?? {}).some((field) =>
+    mcpElicitationFieldOptions(field).some((option) => isApprovingSessionChoice(option.value)),
+  );
+}
+
 export function toMcpElicitationResponse(
   payload: McpElicitationResponseInput,
   decision: ProviderApprovalDecision,
@@ -250,67 +354,4 @@ export function toMcpElicitationResponse(
     ...(persist ? { _meta: { persist } } : {}),
     ...(form ? { content } : {}),
   };
-}
-
-/** A flat form an MCP client may send back: strings, numbers, booleans and string lists. */
-export type McpElicitationConsentContent = Record<
-  string,
-  string | number | boolean | Array<string>
->;
-
-const isMcpElicitationConsentValue = (
-  value: unknown,
-): value is McpElicitationConsentContent[string] =>
-  typeof value === "string" ||
-  typeof value === "number" ||
-  typeof value === "boolean" ||
-  (Array.isArray(value) && value.every((item) => typeof item === "string"));
-
-const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, unknown> => {
-  const properties = schema.properties;
-  if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
-    return schema;
-  }
-  return {
-    ...schema,
-    properties: Object.fromEntries(
-      Object.entries(properties).map(([key, field]) => [
-        key,
-        typeof field === "object" && field !== null
-          ? Object.fromEntries(Object.entries(field).filter(([name]) => name !== "default"))
-          : field,
-      ]),
-    ),
-  };
-};
-
-/**
- * The accept answer to a form an approval card showed. The card collects consent only, so schema
- * defaults never grant unseen permissions; a URL request or a form asking for a value has none.
- */
-export function mcpElicitationConsent(request: {
-  readonly mode?: string | undefined;
-  readonly requestedSchema?: Record<string, unknown> | undefined;
-}): { readonly action: "accept"; readonly content: McpElicitationConsentContent } | undefined {
-  if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
-  const response = toMcpElicitationResponse(
-    { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
-    "accept",
-  );
-  // The helper leaves content out when the schema is not a form it can read.
-  const filled = response.content;
-  if (
-    response.action !== "accept" ||
-    typeof filled !== "object" ||
-    filled === null ||
-    Array.isArray(filled)
-  ) {
-    return undefined;
-  }
-  const content: McpElicitationConsentContent = {};
-  for (const [key, value] of Object.entries(filled)) {
-    if (!isMcpElicitationConsentValue(value)) return undefined;
-    content[key] = value;
-  }
-  return { action: "accept", content };
 }

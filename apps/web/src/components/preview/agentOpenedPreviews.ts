@@ -198,12 +198,8 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
 
 // `openedAt` tells a session apart from one that ended and reopened on the same device while
 // this client was disconnected.
-const sessionKey = (
-  session: Pick<
-    DeviceServiceState["sessions"][number],
-    "threadId" | "hostId" | "deviceId" | "openedAt"
-  >,
-) => `${session.threadId}:${session.hostId}:${session.deviceId}:${session.openedAt}`;
+const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
+  `${session.threadId}:${session.hostId}:${session.deviceId}:${session.openedAt}`;
 
 /**
  * Per environment: the device sessions seen in the last snapshot. The first
@@ -212,30 +208,6 @@ const sessionKey = (
  * disconnect, so a device an agent opened during the gap still shows.
  */
 const deviceSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
-
-const USER_DEVICE_OPEN_SUPPRESSION_TTL_MS = 30_000;
-
-/**
- * Sessions whose `open` RPC resolved before `device.stream` delivered them.
- * Entries expire lazily so a stream that never delivers the session cannot leak.
- */
-const suppressedUserSessions = new Map<EnvironmentId, Map<string, number>>();
-
-function pruneExpiredSuppressedSessions(
-  environmentId: EnvironmentId,
-  now: number,
-): Map<string, number> | undefined {
-  const entries = suppressedUserSessions.get(environmentId);
-  if (!entries) return undefined;
-  for (const [key, expiresAt] of entries) {
-    if (expiresAt <= now) entries.delete(key);
-  }
-  if (entries.size === 0) {
-    suppressedUserSessions.delete(environmentId);
-    return undefined;
-  }
-  return entries;
-}
 
 const userDeviceOpenKey = (
   environmentId: EnvironmentId,
@@ -250,33 +222,13 @@ export function trackUserDeviceOpen(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   target: { readonly hostId: string; readonly deviceId: string },
-): (
-  opened?: Pick<DeviceServiceState["sessions"][number], "hostId" | "deviceId" | "openedAt">,
-) => void {
+): () => void {
   const key = userDeviceOpenKey(environmentId, threadId, target);
   userDeviceOpens.set(key, (userDeviceOpens.get(key) ?? 0) + 1);
-  let finished = false;
-  return (opened) => {
-    if (finished) return;
-    finished = true;
+  return () => {
     const count = (userDeviceOpens.get(key) ?? 1) - 1;
     if (count > 0) userDeviceOpens.set(key, count);
     else userDeviceOpens.delete(key);
-    if (opened && typeof opened.openedAt === "string") {
-      const resolvedKey = sessionKey({
-        threadId,
-        hostId: opened.hostId,
-        deviceId: opened.deviceId,
-        openedAt: opened.openedAt,
-      });
-      if (!deviceSessionBaselines.get(environmentId)?.has(resolvedKey)) {
-        const now = Date.now();
-        const entries =
-          pruneExpiredSuppressedSessions(environmentId, now) ?? new Map<string, number>();
-        entries.set(resolvedKey, now + USER_DEVICE_OPEN_SUPPRESSION_TTL_MS);
-        suppressedUserSessions.set(environmentId, entries);
-      }
-    }
   };
 }
 
@@ -307,15 +259,13 @@ export function applyDeviceSnapshot(
   const deviceFor = (session: DeviceServiceState["sessions"][number]) =>
     state.devices.find((entry) => entry.hostId === session.hostId && entry.id === session.deviceId);
 
-  const now = Date.now();
-  const suppressed = pruneExpiredSuppressedSessions(environmentId, now);
-  const nextBaseline = new Set(
-    state.sessions.filter((session) => deviceFor(session) !== undefined).map(sessionKey),
-  );
   const previous = deviceSessionBaselines.get(environmentId);
   // Record the baseline before closing ended floats: closing the last floating device
   // synchronously stops watching and deletes this baseline via `usePreviewMiniPlayerStore`.
-  deviceSessionBaselines.set(environmentId, nextBaseline);
+  deviceSessionBaselines.set(
+    environmentId,
+    new Set(state.sessions.filter((session) => deviceFor(session) !== undefined).map(sessionKey)),
+  );
 
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   for (const [threadKey, entry] of Object.entries(miniPlayer.byThreadKey)) {
@@ -325,37 +275,15 @@ export function applyDeviceSnapshot(
       miniPlayer.close(ref);
   }
 
-  if (!previous || options.sheetLayout) {
-    if (suppressed) {
-      for (const key of nextBaseline) suppressed.delete(key);
-      if (suppressed.size === 0) suppressedUserSessions.delete(environmentId);
-    }
-    return;
-  }
+  if (!previous || options.sheetLayout) return;
   for (const session of state.sessions) {
-    const key = sessionKey(session);
-    if (previous.has(key)) continue;
+    if (previous.has(sessionKey(session))) continue;
     const device = deviceFor(session);
     if (!device) continue;
-    const wasSuppressed = suppressed?.delete(key) === true;
-    if (wasSuppressed && suppressed.size === 0) suppressedUserSessions.delete(environmentId);
-    // Match both current deviceId (reopening a booted device) and openedAs (booting an AVD/sim).
-    const isUserDeviceOpen =
-      wasSuppressed ||
-      userDeviceOpens.has(
-        userDeviceOpenKey(environmentId, session.threadId, {
-          hostId: session.hostId,
-          deviceId: session.deviceId,
-        }),
-      ) ||
-      (session.openedAs !== undefined &&
-        userDeviceOpens.has(
-          userDeviceOpenKey(environmentId, session.threadId, {
-            hostId: session.hostId,
-            deviceId: session.openedAs,
-          }),
-        ));
-    if (isUserDeviceOpen) continue;
+    // A booted AVD or Expo simulator gets a new id; `openedAs` keeps the one the picker asked for.
+    const requested = { hostId: session.hostId, deviceId: session.openedAs ?? session.deviceId };
+    if (userDeviceOpens.has(userDeviceOpenKey(environmentId, session.threadId, requested)))
+      continue;
     const threadRef = scopeThreadRef(environmentId, session.threadId);
     const target = {
       hostId: session.hostId,
@@ -449,7 +377,6 @@ export function floatPanelSurfaceOnClose(
 
 export function resetDeviceSessionBaselinesForTests(): void {
   deviceSessionBaselines.clear();
-  suppressedUserSessions.clear();
   userDeviceOpens.clear();
 }
 
@@ -540,7 +467,6 @@ export function startEnvironmentDeviceWatches(deps: {
             )
           ) {
             deviceSessionBaselines.delete(environmentId);
-            suppressedUserSessions.delete(environmentId);
           }
         }
         for (const environmentId of desired) {

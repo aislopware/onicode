@@ -1,7 +1,6 @@
-import { isIntermediateCheckpointBaseline, RUN_CODE_TOOL_NAME } from "@onicode/contracts";
+import { isIntermediateCheckpointBaseline } from "@onicode/contracts";
 import type {
   CheckpointId,
-  OrchestrationV2ConversationMessage,
   MessageId,
   NodeId,
   OrchestrationV2Checkpoint,
@@ -9,8 +8,6 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2Run,
-  OrchestrationV2RunOutput,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
@@ -22,9 +19,8 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@onicode/shared/orchestrationV2DedupedBodies";
+import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@onicode/shared/mcpApp";
-import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
-import { graphemeFloor } from "@onicode/shared/String";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
@@ -32,7 +28,7 @@ import {
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 
-import { summarizeRunCodeInput } from "../codeMode/scriptSummary.ts";
+import { graphemePrefix } from "@onicode/shared/graphemes";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -43,8 +39,9 @@ const COMPACT_REASONING_THRESHOLD_CHARS = 240;
 const COMPACT_REASONING_PREVIEW_CHARS = 200;
 const COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS = 280;
 const COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS = 320;
-// Same link shape clients strip from subagent card text.
-const MARKDOWN_LINK = /!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g;
+// Same link shape clients strip from subagent card text. It also matches brackets that are no link,
+// with no destination group, because retrying from each `[` is quadratic.
+const MARKDOWN_LINK = /!?\[([^\]]+)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 
@@ -61,10 +58,6 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
   );
 }
 
-/** Antigravity subagents park in `idle` between wakes; compact their bodies like settled rows. */
-function isSettledSubagentStatus(status: OrchestrationV2Subagent["status"]): boolean {
-  return isSettledTurnItemStatus(status) || status === "idle";
-}
 function compactSingleLinePreview(value: string, maxChars: number): string {
   let out = "";
   let pendingSpace = false;
@@ -81,9 +74,7 @@ function compactSingleLinePreview(value: string, maxChars: number): string {
     out += ch;
     if (out.length > maxChars) break;
   }
-  return out.length <= maxChars
-    ? out
-    : `${out.slice(0, graphemeFloor(out, Math.max(0, maxChars - 1))).trimEnd()}…`;
+  return out.length <= maxChars ? out : `${graphemePrefix(out, maxChars - 1).trimEnd()}…`;
 }
 
 // Preserve a leading `**Heading**\n` boundary so `liveThoughtLine` still extracts the heading.
@@ -125,7 +116,7 @@ type CompactableSubagent = {
 };
 
 function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): T {
-  if (!isSettledSubagentStatus(value.status)) return value;
+  if (!isSettledTurnItemStatus(value.status)) return value;
   const hasTitle = Boolean(value.title?.trim());
   const hasFallbackText = Boolean(value.result?.trim() || value.progress?.trim());
   let nextPrompt = value.prompt;
@@ -149,13 +140,10 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
     value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS
   ) {
     // A long link destination would otherwise fill the preview and cut the text after it.
-    // Slice before regex replacement so 32 KB Antigravity idle results avoid quadratic scans.
-    const prefix =
-      value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS * 16
-        ? value.result.slice(0, COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS * 16)
-        : value.result;
     nextResult = compactSingleLinePreview(
-      prefix.replace(MARKDOWN_LINK, "$1"),
+      value.result.replace(MARKDOWN_LINK, (match, label: string, destination?: string) =>
+        destination === undefined ? match : label,
+      ),
       COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
     );
     nextResultOmitted = true;
@@ -418,10 +406,7 @@ function summarizeDynamicValue(value: unknown): unknown {
     if (firstLine.length > 160) break;
   }
   return {
-    summary:
-      firstLine.length <= 160
-        ? firstLine
-        : `${firstLine.slice(0, graphemeFloor(firstLine, 159)).trimEnd()}…`,
+    summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
   };
 }
@@ -526,15 +511,9 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
-      const codeModeSummary =
-        item.codeModeSummary ??
-        (resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME
-          ? summarizeRunCodeInput(item.input)
-          : undefined);
       return {
         ...projected,
         input: summarizeDynamicValue(item.input),
-        ...(codeModeSummary === undefined ? {} : { codeModeSummary }),
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
       };
@@ -594,12 +573,60 @@ function boundToolOutput(output: unknown): unknown {
   const app =
     MCP_APP_OUTPUT_KEY in output ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) : undefined;
   if (app === undefined) return boundToolResult(output);
-  // The app receives this result, so its image data stays unless it is too large to send.
-  const fits = boundDynamicValue(output.result) === output.result;
-  return {
-    [MCP_APP_OUTPUT_KEY]: app,
-    result: fits ? output.result : boundToolResult(output.result),
-  };
+  return { [MCP_APP_OUTPUT_KEY]: app, result: boundMcpAppResult(output.result) };
+}
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
+
+/** The app receives this result, so it stays an object: only the model-facing text is cut. */
+function boundMcpAppResult(result: unknown): unknown {
+  if (boundDynamicValue(result) === result) return result;
+  if (!Predicate.isObject(result) || !Array.isArray(result.content)) {
+    return boundToolResult(result);
+  }
+  const { content, ...rest } = result;
+  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: [] });
+  if (remaining < 0) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Tool result is too large to show here (over ${MAX_ON_DEMAND_BYTES} bytes).`,
+        },
+      ],
+      isError: true,
+    };
+  }
+  const bounded: unknown[] = [];
+  for (const block of omitToolOutputImageData(content) as ReadonlyArray<unknown>) {
+    // A comma separates every block after the first.
+    if (bounded.length > 0) remaining -= 1;
+    const bytes = jsonBytes(block);
+    if (bytes <= remaining) {
+      bounded.push(block);
+      remaining -= bytes;
+      continue;
+    }
+    if (Predicate.isObject(block) && block.type === "text" && typeof block.text === "string") {
+      // JSON escaping can grow text up to sixfold: find the longest cut whose encoding fits.
+      let low = TRUNCATION_MARKER_BYTES;
+      let high = Math.min(remaining, Buffer.byteLength(block.text, "utf8"));
+      let fitting: unknown;
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        const truncated = { ...block, text: truncateDetail(block.text, middle) };
+        if (jsonBytes(truncated) <= remaining) {
+          fitting = truncated;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      if (fitting !== undefined) bounded.push(fitting);
+    }
+    break;
+  }
+  return { ...rest, content: bounded };
 }
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
@@ -614,19 +641,12 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
         input: truncateDetail(item.input, MAX_ON_DEMAND_BYTES) ?? "",
         output: truncateDetail(item.output, MAX_ON_DEMAND_BYTES),
       };
-    case "dynamic_tool": {
-      const codeModeSummary =
-        item.codeModeSummary ??
-        (resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME
-          ? summarizeRunCodeInput(item.input)
-          : undefined);
+    case "dynamic_tool":
       return {
         ...item,
         input: boundDynamicValue(item.input),
         output: boundToolOutput(item.output),
-        ...(codeModeSummary === undefined ? {} : { codeModeSummary }),
       };
-    }
     case "reasoning": {
       if (item.textOmitted === undefined) return item;
       const { textOmitted: _textOmitted, ...detail } = item;
@@ -687,35 +707,6 @@ export function projectContextHandoffForWire(
   };
 }
 
-// Clients only show that a run asks for a result and has one; the schema and value stay here.
-const projectRunOutputForWire = (output: OrchestrationV2RunOutput): OrchestrationV2RunOutput => ({
-  ...output,
-  value: null,
-});
-
-function projectRunForWire(run: OrchestrationV2Run): OrchestrationV2Run {
-  if (run.outputSchema === undefined && run.output === undefined) return run;
-  return {
-    ...run,
-    ...(run.outputSchema === undefined ? {} : { outputSchema: {} }),
-    ...(run.output === undefined ? {} : { output: projectRunOutputForWire(run.output) }),
-  };
-}
-
-// A wake's text and detail are for the agent; clients show its notification turn item instead.
-function projectMessageForWire(
-  message: OrchestrationV2ConversationMessage,
-): OrchestrationV2ConversationMessage {
-  if (message.notification === undefined && message.delegatedCompletion === undefined) {
-    return message;
-  }
-  const text = truncateDetail(message.text) ?? message.text;
-  if (text === message.text && message.notification?.detail === undefined) return message;
-  if (message.notification?.detail === undefined) return { ...message, text };
-  const { detail: _detail, ...notification } = message.notification;
-  return { ...message, text, notification };
-}
-
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
   options?: WireProjectionOptions,
@@ -731,52 +722,29 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
-    runs: projection.runs.map(projectRunForWire),
-    messages: projection.messages.map(projectMessageForWire),
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
       : {}),
     turnItems: projection.turnItems.map(project),
-    visibleTurnItems: projection.visibleTurnItems.map((row) => {
-      const item = project(row.item);
-      return item === row.item ? row : { ...row, item };
-    }),
+    visibleTurnItems: projection.visibleTurnItems.map((row) => ({
+      ...row,
+      item: project(row.item),
+    })),
   };
 }
 
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
-  switch (event.type) {
-    case "message.updated": {
-      const payload = projectMessageForWire(event.payload);
-      return payload === event.payload ? event : { ...event, payload };
-    }
-    case "turn-item.updated": {
-      const payload = projectTurnItemForWire(event.payload);
-      return payload === event.payload ? event : { ...event, payload };
-    }
-    case "context-handoff.updated":
-      return { ...event, payload: projectContextHandoffForWire(event.payload) };
-    case "checkpoint.captured": {
-      const payload = projectRewindCheckpoint(event.payload);
-      return payload === event.payload ? event : { ...event, payload };
-    }
-    case "run.created":
-    case "run.updated": {
-      const payload = projectRunForWire(event.payload);
-      return payload === event.payload ? event : { ...event, payload };
-    }
-    case "run.output-submitted":
-      return {
-        ...event,
-        payload: { ...event.payload, output: projectRunOutputForWire(event.payload.output) },
-      };
-    default:
-      return event;
-  }
+  return event.type === "turn-item.updated"
+    ? { ...event, payload: projectTurnItemForWire(event.payload) }
+    : event.type === "context-handoff.updated"
+      ? { ...event, payload: projectContextHandoffForWire(event.payload) }
+      : event.type === "checkpoint.captured"
+        ? { ...event, payload: projectRewindCheckpoint(event.payload) }
+        : event;
 }
 
 // Keyed on the stored event PubSub hands every subscriber, so all of them share one projection

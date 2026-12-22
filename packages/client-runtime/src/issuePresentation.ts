@@ -1,31 +1,11 @@
-import type { IssueActor, IssueDetail, IssueEvent } from "@onicode/contracts";
-import { mSource, msg, type M } from "gt-i18n";
-
-import { formatConjunctionList } from "./listFormat.ts";
-import { sourceControlClients } from "./sourceControlClients.ts";
-
-/** A git host's tracker links change requests on its own host; another tracker's name none. */
-export function linksChangeRequestsOnItsHost(issue: Pick<IssueDetail, "tracker">): boolean {
-  return sourceControlClients.find(issue.tracker) !== undefined;
-}
+import type { IssueDetail, IssueEvent } from "@onicode/contracts";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 /** "completed" → "Completed"; a reason the tracker spells with a dash reads as words. */
 function issueCloseReasonLabel(reason: string): string {
   const words = reason.replace(/[-_]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-export function issueAssigneesLabel(
-  assignees: ReadonlyArray<Pick<IssueActor, "login" | "name">>,
-  locale: string | undefined,
-  resolve: M = mSource,
-): string {
-  const names = formatConjunctionList(
-    assignees.map((assignee) => assignee.name || assignee.login),
-    locale,
-    resolve,
-  );
-  return resolve(msg`Assignees: ${{ names }}`);
 }
 
 export function issueEventSentence(event: IssueEvent, resolve: M = mSource): string {

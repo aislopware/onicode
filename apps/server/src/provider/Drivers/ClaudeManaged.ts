@@ -227,18 +227,16 @@ const managedStatusCache = new Map<string, CachedStatusEntry>();
 const managedStatusInFlight = new Map<string, Deferred.Deferred<ManagedStatusWaitOutcome>>();
 
 /** Reads the last persisted good `claude managed status` snapshot from disk (read-only, 0 spawns). */
-export const readPersistedClaudeManagedStatus = Effect.fn("ClaudeManaged.readPersistedStatus")(
-  function* (
-    cacheFilePath: string,
-  ): Effect.fn.Return<ClaudeManagedStatus | undefined, never, FileSystem.FileSystem> {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const raw = yield* fileSystem
-      .readFileString(cacheFilePath)
-      .pipe(Effect.orElseSucceed(() => undefined));
-    if (raw === undefined) return undefined;
-    return Option.getOrUndefined(decodeManagedStatus(raw.trim()));
-  },
-);
+const readPersistedClaudeManagedStatus = Effect.fn("ClaudeManaged.readPersistedStatus")(function* (
+  cacheFilePath: string,
+): Effect.fn.Return<ClaudeManagedStatus | undefined, never, FileSystem.FileSystem> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const raw = yield* fileSystem
+    .readFileString(cacheFilePath)
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (raw === undefined) return undefined;
+  return Option.getOrUndefined(decodeManagedStatus(raw.trim()));
+});
 
 const encodeManagedStatusJson = Schema.encodeSync(Schema.fromJsonString(ClaudeManagedStatus));
 

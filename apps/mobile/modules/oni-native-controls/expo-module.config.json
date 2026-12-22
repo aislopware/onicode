@@ -1,12 +1,11 @@
 {
   "platforms": ["apple", "android"],
   "apple": {
-    "modules": ["OniNativeControlsModule", "OniKeyboardCommandsModule", "OniPixelSceneModule"],
+    "modules": ["OniNativeControlsModule", "OniKeyboardCommandsModule"],
     "appDelegateSubscribers": [
       "OniWorkspaceOrientationSubscriber",
       "OniMenuDismissTouchGateSubscriber",
-      "OniBackgroundGraceSubscriber",
-      "OniTimerClockSleepSubscriber"
+      "OniBackgroundGraceSubscriber"
     ]
   },
   "android": {
@@ -15,8 +14,7 @@
       "expo.modules.oninativecontrols.OniWorkspaceNavigationModule",
       "expo.modules.oninativecontrols.OniKeyboardCommandsModule",
       "expo.modules.oninativecontrols.OniFoldPostureModule",
-      "expo.modules.oninativecontrols.OniSecretInputModule",
-      "expo.modules.oninativecontrols.OniPixelSceneModule"
+      "expo.modules.oninativecontrols.OniSecretInputModule"
     ]
   }
 }

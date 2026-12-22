@@ -3,7 +3,7 @@
   "scripts": [
     {
       "name": "Dev",
-      "command": "vp run dev",
+      "command": "vp run dev:desktop",
       "icon": "play",
       "stopOnSettle": true
     },

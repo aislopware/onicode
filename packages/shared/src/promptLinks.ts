@@ -1,3 +1,4 @@
+import { appLink, DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { trimMessageText } from "./model.ts";
 import { parseUrl } from "./url.ts";
 
@@ -83,7 +84,7 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
 
 // `owner/name` and `owner/name/123` (or `#123`) are short for GitHub.
 const SHORT_FORM_HOST = "github.com";
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
 function shortFormRepositoryUrl(owner: string, name: string): string | null {
@@ -216,10 +217,9 @@ export function buildNewThreadLink(input: {
   readonly repository?: PromptLinkRepository | null;
   readonly provider?: string | null;
   readonly model?: string | null;
-  /** A web app origin to open the link in. Without one, the link opens the installed app. */
   readonly origin?: string;
 }): string {
-  const url = new URL(input.origin === undefined ? "onicode://new" : `${input.origin}/new`);
+  const url = appLink("/new", input.origin);
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
     const { host, path, url: repositoryUrl } = input.repository;
@@ -233,8 +233,10 @@ export function buildNewThreadLink(input: {
 const APP_SCHEME = /^onicode(?:-[a-z]+)?:$/;
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 
-/** The in-app path an app scheme link, or a link to the web app at `webAppUrl`, opens. */
-export function promptLinkAppPath(value: string, webAppUrl?: string): string | null {
+export function promptLinkAppPath(
+  value: string,
+  hostedAppUrl: string = DEFAULT_HOSTED_APP_URL,
+): string | null {
   const url = parseUrl(value);
   if (!url) return null;
   if (APP_SCHEME.test(url.protocol)) {
@@ -244,7 +246,8 @@ export function promptLinkAppPath(value: string, webAppUrl?: string): string | n
     const thread = url.host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }
-  if (webAppUrl === undefined || url.origin !== parseUrl(webAppUrl)?.origin) return null;
+  if (hostedAppUrl === DEFAULT_HOSTED_APP_URL) return null;
+  if (url.origin !== parseUrl(hostedAppUrl)?.origin) return null;
   if (url.pathname === "/new" || url.pathname === "/new/") return `/new${url.search}`;
   // The web app's own thread route is a link only with a prompt, so reloading a tab never asks.
   const thread = url.pathname.startsWith("/threads/")

@@ -1,3 +1,4 @@
+import "../../composer-markdown-math";
 import { isProviderSkillUserInvocable } from "@onicode/client-runtime/providerSkills";
 import type { ServerProviderSkill } from "@onicode/contracts";
 import { assistantCitationLabel } from "@onicode/shared/assistantCitations";
@@ -14,10 +15,10 @@ import {
   MousePointerClickIcon,
   QuoteIcon,
   TerminalIcon,
-} from "~/icons";
+} from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
-import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
+import { splitPromptIntoComposerSegments } from "@onicode/client-runtime/composer-editor/mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
 import type {
   ComposerDraftContextRecord,
@@ -26,6 +27,7 @@ import type {
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { SavedSecretChip } from "./SavedSecretChip";
 import { SkillChipIcon } from "./SkillInlineText";
 
 type Theme = "light" | "dark";
@@ -83,6 +85,8 @@ function renderSegments(
       // The editor's model chip is a popover trigger, which cannot nest in the row's button.
       case "model":
         return segment.source;
+      case "secret":
+        return <SavedSecretChip key={key} name={segment.name} />;
       case "citation":
         return (
           <ContextChip key={key} kind="citation">

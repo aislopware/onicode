@@ -1,7 +1,6 @@
 import { useGT } from "gt-react";
 import { useEffect, useRef, type KeyboardEvent } from "react";
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from "~/icons";
-import { isImeKeyDown } from "~/lib/imeKeyDown";
+import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { cn } from "~/lib/utils";
@@ -43,7 +42,7 @@ export function FindBar({
   }, [focusRequestId]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (isImeKeyDown(event.nativeEvent)) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === "Enter" && event.target === inputRef.current) {
       event.preventDefault();
       event.stopPropagation();
@@ -65,11 +64,9 @@ export function FindBar({
       onKeyDown={handleKeyDown}
     >
       <InputGroup variant="popover" size="lg" role="search" aria-label={label} className="w-full">
-        {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
           ref={inputRef}
-          type="text"
-          role="searchbox"
+          type="search"
           size="sm"
           value={query}
           aria-label={label}

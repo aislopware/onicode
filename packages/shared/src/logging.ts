@@ -122,17 +122,11 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
     }
   });
 
-  // A failed publication puts the backups it shifted back right away.
-  const rollBack = (andThen: Effect.Effect<void, E>) =>
-    Effect.andThen(settle, Effect.andThen(fs.remove(draft), andThen)).pipe(Effect.ignore);
-
   const recover = Effect.gen(function* () {
     if (!(yield* settle)) return false;
     if (!(yield* fs.exists(staged))) return true;
     yield* fs.remove(draft);
-    if (yield* fs.exists(filePath)) {
-      return yield* publish.pipe(Effect.tapError(() => rollBack(Effect.void)));
-    }
+    if (yield* fs.exists(filePath)) return yield* publish;
     yield* restoreActive;
     return true;
   });
@@ -141,7 +135,11 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
     if (!(yield* fs.exists(filePath))) return true;
     // A denied active-file rename must leave the backups untouched.
     yield* fs.rename(filePath, staged);
-    return yield* publish.pipe(Effect.tapError(() => rollBack(restoreActive)));
+    return yield* publish.pipe(
+      Effect.tapError(() =>
+        Effect.andThen(settle, Effect.andThen(fs.remove(draft), restoreActive)).pipe(Effect.ignore),
+      ),
+    );
   });
 
   return { recover, rotate };
@@ -211,7 +209,7 @@ export class RotatingFileSink {
       ),
     );
     if (!this.needsRecovery) this.pruneOverflowBackups();
-    this.refreshCurrentSize();
+    this.currentSize = this.readCurrentSize();
   }
 
   write(chunk: string | Buffer): void {
@@ -221,16 +219,15 @@ export class RotatingFileSink {
     try {
       if (this.needsRecovery) {
         if (this.runRotation(this.rotation.recover)) this.pruneOverflowBackups();
-        this.refreshCurrentSize();
+        this.currentSize = this.readCurrentSize();
       }
       if (
         !this.needsRecovery &&
         this.currentSize > 0 &&
         this.currentSize + buffer.length > this.maxBytes
       ) {
-        // A published rotation leaves no active file, whether or not its size can be read.
-        if (this.runRotation(this.rotation.rotate)) this.currentSize = 0;
-        else this.refreshCurrentSize();
+        this.runRotation(this.rotation.rotate);
+        this.currentSize = this.readCurrentSize();
       }
 
       NodeFS.appendFileSync(this.filePath, buffer);
@@ -246,16 +243,7 @@ export class RotatingFileSink {
           cause,
         });
       }
-      this.refreshCurrentSize();
-    }
-  }
-
-  // A best-effort sink keeps its last known size when the active file cannot be read.
-  private refreshCurrentSize(): void {
-    try {
       this.currentSize = this.readCurrentSize();
-    } catch (cause) {
-      if (this.throwOnError) throw cause;
     }
   }
 

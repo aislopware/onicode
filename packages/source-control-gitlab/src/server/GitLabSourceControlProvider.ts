@@ -1,15 +1,8 @@
-import {
-  SourceControlProviderError,
-  SourceControlProviderKind,
-  VcsProcessSpawnError,
-  type ChangeRequest,
-} from "@onicode/contracts";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
+import { SourceControlProviderKind } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@onicode/shared/HostProcess";
-import * as MacOsKeychain from "@onicode/shared/macosKeychain";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { SourceControlProviderError, type ChangeRequest } from "@onicode/contracts";
 import {
   parseGitRemoteHost,
   unknownRemoteProvider as unknownHostProvider,
@@ -22,15 +15,11 @@ import * as SourceControlProvider from "@onicode/source-control-core/server/Sour
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
-  isExecutableOnPath,
-  isMissingExecutable,
   matchFirst,
   parseCliHost,
-  probeSourceControlProvider,
   providerAuth,
   type SourceControlAuthProbeInput,
   type SourceControlCliDiscoverySpec,
-  type SourceControlManagedCliDiscoverySpec,
   type SourceControlUnknownRemoteRefinementInput,
 } from "@onicode/source-control-core/server/discovery";
 import {
@@ -77,8 +66,7 @@ function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRe
 
 function parseGitLabAuth(input: SourceControlAuthProbeInput) {
   const output = combinedAuthOutput(input);
-  const hosts = parseGitLabAuthStatusHosts(output);
-  const authenticatedHost = findAuthenticatedGitLabHost(hosts);
+  const authenticatedHost = findAuthenticatedGitLabHost(parseGitLabAuthStatusHosts(output));
   const account =
     authenticatedHost?.account ??
     matchFirst(output, [
@@ -89,16 +77,7 @@ function parseGitLabAuth(input: SourceControlAuthProbeInput) {
   const host = authenticatedHost?.host ?? parseCliHost(output);
 
   if (account) {
-    // Every signed-in host, so a sign-in to another host reads as a change in discovery.
-    const accounts = hosts.flatMap((entry) =>
-      entry.account === null
-        ? []
-        : [{ host: entry.host, account: entry.account, active: true, authenticated: true }],
-    );
-    return {
-      ...providerAuth({ status: "authenticated", account, host }),
-      ...(accounts.length === 0 ? {} : { accounts }),
-    };
+    return providerAuth({ status: "authenticated", account, host });
   }
 
   if (input.exitCode !== 0) {
@@ -179,18 +158,16 @@ export const discovery = {
   authArgs: ["auth", "status"],
   // A probe that names no host covers every host glab has a login for, so it runs without the
   // environment token; the default host is asked with it last, by name.
-  authRetryArgs: (environment) => {
-    const host = GitLabCli.defaultHost(environment);
-    return [
-      ["auth", "status", "--all"],
-      ...(GitLabCli.hasEnvironmentToken(environment) && host !== undefined
-        ? [["auth", "status", "--hostname", host]]
-        : []),
-    ];
-  },
+  authRetryArgs: (environment) => [
+    ["auth", "status", "--all"],
+    ...(GitLabCli.hasEnvironmentToken(environment)
+      ? [["auth", "status", "--hostname", GitLabCli.defaultHost(environment)]]
+      : []),
+  ],
   probeEnv: (args, environment) => {
     const named = args.indexOf("--hostname");
-    return named !== -1 && GitLabCli.isDefaultHost(args[named + 1] ?? "", environment)
+    return named !== -1 &&
+      GitLabCli.hostOf(args[named + 1] ?? "") === GitLabCli.defaultHost(environment)
       ? {}
       : GitLabCli.WITHOUT_ENVIRONMENT_TOKEN;
   },
@@ -199,7 +176,7 @@ export const discovery = {
     const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
     const remoteHost = authority
       ? authority.slice(authority.lastIndexOf("@") + 1)
-      : remoteUrl.trim().replace(/^[^:/]*@/u, "");
+      : remoteUrl.trim().replace(/^[^@:/]+@/u, "");
     const host = remoteHost.toLowerCase().startsWith(provider.name.toLowerCase())
       ? remoteHost.slice(0, provider.name.length)
       : provider.name;
@@ -210,132 +187,6 @@ export const discovery = {
   installHint:
     "Install the GitLab command-line tool (`glab`) from https://gitlab.com/gitlab-org/cli or your package manager (for example `brew install glab`).",
 } satisfies SourceControlCliDiscoverySpec;
-
-class GitLabUnknownRemoteUnanswered extends Schema.TaggedError<GitLabUnknownRemoteUnanswered>()(
-  "GitLabUnknownRemoteUnanswered",
-  {},
-) {}
-
-export const makeDiscovery = Effect.gen(function* () {
-  const { process } = yield* SourceControlHost.SourceControlHost;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const environment = yield* HostProcess.Environment;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
-  const platform = yield* HostProcess.Platform;
-  const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
-
-  const targetHostFromArgs = (args: ReadonlyArray<string>): string | undefined => {
-    const index = args.indexOf("--hostname");
-    return index === -1 ? undefined : args[index + 1]?.trim() || undefined;
-  };
-
-  const guardedProcess: SourceControlHost.SourceControlHost["Service"]["process"] = {
-    run: (input) => {
-      if (input.args[0] === "--version") return process.run(input);
-      return GitLabCli.readGlabMacOsKeychainBlockStatus(
-        input.env,
-        targetHostFromArgs(input.args),
-        readKeychainStatus,
-      ).pipe(
-        Effect.provideService(HostProcess.Platform, platform),
-        Effect.provideService(HostProcess.Environment, environment),
-        Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.flatMap((blockedStatus) =>
-          blockedStatus !== null
-            ? Effect.fail(
-                new VcsProcessSpawnError({
-                  operation: input.operation,
-                  command: input.command,
-                  cwd: input.cwd,
-                  cause: new MacOsKeychain.MacOsKeychainBlockedError({
-                    status: blockedStatus,
-                    subject: "GitLab CLI credentials",
-                  }),
-                }),
-              )
-            : process.run(input),
-        ),
-      );
-    },
-  };
-
-  return {
-    type: "managed-cli",
-    kind: discovery.kind,
-    label: discovery.label,
-    installHint: discovery.installHint,
-    probe: Effect.fn("GitLabSourceControlProvider.discovery")(function* (cwd: string) {
-      const probed = yield* probeSourceControlProvider({
-        cwd,
-        process: guardedProcess,
-        spec: discovery,
-      });
-      // When the keyless default probe is blocked by a locked keychain, an env token still works.
-      const defaultHost = GitLabCli.defaultHost(environment);
-      if (
-        probed.status === "available" &&
-        probed.auth.status === "unknown" &&
-        GitLabCli.hasEnvironmentToken(environment) &&
-        defaultHost !== undefined
-      ) {
-        const args = ["auth", "status", "--hostname", defaultHost];
-        const envAuth = yield* guardedProcess
-          .run({
-            operation: "source-control.discovery.auth",
-            command: discovery.executable,
-            args,
-            cwd,
-            env: discovery.probeEnv(args, environment),
-            allowNonZeroExit: true,
-            timeoutMs: 5_000,
-            maxOutputBytes: 8_000,
-            appendTruncationMarker: true,
-          })
-          .pipe(
-            Effect.map(discovery.parseAuth),
-            Effect.orElseSucceed(() => undefined),
-          );
-        if (envAuth?.status === "authenticated") {
-          return { ...probed, auth: envAuth };
-        }
-      }
-      return probed;
-    }),
-    refineUnknownRemote: ({ cwd, context }) => {
-      const args = discovery.remoteRefinementArgs(context);
-      return guardedProcess
-        .run({
-          operation: "source-control.discovery.refine-unknown-remote",
-          command: discovery.executable,
-          args,
-          cwd,
-          env: discovery.probeEnv(args, environment),
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-          maxOutputBytes: 8_000,
-          appendTruncationMarker: true,
-        })
-        .pipe(
-          Effect.catchIf(isMissingExecutable, () => Effect.void),
-          Effect.flatMap((auth) => {
-            const provider =
-              auth === undefined ? null : discovery.refineUnknownRemote({ cwd, context, auth });
-            return provider === undefined
-              ? Effect.fail(new GitLabUnknownRemoteUnanswered())
-              : Effect.succeed(provider);
-          }),
-          Effect.when(
-            isExecutableOnPath(discovery.executable, { cwd }).pipe(
-              Effect.provideService(HostProcess.Platform, platform),
-              Effect.provideService(HostProcess.Environment, environment),
-            ),
-          ),
-          Effect.map(Option.getOrNull),
-        );
-    },
-  } satisfies SourceControlManagedCliDiscoverySpec;
-});
 
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;

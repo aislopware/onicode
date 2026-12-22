@@ -9,7 +9,7 @@ import type {
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { QuoteIcon } from "~/icons";
+import { QuoteIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -232,7 +232,6 @@ export function AnnotatableCodeView({
     filePath: string;
     previousFilePath: string;
     fileVersion: number;
-    // Built from the lines the viewer showed: a patch reparsed since may lack expanded rows.
     comment: ReviewCommentContext;
   } | null>(null);
   const [draftTextStore] = useState(createDraftTextStore);
@@ -409,7 +408,6 @@ export function AnnotatableCodeView({
       fileDiff: item.fileDiff,
       range,
       text: "",
-      splitView: options.diffStyle === "split",
     });
     if (!comment) return;
     draftTextStore.clear();
@@ -461,7 +459,9 @@ export function AnnotatableCodeView({
         }
         const hasDraft = annotation.metadata.entries.some((entry) => entry.kind === "draft");
         return (
-          <div className={hasDraft ? "py-1" : "divide-y divide-border border-y border-border"}>
+          <div
+            className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}
+          >
             {annotation.metadata.entries.map((entry) => {
               const ownerKey = JSON.stringify([
                 environmentId,

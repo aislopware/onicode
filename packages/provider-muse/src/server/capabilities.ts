@@ -1,18 +1,16 @@
 import type { OrchestrationV2ProviderCapabilities } from "@onicode/contracts";
-import { environmentView } from "@onicode/provider-core/server/instanceEnvironment";
 
 export function makeMuseEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
-  // oxlint-disable-next-line onicode/no-global-process-runtime -- default for callers outside Effect; the driver injects HostProcess.Platform
-  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const view = environmentView(
-    environment,
-    platform,
-    (key) => key.toUpperCase() === "META_API_KEY",
-  );
-  view.MUSE_NO_AUTO_UPDATE = "1";
-  return view;
+  return {
+    ...Object.fromEntries(
+      Object.keys(environment)
+        .filter((key) => key.toUpperCase() !== "META_API_KEY")
+        .map((key) => [key, environment[key]]),
+    ),
+    MUSE_NO_AUTO_UPDATE: "1",
+  };
 }
 
 export const MuseProviderCapabilities = {

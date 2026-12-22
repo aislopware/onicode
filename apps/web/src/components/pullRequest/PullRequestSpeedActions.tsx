@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { type EnvironmentPullRequestEntry } from "@onicode/client-runtime/pull-request-list-merge";
+import { allowedPullRequestMergeMethods } from "@onicode/client-runtime/pull-request-actions";
 import type { PullRequestAction, PullRequestSummary } from "@onicode/contracts";
 import { msg, useGT, useMessages, select } from "gt-react";
 import { createContext, use, type ReactNode } from "react";
@@ -11,7 +13,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { resolvePullRequestMergeMethod } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { pullRequestQuickActions, type EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import { pullRequestQuickActions } from "./pullRequestList.logic";
 import {
   usePullRequestActionRunner,
   usePullRequestDefaultMergeMethodResolver,
@@ -69,9 +71,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
     terminology,
     onSuccess: (action, reply) => onActed?.({ entry, action, reply }),
     resolveMergeMethod: (detail) => {
-      const allowed = detail.capabilities.mergeMethods.filter(
-        (method) => detail.mergeCapabilities[method],
-      );
+      const allowed = allowedPullRequestMergeMethods(detail);
       if (allowed.length === 0)
         throw new Error(resolve(msg("No merge method is available for this repository.")));
       return resolvePullRequestMergeMethod(
@@ -89,14 +89,28 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
     <SpeedModeGroup
       busy={busy}
       pending={actionPending || closing}
-      label={gt`Quick actions for ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: entry.number }}`}
+      label={gt`Quick actions for ${select(
+        { term: changeRequestTermKind(terminology) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} #${{ number: entry.number }}`}
     >
       {actions.map((action) => {
         const label = resolve(ACTIONS[action].label);
         const Icon = ACTIONS[action].Icon;
         const stackTooltip =
           action === "merge" && entry.stack !== undefined
-            ? gt`Open this ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} to merge its stack`
+            ? gt`Open this ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} to merge its stack`
             : undefined;
         return (
           <SharedTooltipTrigger
@@ -108,7 +122,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
                 disabled={!canWrite || busy}
                 aria-disabled={stackTooltip !== undefined || undefined}
                 aria-description={stackTooltip}
-                aria-label={resolve(ACTIONS[action].numbered(entry.number))}
+                aria-label={resolve(ACTIONS[action].numbered({ number: entry.number }))}
                 onClick={stackTooltip === undefined ? () => void perform(action) : undefined}
                 onPointerDown={(event) => {
                   if (action !== "close" || !event.isPrimary || event.button !== 0) return;
@@ -139,11 +153,17 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
  */
 export const PullRequestSpeedModeContext = createContext(false);
 
+function isShiftOnly(event: Pick<MouseEvent, "shiftKey" | "metaKey" | "ctrlKey" | "altKey">) {
+  return event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+}
+
+export function usePullRequestSpeedMode() {
+  return isShiftOnly(useShortcutModifierState(true));
+}
+
 /** Tracks Shift for the quick actions below it. */
 export function PullRequestSpeedModeProvider({ children }: { children: ReactNode }) {
-  const modifiers = useShortcutModifierState(true);
-  const speedMode =
-    modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
+  const speedMode = usePullRequestSpeedMode();
   return <PullRequestSpeedModeContext value={speedMode}>{children}</PullRequestSpeedModeContext>;
 }
 
@@ -165,6 +185,13 @@ function SpeedModeGroup({
       style={{ display: speedMode || busy ? "flex" : "none" }}
       role="group"
       aria-label={label}
+      onPointerDownCapture={(event) => {
+        if (!isShiftOnly(event)) event.stopPropagation();
+      }}
+      onClickCapture={(event) => {
+        // Keyboard and assistive clicks have no pointer click count.
+        if (event.detail > 0 && !isShiftOnly(event)) event.stopPropagation();
+      }}
       data-pull-request-action-pending={pending}
     >
       {children}
@@ -175,25 +202,25 @@ function SpeedModeGroup({
 const ACTIONS = {
   close: {
     label: msg({ context: "verb, close a pull request" })`Close`,
-    numbered: (number: number) => msg`Close #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Close #${{ number }}`,
     immediate: msg("Close immediately"),
     Icon: PullRequestGlyph.closed,
   },
   merge: {
     label: msg({ context: "verb, merge a pull request" })`Merge`,
-    numbered: (number: number) => msg`Merge #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Merge #${{ number }}`,
     immediate: msg("Merge immediately"),
     Icon: PullRequestGlyph.merged,
   },
   ready: {
     label: msg("Ready for review"),
-    numbered: (number: number) => msg`Ready for review #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Ready for review #${{ number }}`,
     immediate: msg("Ready for review immediately"),
     Icon: PullRequestGlyph.pullRequest,
   },
   reopen: {
     label: msg("Reopen"),
-    numbered: (number: number) => msg`Reopen #${{ number }}`,
+    numbered: ({ number }: { number: number }) => msg`Reopen #${{ number }}`,
     immediate: msg("Reopen immediately"),
     Icon: PullRequestGlyph.reopen,
   },

@@ -11,7 +11,7 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages } from "gt-react";
-import { GripVerticalIcon } from "~/icons";
+import { GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePortalContainer } from "../ui/portal-container";
@@ -172,10 +172,11 @@ export function ThreadDetailsBlocks(props: {
                 }
                 data-thread-details-unit
                 // A unit hides when its blocks render nothing; a divider follows only a unit that shows.
+                // `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon.
                 className={cn(
-                  "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
+                  "not-has-[[data-thread-details-block]>*]:hidden",
                   (group !== "versionControl" || props.density === "full") &&
-                    "border-border [[data-thread-details-unit]:has([data-thread-details-block]:not(:empty))~&]:border-t",
+                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t",
                 )}
               >
                 {group === null ? (
@@ -202,7 +203,7 @@ export function ThreadDetailsBlocks(props: {
             <div
               className={cn(
                 THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-                "flex w-fit items-center border-border bg-popover shadow-md",
+                "flex w-fit items-center border-border/65 bg-popover shadow-md",
               )}
             >
               <GripVerticalIcon className="size-3 text-muted-foreground" aria-hidden />

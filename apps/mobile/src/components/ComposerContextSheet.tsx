@@ -13,32 +13,22 @@ import type {
   ScopedThreadRef,
 } from "@onicode/contracts";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
-import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { useFormattingLocale } from "../i18n/formattingLocale";
+import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { videoMimeType } from "@onicode/shared/video";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ReviewCommentCard, useReviewCommentColors } from "../features/review/ReviewCommentCard";
-import {
-  reviewCommentChipLabel,
-  reviewCommentRangeText,
-} from "../features/review/reviewCommentSelection";
+import { reviewCommentRangeText } from "../features/review/reviewCommentSelection";
 import {
   composerAttachmentInlineUri,
   isFileBackedComposerAttachment,
   type DraftComposerAttachment,
-  type FileBackedComposerAttachment,
 } from "../lib/composerImages";
-import { drawableDraftImage, withDrawableDraftImages } from "../lib/drawableDraftImages";
 import { contextImageGallery } from "../lib/contextImageGallery";
-import { DraftImageAnnotationEditor } from "../features/threads/ImageAnnotationEditor";
-import {
-  FilePreviewModal,
-  type FilePreviewItem,
-  type FilePreviewSource,
-} from "./ui/FilePreviewModal";
+import { FilePreviewModal, type FilePreviewSource } from "./ui/FilePreviewModal";
 import { VideoPreviewModal } from "./ui/VideoPreviewModal";
 import { ComposerContextAttachment } from "./ComposerContextAttachment";
 import { AppText as Text } from "./ui/AppText";
@@ -84,41 +74,9 @@ function ContextField(props: {
 function OpenedFilePreview(props: {
   readonly source: FilePreviewSource;
   readonly onRequestClose: () => void;
-  readonly editableDraftKey: string | null | undefined;
-  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
 }) {
-  const { editableDraftKey, attachments, onRequestClose } = props;
-  const [source] = useState(() =>
-    editableDraftKey ? withDrawableDraftImages(props.source, attachments) : props.source,
-  );
-  const [drawing, setDrawing] = useState<{
-    readonly draftKey: string;
-    readonly attachment: FileBackedComposerAttachment;
-  } | null>(null);
-  if (drawing) {
-    return (
-      <DraftImageAnnotationEditor
-        draftKey={drawing.draftKey}
-        attachment={drawing.attachment}
-        onClose={onRequestClose}
-      />
-    );
-  }
-  return (
-    <FilePreviewModal
-      source={source}
-      onRequestClose={onRequestClose}
-      {...(editableDraftKey
-        ? {
-            onDraw: (item: FilePreviewItem) => {
-              const attachment = drawableDraftImage(attachments, item);
-              if (attachment) setDrawing({ draftKey: editableDraftKey, attachment });
-              else onRequestClose();
-            },
-          }
-        : {})}
-    />
-  );
+  const [source] = useState(props.source);
+  return <FilePreviewModal source={source} onRequestClose={props.onRequestClose} />;
 }
 
 function ContextSource(props: { source: ElementContextSource | null }) {
@@ -151,8 +109,6 @@ export function ComposerContextSheet(props: {
   readonly projectId?: ProjectId;
   readonly records?: ReadonlyArray<ComposerContextRecord>;
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
-  /** The draft holding `attachments` when the sheet may edit it, so its images offer Draw. */
-  readonly editableDraftKey?: string | null;
 }) {
   const openPullRequest = useOpenPullRequest({
     context:
@@ -165,8 +121,8 @@ export function ComposerContextSheet(props: {
   const locale = useFormattingLocale();
   const reviewColors = useReviewCommentColors();
   const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
-  const terminalTheme = getMobileTerminalTheme(themeAppearance);
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const terminalTheme = getMobileTerminalTheme(themeId, themeAppearance);
   const record = props.record;
   const localAttachment =
     record && "attachmentId" in record
@@ -234,8 +190,6 @@ export function ComposerContextSheet(props: {
               actionsSource: { name: record.name, mimeType, ...source },
             }}
             onRequestClose={props.onClose}
-            editableDraftKey={props.editableDraftKey}
-            attachments={props.attachments ?? []}
           />
         );
       }
@@ -261,15 +215,7 @@ export function ComposerContextSheet(props: {
   );
   const terminal = record?.kind === "terminal" && !("payload" in record) ? record : null;
   return (
-    <Sheet
-      title={
-        terminal?.terminalLabel ??
-        (record?.kind === "review-comment" && "rangeLabel" in record
-          ? reviewCommentChipLabel(props.label, record.rangeLabel, messages)
-          : props.label)
-      }
-      onClose={props.onClose}
-    >
+    <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
       <ScrollView
         nestedScrollEnabled
         className="flex-1"
@@ -432,7 +378,7 @@ export function ComposerContextSheet(props: {
             {record.kind === "image" ? (
               <ContextField
                 label={gt({ context: "noun" })`File`}
-                value={`${record.mimeType} · ${formatAttachmentSize(record.sizeBytes, locale, messages)}`}
+                value={`${record.mimeType} · ${formatAttachmentSize(record.sizeBytes, messages, locale)}`}
               />
             ) : null}
             {record.kind === "mention" ? (
@@ -500,7 +446,14 @@ export function ComposerContextSheet(props: {
               props.onClose();
               void openPullRequest(pullRequestUrl).catch(() =>
                 Dialog.alert(
-                  gt`Could not open ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+                  gt`Could not open ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}`,
                   gt`Try again when connected.`,
                 ),
               );
@@ -508,7 +461,14 @@ export function ComposerContextSheet(props: {
             className="rounded-xl bg-subtle p-4"
           >
             <Text className="text-foreground">
-              {gt`Open ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
+              {gt`Open ${select(
+                { term },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}`}
             </Text>
           </Pressable>
         ) : null}
@@ -522,7 +482,14 @@ export function ComposerContextSheet(props: {
         ) : null}
         {props.onOpenPullRequest && !pullRequestUrl ? (
           <Button
-            label={gt`Open ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
+            label={gt`Open ${select(
+              { term },
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )}`}
             tone="secondary"
             onPress={props.onOpenPullRequest}
             fullWidth

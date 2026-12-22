@@ -36,7 +36,7 @@ const RIGHT_PANEL_KINDS = [
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
-export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
+export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code" | "artifacts";
 
 export type FileTabMode = "preview" | "kept";
 
@@ -228,8 +228,7 @@ interface RightPanelStoreState {
     device: Pick<DeviceTabTarget, "hostId" | "deviceId">,
   ) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string, fallback: string) => void;
-  /** `background` adds the tab without selecting it or showing the panel. */
-  openBrowser: (ref: ScopedThreadRef, tabId: string | null, background?: boolean) => void;
+  openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (
     ref: ScopedThreadRef,
     relativePath: string,
@@ -237,6 +236,8 @@ interface RightPanelStoreState {
     tabMode?: FileTabMode,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
+  /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
+  settleFileReveal: (ref: ScopedThreadRef, relativePath: string, revealRequestId: number) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -285,8 +286,6 @@ interface RightPanelStoreState {
   ) => void;
   activateTerminal: (ref: ScopedThreadRef, surfaceId: string, terminalId: string) => void;
   closeTerminal: (ref: ScopedThreadRef, surfaceId: string, terminalId: string) => void;
-  /** Server-confirmed closes, so not a user action. */
-  dropTerminals: (ref: ScopedThreadRef, terminalIds: readonly string[]) => void;
   activateSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   /** Agent-driven activation. Not a user action, so it does not move keyboard focus. */
   revealSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
@@ -712,11 +711,11 @@ const withoutSurfaces = (
   };
 };
 
-function withoutTerminal(
+const withoutTerminal = (
   current: ThreadRightPanelState,
   surfaceId: string,
   terminalId: string,
-): ThreadRightPanelState {
+): ThreadRightPanelState => {
   const surface = current.surfaces.find(
     (entry) => entry.id === surfaceId && entry.kind === "terminal",
   );
@@ -751,17 +750,7 @@ function withoutTerminal(
         : entry,
     ),
   };
-}
-
-/**
- * Ids a new terminal must not take: the panel's panes and the ids its tabs are named after,
- * which outlive a split's closed first pane.
- */
-export function terminalIdsClaimedByPanel(surfaces: readonly RightPanelSurface[]): string[] {
-  return surfaces.flatMap((surface) =>
-    surface.kind === "terminal" ? [surface.resourceId, ...surface.terminalIds] : [],
-  );
-}
+};
 
 const activated = (current: ThreadRightPanelState, surfaceId: string): ThreadRightPanelState =>
   current.surfaces.some((surface) => surface.id === surfaceId)
@@ -783,22 +772,19 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
 } {
-  if (!persistedState || typeof persistedState !== "object" || Array.isArray(persistedState)) {
+  if (!persistedState || typeof persistedState !== "object") {
     return { byThreadKey: {}, threadPanelVisibilityByThreadKey: {} };
   }
   const byThreadKey =
     "byThreadKey" in persistedState &&
     persistedState.byThreadKey &&
-    typeof persistedState.byThreadKey === "object" &&
-    !Array.isArray(persistedState.byThreadKey)
+    typeof persistedState.byThreadKey === "object"
       ? Object.fromEntries(
           Object.entries(persistedState.byThreadKey as Record<string, ThreadRightPanelState>)
             .filter(([threadKey]) => !isPullRequestsPanelKey(threadKey))
             .map(([threadKey, threadState]) => {
               const validThreadState =
-                threadState && typeof threadState === "object" && !Array.isArray(threadState)
-                  ? threadState
-                  : null;
+                threadState && typeof threadState === "object" ? threadState : null;
               const renamedSurfaceIds = new Map<unknown, string>();
               const savedIdOf = new Map<RightPanelSurface, unknown>();
               const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
@@ -998,20 +984,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
   const threadPanelVisibilityByThreadKey =
     "threadPanelVisibilityByThreadKey" in persistedState &&
     persistedState.threadPanelVisibilityByThreadKey &&
-    typeof persistedState.threadPanelVisibilityByThreadKey === "object" &&
-    !Array.isArray(persistedState.threadPanelVisibilityByThreadKey)
+    typeof persistedState.threadPanelVisibilityByThreadKey === "object"
       ? Object.fromEntries(
           Object.entries(
             persistedState.threadPanelVisibilityByThreadKey as Record<string, unknown>,
           ).flatMap(([threadKey, value]) => {
-            if (
-              !value ||
-              typeof value !== "object" ||
-              Array.isArray(value) ||
-              !("inlineOpen" in value)
-            ) {
-              return [];
-            }
+            if (!value || typeof value !== "object" || !("inlineOpen" in value)) return [];
             return value.inlineOpen === false
               ? [[threadKey, { inlineOpen: false, popoverOpen: false }]]
               : [];
@@ -1238,23 +1216,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           })),
         ),
-      openBrowser: (ref, tabId, background = false) =>
-        set((state) => {
-          const update = (current: ThreadRightPanelState) => {
+      openBrowser: (ref, tabId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
             const surface = browserSurface(tabId);
-            if (background) {
-              // The placeholder may be the selected tab, so a background tab leaves it.
-              return { ...upsertSurface(current, surface, false), isOpen: current.isOpen };
-            }
             const withoutPlaceholder = tabId
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
               : current.surfaces;
             return upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
-          };
-          return background
-            ? automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), update)
-            : userAction(state, scopedThreadKey(ref), update);
-        }),
+          }),
+        ),
       openPullRequest: (ref, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1402,6 +1373,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
+      settleFileReveal: (ref, requestedPath, revealRequestId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(rightPanelHostRef(ref));
+          const surfaceId = `file:${normalizeWorkspaceFilePath(requestedPath)}` as const;
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface): surface is FileSurface =>
+              surface.id === surfaceId && surface.kind === "file",
+          );
+          if (
+            !existing ||
+            existing.revealLine === null ||
+            existing.revealRequestId !== revealRequestId
+          ) {
+            return state;
+          }
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === existing.id ? { ...existing, revealLine: null } : surface,
+            ),
+          }));
+        }),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1485,20 +1478,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           closeAction(state, scopedThreadKey(ref), (current) =>
             withoutTerminal(current, surfaceId, terminalId),
           ),
-        ),
-      dropTerminals: (ref, terminalIds) =>
-        set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) => {
-            let next = current;
-            for (const surface of current.surfaces) {
-              if (surface.kind !== "terminal") continue;
-              for (const terminalId of surface.terminalIds) {
-                if (terminalIds.includes(terminalId))
-                  next = withoutTerminal(next, surface.id, terminalId);
-              }
-            }
-            return next;
-          }),
         ),
       activateSurface: (ref, surfaceId) =>
         set((state) =>

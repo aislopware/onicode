@@ -92,23 +92,6 @@ class ComposerPasteTest {
   }
 
   @Test
-  fun replacingTheTextKeepsTheSelectionHtml() {
-    val html = "<p><a href=\"https://x.dev\">docs</a></p>"
-    clipboard.setPrimaryClip(ClipData.newHtmlText("selection", "[docs](https://x.dev)", html))
-
-    OniComposerClipboard.replaceText(context, "docs")
-
-    val item = requireNotNull(clipboard.primaryClip).getItemAt(0)
-    assertEquals("docs", item.text.toString())
-    assertEquals(html, item.htmlText)
-
-    clipboard.setPrimaryClip(ClipData.newPlainText("selection", "[a](https://x.dev)"))
-    OniComposerClipboard.replaceText(context, "a")
-    assertEquals("a", requireNotNull(clipboard.primaryClip).getItemAt(0).text.toString())
-    assertNull(requireNotNull(clipboard.primaryClip).getItemAt(0).htmlText)
-  }
-
-  @Test
   fun shortcutKeepsLargeTextInlineAndUndoable() {
     val pasted = "x".repeat(32 * 1024)
     clipboard.setPrimaryClip(ClipData.newPlainText("test", pasted))
@@ -306,43 +289,6 @@ class ComposerPasteTest {
 
     assertTrue(pasteAsText())
     assertEquals("plain text", editor.text.toString())
-  }
-
-  @Test
-  fun richTextLinksReachJsAndPasteAsTextStaysPlain() {
-    val html = "<meta charset=\"utf-8\">Read <a href=\"https://example.com/setup\">Setup guide</a>"
-    clipboard.setPrimaryClip(ClipData.newHtmlText("browser", "Read Setup guide", html))
-    editor.setText("")
-    editor.setSelection(0)
-    var pasted: Map<String, String>? = null
-    editor.pasteContextListener = { pasted = it }
-
-    assertTrue(editor.onTextContextMenuItem(android.R.id.paste))
-    assertEquals(html, pasted?.get("html"))
-    assertEquals("", editor.text.toString())
-
-    editor.pasteContextListener = { error("Paste as Text must drop link destinations") }
-    assertTrue(pasteAsText())
-    assertEquals("Read Setup guide", editor.text.toString())
-  }
-
-  @Test
-  fun richTextWithoutPlainTextKeepsNativePaste() {
-    val html = "<a href=\"https://example.com/setup\">Setup guide</a>"
-    clipboard.setPrimaryClip(ClipData.newHtmlText("browser", "", html))
-    editor.setText("")
-    editor.setSelection(0)
-    editor.pasteContextListener = { error("A clip without plain text must paste natively") }
-
-    editor.onTextContextMenuItem(android.R.id.paste)
-    assertEquals("Setup guide", editor.text.toString())
-  }
-
-  @Test
-  fun threadLinksThatBecomeChipsReachJs() {
-    assertTrue(OniComposerClipboard.hasThreadLink("See [T](oni-thread://v2/env/thread)"))
-    assertTrue(OniComposerClipboard.hasThreadLink("See [T](<oni-thread://v3/team%2Fa/work%20(1)>)"))
-    assertFalse(OniComposerClipboard.hasThreadLink("See [T](oni-thread://v1/thread)"))
   }
 
   @Test

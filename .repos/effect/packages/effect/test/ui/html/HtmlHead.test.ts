@@ -27,8 +27,7 @@ describe("HtmlHead", () => {
       HtmlHead.link({ rel: "preload", href: "/font.woff2", as: "font" }),
       HtmlHead.jsonLd({ a: 1 }, { key: "page" }),
       HtmlHead.htmlData("data-theme", "light"),
-      HtmlHead.htmlClass("a"),
-      HtmlHead.reduce((below) => ({ ...below, body: { ...below.body, data: { "data-THEME": "a", title: "a" } } }))
+      HtmlHead.htmlClass("a")
     ])
     const b = at("/App/B[b]", [
       HtmlHead.lang("fr"),
@@ -39,8 +38,7 @@ describe("HtmlHead", () => {
       HtmlHead.link({ as: "font", href: "/font.woff2", rel: "preload" }),
       HtmlHead.jsonLd({ b: 1 }, { key: "page" }),
       HtmlHead.htmlData("data-theme", "dark"),
-      HtmlHead.htmlClass("b"),
-      HtmlHead.reduce((below) => ({ ...below, body: { ...below.body, data: { "data-theme": "b", title: "b" } } }))
+      HtmlHead.htmlClass("b")
     ])
     const fold = (children: ReadonlyArray<Head.Tree<HtmlHead.Entry>>) => {
       const conflicts: Array<Head.Conflict> = []
@@ -68,7 +66,6 @@ describe("HtmlHead", () => {
     assert.strictEqual(folded.head.title, "App")
     assert.strictEqual(folded.head.html.lang, undefined)
     assert.deepStrictEqual(folded.head.html.data, {})
-    assert.deepStrictEqual(folded.head.body.data, {})
     assert.deepStrictEqual(folded.head.meta.map((meta) => meta.content), [
       "Ada",
       "Site"
@@ -87,7 +84,6 @@ describe("HtmlHead", () => {
     assert.deepStrictEqual(folded.head.html.class, ["app", "a", "b"])
     const both = ["/App/A[a]", "/App/B[b]"]
     assert.deepStrictEqual(folded.conflicts, [
-      ["body data-theme", both],
       ["html data-theme", both],
       ["jsonld key:page", both],
       ["lang", both],
@@ -160,46 +156,6 @@ describe("HtmlHead", () => {
       a.json,
       "{\"b\":3}"
     ])
-    assert.strictEqual(
-      HtmlHead.jsonLd(JSON.parse(`{"b":1,"__proto__":{"a":1}}`)).json,
-      `{"__proto__":{"a":1},"b":1}`
-    )
-  })
-
-  it("canonicalises, deduplicates and resolves conflicts for style entries", () => {
-    const raw = HtmlHead.style(".a{content:'</STYLE>'}\r\n.b{content:'a\rb\u0000'}")
-    const same = HtmlHead.style(".a{content:'</STYLE>'}\n.b{content:'a\nb\uFFFD'}")
-    assert.strictEqual(raw.css, ".a{content:'<\\/STYLE>'}\n.b{content:'a\nb\uFFFD'}")
-    assert.notStrictEqual(
-      HtmlHead.identity(HtmlHead.style("key:hover{}")),
-      HtmlHead.identity(HtmlHead.style("hover{}", { key: "hover{}" }))
-    )
-
-    const conflicts: Array<Head.Conflict> = []
-    const head = HtmlHead.merge(
-      at(
-        "/App",
-        [HtmlHead.style(".old{}", { key: "page" })],
-        at("/App/A", [
-          raw,
-          HtmlHead.style(".new{}", { key: "page" }),
-          HtmlHead.style(".a{color:red}", { key: "theme" })
-        ]),
-        at("/App/B", [
-          same,
-          HtmlHead.style(".b{color:blue}", { key: "theme" })
-        ])
-      ),
-      { onConflict: (conflict) => conflicts.push(conflict) }
-    )
-    assert.deepStrictEqual(head.styles.map((entry) => entry.css), [
-      ".new{}",
-      raw.css
-    ])
-    assert.deepStrictEqual(
-      conflicts.map((conflict) => conflict.paths),
-      [["/App/A", "/App/B"]]
-    )
   })
 
   it("reports what JSON can't hold, with its path", () => {

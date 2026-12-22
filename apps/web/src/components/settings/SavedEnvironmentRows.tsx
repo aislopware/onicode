@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { SessionPermissions } from "./SessionPermissions";
 import {
   ChevronRightIcon,
@@ -8,24 +9,30 @@ import {
   PinIcon,
   PinOffIcon,
   RouteIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@onicode/contracts";
-import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import {
   connectionRoutes,
   hasSavedBearerRoute,
   connectionErrorText,
   connectionStatusText,
   environmentMcpUrl,
+  localEnvironmentMcpUrl,
+  type ConnectionCatalogEntry,
 } from "@onicode/client-runtime/connection";
-import { msg, T, useGT, useMessages, plural, part, mSource } from "gt-react";
-import { type MessageResolver } from "../../i18n/messages";
+import * as Option from "effect/Option";
+import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
+import { SettingsRow } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
+import { usePublicAccess } from "./publicAccess";
+import { canOpenRemoteDesktop } from "../remoteDesktop/remoteDesktopPage.logic";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
@@ -39,41 +46,32 @@ import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
-  formatVersionMismatchPair,
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
-  versionMismatchHeadline,
 } from "~/versionSkew";
-import { useDesktopUpdateState } from "~/state/desktopUpdate";
-import {
-  canCheckForUpdate,
-  getDesktopUpdateDownloadedVersion,
-  getDesktopUpdateReleaseHistoryUrl,
-  getDesktopUpdateReleaseUrl,
-  resolveDesktopUpdateButtonAction,
-} from "../desktopUpdate.logic";
-import { downloadLocalUpdate, installLocalUpdateWithNotice } from "../sidebar/SidebarUpdatePill";
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { environmentCatalog } from "~/connection/catalog";
-import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
-import { type EnvironmentPresentation, usePrimaryEnvironmentId } from "~/state/environments";
-import { usePublicAccess } from "./publicAccess";
-import { mcpUrlRowState } from "./SavedEnvironmentRows.logic";
-import { SettingsRow } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { isLoopbackHostname } from "~/environments/primary/target";
+import {
+  type EnvironmentPresentation,
+  usePrimaryEnvironmentId,
+  useRelayEnvironmentDiscovery,
+} from "~/state/environments";
 import { APP_VERSION } from "~/branding";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "~/state/server";
-import { canOpenRemoteDesktop } from "../remoteDesktop/remoteDesktopPage.logic";
 import {
   OutdatedServerUpdateAction,
   ServerUpdateAction,
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
+import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
@@ -103,15 +101,15 @@ export function savedBackendStatus(
     case "connecting":
       return { text: resolve(msg("Connecting")), tone: "muted" };
     case "reconnecting":
+      if (connection.awaitingApproval) {
+        return { text: error ?? resolve(msg("Waiting for approval")), tone: "muted" };
+      }
       return {
         text: error ? resolve(msg`Reconnecting: ${{ error }}`) : resolve(msg("Reconnecting")),
         tone: "error",
       };
     case "unsupported":
-      return {
-        text: versionMismatchHeadline(connection.versionMismatch, resolve),
-        tone: "error",
-      };
+      return { text: resolve(msg("Client not supported")), tone: "muted" };
     case "error":
       return {
         text: error
@@ -197,25 +195,48 @@ export function SavedBackendListRow({
   };
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
   const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig, messages);
-  const blockedVersionMismatch = unsupported ? environment.connection.versionMismatch : undefined;
-  const desktopUpdateState = useDesktopUpdateState();
-  const [updatingApp, setUpdatingApp] = useState(false);
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
   const status = savedBackendStatus(environment, messages);
   const serverVersion = environment.serverConfig?.environment.serverVersion ?? null;
+  // Discovery empties its map on every refresh, so hold the last descriptor
+  // seen or the glyph would blink back to the generic one each time.
+  const relayDiscovery = useRelayEnvironmentDiscovery();
+  const discoveredDescriptor = Option.getOrNull(
+    relayDiscovery.environments.get(environmentId)?.status ?? Option.none(),
+  )?.descriptor;
+  const [lastDescriptor, setLastDescriptor] = useState(discoveredDescriptor);
+  if (discoveredDescriptor !== undefined && discoveredDescriptor !== lastDescriptor) {
+    setLastDescriptor(discoveredDescriptor);
+  }
+  const discoveredRelayHttpBaseUrl =
+    relayDiscovery.environments.get(environmentId)?.environment.endpoint.httpBaseUrl;
+  const [lastRelayHttpBaseUrl, setLastRelayHttpBaseUrl] = useState(discoveredRelayHttpBaseUrl);
+  if (
+    discoveredRelayHttpBaseUrl !== undefined &&
+    discoveredRelayHttpBaseUrl !== lastRelayHttpBaseUrl
+  ) {
+    setLastRelayHttpBaseUrl(discoveredRelayHttpBaseUrl);
+  }
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
-  const { diagnosis: currentDiagnosis, state: connectionState } =
-    useConnectionDiagnosis(environment);
+  const {
+    diagnosis: currentDiagnosis,
+    state: connectionState,
+    relayOnly,
+  } = useConnectionDiagnosis(environment);
   const diagnosis = resumingServerUpdate ? null : currentDiagnosis;
   const prepared = usePreparedConnection(environmentId);
   const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
   const mcpUrl = environmentMcpUrl({
     entry: environment.entry,
+    relayHttpBaseUrl: discoveredRelayHttpBaseUrl ?? lastRelayHttpBaseUrl,
     connectedTarget,
   });
-  const machineKind = resolveEnvironmentMachineKind(environment.serverConfig);
+  const machineKind = resolveEnvironmentMachineKind(
+    environment.serverConfig ??
+      (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
+  );
   const routeCount = connectionRoutes(environment.entry).length;
   const navigate = useNavigate();
   const remoteDesktopAvailable = canOpenRemoteDesktop(
@@ -227,54 +248,10 @@ export function SavedBackendListRow({
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
-    blockedVersionMismatch
-      ? formatVersionMismatchPair(blockedVersionMismatch, messages)
-      : enabled && versionMismatch
-        ? serverVersion
-        : null,
+    enabled && versionMismatch ? serverVersion : null,
   ]
     .filter((value): value is string => value !== null)
     .join(" · ");
-
-  const clientUpdateRequired =
-    blockedVersionMismatch !== undefined &&
-    (blockedVersionMismatch.outdatedSide === "client" ||
-      blockedVersionMismatch.outdatedSide === "both");
-  const handleUpdateApp = async () => {
-    const bridge = window.desktopBridge;
-    const targetVersion =
-      blockedVersionMismatch?.minClientVersion ?? blockedVersionMismatch?.serverVersion ?? null;
-    const action = desktopUpdateState
-      ? resolveDesktopUpdateButtonAction(desktopUpdateState)
-      : "none";
-    if (
-      !bridge ||
-      !desktopUpdateState?.enabled ||
-      desktopUpdateState.status === "manual" ||
-      (action === "none" && !canCheckForUpdate(desktopUpdateState))
-    ) {
-      const url = getDesktopUpdateReleaseUrl(targetVersion) ?? getDesktopUpdateReleaseHistoryUrl();
-      if (bridge) {
-        void bridge.openExternal(url);
-      } else {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
-      return;
-    }
-    setUpdatingApp(true);
-    const work =
-      action === "install"
-        ? installLocalUpdateWithNotice(
-            bridge,
-            getDesktopUpdateDownloadedVersion(desktopUpdateState),
-          )
-        : action === "download"
-          ? downloadLocalUpdate(bridge)
-          : bridge.checkForUpdate();
-    await work.finally(() => {
-      setUpdatingApp(false);
-    });
-  };
 
   const showUpdateAction =
     enabled &&
@@ -282,15 +259,18 @@ export function SavedBackendListRow({
     versionMismatch !== null &&
     (serverUpdateState.status === "idle" || serverUpdateState.status === "failed");
 
-  const statusTooltip = unsupported
-    ? (connectionErrorText(environment.connection, messages) ??
-      connectionStatusText(environment.connection, messages))
-    : enabled
-      ? connectionStatusText(environment.connection, messages)
-      : gt`Switched off`;
-  const statusUpdateTooltip = versionMismatch
-    ? gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`
-    : undefined;
+  const statusTooltip = `${
+    unsupported
+      ? (connectionErrorText(environment.connection, messages) ??
+        connectionStatusText(environment.connection, messages))
+      : enabled
+        ? connectionStatusText(environment.connection, messages)
+        : gt`Switched off`
+  }${
+    versionMismatch
+      ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
+      : ""
+  }`;
 
   return (
     <EnvironmentRow
@@ -299,24 +279,30 @@ export function SavedBackendListRow({
       dimmed={!enabled}
       subtitle={
         <span className="flex min-w-0 items-center gap-1">
-          <SharedTooltipTrigger
-            render={
-              <span
-                className={cn(
-                  "min-w-0 truncate",
-                  enabled &&
-                    status.tone === "error" &&
-                    !resumingServerUpdate &&
-                    !diagnosis &&
-                    "text-destructive",
-                )}
-              />
-            }
-            label={statusTooltip}
-            description={statusUpdateTooltip}
-          >
-            {subtitleText}
-          </SharedTooltipTrigger>
+          <Tooltip>
+            {/* The status can change while the tooltip is open, and base-ui only
+                re-measures the popup when the trigger's payload changes. */}
+            <TooltipTrigger
+              payload={statusTooltip}
+              render={
+                <span
+                  className={cn(
+                    "min-w-0 truncate",
+                    enabled &&
+                      status.tone === "error" &&
+                      !resumingServerUpdate &&
+                      !diagnosis &&
+                      "text-destructive",
+                  )}
+                />
+              }
+            >
+              {subtitleText}
+            </TooltipTrigger>
+            <TooltipPopup side="top" className="whitespace-pre-wrap">
+              {statusTooltip}
+            </TooltipPopup>
+          </Tooltip>
           <span aria-hidden className="shrink-0">
             ·
           </span>
@@ -324,11 +310,17 @@ export function SavedBackendListRow({
             type="button"
             aria-expanded={routesOpen}
             onClick={() => setRoutesOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {routeCount === 1
               ? gt`Routes`
-              : gt`${plural({ count: routeCount }, { one: part`${{ count: routeCount }} route`, other: part`${{ count: routeCount }} routes` })}`}
+              : gt`${plural(
+                  { count: routeCount },
+                  {
+                    one: part`${{ count: routeCount }} route`,
+                    other: part`${{ count: routeCount }} routes`,
+                  },
+                )}`}
             <ChevronRightIcon
               aria-hidden
               className={cn(
@@ -345,7 +337,7 @@ export function SavedBackendListRow({
             aria-expanded={permissionsOpen}
             aria-controls={`remote-permissions-${environmentId}`}
             onClick={() => setPermissionsOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <T>Permissions</T>
             <ChevronRightIcon
@@ -383,6 +375,7 @@ export function SavedBackendListRow({
               hostLabel={environment.label}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
+              onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
             />
           ) : null}
           {routesOpen && (
@@ -392,7 +385,10 @@ export function SavedBackendListRow({
             />
           )}
           {permissionsOpen && (
-            <div id={`remote-permissions-${environmentId}`} className="mt-2 border-t border-border">
+            <div
+              id={`remote-permissions-${environmentId}`}
+              className="mt-2 border-t border-border/50"
+            >
               <SessionPermissions
                 environmentId={environmentId}
                 connected={isConnected}
@@ -409,43 +405,19 @@ export function SavedBackendListRow({
         <OutdatedServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names an Onicode server inside sentences such as {serverLabel} updated",
+            context: "names a Onicode server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
-          fromVersion={blockedVersionMismatch?.serverVersion ?? serverVersion ?? undefined}
+          fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
           switchedOn={environment.entry.enabled}
-          label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update server`}
+          label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
         />
-      ) : null}
-      {unsupported &&
-      environment.entry.serverUpdateRequired !== true &&
-      !clientUpdateRequired &&
-      enabled ? (
-        <Button size="xs" variant="outline" onClick={() => void retryNow(environmentId)}>
-          <T>Retry</T>
-        </Button>
-      ) : null}
-      {clientUpdateRequired ? (
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={updatingApp || desktopUpdateState?.status === "downloading"}
-          onClick={() => void handleUpdateApp()}
-        >
-          {desktopUpdateState?.status === "downloading"
-            ? gt`Downloading…`
-            : (desktopUpdateState
-                  ? resolveDesktopUpdateButtonAction(desktopUpdateState)
-                  : "none") === "install"
-              ? gt`Restart to update`
-              : gt`Update app`}
-        </Button>
       ) : null}
       {showUpdateAction ? (
         <ServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names an Onicode server inside sentences such as {serverLabel} updated",
+            context: "names a Onicode server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
           selfUpdate={resolveServerSelfUpdateCapability(environment.serverConfig)}
           installation={environment.serverConfig?.environment.capabilities.serverInstallation}
@@ -462,7 +434,7 @@ export function SavedBackendListRow({
               type="button"
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={`Open remote desktop for ${environment.label}`}
+              aria-label={gt`Open remote desktop for ${{ environment: environment.label }}`}
               onClick={() =>
                 void navigate({
                   to: "/remote-desktop/$environmentId",
@@ -471,7 +443,7 @@ export function SavedBackendListRow({
               }
             />
           }
-          label="Open remote desktop"
+          label={gt`Open remote desktop`}
         >
           <MonitorIcon className="size-3.5" />
         </SharedTooltipTrigger>
@@ -514,8 +486,7 @@ export function SavedBackendListRow({
           <Switch
             size="sm"
             checked={enabled}
-            disabled={isRemoving && !blocked}
-            readOnly={blocked}
+            disabled={isRemoving || blocked}
             aria-label={
               enabled
                 ? gt`Switch off ${{ label: environment.label }}`
@@ -524,13 +495,7 @@ export function SavedBackendListRow({
             onCheckedChange={(checked) => onSetEnabled(environmentId, checked)}
           />
         }
-        label={
-          blocked
-            ? versionMismatchHeadline(blockedVersionMismatch, messages)
-            : enabled
-              ? gt`Switch off`
-              : gt`Switch on`
-        }
+        label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
       />
       <Menu>
         <MenuTrigger
@@ -594,104 +559,58 @@ export function SavedBackendListRow({
   );
 }
 
-/** Copying an environment's MCP address, for hosted agents or agents that can reach it. */
-export function EnvironmentMcpUrlRow({
+/** Copying the host's own MCP address, for hosted agents or agents on this machine. */
+export function LocalEnvironmentMcpUrlRow({
   environmentId,
-  environment,
-  publicAccess,
+  entry,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly environment: EnvironmentPresentation;
-  /** Whether the server has public access; older servers have no status to subscribe to. */
-  readonly publicAccess: boolean;
+  readonly entry: ConnectionCatalogEntry;
 }) {
-  return publicAccess ? (
-    <PublicAccessMcpUrlRow environmentId={environmentId} environment={environment} />
-  ) : (
-    <McpUrlRow environmentId={environmentId} environment={environment} publicAccess={null} />
-  );
-}
-
-function PublicAccessMcpUrlRow({
-  environmentId,
-  environment,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly environment: EnvironmentPresentation;
-}) {
-  const { agents, status } = usePublicAccess(environmentId);
+  const { mcpUrl: publicMcpUrl } = usePublicAccess(environmentId);
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
+  const mcpUrl = publicMcpUrl ?? localEnvironmentMcpUrl({ entry });
+  if (mcpUrl === null) return null;
+  const loopback = isLoopbackHostname(new URL(mcpUrl).hostname);
   return (
-    <McpUrlRow
-      environmentId={environmentId}
-      environment={environment}
-      publicAccess={{ agents, status }}
+    <SettingsRow
+      {...setting("mcp-url")}
+      description={
+        publicMcpUrl !== null
+          ? gt`Give this URL to a hosted agent, such as ChatGPT: ${{ url: mcpUrl }}`
+          : loopback
+            ? gt`Give this URL to an agent running on this machine: ${{ url: mcpUrl }}`
+            : gt`Give this URL to an agent that can reach this environment: ${{ url: mcpUrl }}`
+      }
+      control={
+        <Button size="sm" variant="outline" onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
+          <T>Copy</T>
+        </Button>
+      }
     />
   );
 }
 
-function McpUrlRow({
-  environmentId,
-  environment,
-  publicAccess,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly environment: EnvironmentPresentation;
-  readonly publicAccess: Parameters<typeof mcpUrlRowState>[0]["publicAccess"];
-}) {
-  const setting = useSearchableSetting();
-  const gt = useGT();
-  const m = useMessages();
-  const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
-  const prepared = usePreparedConnection(environmentId);
-  const connected = environment.connection.phase === "connected";
-  const state = mcpUrlRowState(
-    {
-      entry: environment.entry,
-      connectedTarget: connected && prepared._tag === "Some" ? prepared.value.target : null,
-      publicAccess,
-    },
-    m,
-  );
-  switch (state._tag) {
-    case "hidden":
-      return null;
-    case "pending":
-      return (
-        <SettingsRow
-          {...setting("mcp-url")}
-          description={state.description}
-          control={
-            <Button size="sm" variant="outline" disabled>
-              <T>Copy</T>
-            </Button>
-          }
-        />
-      );
-    case "public":
-    case "environment": {
-      const { url } = state;
-      return (
-        <SettingsRow
-          {...setting("mcp-url")}
-          description={
-            state._tag === "public"
-              ? gt`Give this URL to a hosted agent, such as ChatGPT: ${{ url }}`
-              : isLocalLoopbackHost(new URL(url).hostname)
-                ? gt`Give this URL to an agent running on this machine: ${{ url }}`
-                : gt`Give this URL to an agent that can reach this environment: ${{ url }}`
-          }
-          control={
-            <Button size="sm" variant="outline" onClick={() => copyMcpUrl(url, { url })}>
-              <T>Copy</T>
-            </Button>
-          }
-        />
-      );
-    }
-  }
+/** Older servers have no device approval, so callers pass null and the row stays hidden. */
+export interface ConnectDeviceApprovalControl {
+  readonly required: boolean;
+  readonly canManage: boolean;
 }
 
-export function EmptyRemoteEnvironments() {
+/** Onicode ships without T3 Connect, so its rows have nothing to show. */
+export function CloudLinkRow(_props: {
+  readonly environmentId: EnvironmentId;
+  readonly canReadRelay: boolean;
+  readonly canManageRelay: boolean;
+  readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
+}) {
+  return null;
+}
+
+function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnabled?: boolean }) {
+  const gt = useGT();
   return (
     <Empty className="min-h-52">
       <EmptyMedia variant="icon">
@@ -702,9 +621,40 @@ export function EmptyRemoteEnvironments() {
           <T>No saved remote environments</T>
         </EmptyTitle>
         <EmptyDescription>
-          <T>Click “Add environment” to pair another environment.</T>
+          {cloudEnabled
+            ? gt`Click “Add environment” to pair another environment, or connect one from T3 Connect.`
+            : gt`Click “Add environment” to pair another environment.`}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
   );
+}
+
+export function CloudRemoteEnvironmentRows({
+  primaryEnvironmentId,
+  savedEnvironments,
+  only,
+}: {
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly savedEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly only?: EnvironmentId;
+}) {
+  if (only !== undefined) {
+    return (
+      <CloudEnvironmentConnectRows
+        only={only}
+        primaryEnvironmentId={primaryEnvironmentId}
+        savedEnvironments={savedEnvironments}
+      />
+    );
+  }
+  return hasCloudPublicConfig() ? (
+    <CloudEnvironmentConnectRows
+      primaryEnvironmentId={primaryEnvironmentId}
+      savedEnvironments={savedEnvironments}
+      empty={<EmptyRemoteEnvironments />}
+    />
+  ) : savedEnvironments.length === 0 ? (
+    <EmptyRemoteEnvironments cloudEnabled={false} />
+  ) : null;
 }

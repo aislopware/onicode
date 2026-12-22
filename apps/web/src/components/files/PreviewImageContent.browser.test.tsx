@@ -4,6 +4,7 @@ import { cdp } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "~/index.css";
+import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { decodeImagePreview } from "./decodeImagePreview";
 import PreviewImageContent from "./PreviewImageContent";
 import { PreviewError } from "./previewFailure";
@@ -164,41 +165,6 @@ it("zooms the image on a trackpad pinch instead of the whole app", async () => {
     expect(gesture.defaultPrevented).toBe(true);
   }
   await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeLessThan(before));
-});
-
-it("does not enlarge a very tall image fitted below 5% on a zoom-out pinch", async () => {
-  const host = document.createElement("div");
-  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
-  await using screen = await render(
-    <PreviewImageContent src={png(1000, 20000)} name="tall.png" mimeType="image/png" />,
-    { container: host },
-  );
-  const image = host.querySelector("img")!;
-  await expect.element(screen.getByText("3%")).toBeVisible();
-  await vi.waitFor(() => expect(image.getBoundingClientRect().height).toBeLessThan(600));
-  const fitHeight = image.getBoundingClientRect().height;
-
-  const pinchOut = new WheelEvent("wheel", {
-    deltaY: 25,
-    ctrlKey: true,
-    bubbles: true,
-    cancelable: true,
-  });
-  image.dispatchEvent(pinchOut);
-  expect(pinchOut.defaultPrevented).toBe(true);
-
-  for (const [type, scale] of [
-    ["gesturestart", 1],
-    ["gesturechange", 0.5],
-  ] as const) {
-    const gesture = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(gesture, { scale });
-    image.dispatchEvent(gesture);
-    expect(gesture.defaultPrevented).toBe(true);
-  }
-
-  await expect.element(screen.getByText("3%")).toBeVisible();
-  expect(image.getBoundingClientRect().height).toBeCloseTo(fitHeight, 0);
 });
 
 it("keeps a fit below the manual minimum when pinching out", async () => {

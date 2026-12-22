@@ -103,23 +103,9 @@ const Page = Html.component({
     )
 })
 
-const Link = Html.component({
-  name: "Link",
-  model: Schema.Struct({}),
-  message: UiSchema.TaggedEnum({ Noop: {} })
-}).make({
-  init: () => ({}),
-  update: { Noop: ($) => $.model },
-  view: (h) =>
-    PreviewCardTrigger(h, {
-      element: h.a.attr("id", "far").attr("href", "/far"),
-      props: { open: false, popupId: "card", delay: 0, closeDelay: 0 }
-    }).children("Far")
-})
-
-const mountPage = Effect.fnUntraced(function*(shadow?: ShadowRoot) {
+const mountPage = Effect.fnUntraced(function*() {
   yield* popovers
-  const app = shadow?.appendChild(document.createElement("div")) ?? (yield* container)
+  const app = yield* container
   const root = yield* BrowserHost.mountEffect(Page, {}, app)
   yield* tick
   return { log: () => root.model()!.log }
@@ -256,39 +242,6 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       yield* tick
       assert.deepStrictEqual(log(), [
         "RequestedOpen b trigger-hover",
-        "RequestedClose trigger-removed"
-      ])
-    }))
-
-  it.effect("in an open shadow root, a change in another tree keeps it open, and removing its link, there or in the page, closes it", () =>
-    Effect.gen(function*() {
-      const shadow = (yield* container).attachShadow({ mode: "open" })
-      const { log } = yield* mountPage(shadow)
-      mouse(shadow.getElementById("b")!, "mouseenter", 1, 1)
-      yield* tick
-      // A same-ID element in the document must not mask removal of the shadow trigger.
-      const twin = yield* container
-      twin.id = "b"
-      yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen b trigger-hover"])
-      ;(shadow.getElementById("outside") as HTMLElement).click()
-      yield* tick
-      yield* tick
-      assert.deepStrictEqual(log(), [
-        "RequestedOpen b trigger-hover",
-        "RequestedClose trigger-removed"
-      ])
-
-      const page = yield* container
-      yield* BrowserHost.mountEffect(Link, {}, page)
-      yield* tick
-      mouse(byId("far"), "mouseenter", 1, 1)
-      yield* tick
-      assert.deepStrictEqual(log().slice(2), ["RequestedOpen far trigger-hover"])
-      page.remove()
-      yield* tick
-      assert.deepStrictEqual(log().slice(2), [
-        "RequestedOpen far trigger-hover",
         "RequestedClose trigger-removed"
       ])
     }))

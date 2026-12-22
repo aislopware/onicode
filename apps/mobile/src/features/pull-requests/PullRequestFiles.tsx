@@ -34,7 +34,6 @@ import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { requestPullRequestFileJump } from "./pullRequestFileJump";
 import { fileDirectory, groupByDirectory } from "./pullRequestFileSections";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 
 const BREAKDOWN_LABELS = {
@@ -107,7 +106,7 @@ function describeFiles(
         ),
     !viewed.supported
       ? null
-      : filter.hiddenViewedCount > 0
+      : filter.hideViewedFiles
         ? resolve(
             msg`${plural(
               { count: filter.hiddenViewedCount },
@@ -341,14 +340,13 @@ function ChangeBreakdownLine(props: {
   readonly breakdown: NonNullable<PullRequestChangeBreakdown>;
 }) {
   const m = useMessages();
-  const locale = useFormattingLocale();
   const parts = (Object.keys(BREAKDOWN_LABELS) as Array<keyof typeof BREAKDOWN_LABELS>).flatMap(
     (kind) => {
       const { additions, deletions } = props.breakdown[kind];
       return additions === 0 && deletions === 0
         ? []
         : [
-            `${m(BREAKDOWN_LABELS[kind])} +${additions.toLocaleString(locale)} −${deletions.toLocaleString(locale)}`,
+            `${m(BREAKDOWN_LABELS[kind])} +${additions.toLocaleString()} −${deletions.toLocaleString()}`,
           ];
     },
   );

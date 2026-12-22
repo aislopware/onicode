@@ -13,9 +13,44 @@ import {
   findPosixLauncher,
   readPosixLauncherTarget,
   resolveLauncherPath,
-} from "../service/pinnedRuntime.ts";
+} from "../cloud/pinnedRuntime.ts";
 
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/onicode$/;
+const MAX_SYMLINK_HOPS = 40;
+
+/** Follows a chain of links to the one that points into a runtime/versions dir, like the kernel would. */
+const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlinks")(function* (
+  launchedAs: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let current = launchedAs;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    const link = yield* fs.readLink(current).pipe(Effect.option);
+    if (Option.isNone(link)) return undefined;
+    // A relative target resolves from the link's real directory, not the spelling that reached it.
+    const realDir = yield* fs.realPath(path.dirname(current)).pipe(Effect.option);
+    if (Option.isNone(realDir)) return undefined;
+    const target = path.resolve(realDir.value, link.value);
+    if (PINNED_RUNTIME_ENTRY.test(target)) {
+      return { launcher: path.join(realDir.value, path.basename(current)), target };
+    }
+    current = target;
+  }
+  return undefined;
+});
+
+/** A launcher script execs the runtime itself, so look for the script that runs it. */
+const findLauncherScript = Effect.fn("invocation.findLauncherScript")(function* (
+  launchedAs: string,
+  versionsDir: string,
+) {
+  const launcher = yield* findPosixLauncher({ launchedAs, versionsDir });
+  // None for a runtime started directly, as SSH launches do, or through a copy.
+  if (launcher === undefined) return undefined;
+  const target = yield* readPosixLauncherTarget(launcher);
+  return target === undefined ? undefined : { launcher, target };
+});
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
@@ -78,21 +113,14 @@ export const resolveServerInstallation = Effect.gen(function* () {
   if (runtime) {
     const launchedAs = yield* resolveLauncherPath;
     if (launchedAs === undefined) return null;
-    const link = yield* fs.readLink(launchedAs).pipe(Effect.option);
-    // A launcher script execs the runtime itself, so look for the script that runs it.
-    const launcher = Option.isSome(link)
-      ? launchedAs
-      : yield* findPosixLauncher({
-          launchedAs,
-          versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
-        });
-    // None for a runtime started directly, as SSH launches do, or through a copy.
-    if (launcher === undefined) return null;
-    const target = Option.isSome(link)
-      ? path.resolve(path.dirname(launcher), link.value)
-      : yield* readPosixLauncherTarget(launcher);
+    const isLink = yield* fs.readLink(launchedAs).pipe(Effect.isSuccess);
+    const found = isLink
+      ? yield* followLauncherSymlinks(launchedAs)
+      : yield* findLauncherScript(launchedAs, path.join(runtime[1] || "/", "runtime/versions"));
+    if (found === undefined) return null;
+    const { launcher, target } = found;
     // Keep the home as the launcher spells it; `onicode update` only repoints launchers into that spelling.
-    const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
+    const linked = PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;
     return {
       kind: "oni-launcher",
@@ -129,13 +157,28 @@ export const resolveServerInstallation = Effect.gen(function* () {
   return { kind: "npm-global", prefix } satisfies ServerInstallation;
 }).pipe(Effect.orElseSucceed(() => null));
 
-function formatCliCommand(input: { readonly subcommand: string; readonly entryPath: string }) {
+/** The original package spec is unavailable at startup; infer its channel from the version. */
+function suggestedPackageSpec(version: string): string {
+  const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
+  return channel === undefined ? "onicode" : `onicode@${channel}`;
+}
+
+function formatCliCommand(input: {
+  readonly subcommand: string;
+  readonly entryPath: string;
+  readonly version: string;
+}): string {
   const runner = detectCliRunner(input.entryPath);
-  return runner === null ? `onicode ${input.subcommand}` : `${runner} onicode ${input.subcommand}`;
+  if (runner === null) {
+    return `onicode ${input.subcommand}`;
+  }
+  return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
 }
 
 export const resolveCliCommand = (subcommand: string) =>
-  Effect.map(resolveEntryPath, (entryPath) => formatCliCommand({ subcommand, entryPath }));
+  Effect.map(resolveEntryPath, (entryPath) =>
+    formatCliCommand({ subcommand, entryPath, version: packageJson.version }),
+  );
 
 const shellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -179,6 +222,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
   if (command !== `onicode ${subcommand}`) return { command: withArgs(command), launcher: false };
   const onPath = yield* resolveCommandPath("onicode");
   if (onPath !== null) {
+    const path = yield* Path.Path;
     const shim = (yield* HostProcess.Environment).ONICODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
@@ -192,8 +236,16 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
             ),
           )
         : null;
-    if (own === null || own === (yield* real(onPath))) {
-      const path = yield* Path.Path;
+    const realOnPath = own === null ? null : yield* real(onPath);
+    const launcherTarget =
+      own === null || realOnPath === null || realOnPath === own || platform === "win32"
+        ? undefined
+        : yield* readPosixLauncherTarget(realOnPath);
+    const matchesLauncher =
+      launcherTarget !== undefined &&
+      path.isAbsolute(launcherTarget) &&
+      (yield* real(launcherTarget)) === own;
+    if (own === null || realOnPath === own || matchesLauncher) {
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
       // With an empty or relative PATH entry, plain `onicode` depends on the directory it runs from.
       const cwdDependent =

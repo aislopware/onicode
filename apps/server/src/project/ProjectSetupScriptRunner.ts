@@ -7,7 +7,7 @@ import {
   settleProjectScript,
   setupProjectScript,
 } from "@onicode/shared/projectScripts";
-import { terminalOutputPlainText } from "@onicode/shared/terminalOutput";
+
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -23,7 +23,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
-import { cutGraphemes } from "./WorktreeSetupTracker.ts";
+import { graphemePrefix } from "@onicode/shared/graphemes";
 
 export interface ProjectSetupScriptRunnerResultNoScript {
   readonly status: "no-script";
@@ -153,16 +153,15 @@ function completionSentinelPattern(token: string): RegExp {
   return new RegExp(`${COMPLETION_SENTINEL_PREFIX}_${token}:(-?\\d+)`);
 }
 
+// ECMA-48: CSI, OSC, then any other escape as intermediates (0x20-0x2F) and one final byte.
 // An escape still open at the end continues in the next write, so none of it is text yet.
-const OPEN_TRAILING_ESCAPE =
-  /(?:\x1b\[|\x9b)[0-?]*[ -/]*$|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*\x1b?$|\x1b[ -/]*$/;
-
 function stripTerminalControl(text: string): string {
-  // Before the shared stripper, whose generic escape clause would leave an open CSI's parameters.
-  return terminalOutputPlainText(text.replace(OPEN_TRAILING_ESCAPE, "")).replace(
-    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,
-    "",
-  );
+  return text
+    .replace(
+      /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[ -/]*)$|\x1b[ -/]*[0-~]/g,
+      "",
+    )
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 }
 
 // Line editors (zsh, fish, nu, bash 5.1+) enable bracketed paste when they start reading a command.
@@ -348,7 +347,7 @@ export const make = Effect.gen(function* () {
           ) {
             return Effect.void;
           }
-          return input.onOutputLine(cutGraphemes(cleaned, OUTPUT_LINE_MAX_LENGTH));
+          return input.onOutputLine(graphemePrefix(cleaned, OUTPUT_LINE_MAX_LENGTH));
         });
 
       const unsubscribe = yield* terminalManager.subscribe((event) => {
@@ -595,7 +594,6 @@ export const make = Effect.gen(function* () {
             stopOnSettle: script.stopOnSettle ?? false,
             cwd,
             worktreePath: input.worktreePath,
-            projectId: project.id,
             env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
           },
           { closeOnInterrupt: true },
@@ -695,26 +693,40 @@ export const make = Effect.gen(function* () {
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
-          Effect.andThen(terminalManager.close({ threadId: input.threadId, terminalId })),
+          Effect.andThen(
+            shellPid === null
+              ? Effect.void
+              : terminalManager.close({
+                  threadId: input.threadId,
+                  terminalId,
+                  expectedPid: shellPid,
+                }),
+          ),
           Effect.ignore,
         ),
       ),
       Effect.tap(({ exitCode }) => {
-        if (exitCode !== 0) return Effect.void;
+        if (exitCode !== 0 || shellPid === null) return Effect.void;
         // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
         // must not fail an idle check and leave it holding the settled worktree.
         if (trigger === "settle") {
-          return terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("failed to close settle script terminal", {
-                ...errorContext,
-                terminalId,
-                error: error.message,
-              }),
-            ),
-          );
+          return terminalManager
+            .close({ threadId: input.threadId, terminalId, expectedPid: shellPid })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("failed to close settle script terminal", {
+                  ...errorContext,
+                  terminalId,
+                  error: error.message,
+                }),
+              ),
+            );
         }
-        return terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+        return terminalManager.closeIdle({
+          threadId: input.threadId,
+          terminalId,
+          expectedPid: shellPid,
+        });
       }),
     );
 

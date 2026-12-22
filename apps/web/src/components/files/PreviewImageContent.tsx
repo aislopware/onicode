@@ -1,7 +1,6 @@
-import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "~/icons";
+import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
@@ -9,7 +8,7 @@ import { AttachmentImage } from "../media/AttachmentImage";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
-import { previewError } from "./previewFailureMessages";
+import { previewErrorText } from "./previewFailureMessages";
 
 const MIN_ZOOM = 0.05;
 
@@ -20,9 +19,9 @@ export default function PreviewImageContent(props: {
   readonly onError?: (message: string) => void;
   readonly isLocalFile?: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
@@ -116,10 +115,10 @@ export default function PreviewImageContent(props: {
     );
   return (
     <>
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
         <span className="tabular-nums">
           {natural.width
-            ? `${natural.width.toLocaleString(locale)} × ${natural.height.toLocaleString(locale)}`
+            ? `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
             : gt`Loading image…`}
         </span>
         <div className="flex flex-wrap items-center gap-1">
@@ -198,8 +197,7 @@ export default function PreviewImageContent(props: {
               }}
               onDecodeError={(cause) => {
                 const tooLarge = previewDownloadFailure(cause);
-                const resolved = previewError(cause, msg("Unable to load image."));
-                const message = thrownErrorMessage(resolved, messages) ?? resolved.message;
+                const message = previewErrorText(cause, gt`Unable to load image.`, m);
                 setDownloadTooLarge(tooLarge);
                 setError(message);
                 if (!tooLarge) props.onError?.(message);

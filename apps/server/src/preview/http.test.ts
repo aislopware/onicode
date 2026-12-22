@@ -42,6 +42,7 @@ it.effect("opens http(s) pages for preview:operate sessions", () =>
               Effect.provideService(EnvironmentAuthenticatedPrincipal, {
                 sessionId: AuthSessionId.make("cli-session"),
                 subject: "cli",
+                method: "bearer-access-token",
                 scopes: new Set(scopes),
               }),
             ),

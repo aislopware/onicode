@@ -4,7 +4,7 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@onicode/contracts";
-import { graphemeCeil } from "@onicode/shared/String";
+import { graphemeCutIndex } from "@onicode/shared/String";
 
 function humanizeSlug(slug: string): string {
   return slug
@@ -27,17 +27,18 @@ export function resolveProviderInstanceDisplayName(
   return trimmedSnapshotName || kindLabel;
 }
 
+// Stripping punctuation from "#️⃣ Work" leaves marks that cannot supply an initial.
+const hasVisibleGlyph = (text: string) => /[^\p{M}\u200d]/u.test(text);
+
 /** Whole user-perceived characters: a flag, a joined or skin-toned emoji, or a letter with its marks. */
 export function providerInstanceGlyphs(text: string): string[] {
-  const glyphs: string[] = [];
-  for (let start = 0; start < text.length;) {
-    const end = graphemeCeil(text, start + 1);
-    const glyph = text.slice(start, end);
-    // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
-    if (!/^[\p{M}\u200d]+$/u.test(glyph)) glyphs.push(glyph);
-    start = end;
-  }
-  return glyphs;
+  const characters = Array.from(text);
+  const ends = [...characters.keys(), characters.length].filter(
+    (end) => end > 0 && (end === characters.length || graphemeCutIndex(characters, end) === end),
+  );
+  return ends
+    .map((end, index) => characters.slice(ends[index - 1] ?? 0, end).join(""))
+    .filter(hasVisibleGlyph);
 }
 
 function providerInstanceWords(label: string): string[] {
@@ -49,7 +50,7 @@ function providerInstanceWords(label: string): string[] {
     text
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
-      .filter(Boolean);
+      .filter(hasVisibleGlyph);
   let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;

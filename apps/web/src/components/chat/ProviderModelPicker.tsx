@@ -8,10 +8,10 @@ import {
   type ServerSettings,
   type ThreadAccountRouting,
 } from "@onicode/contracts";
-import * as Atom from "effect/reactivity/Atom";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
 import {
+  createContext,
   memo,
   type ReactNode,
   useContext,
@@ -41,9 +41,6 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ThreadHoverCardTrigger } from "../ThreadHoverCard";
-
-const NULL_CONFIG_ATOM = Atom.make(null);
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -66,7 +63,7 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
     return (
       isElementOfAnyWindow(target) &&
       target.closest(
-        "[data-model-picker-content], [data-model-picker-effort], [data-composer-permissions]",
+        "[data-model-picker-content], [data-model-picker-effort], [data-model-picker-option-menu]",
       )
     );
   };
@@ -101,6 +98,9 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   };
 }
 
+/** What a docked effort column needs from its picker: the model it serves. */
+export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
+
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
   workspaceCwd?: string | null;
@@ -125,8 +125,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   accountBadge?: string | null;
   /** Suppresses the per-instance accent badge when Auto routing is active in a pool. */
   hideInstanceBadge?: boolean;
-  /** Rich ThreadHoverCard rendered on hover over the composer model trigger. */
-  triggerHoverCard?: ReactNode;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   activeProviderIconClassName?: string;
@@ -146,8 +144,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  /** A quiet label after a model's name: the level a pick of it starts at. */
-  getModelLevel?: (instanceId: ProviderInstanceId, model: string) => string | null;
   onInstanceModelChange: (
     instanceId: ProviderInstanceId,
     model: string,
@@ -160,10 +156,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Composer shortcuts this trigger answers besides the picker's own. */
   triggerShortcuts?: string;
   /**
-   * The selected model's effort and options with a footer below them: beside the list in a wide
-   * window, under it in a narrow one.
-   * The popup then stays open until Escape or an outside press, and picking a model moves focus
-   * to its levels.
+   * Docks an effort column beside the list and a footer under both. The popup then stays open
+   * until Escape or an outside press, and picking a model moves focus to its levels.
    */
   effortColumn?: ReactNode;
   footer?: ReactNode;
@@ -172,20 +166,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
   const registry = useContext(RegistryContext);
-  const envConfig = useAtomValue(
-    props.environmentId !== null
-      ? serverEnvironment.configValueAtom(props.environmentId)
-      : NULL_CONFIG_ATOM,
-  );
-  const effectiveSettings = props.settings ?? envConfig?.settings;
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
   const refreshModelCatalog = useEffectEvent(() => {
     const environmentId = props.environmentId;
     if (environmentId === null) return;
+    // An older server drops the field and probes every provider.
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
-    if (config === null) return;
+    if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
     void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks the server for newly released models on every open; a parent, a keybinding or the palette can open the picker, so no one handler sees them all
@@ -244,19 +233,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   /**
    * Focuses the selected reasoning level, else the first level. With `rows: "any"` it falls back
-   * to the section's first enabled option. False when nothing took focus.
+   * to the column's first enabled option. False when nothing took focus.
    */
   const focusEffort = (rows: "levels" | "any") => {
-    const section = popupRef.current?.querySelector("[data-model-picker-effort]");
+    const column = popupRef.current?.querySelector("[data-model-picker-effort]");
     const level =
-      section?.querySelector<HTMLElement>(
+      column?.querySelector<HTMLElement>(
         '[data-effort-level][aria-checked="true"]:not(:disabled)',
-      ) ?? section?.querySelector<HTMLElement>("[data-effort-level]:not(:disabled)");
+      ) ?? column?.querySelector<HTMLElement>("[data-effort-level]:not(:disabled)");
     // No aria-checked here: an On switch is checked but is not where focus belongs.
     const row =
       level ??
       (rows === "any"
-        ? section?.querySelector<HTMLElement>("[data-effort-row]:not(:disabled)")
+        ? column?.querySelector<HTMLElement>("[data-effort-row]:not(:disabled)")
         : null);
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
@@ -268,8 +257,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       return;
     }
     popupRef.current
-      ?.querySelector<HTMLElement>("[data-composer-permissions] [aria-checked='true']")
-      ?.focus({ preventScroll: true });
+      ?.querySelector<HTMLButtonElement>("[data-composer-permissions-trigger]")
+      ?.click();
   };
 
   const handleInstanceModelChange = (
@@ -283,7 +272,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       setIsMenuOpen(false);
       return;
     }
-    // The section renders the new model's levels on commit.
+    // The column renders the new model's levels on commit.
     window.requestAnimationFrame(() => focusEffort("levels"));
   };
 
@@ -339,6 +328,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
+    shortcutLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -371,7 +361,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
       instanceEntries={props.instanceEntries}
-      {...(effectiveSettings ? { settings: effectiveSettings } : {})}
+      {...(props.settings ? { settings: props.settings } : {})}
       {...(props.projectId !== undefined ? { projectId: props.projectId } : {})}
       {...(props.accountRouting !== undefined ? { accountRouting: props.accountRouting } : {})}
       {...(props.onAccountRoutingChange
@@ -395,50 +385,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           ? gt`Model picker is disabled`
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
-      {...(props.getModelLevel ? { getModelLevel: props.getModelLevel } : {})}
       onInstanceModelChange={handleInstanceModelChange}
       {...(docked
         ? {
-            side: (
-              <>
-                {activeEntry ? (
-                  // Names the model the options belong to, level with the search field.
-                  <div className="hidden h-9.25 shrink-0 items-center gap-2 border-b border-border px-3 text-sm font-medium text-foreground min-[45rem]:flex">
-                    <ProviderInstanceIcon
-                      driverKind={activeEntry.driverKind}
-                      displayName={activeEntry.displayName}
-                      accentColor={activeEntry.accentColor}
-                      acpRegistryAgentId={activeEntry.acpRegistryAgentId}
-                      acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
-                      showBadge={showInstanceBadge}
-                      badgeText={instanceBadgeText}
-                      className="h-3.5"
-                      size="compact"
-                      iconClassName="size-3.5"
-                      indicatorBackground="var(--popover)"
-                    />
-                    <span className="min-w-0 truncate">{triggerLabel}</span>
-                  </div>
-                ) : null}
-                <div
-                  data-model-picker-effort
-                  // A model with nothing to set leaves no empty section behind.
-                  className="flex max-h-48 min-h-0 shrink-0 flex-col border-t border-border empty:hidden min-[45rem]:max-h-80 min-[45rem]:shrink min-[45rem]:border-t-0"
-                  onKeyDown={(event) => {
-                    // Up leaves the options for the list above them.
-                    if (event.key !== "ArrowUp" || event.altKey || event.ctrlKey || event.metaKey)
-                      return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  {props.effortColumn}
-                </div>
-              </>
-            ),
-            ...(props.footer !== undefined ? { sideFooter: props.footer } : {}),
+            docked,
             onFocusEffort: () => void focusEffort("any"),
+            // Inside the fixed height, so switching to or from a ChatGPT plan never resizes it.
             ...(props.selectedModels === undefined
               ? { listFooter: <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} /> }
               : {}),
@@ -546,32 +498,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               />
             </span>
           ) : null}
-          {props.isComposerOwned && props.triggerHoverCard ? (
-            <ThreadHoverCardTrigger
-              render={<span {...triggerTextProps} />}
-              card={props.triggerHoverCard}
-              side="top"
-              align="end"
-            >
-              {triggerText}
-            </ThreadHoverCardTrigger>
-          ) : props.isComposerOwned ? (
+          {props.isComposerOwned ? (
             <span {...triggerTextProps}>{triggerText}</span>
           ) : (
             <SharedTooltipTrigger
               render={<span {...triggerTextProps} />}
               label={triggerTooltipContent}
-              shortcut={shortcutLabel}
             >
               {triggerText}
             </SharedTooltipTrigger>
           )}
           {props.accountBadge && !selectedEntries && props.triggerLabel === undefined ? (
-            <span
-              data-chat-provider-model-picker-account="true"
-              className="shrink-0 truncate max-w-20 text-xs text-muted-foreground"
-            >
-              · {props.accountBadge}
+            <span className="max-w-24 shrink-0 truncate text-muted-foreground">
+              {props.accountBadge}
             </span>
           ) : null}
           {props.triggerSuffix}
@@ -603,10 +542,34 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         className="before:hidden"
         padding="none"
         touchBackdrop
-        // The selected model's options and the list both change height while the picker is open.
-        resizes
       >
-        {picker}
+        {props.effortColumn ? (
+          <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+            <div className="flex max-h-(--available-height) flex-col">
+              {/* One fixed height, so a model with more options never resizes the popup. Short
+                  windows shrink it and keep the footer. */}
+              <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
+                {picker}
+                <div
+                  data-model-picker-effort
+                  className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  {props.effortColumn}
+                </div>
+              </div>
+              {props.footer}
+            </div>
+          </DockedPickerContext>
+        ) : (
+          picker
+        )}
         {props.selectedModels === undefined && !docked ? (
           <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} />
         ) : null}

@@ -1,5 +1,6 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { splitTransferredFiles } from "./workspaceFileDrop";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -18,19 +19,11 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   '[role="application"]',
   '[role="button"]',
   '[role="checkbox"]',
-  '[role="combobox"]',
-  '[role="grid"]',
-  '[role="link"]',
-  '[role="listbox"]',
   '[role="menuitem"]',
   '[role="option"]',
   '[role="radio"]',
-  '[role="slider"]',
-  '[role="spinbutton"]',
   '[role="switch"]',
   '[role="tab"]',
-  '[role="tree"]',
-  '[role="treegrid"]',
 ].join(",");
 // Closed popups can stay mounted; match only open or closing layers.
 export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
@@ -115,32 +108,22 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
-/**
- * `pane` is a side chat's own pane: the sheet holding it is not a layer over it, and a
- * maximized side chat is the one on screen.
- */
-export function shouldRedirectInputToComposer(event: Event, pane?: Element | null): boolean {
+export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
   const doc = eventDocument(event);
-  if (hasFloatingLayerOver(pane, doc)) return false;
-  if (!pane && doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
+  if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
 }
 
-function hasFloatingLayerOver(pane?: Element | null, doc: Document = document): boolean {
-  return [...doc.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)].some(
-    (layer) => !pane || !layer.contains(pane),
-  );
-}
-
 export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
-  if (event.isComposing) return false;
+  if (event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  if (event.key.length !== 1) return false;
+  if (!/^.$/u.test(event.key)) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
@@ -149,9 +132,26 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
-export function pasteTextToFocusComposer(event: ClipboardEvent): string | null {
-  if (!event.clipboardData || event.clipboardData.files.length > 0) return null;
-  if (!shouldRedirectInputToComposer(event)) return null;
-  const text = event.clipboardData.getData("text/plain");
-  return text.length > 0 ? text : null;
+export function wslImagePasteReader(data: DataTransfer, trusted: boolean) {
+  const read = window.desktopBridge?.takeWslImagePaste;
+  return read &&
+    trusted &&
+    data.files.length === 0 &&
+    data.types.every((type) => type === "text/plain") &&
+    data.getData("text/plain") === ""
+    ? read
+    : undefined;
+}
+
+export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
+  const clipboardData = event.clipboardData;
+  if (!clipboardData) return false;
+  if (!shouldRedirectInputToComposer(event)) return false;
+  if (
+    clipboardData.getData("text/plain").length > 0 ||
+    wslImagePasteReader(clipboardData, event.isTrusted)
+  )
+    return true;
+  const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
+  return files.length > 0 || folders.length > 0 || unreadyImages > 0;
 }

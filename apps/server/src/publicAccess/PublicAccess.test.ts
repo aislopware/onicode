@@ -430,7 +430,7 @@ it.effect("never turns Funnel on when the policy keeps clients on this machine",
       layerBase({
         schemaVersion: 1,
         organization: "Example Corp",
-        limits: { clients: ["desktop", "local"] },
+        limits: { clients: ["desktop", "local-browser"] },
       }),
     ),
   ),

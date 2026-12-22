@@ -129,8 +129,7 @@ const schemaError = (f: () => unknown): Schema.SchemaError => {
   throw new Error("expected SchemaError")
 }
 
-// Run tests sequentially so synchronous tests cannot delay the event-loop turns needed by yielding Effect tests.
-describe("SchemaBinary", { concurrent: false }, () => {
+describe("SchemaBinary", () => {
   // Rows whose present optional fields differ, shared by the row-run shape
   // tests in both wire modes.
   const Varying = Schema.Struct({

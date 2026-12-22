@@ -2,17 +2,10 @@ import { isWindowsDrivePath } from "./path.ts";
 
 export type CloneProtocol = "ssh" | "https";
 
-// Userinfo may contain `@`; the last one before the host separates them, as ssh and URL parsers
-// read it. A query or fragment is never userinfo.
-const SCP_LIKE_URL = /^(?:[^/:\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s[\]]+):(?!\/\/)(.+)$/;
-const URL_SCHEME_PREFIX = /^(?:file|https?|ssh|git|ftps?|git\+(?:ssh|https?)|ssh\+git):\//i;
-const SSH_URL = /^ssh:\/\/(?:[^/?#\s]*@)?(\[[^\]@/\s]+\]|[^@:/?#\s]+)(:\d+)?\/(.+)$/;
-const HTTPS_URL = /^https?:\/\/(?:[^/?#\s]*@)?(\[[^\]@/\s]+\]|[^@:/?#\s]+)(:\d+)?\/(.+)$/;
-
-function matchScpLikeCloneUrl(trimmed: string): RegExpExecArray | null {
-  if (isWindowsDrivePath(trimmed) || URL_SCHEME_PREFIX.test(trimmed)) return null;
-  return SCP_LIKE_URL.exec(trimmed);
-}
+const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/;
+// Userinfo may contain `@`; the last one before the first slash separates the host.
+const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
+const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 
 function parseCloneUrl(url: string): {
   protocol: CloneProtocol;
@@ -35,7 +28,7 @@ function parseCloneUrl(url: string): {
       customPort: !!https[2],
       scp: false,
     };
-  const scp = matchScpLikeCloneUrl(trimmed);
+  const scp = SCP_LIKE_URL.exec(trimmed);
   if (scp) return { protocol: "ssh", host: scp[1]!, path: scp[2]!, customPort: false, scp: true };
   return null;
 }
@@ -65,7 +58,8 @@ export function withoutRemoteUrlCredentials(url: string): string {
 }
 
 export function isScpLikeCloneUrl(url: string): boolean {
-  return matchScpLikeCloneUrl(url.trim()) !== null;
+  const trimmed = url.trim();
+  return !isWindowsDrivePath(trimmed) && SCP_LIKE_URL.test(trimmed);
 }
 
 export function cloneUrlProtocol(url: string): CloneProtocol | null {
@@ -87,24 +81,30 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   // Azure's transports use different hosts and put the repository marker in
   // different positions; changing only the scheme produces an invalid clone URL.
   if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "ssh.dev.azure.com") {
-    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)$/.exec(parsed.path);
+    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/*$/.exec(parsed.path);
     return azure ? `https://dev.azure.com/${azure[1]}/${azure[2]}/_git/${azure[3]}` : null;
   }
   if (parsed.protocol === "https" && parsed.host.toLowerCase() === "dev.azure.com") {
-    const azure = /^([^/?#]+)\/([^/?#]+)\/_git\/([^/?#]+)$/.exec(parsed.path);
-    return azure ? `git@ssh.dev.azure.com:v3/${azure[1]}/${azure[2]}/${azure[3]}` : null;
+    const azure = /^([^/?#]+)\/(?:([^/?#]+)\/)?_git\/([^/?#]+)\/*$/.exec(parsed.path);
+    return azure
+      ? `git@ssh.dev.azure.com:v3/${azure[1]}/${azure[2] ?? azure[3]}/${azure[3]}`
+      : null;
   }
   // Legacy organizations: `{org}@vs-ssh.visualstudio.com:v3/{org}/{project}/{repo}` over SSH,
-  // `https://{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}` over HTTPS.
+  // `https://{org}.visualstudio.com/[DefaultCollection/][{project}/]_git/{repo}` over HTTPS.
   if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "vs-ssh.visualstudio.com") {
-    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)$/.exec(parsed.path);
+    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/*$/.exec(parsed.path);
     return azure ? `https://${azure[1]}.visualstudio.com/${azure[2]}/_git/${azure[3]}` : null;
   }
   const legacyAzure = /^([^.]+)\.visualstudio\.com$/i.exec(parsed.host);
   if (parsed.protocol === "https" && legacyAzure) {
-    const azure = /^(?:DefaultCollection\/)?([^/?#]+)\/_git\/([^/?#]+)$/i.exec(parsed.path);
+    const azure = /^(?:([^/?#]+)\/)?_git\/([^/?#]+)\/*$/i.exec(
+      parsed.path.replace(/^DefaultCollection\//i, ""),
+    );
     const org = legacyAzure[1];
-    return azure ? `${org}@vs-ssh.visualstudio.com:v3/${org}/${azure[1]}/${azure[2]}` : null;
+    return azure
+      ? `${org}@vs-ssh.visualstudio.com:v3/${org}/${azure[1] ?? azure[2]}/${azure[2]}`
+      : null;
   }
   // Bitbucket Cloud serves SSH only from `ssh.bitbucket.org` and HTTPS only from `bitbucket.org`.
   const host = /^(?:(?:alt)?ssh\.)?bitbucket\.org$/i.test(parsed.host)

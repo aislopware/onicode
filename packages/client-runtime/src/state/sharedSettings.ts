@@ -1,84 +1,66 @@
 import type {
   CodexMcpToolApproval,
   EnvironmentId,
-  ProfileId,
   ProjectId,
   ServerSettings,
 } from "@onicode/contracts";
 import { msg } from "gt-i18n";
-
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
-export function supportsSharedSettingsSync(environment: {
+interface SettingsEnvironmentState {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: object | null;
-}): boolean {
+}
+
+export function supportsSharedSettingsSync(environment: SettingsEnvironmentState): boolean {
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
 }
 
-export interface SharedSettingsProfileTarget {
-  readonly environmentId?: EnvironmentId;
-  readonly profileId?: ProfileId | null;
-  readonly serverConfig?: { readonly profileId?: ProfileId | null } | null;
+/** Connecting, or connected with its server config still arriving. */
+export function isServerConfigPending(environment: SettingsEnvironmentState): boolean {
+  return (
+    environment.connection.phase === "connecting" ||
+    (environment.connection.phase === "connected" && environment.serverConfig === null)
+  );
 }
 
-/**
- * Resolves the active Sync Profile ID for an environment, preferring the live status map when
- * present so mid-session joins and leaves take effect before `serverConfig` refreshes.
- */
-export function environmentProfileIdOf(
-  target: SharedSettingsProfileTarget | null | undefined,
-  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
-): ProfileId | null {
-  if (target == null) return null;
-  if (
-    target.environmentId !== undefined &&
-    profileIdByEnvironment !== undefined &&
-    profileIdByEnvironment.has(target.environmentId)
-  ) {
-    return profileIdByEnvironment.get(target.environmentId) ?? null;
+/** Settings should say Loading, not "connect an environment": none is ready, but one is on its way. */
+export function isSettingsConfigPending(environments: Iterable<SettingsEnvironmentState>): boolean {
+  let pending = false;
+  for (const environment of environments) {
+    if (supportsSharedSettingsSync(environment)) return false;
+    pending ||= isServerConfigPending(environment);
   }
-  return target.profileId ?? target.serverConfig?.profileId ?? null;
+  return pending;
 }
 
-/** Whether two environments belong to the same Sync Profile (server-to-server ledger owns their sync). */
-export function shareSameSyncProfile(
-  source: SharedSettingsProfileTarget | null | undefined,
-  target: SharedSettingsProfileTarget | null | undefined,
-  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
-): boolean {
-  const sourceProfileId = environmentProfileIdOf(source, profileIdByEnvironment);
-  if (sourceProfileId === null) return false;
-  return sourceProfileId === environmentProfileIdOf(target, profileIdByEnvironment);
-}
-
-/**
- * Filters environments eligible for legacy client-side `sharedSettings` fan-out from `source`.
- * Keeps `source` itself so its write lands locally (and publishes into the profile ledger), while
- * skipping other environments sharing `source`'s non-null `profileId`.
- */
-export function filterLegacySharedSettingsTargets<
-  T extends SharedSettingsProfileTarget & {
-    readonly connection: { readonly phase: EnvironmentConnectionPhase };
-    readonly serverConfig: ({ readonly profileId?: ProfileId | null } & object) | null;
+/** Like `isSettingsConfigPending`, over the selected environments; a selected project waits only for its own. */
+export function isSettingsScopeConfigPending(
+  environments: Iterable<readonly [EnvironmentId, SettingsEnvironmentState]>,
+  scope: {
+    readonly selectedIds: ReadonlySet<EnvironmentId> | null;
+    readonly selectedProjectKey: string | null;
+    readonly projectGroups: readonly ProjectGroup[];
   },
->(
-  environments: ReadonlyArray<T>,
-  source: SharedSettingsProfileTarget | null | undefined,
-  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
-): ReadonlyArray<T> {
-  return environments.filter((environment) => {
-    if (!supportsSharedSettingsSync(environment)) return false;
+): boolean {
+  const members =
+    scope.selectedProjectKey === null
+      ? null
+      : (scope.projectGroups.find((group) => group.key === scope.selectedProjectKey)?.members ??
+        []);
+  const inScope: SettingsEnvironmentState[] = [];
+  for (const [environmentId, environment] of environments) {
+    if (scope.selectedIds !== null && !scope.selectedIds.has(environmentId)) continue;
     if (
-      source != null &&
-      (environment === source ||
-        (source.environmentId !== undefined && environment.environmentId === source.environmentId))
+      members !== null &&
+      !members.some((member) => member.project.environmentId === environmentId)
     ) {
-      return true;
+      continue;
     }
-    return !shareSameSyncProfile(source, environment, profileIdByEnvironment);
-  });
+    inScope.push(environment);
+  }
+  return isSettingsConfigPending(inScope);
 }
 
 export const ONICODE_TOOLS_TITLE = msg("Onicode tools");

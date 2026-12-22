@@ -4,31 +4,33 @@ import { rewindFileRestore } from "@onicode/client-runtime/state/thread-reposito
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
-  environmentContextRecord,
   environmentContextReference,
   reviewCommentContextRecord,
   terminalContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
-import { threadContextRecord } from "@onicode/shared/composerContextReferences";
+import {
+  environmentContextRecord,
+  threadContextRecord,
+} from "@onicode/shared/composerContextReferences";
 import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
-  deriveThreadPendingBackgroundTasks,
   hasThreadStartCheckpoint,
-  presentThreadShellFromProjection,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
+  resolveProactiveTurnDiffRevision,
 } from "./ChatView.logic";
 import {
   deriveProactiveSubagentsKey,
   reconcileProjectedSubagent,
 } from "./chat/threadSubagentsPanel.logic";
-import { NodeId } from "@onicode/contracts";
+import { NodeId, TurnItemId } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@onicode/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ensureInlineContextReferences } from "../lib/composerContextReferences";
+import { ensureInlineContextReferences } from "@onicode/client-runtime/composer-editor/inline-context-references";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -42,9 +44,7 @@ import {
   ProviderThreadId,
   ThreadId,
   RunId,
-  TurnItemId,
 } from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -147,7 +147,6 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
     ["queued", "message-queued", true],
     ["queued", "message-before-send", false],
     ["preparing", "message-queued", false],
-    ["starting", "message-queued", false],
   ] as const)("acknowledges %s with latest message %s: %s", (status, messageId, acknowledged) => {
     const localDispatch = createLocalDispatchSnapshot(
       makeThread({ latestRun: completedTurn, runtime: readySession }),
@@ -305,32 +304,31 @@ describe("resolveComposerProviderSelection", () => {
     });
   }
 
-  it.each([
-    ["claudeAgent", "claude_work"],
-    ["codex", "codex_work"],
-    ["ollama", "local_models"],
-  ])("keeps imported %s history selectable through its custom instance", (driver, instanceId) => {
-    const importedEntry = entry(driver, instanceId);
-    const entries = [entry(driver === "codex" ? "claudeAgent" : "codex"), importedEntry];
-    const thread = importedThread(importedEntry.instanceId);
-    const lockedProvider = deriveLockedProvider({
-      thread,
-      selectedProvider: entries[0]!.instanceId,
-      threadProvider: thread.modelSelection.instanceId,
-      providers: entries.map((entry) => entry.snapshot),
-    });
+  it.each([["claudeAgent", "claude_work"]])(
+    "keeps imported %s history selectable through its custom instance",
+    (driver, instanceId) => {
+      const importedEntry = entry(driver, instanceId);
+      const entries = [entry(driver === "codex" ? "claudeAgent" : "codex"), importedEntry];
+      const thread = importedThread(importedEntry.instanceId);
+      const lockedProvider = deriveLockedProvider({
+        thread,
+        selectedProvider: entries[0]!.instanceId,
+        threadProvider: thread.modelSelection.instanceId,
+        providers: entries.map((entry) => entry.snapshot),
+      });
 
-    expect(thread.runtime).toBeNull();
-    expect(lockedProvider).toBe(driver);
-    expect(
-      resolveComposerProviderSelection({
-        entries,
-        candidateInstanceIds: [thread.modelSelection.instanceId],
-        lockedProvider,
-        lockedInstanceId: thread.modelSelection.instanceId,
-      }).selectedProviderEntry?.instanceId,
-    ).toBe(importedEntry.instanceId);
-  });
+      expect(thread.runtime).toBeNull();
+      expect(lockedProvider).toBe(driver);
+      expect(
+        resolveComposerProviderSelection({
+          entries,
+          candidateInstanceIds: [thread.modelSelection.instanceId],
+          lockedProvider,
+          lockedInstanceId: thread.modelSelection.instanceId,
+        }).selectedProviderEntry?.instanceId,
+      ).toBe(importedEntry.instanceId);
+    },
+  );
 
   it("keeps the session driver authoritative over instance and draft selections", () => {
     const selected = entry("claudeAgent", "claude_work");
@@ -550,88 +548,6 @@ describe("waitForRevertedMessage", () => {
     });
   });
 
-  it("restores a rewound file beside a same-key reattach marker without cross-binding or stale prompt", async () => {
-    const { state, projection } = projectionAtom();
-    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
-      httpBaseUrl: "http://localhost",
-    } as never);
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("notes", { headers: { "Content-Type": "text/plain" } }),
-    );
-    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
-    const store = useComposerDraftStore.getState();
-    store.addFiles(
-      threadRef,
-      [
-        {
-          type: "file",
-          id: "draft-marker",
-          name: "notes.txt",
-          mimeType: "text/plain",
-          sizeBytes: 5,
-          file: null,
-        },
-      ],
-      { appendReference: true },
-    );
-    const draftPrompt = store.getComposerDraft(threadRef)!.prompt;
-
-    const result = await rewindToMessage({
-      message: {
-        id: messageId,
-        role: "user",
-        runId: projection.messages[0]!.runId,
-        streaming: false,
-        createdAt: "2026-03-29T00:00:10.000Z",
-        updatedAt: "2026-03-29T00:00:10.000Z",
-        text: "Rewound turn",
-        attachments: [
-          {
-            type: "file",
-            id: "sent-att-1",
-            name: "notes.txt",
-            mimeType: "text/plain",
-            sizeBytes: 5,
-          },
-        ],
-      },
-      environmentId: threadRef.environmentId,
-      routeThreadRef: threadRef,
-      threadId: threadRef.threadId,
-      turnCount: 1,
-      restoreFiles: false,
-      checkpoint: undefined,
-      draftTarget: threadRef,
-      composerHasPendingAttachments: false,
-      createAssetUrl: async () =>
-        AsyncResult.success({ relativeUrl: "/attachments/sent-att-1" }) as never,
-      revertThreadCheckpoint: async () => {
-        appAtomRegistry.set(state, {
-          data: Option.some({
-            ...projection,
-            providerThreads: projection.providerThreads.map((providerThread) => ({
-              ...providerThread,
-              lastRunOrdinal: 1,
-            })),
-            runs: projection.runs.map((run) =>
-              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-            ),
-          }),
-        });
-        return AsyncResult.success(undefined);
-      },
-    });
-
-    expect(result.error).toBeNull();
-    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)!;
-    expect(result.prompt).toBe(draft.prompt);
-    expect(draft.prompt).toContain(draftPrompt);
-    expect(draft.files).toHaveLength(2);
-    expect(draft.files[0]).toMatchObject({ id: "draft-marker", file: null });
-    expect(draft.files[1]?.id).not.toBe("draft-marker");
-    expect(await draft.files[1]?.file?.text()).toBe("notes");
-  });
-
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
     const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => {});
@@ -742,7 +658,6 @@ describe("waitForRevertedMessage", () => {
 describe("planComposerTurn", () => {
   const base = {
     messageText: "hello",
-    attachmentCount: 0,
     sendQueuesBehindSetup: false,
     isServerThread: false,
     activeMessageCount: 0,
@@ -822,31 +737,6 @@ describe("planComposerTurn", () => {
       shouldQueueBehindActiveRun: false,
       baseBranchForWorktree: null,
     });
-    // A typed command is sent as a queue, so no server steers it; /goal may stop the turn first,
-    // which only a steer asks for. A path or an attachment still steers.
-    expect(
-      planComposerTurn({ ...running, dispatchMode: "steer", messageText: "/review" }),
-    ).toMatchObject({ turnDispatchMode: "queue", shouldQueueBehindActiveRun: true });
-    expect(
-      planComposerTurn({ ...running, dispatchMode: "steer", messageText: "/goal pause" }),
-    ).toMatchObject({ turnDispatchMode: "steer", shouldQueueBehindActiveRun: true });
-    expect(
-      planComposerTurn({
-        ...running,
-        phase: "connecting",
-        dispatchMode: "steer",
-        messageText: "/review",
-      }).turnDispatchMode,
-    ).toBe("queue");
-    for (const command of [
-      { messageText: "/src/a.ts" },
-      { messageText: "/review", attachmentCount: 1 },
-    ]) {
-      expect(
-        planComposerTurn({ ...running, dispatchMode: "steer", ...command })
-          .shouldQueueBehindActiveRun,
-      ).toBe(false);
-    }
     expect(
       planComposerTurn({ ...running, sendQueuesBehindSetup: true, dispatchMode: "steer" }),
     ).toMatchObject({
@@ -1060,165 +950,6 @@ describe("deriveAvailableRevertTurnCounts", () => {
   });
 });
 
-describe("deriveThreadPendingBackgroundTasks", () => {
-  const base = makeThreadProjectionFixture();
-  const run = (ordinal: number, status: string) => ({
-    id: RunId.make(`run-${ordinal}`),
-    ordinal,
-    status,
-  });
-  const item = (ordinal: number, type: string, nativeId: string, input: string) => ({
-    id: TurnItemId.make(`item-${nativeId}`),
-    type,
-    status: "running",
-    title: null,
-    runId: RunId.make(`run-${ordinal}`),
-    nativeItemRef: { nativeId },
-    input,
-  });
-  const projection = (overrides: object) =>
-    ({ ...base, ...overrides }) as unknown as ReturnType<typeof makeThreadProjectionFixture>;
-
-  it("uses the server's full background roster when older subagent rows are outside loaded history", () => {
-    const pendingBackgroundTasks = [
-      { taskId: "older-child-1", kind: "subagent" },
-      { taskId: "older-child-2", kind: "subagent" },
-      { taskId: "recent-child", kind: "subagent" },
-      { taskId: "shell-1", kind: "command", awaited: true },
-    ] as const;
-    const detail = projection({
-      runs: [run(3, "completed")],
-      turnItems: [item(3, "subagent", "recent-child", "")],
-    });
-
-    expect(
-      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks, runtime: null }),
-    ).toEqual(pendingBackgroundTasks);
-    expect(
-      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks: [], runtime: null }),
-    ).toEqual([]);
-  });
-
-  it.each(["queued", "preparing", "running"] as const)(
-    "keeps an earlier run's background shell while a %s follow-up run has a foreground command",
-    (followUpStatus) => {
-      expect(
-        deriveThreadPendingBackgroundTasks(
-          projection({
-            runs: [run(1, "completed"), run(2, followUpStatus)],
-            turnItems: [
-              item(1, "command_execution", "shell-1", "sleep 600"),
-              item(2, "command_execution", "shell-2", "sleep 15"),
-            ],
-          }),
-          {
-            pendingBackgroundTasks: [],
-            runtime: {
-              status: followUpStatus,
-              activeRunId: followUpStatus === "queued" ? null : RunId.make("run-2"),
-              providerInstanceId: base.thread.providerInstanceId,
-              providerName: null,
-              lastError: null,
-              updatedAt: now,
-            },
-          },
-        ),
-      ).toEqual([{ taskId: "shell-1", runId: "run-1", description: "sleep 600", kind: "command" }]);
-    },
-  );
-});
-
-describe("presentThreadShellFromProjection queuedUserRun", () => {
-  const base = makeThreadProjectionFixture();
-  const at = base.updatedAt;
-  const run = (ordinal: number, status: string) => ({
-    id: RunId.make(`run-${ordinal}`),
-    ordinal,
-    status,
-    rootNodeId: "node-root",
-    userMessageId: MessageId.make(`message-${ordinal}`),
-    requestedAt: at,
-    startedAt: status === "queued" ? null : at,
-    completedAt: status === "queued" ? null : at,
-  });
-  const message = (ordinal: number, origin: object = {}) => ({
-    id: MessageId.make(`message-${ordinal}`),
-    role: "user",
-    updatedAt: at,
-    ...origin,
-  });
-  const usageLimit = {
-    id: TurnItemId.make("usage-limit"),
-    type: "error",
-    status: "failed",
-    runId: RunId.make("run-1"),
-    nodeId: "node-root",
-    ordinal: 1,
-    updatedAt: at,
-    completedAt: at,
-    failure: { class: "usage_limit", message: "Plan limit reached." },
-  };
-  const session = (id: string, updatedAt: DateTime.Utc, lastError: string | null) => ({
-    id: ProviderSessionId.make(id),
-    providerInstanceId: base.thread.providerInstanceId,
-    driver: "codex",
-    status: "ready",
-    updatedAt,
-    lastError,
-  });
-  const projection = (overrides: object) =>
-    ({ ...base, ...overrides }) as unknown as ReturnType<typeof makeThreadProjectionFixture>;
-
-  it.each([
-    [
-      "the user's queued message",
-      [run(1, "completed"), run(2, "queued")],
-      [message(2)],
-      [],
-      [],
-      true,
-    ],
-    [
-      "a queued scheduled task",
-      [run(1, "completed"), run(2, "queued")],
-      [message(2, { scheduledTaskId: "task-1" })],
-      [],
-      [],
-      false,
-    ],
-    [
-      "the user's message held by a usage limit",
-      [run(1, "failed"), run(2, "queued")],
-      [message(2)],
-      [usageLimit],
-      [],
-      false,
-    ],
-    [
-      "a usage limit the newest session still reports, listed before an older session",
-      [run(1, "failed"), run(2, "queued")],
-      [message(2)],
-      [usageLimit],
-      [
-        session("session-new", DateTime.add(at, { minutes: 1 }), null),
-        session("session-old", at, "Connection lost."),
-      ],
-      false,
-    ],
-  ])(
-    "reports %s as the server's shell does",
-    (_, runs, messages, turnItems, providerSessions, queued) => {
-      const shell = presentThreadShellFromProjection(
-        EnvironmentId.make("environment-test"),
-        base.thread.id,
-        projection({ runs, messages, turnItems, providerSessions }),
-        { updatedAt: at, lastVisitedAt: null },
-      );
-      expect(shell.queuedUserRun).toBe(queued);
-    },
-  );
-});
-
 describe("resolveThreadErrorBanner", () => {
   const base = {
     isServerThread: true,
@@ -1236,29 +967,6 @@ describe("resolveThreadErrorBanner", () => {
         threadError: "Turn failed",
         sessionDismissal: { error: "Turn failed", source: "item-1" },
       },
-    },
-    {
-      name: "local copy of the runtime error",
-      input: {
-        ...base,
-        localServerError: "Turn failed",
-        runtimeError: "Turn failed",
-        runtimeErrorSource: "item-1",
-      },
-      expected: {
-        threadError: "Turn failed",
-        sessionDismissal: { error: "Turn failed", source: "item-1" },
-      },
-    },
-    {
-      name: "local server error over a different runtime error",
-      input: {
-        ...base,
-        localServerError: "Upload failed",
-        runtimeError: "Turn failed",
-        runtimeErrorSource: "item-1",
-      },
-      expected: { threadError: "Upload failed", sessionDismissal: null },
     },
     {
       name: "draft error",
@@ -1336,6 +1044,36 @@ describe("resolveProactiveSubagentsOfferRevision", () => {
         activeSubagentsKey: "a1,a2",
       }),
     ).toBe(2);
+  });
+});
+
+describe("resolveProactiveTurnDiffRevision", () => {
+  const turn = RunId.make("turn-1");
+
+  it.each([
+    {
+      name: "opens with the deferred revision once the checkpoint lands",
+      deferral: { turnId: turn, revision: 1 },
+      completedTurnId: turn,
+      diffAction: "open",
+      expected: { revision: 1, deferral: undefined },
+    },
+    {
+      name: "starts the next turn from the current revision",
+      deferral: { turnId: turn, revision: 1 },
+      completedTurnId: RunId.make("turn-2"),
+      diffAction: "open",
+      expected: { revision: 2, deferral: undefined },
+    },
+  ] as const)("$name", ({ deferral, completedTurnId, diffAction, expected }) => {
+    expect(
+      resolveProactiveTurnDiffRevision({
+        deferral,
+        completedTurnId,
+        diffAction,
+        userActionRevision: 2,
+      }),
+    ).toEqual(expected);
   });
 });
 

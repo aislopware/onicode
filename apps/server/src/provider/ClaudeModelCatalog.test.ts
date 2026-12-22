@@ -15,7 +15,6 @@ import {
   resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
   resolveClaudeModelSlug,
-  resolveClaudeReportedModelSlug,
   resolveClaudeUpdateRequiredModels,
   scopeClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
@@ -251,6 +250,23 @@ describe("Claude model catalog", () => {
     assert.include(slugs, "codex-2/gpt-6.1-sol");
   });
 
+  it("keeps the modelPicker label of a model the family aliases resolve to", () => {
+    // Claude Code 2.1.352 lists the alias rows first, then the labeled modelPicker row for the same id.
+    const reported = [
+      { value: "default", resolvedModel: "acme/route[1m]", displayName: "Default (recommended)" },
+      { value: "opus", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "sonnet", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "haiku", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "acme/route[1m]", resolvedModel: "acme/route[1m]", displayName: "route · gateway" },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const route = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.find(
+      (model) => model.slug.startsWith("acme/route"),
+    );
+
+    assert.strictEqual(route?.name, "route · gateway");
+  });
+
   it.each([
     ["synthetic", "gateway/current", ["synthetic"], true],
     ["synthetic", "gateway/current", [], false],
@@ -386,49 +402,5 @@ describe("Claude model catalog", () => {
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
-  });
-
-  it("normalizes aliases, 1m suffixes, dates, and Bedrock/Vertex decorations in reported model slugs", () => {
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "opus"),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-5-5[1m]"),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-4-5-20251101"),
-      "claude-opus-4-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(
-        BUNDLED_CLAUDE_MODEL_CATALOG,
-        "us.anthropic.claude-opus-5-5-20260501-v1:0",
-      ),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(
-        BUNDLED_CLAUDE_MODEL_CATALOG,
-        "us.anthropic.claude-opus-4-8-v1[1m]",
-      ),
-      "claude-opus-4-8",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-5-5@20260501"),
-      "claude-opus-5-5",
-    );
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "custom-gateway-model"),
-      "custom-gateway-model",
-    );
-    const withCustom1m = scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, [
-      { slug: "claude-opus-5-5[1m]", capabilities: { optionDescriptors: [] } },
-    ]);
-    assert.strictEqual(
-      resolveClaudeReportedModelSlug(withCustom1m, "claude-opus-5-5[1m]"),
-      "claude-opus-5-5[1m]",
-    );
   });
 });

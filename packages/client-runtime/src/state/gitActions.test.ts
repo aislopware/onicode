@@ -1,9 +1,6 @@
-import { type GitRunStackedActionResult, type VcsStatusResult } from "@onicode/contracts";
-import { mSource, type M } from "gt-i18n";
+import { type VcsStatusResult } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-
-import { sourceControlClients } from "../sourceControlClients.ts";
-import { gitActionResultTitle, resolveQuickAction } from "./gitActions.ts";
+import { buildMenuItems, getGitActionDisabledReason, resolveQuickAction } from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -48,37 +45,36 @@ describe("git action copy", () => {
       action: "push",
     });
   });
-});
 
-describe("gitActionResultTitle", () => {
-  // Brackets show the title went through the app's resolver rather than coming from the server.
-  const translated = ((message, options) => `[${mSource(message, options)}]`) as M;
-  const title = (result: Partial<Pick<GitRunStackedActionResult, "commit" | "push" | "pr">>) =>
-    gitActionResultTitle(
-      {
-        commit: { status: "skipped_no_changes" },
-        push: { status: "skipped_not_requested" },
-        pr: { status: "skipped_not_requested" },
-        ...result,
-      },
-      sourceControlClients.get("gitlab").changeRequest,
-      translated,
-    );
-
-  it("words what the action did in the app's language", () => {
-    expect(title({ pr: { status: "created", number: 12 } })).toBe("[Created MR #12]");
-    expect(title({ pr: { status: "opened_existing" } })).toBe("[Opened MR]");
+  it("disables push and PR actions when tracking a local branch with no remote", () => {
+    const localTracking = status({ hasPrimaryRemote: false, hasUpstream: true, aheadCount: 1 });
+    const items = buildMenuItems(localTracking, false, false);
+    const pushItem = items.find((item) => item.id === "push");
+    const prItem = items.find((item) => item.id === "pr");
+    expect(pushItem?.disabled).toBe(true);
+    expect(prItem?.disabled).toBe(true);
     expect(
-      title({
-        commit: { status: "created", commitSha: "0123456789abcdef" },
-        push: { status: "pushed", branch: "feature", upstreamBranch: "origin/feature" },
+      getGitActionDisabledReason({
+        item: pushItem!,
+        gitStatus: localTracking,
+        isBusy: false,
+        hasOriginRemote: false,
       }),
-    ).toBe("[Pushed 0123456 to origin/feature]");
-    expect(title({ push: { status: "pushed" } })).toBe("[Pushed]");
-    expect(title({ commit: { status: "created", commitSha: "0123456789abcdef" } })).toBe(
-      "[Committed 0123456]",
-    );
-    expect(title({ commit: { status: "created" } })).toBe("[Committed changes]");
-    expect(title({})).toBe("[Done]");
+    ).toBe('Add an "origin" remote before pushing.');
+    expect(
+      resolveQuickAction({ ...localTracking, hasWorkingTreeChanges: true }, false, false, false),
+    ).toMatchObject({ kind: "run_action", action: "commit", disabled: false });
+    expect(resolveQuickAction(localTracking, false, false, false)).toMatchObject({
+      kind: "show_hint",
+      disabled: true,
+    });
+    expect(
+      resolveQuickAction(
+        { ...localTracking, aheadCount: 0, aheadOfDefaultCount: 1 },
+        false,
+        false,
+        false,
+      ),
+    ).toMatchObject({ kind: "show_hint", disabled: true });
   });
 });

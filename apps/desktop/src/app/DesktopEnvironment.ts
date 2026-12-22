@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
@@ -42,6 +43,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly resourcesPath: string;
     readonly homeDirectory: string;
     readonly appDataDirectory: string;
+    readonly userDataDirectoryOverride: string | undefined;
     readonly baseDir: string;
     readonly configuredOniHome: Option.Option<string>;
     readonly stateDir: string;
@@ -78,6 +80,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly linuxApplicationsDir: string;
     readonly desktopLauncherPath: Option.Option<string>;
     readonly appImagePath: Option.Option<string>;
+    readonly defaultDesktopSettings: DesktopAppSettings.DesktopSettings;
     readonly runtimeInfo: DesktopRuntimeInfo;
     readonly resolvePickFolderDefaultPath: (rawOptions: unknown) => Option.Option<string>;
     readonly resolveResourcePathCandidates: (fileName: string) => readonly string[];
@@ -86,12 +89,14 @@ export class DesktopEnvironment extends Context.Service<
 
 const APP_BASE_NAME = "Onicode";
 
+// macOS names the Keychain item that protects saved credentials after the app, so releases must stay
+// plain "Onicode".
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
 }): DesktopAppBranding {
   return input.isDevelopment
     ? { baseName: APP_BASE_NAME, stageLabel: "Dev", displayName: `${APP_BASE_NAME} (Dev)` }
-    : { baseName: APP_BASE_NAME, stageLabel: null, displayName: APP_BASE_NAME };
+    : { baseName: APP_BASE_NAME, stageLabel: "Beta", displayName: APP_BASE_NAME };
 }
 
 function normalizeDesktopArch(arch: string): DesktopRuntimeArch {
@@ -132,17 +137,14 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
-  // Every dev app shares one Chromium profile and its single-instance lock; the override gives
-  // a run its own, which macOS has no environment variable for.
-  const appDataDirectory = Option.getOrElse(config.appDataDirectoryOverride, () =>
+  const appDataDirectory =
     input.platform === "win32"
       ? Option.getOrElse(config.appDataDirectory, () =>
           path.join(homeDirectory, "AppData", "Roaming"),
         )
       : input.platform === "darwin"
         ? path.join(homeDirectory, "Library", "Application Support")
-        : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config")),
-  );
+        : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config"));
   const baseDir = resolveDesktopBaseDir({
     homeDirectory,
     joinPath: path.join,
@@ -180,6 +182,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     resourcesPath,
     homeDirectory,
     appDataDirectory,
+    userDataDirectoryOverride: isDevelopment
+      ? Option.getOrUndefined(config.userDataDirectoryOverride)
+      : undefined,
     baseDir,
     configuredOniHome: config.oniHome,
     stateDir,
@@ -220,6 +225,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,
     appImagePath: config.appImagePath,
+    defaultDesktopSettings: DesktopAppSettings.resolveDefaultDesktopSettings(input.appVersion),
     runtimeInfo: resolveDesktopRuntimeInfo({
       platform: input.platform,
       processArch: input.processArch,

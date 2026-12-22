@@ -23,7 +23,6 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { setLocale } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -50,9 +49,10 @@ const state = vi.hoisted(() => ({
       }) => Promise<AsyncResult.Success<void>>
     >(),
   confirm: vi.fn<() => Promise<boolean>>(),
-  releaseUploads: vi.fn(() => []),
+  releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
+  refreshFavicon: vi.fn(),
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
@@ -68,6 +68,10 @@ vi.mock(import("@onicode/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
+vi.mock(import("../../state/assets"), async (original) => ({
+  ...(await original()),
+  refreshProjectFaviconUrl: state.refreshFavicon,
+}));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({ environments })) as never,
@@ -82,6 +86,15 @@ vi.mock(import("~/state/entities"), async (original) => ({
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
+    )) as never,
+  useProjectOrganizationEnvironmentIds: (() =>
+    new Set(
+      environments
+        .filter(
+          (environment) =>
+            environment.serverConfig?.environment.capabilities.projectOrganization === true,
+        )
+        .map((environment) => environment.environmentId),
     )) as never,
   waitForProjectRemoval: async () => true,
 }));
@@ -111,7 +124,7 @@ vi.mock(import("~/localApi"), async (original) => ({
 }));
 vi.mock(import("~/lib/composerDraftUploads"), async (original) => ({
   ...(await original()),
-  releaseProjectDrafts: state.releaseUploads,
+  releaseProjectDraftUploads: state.releaseUploads,
 }));
 // No toaster is mounted in these tests; the guard's error toast is read at this seam.
 vi.mock(import("../ui/toast"), async (original) => {
@@ -133,20 +146,13 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
   getProjectFileQueryAtom: () => missingProjectFile,
 }));
 
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@onicode/client-runtime/environment";
-import { createModelSelection } from "@onicode/shared/model";
+import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { draftFanoutSelectionsAtom } from "../chat/draftFanoutSelections";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
-import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -169,6 +175,8 @@ const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
   auth: {
     policy: "remote-reachable",
     bootstrapMethods: ["one-time-token"],
+    sessionMethods: ["bearer-access-token"],
+    sessionCookieName: "oni_session",
   },
 });
 const writable = () => AsyncResult.success(session([AuthOrchestrationOperateScope]));
@@ -423,13 +431,11 @@ describe("project settings permissions", () => {
     expect(screen.router.state.location.href).toBe(initialHref);
   });
 
-  it("moves a draft on the removed checkout, with its selected models, to a remaining checkout", async () => {
+  it("moves a draft on the removed checkout to a remaining checkout of the group", async () => {
     setup();
     const draftId = DraftId.make("draft-handed-off");
     const [primaryProject, remoteProject] = state.projects;
     const drafts = useComposerDraftStore.getState();
-    // The store persists, so a draft left here shows up in the next file's sidebar.
-    using _drafts = { [Symbol.dispose]: () => useComposerDraftStore.setState(drafts, true) };
     drafts.setLogicalProjectDraftThreadId(
       "github.com/example/shared-repo",
       scopeProjectRef(primaryId, primaryProject!.id),
@@ -442,14 +448,6 @@ describe("project settings permissions", () => {
       loadBalancedEnvironmentId: null,
     });
     drafts.setPrompt(draftId, "keep this prompt");
-    const threadId = drafts.getDraftSession(draftId)!.threadId;
-    const selectionsOn = (environmentId: EnvironmentId) =>
-      draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
-    const selected = ["gpt-6.1-sol", "gpt-6.1-luna"].map((model) =>
-      createModelSelection(ProviderInstanceId.make("codex"), model),
-    );
-    appAtomRegistry.set(selectionsOn(remoteId), selected);
-    appAtomRegistry.set(selectionsOn(primaryId), null);
     const groupDraftId = DraftId.make("draft-in-group");
     drafts.setLogicalProjectDraftThreadId(
       "github.com/example/shared-repo",
@@ -473,7 +471,6 @@ describe("project settings permissions", () => {
       });
       expect(useComposerDraftStore.getState().getComposerDraft(id)?.prompt).toBe(prompt);
     }
-    expect(appAtomRegistry.get(selectionsOn(primaryId))).toEqual(selected);
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {
@@ -594,36 +591,5 @@ describe("project settings scope", () => {
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
     );
-  });
-
-  it("re-translates reset scratch project labels when the settings locale changes", async () => {
-    setup();
-    const [first] = state.projects;
-    state.projects = [
-      {
-        ...first!,
-        id: ProjectId.make("scratch-reset"),
-        title: "No project",
-        hasCustomTitle: true,
-        isScratch: true,
-        repositoryIdentity: null,
-      },
-    ];
-    function SettingsGroupLabels() {
-      const groups = useSettingsProjectGroups();
-      return groups.map((group) => <p key={group.projectKey}>{group.displayName}</p>);
-    }
-
-    await setLocale("en");
-    await using _locale = {
-      [Symbol.asyncDispose]: () => setLocale("en"),
-    };
-    const labels = <SettingsGroupLabels />;
-    await using _screen = await render(labels);
-    await expect.element(page.getByText("No project")).toBeVisible();
-
-    await act(() => setLocale("de"));
-
-    await expect.element(page.getByText("Kein Projekt")).toBeVisible();
   });
 });

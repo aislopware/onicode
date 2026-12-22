@@ -1,17 +1,12 @@
-/// <reference types="node" />
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
-  type IssueListInput,
-  type IssueListResult,
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ArchivedShellSnapshot,
-  ThreadId,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
+  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
@@ -31,12 +26,10 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { HttpClient } from "effect/http";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   AVAILABLE_CONNECTION_STATE,
-  ConnectionBlockedError,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
@@ -46,21 +39,18 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { createOrchestrationEnvironmentAtoms } from "./orchestration.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
-import { createIssueEnvironmentAtoms } from "./issues.ts";
-import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
-import type { EnvironmentShellState } from "./shell.ts";
-import { v2Now, v2Project, v2ThreadId, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
+  atomCommandFailureMessage,
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  squashAtomCommandFailure,
   type QueryAnswerHandler,
 } from "./runtime.ts";
 
@@ -79,12 +69,7 @@ class TestQueryError extends Schema.TaggedError<TestQueryError>()("TestQueryErro
 
 const OFFLINE_QUERY_FAILURE = new ConnectionTransientError({
   reason: "transport",
-  detail: "The environment is unavailable.",
-});
-
-const BLOCKED_QUERY_FAILURE = new ConnectionBlockedError({
-  reason: "permission",
-  detail: "Access denied.",
+  detail: "Relay is unavailable.",
 });
 
 function queryConnectionState(
@@ -100,6 +85,10 @@ function queryConnectionState(
     ...overrides,
   };
 }
+
+const CONFIG_WITHOUT_CAPABILITIES = {
+  environment: { capabilities: {} },
+} as unknown as ServerConfig;
 
 const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness")(function* <A, E>(
   execute: Effect.Effect<A, E>,
@@ -125,7 +114,15 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
 ) {
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
   const supervisorSession = yield* SubscriptionRef.make(
-    Option.some(rpcSession ?? QUERY_RPC_SESSION),
+    // A test session names no capability unless it brings its own config, as an older server does.
+    Option.some(
+      rpcSession
+        ? {
+            ...rpcSession,
+            initialConfig: rpcSession.initialConfig ?? Effect.succeed(CONFIG_WITHOUT_CAPABILITIES),
+          }
+        : QUERY_RPC_SESSION,
+    ),
   );
   const streamGeneration = yield* SubscriptionRef.make(0);
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -136,7 +133,6 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
-    closed: Effect.never,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
     Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
@@ -154,9 +150,8 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     followStream,
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-  const registryLayer = Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry);
   const runtime = Atom.runtime(
-    Layer.mergeAll(registryLayer, Layer.provide(PullRequestRefreshes.layer, registryLayer)),
+    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
   );
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",
@@ -636,6 +631,87 @@ it.effect(
       yield* readEnvironmentQuery(registry, preview);
       yield* readEnvironmentQuery(registry, patch);
       expect(patchReads).toBe(2);
+    }),
+);
+
+it.effect(
+  "reads files asked for together in one request, except long ones, renames and those it leaves out",
+  () =>
+    Effect.gen(function* () {
+      const PATHS = ["a.ts", "huge.ts", "long.ts", "moved.ts", "y.ts", "z.ts"];
+      const previousPath = (path: string) => (path === "moved.ts" ? "old.ts" : null);
+      const reads: Array<string | ReadonlyArray<string>> = [];
+      const rpcSession = {
+        initialConfig: Effect.succeed({
+          environment: { capabilities: { reviewFileGroups: true } },
+        } as unknown as ServerConfig),
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: ({ cwd, file, files }: ReviewDiffPreviewInput) =>
+            Effect.sync(() => {
+              const source = (paths: ReadonlyArray<string>) => ({
+                id: "working-tree",
+                kind: "working-tree" as const,
+                title: "Uncommitted",
+                baseRef: "HEAD",
+                headRef: null,
+                diff: `diff-${paths[0]}`,
+                diffHash: paths.join(),
+                truncated: false,
+                files: paths.map((path) => ({
+                  path,
+                  previousPath: previousPath(path),
+                  additions: path === "long.ts" ? 9_000 : 1,
+                  deletions: 0,
+                })),
+              });
+              if (file) reads.push(file.path);
+              if (files) reads.push(files.map(({ path }) => path));
+              return {
+                cwd,
+                generatedAt: DateTime.makeUnsafe(0),
+                sources: file
+                  ? [source([file.path])]
+                  : files
+                    ? // The server leaves out a file that passes the group's output limit.
+                      files.flatMap(({ path }) => (path === "huge.ts" ? [] : [source([path])]))
+                    : [source(PATHS)],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const preview = { cwd: "/project", metadataOnly: true };
+      const { environmentId } = QUERY_ENVIRONMENT;
+      const listed = yield* mountEnvironmentQuery(
+        review.diffPreview({ environmentId, input: preview }),
+      );
+      yield* readEnvironmentQuery(listed, review.diffPreview({ environmentId, input: preview }));
+      const patches = PATHS.map((path) =>
+        review.diffFilePatch({
+          environmentId,
+          input: {
+            request: {
+              cwd: "/project",
+              file: { sourceKind: "working-tree", path, previousPath: previousPath(path) },
+            },
+            cacheKey: "scope",
+            preview,
+          },
+        }),
+      );
+      for (const patch of patches) listed.mount(patch);
+      const settled = yield* Effect.forEach(patches, (patch) =>
+        readEnvironmentQuery(listed, patch),
+      );
+      expect(settled.map(({ diff }) => diff)).toEqual(PATHS.map((path) => `diff-${path}`));
+      expect(reads.map(String).toSorted()).toEqual([
+        "a.ts,huge.ts",
+        "huge.ts",
+        "long.ts",
+        "moved.ts",
+        "y.ts,z.ts",
+      ]);
     }),
 );
 
@@ -1487,55 +1563,6 @@ it.effect("re-reads a patch read during a pending preview once the user Refreshe
   }),
 );
 
-it.effect("reads an Issues page again after a write instead of joining the read before it", () =>
-  Effect.gen(function* () {
-    const started = yield* Queue.unbounded<IssueListInput>();
-    const release = yield* Deferred.make<void>();
-    const page = (cursor: string): IssueListResult => ({
-      viewers: {},
-      trackers: [],
-      entries: [],
-      errors: [],
-      nextCursors: { "github.com acme/api": cursor },
-    });
-    let reads = 0;
-    const rpcSession = {
-      client: {
-        [WS_METHODS.issuesList]: (input: IssueListInput) =>
-          Queue.offer(started, input).pipe(
-            Effect.andThen(
-              ++reads === 1
-                ? Deferred.await(release).pipe(Effect.as(page("before-write")))
-                : Effect.succeed(page("after-write")),
-            ),
-          ),
-      },
-    } as unknown as RpcSession.RpcSession;
-    const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
-    const issues = createIssueEnvironmentAtoms(runtime, () => Atom.make(0));
-    const registry = AtomRegistry.make();
-    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-    const target = {
-      environmentId: QUERY_ENVIRONMENT.environmentId,
-      input: { state: "all", cursors: { "github.com acme/api": "page-2" } },
-    } as const;
-
-    const before = yield* issues.listPage
-      .run(registry, target)
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Queue.take(started);
-    // Page cursors repeat between reads, so the reread asks with the same input.
-    const after = yield* issues.listPage
-      .run(registry, target)
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.succeed(release, undefined);
-    expect((yield* Fiber.join(after)).nextCursors).toEqual({
-      "github.com acme/api": "after-write",
-    });
-    yield* Fiber.join(before);
-  }),
-);
-
 it.effect(
   "merges completionDelta unchanged, append-files, and legacy pass-2 preview responses",
   () =>
@@ -1934,6 +1961,7 @@ describe("environment query lifecycle", () => {
       const sent = {
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
       };
       const atoms = createTerminalEnvironmentAtoms(harness.runtime);
       const registry = AtomRegistry.make();
@@ -2029,7 +2057,7 @@ describe("environment query lifecycle", () => {
   );
 
   it.effect(
-    "hides a session replacement, reports the reconnect backoff, and recovers on reconnect",
+    "hides a session replacement, reports the relay backoff, and recovers on reconnect",
     () =>
       Effect.gen(function* () {
         const firstStarted = Latch.makeUnsafe();
@@ -2086,16 +2114,16 @@ describe("environment query lifecycle", () => {
           queryConnectionState({ phase: "connecting", stage: "preparing" }),
         );
         yield* Effect.yieldNow;
-        const sessionFailure = new ConnectionTransientError({
+        const relayFailure = new ConnectionTransientError({
           reason: "transport",
-          detail: "Session is reconnecting.",
+          detail: "Relay session is reconnecting.",
         });
         yield* SubscriptionRef.set(
           harness.supervisorState,
           queryConnectionState({
             phase: "backoff",
             stage: null,
-            lastFailure: sessionFailure,
+            lastFailure: relayFailure,
             retryAt: 1,
           }),
         );
@@ -2104,7 +2132,7 @@ describe("environment query lifecycle", () => {
         const backingOff = registry.get(harness.atom);
         expect(backingOff.waiting).toBe(false);
         expect(AsyncResult.isFailure(backingOff) && Cause.squash(backingOff.cause)).toBe(
-          sessionFailure,
+          relayFailure,
         );
 
         yield* SubscriptionRef.set(harness.supervisorSession, Option.some(QUERY_RPC_SESSION));
@@ -2159,15 +2187,6 @@ describe("environment query lifecycle", () => {
       }),
       expectedFailure: OFFLINE_QUERY_FAILURE,
     },
-    {
-      condition: "when connection recovery is blocked",
-      state: queryConnectionState({
-        phase: "blocked",
-        stage: null,
-        lastFailure: BLOCKED_QUERY_FAILURE,
-      }),
-      expectedFailure: BLOCKED_QUERY_FAILURE,
-    },
   ] as const)("settles as unavailable $condition", ({ state, expectedFailure }) =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"));
@@ -2188,6 +2207,23 @@ describe("environment query lifecycle", () => {
       if (AsyncResult.isFailure(result) && expectedFailure !== null) {
         expect(Cause.squash(result.cause)).toBe(expectedFailure);
       }
+    }),
+  );
+
+  it.effect("does not refetch when the live socket answers a resume probe", () =>
+    Effect.gen(function* () {
+      let executions = 0;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.sync(() => (executions += 1)));
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+
+      yield* SubscriptionRef.set(
+        harness.supervisorState,
+        queryConnectionState({ confirmedResumes: 1 }),
+      );
+      yield* Effect.yieldNow;
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      expect(executions).toBe(1);
     }),
   );
 
@@ -2388,72 +2424,6 @@ describe("environment query lifecycle", () => {
       expect(fetches).toBe(2);
     }),
   );
-
-  it.effect("re-reads an open archive when another thread leaves the shell", () =>
-    Effect.gen(function* () {
-      const requests =
-        yield* Queue.unbounded<Deferred.Deferred<OrchestrationV2ArchivedShellSnapshot>>();
-      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
-        rpcSession: {
-          client: {
-            [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: () =>
-              Effect.gen(function* () {
-                const answer = yield* Deferred.make<OrchestrationV2ArchivedShellSnapshot>();
-                yield* Queue.offer(requests, answer);
-                return yield* Deferred.await(answer);
-              }),
-          },
-        } as unknown as RpcSession.RpcSession,
-      });
-      const shellState = Atom.make<Pick<EnvironmentShellState, "removedAt">>({
-        removedAt: new Map(),
-      }).pipe(Atom.keepAlive);
-      const runtime = harness.runtime as unknown as Atom.AtomRuntime<
-        EnvironmentRegistry.EnvironmentRegistry | HttpClient.HttpClient
-      >;
-      const atom = createOrchestrationEnvironmentAtoms(runtime, {
-        shellState: () => shellState,
-      }).archivedShellSnapshot({ environmentId: QUERY_ENVIRONMENT.environmentId, input: {} });
-      const page = (threads: OrchestrationV2ArchivedShellSnapshot["threads"]) => ({
-        schemaVersion: 1,
-        snapshotSequence: 1,
-        projects: [v2Project],
-        threads,
-      });
-      const registry = yield* mountEnvironmentQuery(atom);
-      const archivedIds = Effect.map(readEnvironmentQuery(registry, atom), (snapshot) =>
-        snapshot.threads.map((thread) => thread.id),
-      );
-      yield* Deferred.succeed(yield* Queue.take(requests), page([]));
-      expect(yield* archivedIds).toEqual([]);
-
-      // Another client archives the thread.
-      registry.set(shellState, { removedAt: new Map([[v2ThreadId, 2]]) });
-      expect(registry.get(atom).waiting).toBe(true);
-      const archived = { ...v2ThreadShell, archivedAt: v2Now };
-      yield* Deferred.succeed(yield* Queue.take(requests), page([archived]));
-      expect(yield* archivedIds).toEqual([v2ThreadId]);
-
-      // Each shell event on an archived thread re-sends its removal; that alone does not refetch.
-      registry.set(shellState, { removedAt: new Map([[v2ThreadId, 3]]) });
-      expect(registry.get(atom).waiting).toBe(false);
-      expect(yield* Queue.size(requests)).toBe(0);
-
-      const otherId = ThreadId.make("thread-v2-other");
-      registry.set(shellState, {
-        removedAt: new Map([
-          [v2ThreadId, 3],
-          [otherId, 4],
-        ]),
-      });
-      expect(registry.get(atom).waiting).toBe(true);
-      yield* Deferred.succeed(
-        yield* Queue.take(requests),
-        page([archived, { ...v2ThreadShell, id: otherId, archivedAt: v2Now }]),
-      );
-      expect(yield* archivedIds).toEqual([v2ThreadId, otherId]);
-    }),
-  );
 });
 
 describe("runtime command runner", () => {
@@ -2634,4 +2604,21 @@ describe("persisted environment queries", () => {
         expect(yield* Queue.take(saves)).toBe("updated");
       }),
   );
+});
+
+describe("atomCommandFailureMessage", () => {
+  class RefusedError extends Schema.TaggedError<RefusedError>()("RefusedError", {
+    message: Schema.String,
+  }) {}
+
+  it("shows a tagged error's message without its class name", () => {
+    const cause = Cause.fail(new RefusedError({ message: "The peer refused." }));
+
+    expect(String(squashAtomCommandFailure({ cause }))).toBe("RefusedError: The peer refused.");
+    expect(atomCommandFailureMessage({ cause })).toBe("The peer refused.");
+  });
+
+  it("falls back to the error's text when it has no message", () => {
+    expect(atomCommandFailureMessage({ cause: Cause.fail(42) })).toBe("42");
+  });
 });

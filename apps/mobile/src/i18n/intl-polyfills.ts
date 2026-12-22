@@ -1,24 +1,24 @@
 // GT validates every locale with Intl.Locale and English Intl.DisplayNames, and selects every plural
 // branch with Intl.PluralRules; Hermes has none of them, so plural messages would render as raw ICU.
 // gt-react-native's Babel plugin would inject these; plain imports keep the Metro and Babel config unchanged.
-import "@formatjs/intl-getcanonicallocales/polyfill.js";
-import "@formatjs/intl-locale/polyfill.js";
+import "@formatjs/intl-getcanonicallocales/polyfill";
+import "@formatjs/intl-locale/polyfill";
 // Skip shouldPolyfill(): when native Intl.DisplayNames/PluralRules are missing, FormatJS runs
 // intl-localematcher across the full generated locale lists on every Hermes cold start.
-import "@formatjs/intl-displaynames/polyfill-force.js";
-import "@formatjs/intl-displaynames/locale-data/en.js";
-import "@formatjs/intl-pluralrules/polyfill-force.js";
-import "@formatjs/intl-pluralrules/locale-data/en.js";
-import "@formatjs/intl-pluralrules/locale-data/de.js";
-import "@formatjs/intl-pluralrules/locale-data/es.js";
-import "@formatjs/intl-pluralrules/locale-data/fr.js";
-import "@formatjs/intl-pluralrules/locale-data/ja.js";
-import "@formatjs/intl-pluralrules/locale-data/ko.js";
-import "@formatjs/intl-pluralrules/locale-data/pl.js";
-import "@formatjs/intl-pluralrules/locale-data/pt.js";
-import "@formatjs/intl-pluralrules/locale-data/ru.js";
-import "@formatjs/intl-pluralrules/locale-data/sv.js";
-import "@formatjs/intl-pluralrules/locale-data/zh.js";
+import "@formatjs/intl-displaynames/polyfill-force";
+import "@formatjs/intl-displaynames/locale-data/en";
+import "@formatjs/intl-pluralrules/polyfill-force";
+import "@formatjs/intl-pluralrules/locale-data/en";
+import "@formatjs/intl-pluralrules/locale-data/de";
+import "@formatjs/intl-pluralrules/locale-data/es";
+import "@formatjs/intl-pluralrules/locale-data/fr";
+import "@formatjs/intl-pluralrules/locale-data/ja";
+import "@formatjs/intl-pluralrules/locale-data/ko";
+import "@formatjs/intl-pluralrules/locale-data/pl";
+import "@formatjs/intl-pluralrules/locale-data/pt";
+import "@formatjs/intl-pluralrules/locale-data/ru";
+import "@formatjs/intl-pluralrules/locale-data/sv";
+import "@formatjs/intl-pluralrules/locale-data/zh";
 import { Platform } from "react-native";
 
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101
@@ -90,9 +90,13 @@ if (Platform.OS === "android") {
       // explicit zone, a UTC formatter shows the wall time shifted by the date's native local offset,
       // which follows device zone changes; a formatter bound to the device zone would keep its old
       // zone, and naming the current zone would mean building a formatter per call.
-      const tags = typeof locales === "object" ? [locales].flat().map(String) : locales;
       const local = options?.timeZone === undefined;
-      const key = JSON.stringify([required, defaults, tags, options]);
+      const key = JSON.stringify([
+        required,
+        defaults,
+        typeof locales === "object" ? [locales].flat().map(String) : locales,
+        options,
+      ]);
       let formatter = formatters.get(key);
       if (!formatter) {
         const has = (fields: ReadonlyArray<keyof Intl.DateTimeFormatOptions>) =>
@@ -102,7 +106,7 @@ if (Platform.OS === "android") {
           options?.timeStyle === undefined &&
           !(required !== "time" && has(dateFields)) &&
           !(required !== "date" && has(timeFields));
-        formatter = new Intl.DateTimeFormat(tags, {
+        formatter = new Intl.DateTimeFormat(locales, {
           ...options,
           ...(local ? { timeZone: "UTC" } : {}),
           ...(needsDefaults && defaults !== "time"

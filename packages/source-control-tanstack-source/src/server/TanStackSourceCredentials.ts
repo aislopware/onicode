@@ -1,4 +1,8 @@
-import { type ServerSettings } from "@onicode/contracts";
+import {
+  requireSettingsSecretLiteral,
+  type ServerSettings,
+  type SettingsSecretUnresolvedError,
+} from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
@@ -25,6 +29,7 @@ export type TanStackSourceCredentialSource = typeof TanStackSourceCredentialSour
 
 export interface TanStackSourceCredential {
   readonly host: string;
+  readonly account?: string;
   readonly token: Redacted.Redacted<string>;
   readonly source: TanStackSourceCredentialSource;
 }
@@ -81,7 +86,8 @@ export type TanStackSourceCredentialUnavailableError =
   | TanStackSourceNotSignedInError
   | TanStackSourceHostDisabledError
   | TanStackSourceCliFailedError
-  | TanStackSourceCliTimeoutError;
+  | TanStackSourceCliTimeoutError
+  | SettingsSecretUnresolvedError;
 
 /** Where requests to a host get their token. The API layer asks; it never reads a source itself. */
 export class TanStackSourceCredentials extends Context.Service<
@@ -90,7 +96,7 @@ export class TanStackSourceCredentials extends Context.Service<
     readonly get: (
       host: string,
     ) => Effect.Effect<TanStackSourceCredential, TanStackSourceCredentialUnavailableError>;
-    readonly invalidate: (host: string) => Effect.Effect<void>;
+    readonly invalidate: (credential: TanStackSourceCredential) => Effect.Effect<void>;
   }
 >()("@onicode/source-control-tanstack-source/server/TanStackSourceCredentials") {}
 
@@ -171,9 +177,16 @@ export const make = Effect.gen(function* () {
     );
 
   const savedToken = (host: string) =>
-    sourceControlHost.settings.get.pipe(
-      Effect.map((settings) => readSettings(settings).tokens[host]?.trim() || null),
-      Effect.orElseSucceed(() => null),
+    sourceControlHost.settings.getWithSecrets(TanStackSource.definition.kind).pipe(
+      Effect.map((settings) => ({
+        token: readSettings(settings).tokens[host],
+        secretProviders: settings.secretProviders,
+      })),
+      Effect.orElseSucceed(() => ({ token: undefined, secretProviders: {} })),
+      Effect.flatMap(({ token, secretProviders }) =>
+        requireSettingsSecretLiteral(token, secretProviders),
+      ),
+      Effect.map((token) => token.trim() || null),
     );
 
   const cacheKey = (host: string, account: string | undefined) =>
@@ -192,6 +205,7 @@ export const make = Effect.gen(function* () {
       ));
     return {
       host,
+      ...(account === undefined ? {} : { account }),
       token: Redacted.make(token),
       source: fromEnv === null ? "src" : "env",
     } satisfies TanStackSourceCredential;
@@ -225,11 +239,9 @@ export const make = Effect.gen(function* () {
       if (saved !== null) return { host, token: Redacted.make(saved), source: "settings" as const };
       return yield* Cache.get(cache, cacheKey(host, choice?.account));
     }),
-    invalidate: Effect.fn("TanStackSourceCredentials.invalidate")(function (rawHost) {
-      const host = normalizeHost(rawHost);
-      return hostChoice(host).pipe(
-        Effect.flatMap((choice) => Cache.invalidate(cache, cacheKey(host, choice?.account))),
-      );
+    invalidate: Effect.fn("TanStackSourceCredentials.invalidate")(function (credential) {
+      if (credential.source === "settings") return Effect.void;
+      return Cache.invalidate(cache, cacheKey(normalizeHost(credential.host), credential.account));
     }),
   });
 });

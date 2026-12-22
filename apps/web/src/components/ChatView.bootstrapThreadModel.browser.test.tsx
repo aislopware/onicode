@@ -28,19 +28,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/environments/primary/target"), async (original) => {
-  const [actual, { fakePrimaryEnvironmentTarget }] = await Promise.all([
-    original(),
-    import("../../test/fakeEnvironment"),
-  ]);
-  return {
-    ...actual,
-    readPrimaryEnvironmentTarget: fakePrimaryEnvironmentTarget,
-    resolvePrimaryEnvironmentHttpUrl: (pathname: string) =>
-      new URL(pathname, fakePrimaryEnvironmentTarget().httpBaseUrl).toString(),
-  };
-});
-
 async function openBootstrapThread(codex: Record<string, unknown>) {
   const thread = { ...threadWithHistory("thread-bootstrap", 0), title: "New thread" };
   const environment = installFakeEnvironment([thread], {

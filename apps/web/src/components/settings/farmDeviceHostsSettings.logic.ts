@@ -2,7 +2,6 @@ import {
   FarmDeviceHostConfig,
   type EnvironmentId,
   type FarmDeviceHostConfig as FarmDeviceHostConfigType,
-  type SettingsSecretValue,
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -76,7 +75,7 @@ export interface FarmHostEnvironment {
 /** A token field: the environment's saved token, a replacement value, or none. */
 export type FarmTokenEntry =
   | { kind: "saved" }
-  | { kind: "new"; value: SettingsSecretValue }
+  | { kind: "new"; value: string }
   | { kind: "cleared" };
 
 /**

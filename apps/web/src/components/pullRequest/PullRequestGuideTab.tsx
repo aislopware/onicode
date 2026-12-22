@@ -1,6 +1,6 @@
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuideStop } from "@onicode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ScrollTextIcon, TriangleAlertIcon } from "~/icons";
+import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
 import type { ReviewCommentContext } from "~/reviewCommentContext";
@@ -98,7 +98,7 @@ export function PullRequestGuideTab({
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
         {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
-        {running ? gt`Reading the change…` : label}
+        {running ? gt`Reading the change...` : label}
       </Button>
     ) : null;
 
@@ -127,7 +127,7 @@ export function PullRequestGuideTab({
               ? gt`No review guide yet`
               : gt`Could not write a review guide`}
         </p>
-        <p className="max-w-md text-ui text-muted-foreground">
+        <p className="max-w-md text-xs text-muted-foreground">
           {running
             ? (query.error ??
               gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
@@ -194,7 +194,7 @@ function FailureDetails({ detail }: { detail: string }) {
       <summary className="cursor-pointer rounded-sm -outline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
         <T>Technical details</T>
       </summary>
-      <pre className="scrollbar-gutter-both mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border p-3 text-left font-mono text-xs">
+      <pre className="scrollbar-gutter-both mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-3 text-left font-mono text-xs">
         {detail}
       </pre>
     </details>

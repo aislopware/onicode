@@ -1,11 +1,9 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
   type ClientSettings,
-  type EnvironmentId,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
-  type ProfileId,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
@@ -29,7 +27,7 @@ import {
   shortcutForContext,
   shortcutKeyFromEvent,
 } from "../../keybindings";
-import { getKeyboardLayoutMap } from "../../keyboardLayout";
+import { getKeyboardLayoutMap } from "@onicode/shared/keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
@@ -81,6 +79,8 @@ const CORE_WHEN_VARIABLES = [
   "terminalOpen",
   "previewOpen",
   "composerEmpty",
+  "isWeb",
+  "isDesktop",
   "true",
   "false",
 ] as const;
@@ -469,6 +469,10 @@ export function filterKeybindingRows(
   if (textQuery.length === 0) return rows;
   if (textQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
   const matches = (text: string) => foldSearchText(text).includes(textQuery);
+  const matchesUnassigned = matches(
+    resolve(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
+  );
+  const matchesAlways = matches(resolve(msg("Always")));
   const shortcutTokens = textQuery
     .replace(/[⌘⌃⌥⇧]/g, " $& ")
     .split(/[+\s]+/)
@@ -481,10 +485,12 @@ export function filterKeybindingRows(
       matches(row.command) ||
       matches(commandLabel(row.command, resolve)) ||
       matches(row.key) ||
+      ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
       (row.binding !== null &&
         (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
           shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
       matches(row.when) ||
+      (!row.isUnassigned && !row.when && matchesAlways) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))
     );
@@ -545,9 +551,15 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  return [...commands].toSorted((left, right) =>
-    compareCommands(left, right, (command) => commandLabel(command, resolve)),
-  );
+  const labels = new Map<KeybindingCommand, string>();
+  const label = (command: KeybindingCommand) => {
+    const cached = labels.get(command);
+    if (cached !== undefined) return cached;
+    const text = commandLabel(command, resolve);
+    labels.set(command, text);
+    return text;
+  };
+  return [...commands].toSorted((left, right) => compareCommands(left, right, label));
 }
 
 const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
@@ -687,11 +699,9 @@ function recordedLayoutShortcutKey(
   if (letterKey) return letterKey;
   const physicalKey = shortcutKeyFromEvent(event, platform);
   const layoutKey = ctrlShiftPunctuationKey(event) ?? event.key.toLowerCase();
-  if (layoutKey.length !== 1) return physicalKey;
-  // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin
-  // layout, also as macOS Option types it; a Latin letter read from the layout map stays.
+  if (layoutKey.length !== 1 || (event.altKey && isMacPlatform(platform))) return physicalKey;
+  // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin layout.
   if (/^\p{L}$/u.test(layoutKey) && !/\p{Script=Latin}/u.test(layoutKey)) {
-    if (/^[a-z]$/.test(physicalKey)) return physicalKey;
     return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : physicalKey;
   }
   if (event.altKey) return physicalKey;
@@ -732,15 +742,6 @@ function normalizeShortcutKeyToken(key: string): string | null {
   return null;
 }
 
-// Esc with a modifier is a shortcut to record, not a cancel.
-export function isBareEscape(
-  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
-) {
-  return (
-    event.key === "Escape" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
-  );
-}
-
 export function keybindingFromKeyboardEvent(
   event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> &
     Partial<Pick<KeyboardEvent, "getModifierState">>,
@@ -774,53 +775,4 @@ export function keybindingFromKeyboardEvent(
   if (event.shiftKey) parts.push("shift");
   parts.push(keyToken);
   return parts.join("+");
-}
-
-/**
- * Collapses synced profile members to one writable gateway per `(profileId, platformBucket)` so
- * keybindings are written once per platform bucket (`mac` vs `other`) instead of racing concurrent
- * fan-out writes, getting blocked by a read-only peer, or skipping a Linux/Mac sibling in the same
- * Sync Profile.
- */
-export function selectKeybindingWriteTargets(input: {
-  readonly connectedEnvironments: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly serverConfig: {
-      readonly profileId?: ProfileId | null;
-      readonly environment?: { readonly platform?: { readonly os?: string } };
-    } | null;
-  }>;
-  readonly primaryEnvironmentId: EnvironmentId | null;
-  readonly profileIdByEnvironment: ReadonlyMap<EnvironmentId, ProfileId | null>;
-  readonly writableIds: ReadonlySet<EnvironmentId>;
-}): ReadonlyArray<EnvironmentId> {
-  const targets: Array<EnvironmentId> = [];
-  const profileBuckets = new Map<string, Array<EnvironmentId>>();
-  for (const env of input.connectedEnvironments) {
-    const profileId = input.profileIdByEnvironment.has(env.environmentId)
-      ? (input.profileIdByEnvironment.get(env.environmentId) ?? null)
-      : (env.serverConfig?.profileId ?? null);
-    if (profileId === null) {
-      if (input.writableIds.has(env.environmentId)) {
-        targets.push(env.environmentId);
-      }
-      continue;
-    }
-    const platformBucket =
-      env.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
-    const bucketKey = `${profileId}:${platformBucket}`;
-    const list = profileBuckets.get(bucketKey) ?? [];
-    list.push(env.environmentId);
-    profileBuckets.set(bucketKey, list);
-  }
-  for (const memberIds of profileBuckets.values()) {
-    const writableMembers = memberIds.filter((id) => input.writableIds.has(id)).toSorted();
-    if (writableMembers.length === 0) continue;
-    const preferred =
-      input.primaryEnvironmentId !== null && writableMembers.includes(input.primaryEnvironmentId)
-        ? input.primaryEnvironmentId
-        : writableMembers[0]!;
-    targets.push(preferred);
-  }
-  return targets;
 }

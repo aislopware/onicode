@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 
 import { MICROPHONE_PERMISSION_ERROR } from "@onicode/client-runtime/voice-input";
-import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "~/icons";
+import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -26,6 +26,7 @@ type Capture = {
   timer?: ReturnType<typeof setTimeout>;
   elapsedTimer?: ReturnType<typeof setInterval>;
   startedAt?: number;
+  disconnected?: boolean;
 };
 
 /**
@@ -121,7 +122,9 @@ export function MicrophoneTest({
         releaseCapture();
         setLevel(0);
         if (!blob.size) {
-          setError(gt`No audio was recorded. Try again.`);
+          if (!current.disconnected) {
+            setError(gt`No audio was recorded. Try again.`);
+          }
           setPhase("idle");
           return;
         }
@@ -142,6 +145,7 @@ export function MicrophoneTest({
           "ended",
           () => {
             if (capture.current !== current) return;
+            current.disconnected = true;
             setError(gt`The microphone disconnected.`);
             if (recorder.state !== "inactive") recorder.stop();
           },
@@ -261,7 +265,7 @@ export function MicrophoneTest({
       {panel ? (
         <div
           className={cn(
-            "mt-3 mb-2 flex min-h-10 items-center gap-3 rounded-lg border border-border py-1 pe-1",
+            "mt-3 mb-2 flex min-h-10 items-center gap-3 rounded-lg border border-border/60 bg-muted/30 py-1 pe-1",
             phase === "ready" && !error ? "ps-1" : "ps-3",
           )}
         >

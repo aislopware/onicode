@@ -1,34 +1,16 @@
+import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyToolActivity,
   commandNotificationLabel,
+  fileChangeOperation,
   mergeToolActivityData,
+  truncatedCommandNotificationPrefix,
 } from "./toolActivity.ts";
 
 describe("toolActivity", () => {
-  it("parses single-command notifications and rejects multi-command summaries", () => {
-    expect(
-      commandNotificationLabel({
-        source: { kind: "command" },
-        summary: 'Command "vp test" finished (exit 0)',
-      }),
-    ).toEqual({
-      label: 'Command "vp test',
-      command: "vp test",
-      suffix: '" finished (exit 0)',
-    });
-    for (const summary of [
-      'Command "a" failed and command "bbb…" finished',
-      'Command "a" (exit 0) and command "b" finished',
-      'Command "a", command "b" and command "c" finished',
-      'Command "a", command and command "c" finished',
-      'Command "a" failed (exit 1), command finished and command "c" finished',
-    ]) {
-      expect(commandNotificationLabel({ source: { kind: "command" }, summary })).toBeUndefined();
-    }
-  });
-
   it("classifies from kind and toolName without sniffing titles", () => {
     expect(classifyToolActivity({ data: { kind: "read" } })).toBe("read");
     expect(classifyToolActivity({ data: { toolName: "Grep" } })).toBe("search");
@@ -49,5 +31,91 @@ describe("toolActivity", () => {
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: { startLine: 4 } }),
     ).toEqual({ rawInput: { startLine: 4 } });
+  });
+
+  it("parses only single-command notifications and rejects multi-command summaries", () => {
+    const command = (summary: string) => ({ source: { kind: "command" as const }, summary });
+
+    for (const summary of [
+      'Command "npm test" and command "npm run lint" finished',
+      'Command "npm test" failed (exit 1) and command "npm run lint" finished',
+      'Command "a" failed (exit 1), command was stopped (exit -15) and command "c" finished',
+    ]) {
+      expect(commandNotificationLabel(command(summary))).toBeUndefined();
+      expect(truncatedCommandNotificationPrefix(command(summary))).toBeUndefined();
+    }
+
+    expect(commandNotificationLabel(command('Command "echo "a" and command" finished'))).toEqual({
+      label: 'Command "echo "a" and command',
+      command: 'echo "a" and command',
+      suffix: '" finished',
+    });
+    expect(
+      truncatedCommandNotificationPrefix(command('Command "pnpm test --filter…" failed (exit -1)')),
+    ).toBe("pnpm test --filter");
+  });
+
+  it("maps OpenCode 2 single-file patch statuses and leaves multi-file changes undefined", () => {
+    const fileChange = (
+      extra: Pick<
+        Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+        "operation" | "changes"
+      >,
+    ): Extract<OrchestrationV2TurnItem, { type: "file_change" }> => ({
+      id: TurnItemId.make("patch-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "patch",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+      type: "file_change",
+      fileName: "sample.txt",
+      ...extra,
+    });
+
+    expect(
+      fileChangeOperation(
+        fileChange({ operation: "create", changes: [{ operation: "added", path: "sample.txt" }] }),
+      ),
+    ).toBe("create");
+    expect(
+      fileChangeOperation(
+        fileChange({ operation: "edit", changes: [{ operation: "modified", path: "sample.txt" }] }),
+      ),
+    ).toBe("edit");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          operation: "delete",
+          changes: [{ operation: "deleted", path: "sample.txt" }],
+        }),
+      ),
+    ).toBe("delete");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          changes: [{ operation: "modified", path: "new.txt", oldPath: "old.txt" }],
+        }),
+      ),
+    ).toBe("move");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          operation: "edit",
+          changes: [
+            { operation: "modified", path: "a.ts" },
+            { operation: "added", path: "b.ts" },
+          ],
+        }),
+      ),
+    ).toBeUndefined();
   });
 });

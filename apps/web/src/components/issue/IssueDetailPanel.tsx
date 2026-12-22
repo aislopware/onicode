@@ -1,10 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  issueEventSentence,
-  issueWriteAccess,
-  linksChangeRequestsOnItsHost,
-} from "@onicode/client-runtime/issue-presentation";
+import { issueEventSentence, issueWriteAccess } from "@onicode/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@onicode/client-runtime/state/issues";
+import { workflowRunsAboutIssue } from "@onicode/client-runtime/workflows";
 import {
   issueAssigneeHeld,
   issueAssigneeSearchView,
@@ -33,6 +30,7 @@ import type {
   PullRequestRef,
   ScopedThreadRef,
 } from "@onicode/contracts";
+import { formatCount } from "@onicode/shared/usageFormat";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -40,29 +38,22 @@ import {
   TagIcon,
   UserPlusIcon,
   UsersIcon,
-} from "~/icons";
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
-import { useOpenPrLink } from "~/lib/openPullRequestLink";
-import {
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
-} from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
+import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { RelativeTime } from "~/components/RelativeTime";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -73,7 +64,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
-import { holdScrollTop, isScrollTopHeld } from "../pullRequest/holdLinkedNodeInView";
+import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
@@ -81,6 +72,7 @@ import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayou
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
+  PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
@@ -98,7 +90,7 @@ import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import { IssueGlyph, issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
 
 function IssueReactionBar({
   reactions,
@@ -156,7 +148,6 @@ function IssueLabelPicker({
   const draft = current.draft;
   const candidatesQuery = useEnvironmentQuery(
     open ? issueEnvironment.candidates({ environmentId, input: reference }) : null,
-    useMessages(),
   );
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const applied = new Set(detail.labels.map((label) => label.name));
@@ -209,11 +200,6 @@ function IssueLabelPicker({
       emptyLabel={gt`This tracker has no labels.`}
       noMatchLabel={gt`No label matches that.`}
       errorLabel={gt`The labels could not be read.`}
-      errorAction={
-        <Button size="xs" variant="ghost-muted" onClick={candidatesQuery.refresh}>
-          {gt`Retry`}
-        </Button>
-      }
       truncated={candidatesQuery.data?.truncated === true}
       truncatedLabel={gt`More labels exist than are listed here.`}
       candidateKey={(candidate) => candidate.name}
@@ -233,10 +219,13 @@ function IssueLabelPicker({
               className="size-2 shrink-0 rounded-full bg-muted-foreground"
               {...(dot ? { style: { backgroundColor: dot } } : {})}
             />
-            <span className="min-w-0 flex-1 truncate">
+            <span className="min-w-0 flex-1 truncate" dir={textDirection(candidate.name)}>
               {candidate.name}
               {candidate.description ? (
-                <span className="text-muted-foreground"> · {candidate.description}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  · <bdi>{candidate.description}</bdi>
+                </span>
               ) : null}
             </span>
             {isSelected(draft, candidate.name, applied.has(candidate.name)) ? (
@@ -267,7 +256,6 @@ function IssueAssigneePicker({
 }) {
   const m = useMessages();
   const gt = useGT();
-  const resolve = useMessages();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [picks, setPicks] = useState(noIssuePicks<IssueAssigneeCandidate>);
@@ -275,7 +263,6 @@ function IssueAssigneePicker({
   const draft = current.draft;
   const candidatesQuery = useEnvironmentQuery(
     open ? issueEnvironment.candidates({ environmentId, input: reference }) : null,
-    useMessages(),
   );
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
   const searchable = candidatesQuery.data?.assigneeSearch === true;
@@ -286,7 +273,7 @@ function IssueAssigneePicker({
       : null,
   );
   const view = issueAssigneeSearchView({
-    loaded: candidatesQuery.data,
+    loaded: candidatesQuery.data?.assignees ?? [],
     searchable,
     query,
     debouncedQuery,
@@ -294,7 +281,6 @@ function IssueAssigneePicker({
   });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const candidates = view.candidates;
-  const searchFailed = view.error !== null && candidates.length > 0;
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
@@ -338,41 +324,13 @@ function IssueAssigneePicker({
       onQueryChange={setQuery}
       searchLabel={gt`Search people`}
       isPending={(candidatesQuery.isPending && candidatesQuery.data === null) || view.pending}
-      error={
-        candidatesQuery.data === null
-          ? candidatesQuery.error
-          : candidates.length === 0
-            ? view.error
-            : null
-      }
+      error={candidatesQuery.data === null ? candidatesQuery.error : view.error}
       candidates={candidates}
       emptyLabel={gt`Nobody can be assigned here.`}
       noMatchLabel={gt`Nobody matches that.`}
       errorLabel={gt`The people could not be read.`}
-      errorAction={
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          onClick={candidatesQuery.data === null ? candidatesQuery.refresh : search.refresh}
-        >
-          {gt`Retry`}
-        </Button>
-      }
-      truncated={searchFailed || view.truncated}
-      truncatedLabel={
-        searchFailed
-          ? resolve(
-              msg`Only the people already listed are matched: the host search failed. ${{ error: view.error ?? "" }}`,
-            )
-          : gt`More people exist than are listed here.`
-      }
-      truncatedAction={
-        searchFailed ? (
-          <Button size="xs" variant="ghost-muted" onClick={search.refresh}>
-            {gt`Retry`}
-          </Button>
-        ) : null
-      }
+      truncated={candidatesQuery.data?.truncated === true}
+      truncatedLabel={gt`More people exist than are listed here.`}
       candidateKey={(candidate) => candidate.id}
       onSelect={(candidate) =>
         setPicks({
@@ -409,13 +367,11 @@ function LinkedPullRequestRow({
   link,
   scope,
   onSelect,
-  openPrLink,
 }: {
   link: IssueLinkedPullRequest;
   /** The issue's own repository, left off a pull request that lives in it. */
   scope: string;
   onSelect: (() => void) | null;
-  openPrLink: ReturnType<typeof useOpenPrLink>;
 }) {
   const body = (
     <>
@@ -449,13 +405,7 @@ function LinkedPullRequestRow({
       {body}
     </button>
   ) : (
-    <a
-      href={link.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={className}
-      onClick={(event) => openPrLink(event, link.url)}
-    >
+    <a href={link.url} target="_blank" rel="noopener noreferrer" className={className}>
       {body}
     </a>
   );
@@ -469,8 +419,8 @@ function IssueEventText({
 }: {
   event: IssueEvent;
   sentence: string;
-  /** Opens the source, and says whether it did; if not, the link goes to the host. */
-  onOpen: (source: IssueEventReference, click: ReactMouseEvent<HTMLElement>) => boolean;
+  /** Opens the source beside this issue, and says whether it did; if not, the link goes to the host. */
+  onOpen: (source: IssueEventReference) => boolean;
 }) {
   const source = event.reference;
   const at = event.detail === null ? -1 : sentence.indexOf(event.detail);
@@ -484,7 +434,7 @@ function IssueEventText({
         onPointerEnter={source.kind === "pull-request" ? preloadPullRequestDetailPanel : undefined}
         onFocus={source.kind === "pull-request" ? preloadPullRequestDetailPanel : undefined}
         onClick={(click) => {
-          if (!click.metaKey && !click.ctrlKey && onOpen(source, click)) click.preventDefault();
+          if (!click.metaKey && !click.ctrlKey && onOpen(source)) click.preventDefault();
         }}
       >
         {event.detail}
@@ -499,6 +449,7 @@ const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
 export function IssueDetailPanel({
   environmentId,
   reference,
+  url,
   threadRef = null,
   listEntry = null,
   onSelectPullRequest,
@@ -506,6 +457,8 @@ export function IssueDetailPanel({
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
+  /** The link this issue was opened from, kept with any comment fragment for a failed load. */
+  url?: string | undefined;
   /** The list row this issue was opened from, shown until the detail arrives. */
   listEntry?: IssueListEntry | null;
   threadRef?: ScopedThreadRef | null;
@@ -516,10 +469,9 @@ export function IssueDetailPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const openLink = useOpenLink(threadRef);
-  const openPrLink = useOpenPrLink(threadRef ?? undefined);
+  const locale = useFormattingLocale();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
-  const detailQuery = useEnvironmentQuery(detailAtom, messages);
+  const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
@@ -533,6 +485,7 @@ export function IssueDetailPanel({
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
+  const openLink = useOpenLink(threadRef);
   const [editing, setEditing] = useState<"title" | "body" | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -550,6 +503,7 @@ export function IssueDetailPanel({
           detail.url,
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const restoringScroll = useRef(false);
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
@@ -559,21 +513,42 @@ export function IssueDetailPanel({
     if (scrollKey === null || scroller === null) return;
     const scrollTop = issueScrollPositions.get(scrollKey) ?? 0;
     if (scrollTop === 0) return;
-    return holdScrollTop(scroller, scrollTop);
+    restoringScroll.current = true;
+    return holdScrollTop(scroller, scrollTop, () => {
+      restoringScroll.current = false;
+    });
   }, [scrollKey]);
 
   if (detail === null) {
+    const hostUrl = url ?? listEntry?.url;
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
         <PullRequestsUnavailableState
+          icon={<IssueGlyph.issue />}
           title={gt`Could not load this issue`}
           error={detailQuery.error}
           onRetry={detailQuery.refresh}
+          {...(hostUrl
+            ? {
+                host: {
+                  url: hostUrl,
+                  threadRef,
+                  openLabel: gt`Open on ${{ provider: issueTrackerPresentation(reference.tracker).providerName }}`,
+                },
+              }
+            : {})}
         />
       );
     }
-    return <IssueDetailGhost seed={listEntry} threadRef={threadRef} />;
+    return <IssueDetailGhost seed={listEntry} />;
   }
+
+  const markdownContext = {
+    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
+    lineBreaks: false,
+    threadRef,
+    repository: null,
+  };
 
   const timeline: ReadonlyArray<TimelineItem> = [
     ...comments.map((c): TimelineItem => ({
@@ -599,28 +574,23 @@ export function IssueDetailPanel({
   const tracker = issueTrackerPresentation(detail.tracker);
   const currentState = issueStatePresentation(detail.state);
 
-  // Another tracker's pull request links open by their URL, as their host may not be the issue's.
-  const selectPullRequest =
-    !linksChangeRequestsOnItsHost(detail) || !onSelectPullRequest
-      ? null
-      : (pullRequest: { readonly repository: string; readonly number: number }) =>
-          onSelectPullRequest({
-            projectId: reference.projectId,
-            host: detail.host,
-            repository: pullRequest.repository,
-            number: pullRequest.number,
-          });
-  const openEventSource = (source: IssueEventReference, click: ReactMouseEvent<HTMLElement>) => {
+  const host = reference.host === undefined ? {} : { host: reference.host };
+  const openEventSource = (source: IssueEventReference) => {
     if (source.kind === "pull-request") {
-      if (selectPullRequest) selectPullRequest(source);
-      else openPrLink(click, source.url);
+      if (!onSelectPullRequest) return false;
+      onSelectPullRequest({
+        projectId: reference.projectId,
+        ...host,
+        repository: source.repository,
+        number: source.number,
+      });
       return true;
     }
     if (!onSelectIssue) return false;
     onSelectIssue({
       projectId: reference.projectId,
       tracker: reference.tracker,
-      host: reference.host ?? detail.host,
+      ...host,
       scope: source.repository,
       key: String(source.number),
       url: source.url,
@@ -741,7 +711,7 @@ export function IssueDetailPanel({
       <div
         ref={scrollRef}
         onScroll={(event) => {
-          if (scrollKey !== null && !isScrollTopHeld(event.currentTarget)) {
+          if (scrollKey !== null && !restoringScroll.current) {
             issueScrollPositions.set(
               scrollKey,
               event.currentTarget.scrollTop,
@@ -761,21 +731,18 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            {/* An anchor, not InlineButton: the link takes the issue state's colour. */}
-            <a
-              className={cn(
-                "inline-flex shrink-0 items-center gap-0.5 font-medium underline-offset-2 outline-none hover:underline focus-visible:outline-ring-inset",
-                currentState.toneClassName,
-              )}
+            <InlineButton
+              className={cn("shrink-0 font-medium", currentState.toneClassName)}
               aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              href={detail.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              {...anchorOpenHandlers(openLink, detail.url)}
+              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+              onClick={(event) => {
+                event.preventDefault();
+                void openLink(detail.url, { event }).catch(console.error);
+              }}
             >
               {detail.displayKey}
               <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </a>
+            </InlineButton>
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
@@ -796,13 +763,7 @@ export function IssueDetailPanel({
                   return executeAtomQuery(registry, detailAtom, {
                     refresh: true,
                     reportFailure: false,
-                  }).finally(() =>
-                    // The tab icon and linked rows read the summary; the owed read cleared its shared copy.
-                    issueEnvironment.refreshCachedSummary(registry, {
-                      environmentId,
-                      input: reference,
-                    }),
-                  );
+                  });
                 })
               }
             >
@@ -882,13 +843,13 @@ export function IssueDetailPanel({
             <PullRequestActorLabel actor={detail.author} />
             <span>
               <T>
-                opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
+                opened <Var>{<RelativeTime timestamp={detail.createdAt} />}</Var>
               </T>
             </span>
             {detail.closedAt ? (
               <span>
                 <T>
-                  closed <Var>{formatRelativeTimeLabel(detail.closedAt, undefined, messages)}</Var>
+                  closed <Var>{<RelativeTime timestamp={detail.closedAt} />}</Var>
                 </T>
               </span>
             ) : null}
@@ -899,12 +860,7 @@ export function IssueDetailPanel({
             )}
           </PullRequestMetaLine>
 
-          <WorkflowRunsAbout
-            item={{
-              subject: detail.url,
-              issue: { ...reference, host: reference.host ?? detail.host },
-            }}
-          />
+          <WorkflowRunsAbout item={workflowRunsAboutIssue(reference, detail)} />
         </div>
 
         <PullRequestSection
@@ -937,13 +893,16 @@ export function IssueDetailPanel({
                 onCancel={() => cancelEditing("body")}
               />
             ) : (
-              <PullRequestMarkdown
-                className="[&_:is(p,ul,ol,blockquote)]:max-w-[72ch]"
-                text={detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`}
-                cwd={cwd}
-                environmentId={environmentId}
-                threadRef={threadRef}
-              />
+              <PullRequestMarkdownContext value={markdownContext}>
+                <PullRequestMarkdown
+                  text={
+                    detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`
+                  }
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                />
+              </PullRequestMarkdownContext>
             )}
             {detail.reactions !== undefined ? (
               <IssueReactionBar
@@ -1024,8 +983,17 @@ export function IssueDetailPanel({
                   key={`${link.repository}#${link.number}`}
                   link={link}
                   scope={detail.scope}
-                  openPrLink={openPrLink}
-                  onSelect={selectPullRequest ? () => selectPullRequest(link) : null}
+                  onSelect={
+                    onSelectPullRequest
+                      ? () =>
+                          onSelectPullRequest({
+                            projectId: reference.projectId,
+                            ...(reference.host === undefined ? {} : { host: reference.host }),
+                            repository: link.repository,
+                            number: link.number,
+                          })
+                      : null
+                  }
                 />
               ))}
             </div>
@@ -1037,7 +1005,7 @@ export function IssueDetailPanel({
           openKey={`${scrollKey}:activity`}
           title={
             detail.commentCount > 0
-              ? gt`Activity (${{ count: detail.commentCount }})`
+              ? gt`Activity (${{ count: formatCount(detail.commentCount, locale) }})`
               : gt`Activity`
           }
         >
@@ -1067,7 +1035,7 @@ export function IssueDetailPanel({
                 <article
                   key={`c:${item.comment.id}`}
                   className={cn(
-                    "flex flex-col gap-2 rounded-lg border border-border p-3",
+                    "flex flex-col gap-2 rounded-lg border border-border/60 p-3",
                     item.comment.internal && "border-warning/32 bg-warning-surface",
                   )}
                 >
@@ -1083,30 +1051,31 @@ export function IssueDetailPanel({
                         <InlineButton
                           tone="muted"
                           render={
-                            <a
-                              href={item.comment.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              {...anchorOpenHandlers(openLink, item.comment.url)}
-                            />
+                            <a href={item.comment.url} target="_blank" rel="noopener noreferrer" />
                           }
+                          onClick={(event) => {
+                            event.preventDefault();
+                            void openLink(item.comment.url!, { event }).catch(console.error);
+                          }}
                         >
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          <RelativeTime timestamp={item.comment.createdAt} />
                         </InlineButton>
                       ) : (
                         <span>
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          <RelativeTime timestamp={item.comment.createdAt} />
                         </span>
                       )}
                     </PullRequestMetaLine>
                   </h3>
-                  <PullRequestCommentBody
-                    expandedKey={`${scrollKey}:${item.comment.id}`}
-                    text={item.comment.body}
-                    cwd={cwd}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                  />
+                  <PullRequestMarkdownContext value={markdownContext}>
+                    <PullRequestCommentBody
+                      expandedKey={`${scrollKey}:${item.comment.id}`}
+                      text={item.comment.body}
+                      cwd={cwd}
+                      environmentId={environmentId}
+                      threadRef={threadRef}
+                    />
+                  </PullRequestMarkdownContext>
                   {item.comment.reactions !== undefined ? (
                     <IssueReactionBar
                       reactions={item.comment.reactions}
@@ -1128,7 +1097,9 @@ export function IssueDetailPanel({
                     sentence={issueEventSentence(item.event, messages)}
                     onOpen={openEventSource}
                   />
-                  <span>{formatRelativeTimeLabel(item.event.createdAt, undefined, messages)}</span>
+                  <span>
+                    <RelativeTime timestamp={item.event.createdAt} />
+                  </span>
                 </PullRequestMetaLine>
               ),
             )}

@@ -33,11 +33,9 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
-import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
-import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -52,15 +50,9 @@ const { layerAll: layerPersistence } = makePersistenceLayers();
 function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
-  readonly decorateThreads?: (
+  readonly decorateThreads: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
-  readonly decorateMaintenance?: (
-    maintenance: ProjectionMaintenance.ProjectionMaintenanceV2["Service"],
-  ) => ProjectionMaintenance.ProjectionMaintenanceV2["Service"];
-  readonly cleanupCodeModeState?: ReturnType<
-    typeof ResourceCleanupService.ResourceCleanupService.defaultValue
-  >["cleanupCodeModeState"];
 }) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
@@ -77,31 +69,11 @@ function makeExecutorLayer(input: {
     ThreadManagementService.ThreadManagementService,
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
-      return ThreadManagementService.ThreadManagementService.of(
-        input.decorateThreads ? input.decorateThreads(threads) : threads,
-      );
-    }),
-  ).pipe(Layer.provide(baseRuntime));
-  const decoratedMaintenance = Layer.effect(
-    ProjectionMaintenance.ProjectionMaintenanceV2,
-    Effect.gen(function* () {
-      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-      return ProjectionMaintenance.ProjectionMaintenanceV2.of(
-        input.decorateMaintenance ? input.decorateMaintenance(maintenance) : maintenance,
-      );
+      return ThreadManagementService.ThreadManagementService.of(input.decorateThreads(threads));
     }),
   ).pipe(Layer.provide(baseRuntime));
   const overrides = Layer.mergeAll(
     decoratedThreads,
-    decoratedMaintenance,
-    ...(input.cleanupCodeModeState
-      ? [
-          Layer.succeed(ResourceCleanupService.ResourceCleanupService, {
-            ...ResourceCleanupService.ResourceCleanupService.defaultValue(),
-            cleanupCodeModeState: input.cleanupCodeModeState,
-          }),
-        ]
-      : []),
     ServerSettings.layerTest(
       input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
     ),
@@ -208,130 +180,6 @@ it.effect(
       yield* Fiber.join(batch);
       assert.deepEqual(started, [0, 2, 1]);
     }).pipe(
-      Effect.provide(
-        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
-      ),
-    ),
-);
-
-it.effect(
-  "releases auto-routed delegates only on hard quota when a failover target exists, keeping throttles and unroutable pools parked",
-  () =>
-    Effect.gen(function* () {
-      const launches = yield* DelegateLaunches.DelegateLaunches;
-      const instanceA = ProviderInstanceId.make("pool-account-a");
-      const slot = { capacity: 1, release: Effect.void };
-      const now = yield* DateTime.now;
-      const throttleResetMs = DateTime.toEpochMillis(now) + 20_000;
-      const throttleResetIso = DateTime.formatIso(DateTime.makeUnsafe(throttleResetMs));
-      const quotaResetMs = DateTime.toEpochMillis(now) + 3_600_000;
-      const quotaResetIso = DateTime.formatIso(DateTime.makeUnsafe(quotaResetMs));
-
-      const granted = yield* launches.acquire(
-        instanceA,
-        threadId,
-        RunAttemptId.make("attempt-1"),
-        slot,
-        "claude-opus-5-5",
-        undefined,
-        { canFailoverOnQuotaBlock: Effect.succeed(true) },
-      );
-      assert.isFalse(granted.quotaBlocked);
-
-      const pendingAutoWithTarget = yield* launches
-        .acquire(
-          instanceA,
-          threadId,
-          RunAttemptId.make("attempt-auto-target"),
-          slot,
-          "claude-opus-5-5",
-          undefined,
-          { canFailoverOnQuotaBlock: Effect.succeed(true) },
-        )
-        .pipe(Effect.scoped, Effect.forkScoped);
-      const pendingAutoNoTarget = yield* launches
-        .acquire(
-          instanceA,
-          threadId,
-          RunAttemptId.make("attempt-auto-no-target"),
-          slot,
-          "claude-opus-5-5",
-          undefined,
-          { canFailoverOnQuotaBlock: Effect.succeed(false) },
-        )
-        .pipe(Effect.scoped, Effect.forkScoped);
-
-      // A 20-second throttle cooldown must keep even routable auto delegates parked.
-      yield* launches.observe(
-        instanceA,
-        {
-          id: TurnItemId.make("throttle-hit"),
-          providerThreadId,
-          startedAt: now,
-          updatedAt: now,
-          status: "failed",
-          failure: {
-            class: "usage_limit",
-            limitKind: "throttle",
-            code: "rate_limit",
-            message: "Server is temporarily limiting requests",
-            retryable: true,
-            resetAt: throttleResetIso,
-          },
-        },
-        {
-          timedRetries: new Map(),
-          model: "claude-opus-5-5",
-          modelCooldown: {
-            model: "claude-opus-5-5",
-            resetAt: throttleResetIso,
-            accountResetAt: null,
-          },
-        },
-      );
-      yield* TestClock.adjust("1 second");
-      assert.isUndefined(pendingAutoWithTarget.pollUnsafe());
-      assert.isUndefined(pendingAutoNoTarget.pollUnsafe());
-
-      // Now account A hits a confirmed 1-hour hard quota limit.
-      yield* launches.observe(
-        instanceA,
-        {
-          id: TurnItemId.make("quota-hit"),
-          providerThreadId,
-          startedAt: now,
-          updatedAt: now,
-          status: "failed",
-          failure: {
-            class: "usage_limit",
-            limitKind: "quota",
-            code: "rate_limit",
-            message: "Usage limit reached",
-            retryable: false,
-            resetAt: quotaResetIso,
-          },
-        },
-        { timedRetries: new Map(), model: "claude-opus-5-5" },
-      );
-
-      // Pending auto delegate with an eligible failover target wakes immediately as quota-blocked.
-      const autoAdmission = yield* Fiber.join(pendingAutoWithTarget);
-      assert.isTrue(autoAdmission.quotaBlocked);
-      assert.equal(autoAdmission.quotaResetAt, quotaResetMs);
-
-      // Already-granted auto launch fails `valid` and `retry` returns quotaBlocked immediately.
-      assert.isFalse(yield* granted.valid);
-      const retried = yield* granted.retry;
-      assert.isTrue(retried.quotaBlocked);
-      assert.equal(retried.quotaResetAt, quotaResetMs);
-
-      // Auto delegate with no eligible failover target stays parked until the reset arrives.
-      assert.isUndefined(pendingAutoNoTarget.pollUnsafe());
-      yield* TestClock.adjust("1 hour");
-      const parkedAdmission = yield* Fiber.join(pendingAutoNoTarget);
-      assert.isFalse(parkedAdmission.quotaBlocked);
-    }).pipe(
-      Effect.scoped,
       Effect.provide(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
@@ -651,56 +499,4 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
-);
-
-it.effect.each([true, false])(
-  "thread delete clears the call journal before the purge (clear succeeds: %s)",
-  (cleared) =>
-    Effect.gen(function* () {
-      const timestamp = DateTime.formatIso(yield* DateTime.now);
-      const events = yield* Ref.make<ReadonlyArray<string>>([]);
-      const record = (event: string) => Ref.update(events, (all) => [...all, event]);
-      const layer = makeExecutorLayer({
-        decorateMaintenance: (maintenance) => ({
-          ...maintenance,
-          purgeDeletedThread: () =>
-            record("purge").pipe(Effect.as({ purgedRowCount: 0, purged: true })),
-        }),
-        cleanupCodeModeState: (cleanedThreadId) =>
-          record(`state:${cleanedThreadId}`).pipe(
-            Effect.andThen(
-              cleared
-                ? Effect.void
-                : Effect.fail(
-                    new ResourceCleanupService.ResourceCleanupError({
-                      operation: "code-mode-state",
-                      threadId: cleanedThreadId,
-                      cause: "disk gone",
-                    }),
-                  ),
-            ),
-          ),
-      });
-      const effect: EffectOutbox.OrchestrationEffectV2 = {
-        id: "effect:thread-content-purge",
-        commandId: CommandId.make("command:thread-content-purge"),
-        threadId,
-        request: { type: "thread-content.purge" },
-        status: "running",
-        attemptCount: 1,
-        availableAt: timestamp,
-        leaseOwner: "test-worker",
-        createdAt: timestamp,
-        updatedAt: timestamp,
-        completedAt: null,
-        lastError: null,
-      };
-      yield* Effect.gen(function* () {
-        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
-        assert.isTrue(
-          Exit.isSuccess(yield* Effect.exit(executor.execute(effect, { willRetry: true }))),
-        );
-      }).pipe(Effect.provide(layer));
-      assert.deepEqual(yield* Ref.get(events), [`state:${threadId}`, "purge"]);
-    }),
 );

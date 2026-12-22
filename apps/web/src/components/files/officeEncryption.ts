@@ -2,7 +2,7 @@ import { cbc, ecb } from "@noble/ciphers/aes.js";
 import { sha1 } from "@noble/hashes/legacy.js";
 import { sha256, sha384, sha512 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
-import { concatBytes, type CHash } from "@noble/hashes/utils.js";
+import { concatBytes } from "@noble/hashes/utils.js";
 import { SaxesParser } from "saxes";
 
 import { readOfficeEncryptedStreams } from "./officeEncryptedStreams";
@@ -12,8 +12,7 @@ const CBC = { disablePadding: true };
 const ENCRYPTION_NS = "http://schemas.microsoft.com/office/2006/encryption";
 const PASSWORD_NS = "http://schemas.microsoft.com/office/2006/keyEncryptor/password";
 const AGILE_HASHES = { SHA1: sha1, SHA256: sha256, SHA384: sha384, SHA512: sha512 };
-// Onicode is on @noble/hashes 2, where each hash has its own `create()` class.
-type Hash = CHash;
+type Hash = typeof sha256;
 
 function invalid(): never {
   throw new PreviewError({ code: "office-invalid" });

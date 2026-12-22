@@ -748,7 +748,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         ),
       ).pipe(
         Layer.provide(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-capture-test-" }),
+          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "oni-capture-test-" }),
         ),
         Layer.provide(layerNode),
       );
@@ -956,6 +956,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             "log",
           ].toSorted(),
         );
+        // An index that only Git can compare, as every large one: with nothing new staged, no
+        // ls-files lists the repository's ignored paths.
+        yield* thread.git(root, "update-index", "--index-version", "4");
+        const compare = ["rev-parse", "log", "config", "diff-tree", "diff"];
+        const compared = yield* capture(5, Effect.void);
+        assert.deepEqual(compared.commands.slice(0, 6), [...compare, "add"]);
+        // When Git fails to compare it, the listing decides and the checkpoint is still saved. Here
+        // a change is staged and the configured order file is not on this branch.
+        yield* thread.git(root, "config", "diff.orderFile", "only-on-another-branch");
+        yield* thread.git(root, "rm", "--cached", "README.md");
+        const failed = yield* capture(6, Effect.void);
+        assert.deepEqual(failed.commands.slice(0, 7), [...compare, "ls-files", "add"]);
+        assert.include(failed.commands, "update-ref");
       }),
     ),
   );
@@ -1111,43 +1124,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.deepEqual(
           turnDiff.repositories?.map((repository) => repository.relativePath),
           ["vendor/lib"],
-        );
-      }),
-    ),
-  );
-
-  it.effect("keeps a submodule's pin in its repository's checkpoint", () =>
-    withTrackedRepositories("capture-submodule", (thread) =>
-      Effect.gen(function* () {
-        const { root } = thread;
-        const submodule = `${root}/vendor/lib`;
-        yield* thread.initRepository(root);
-        yield* thread.initRepository(submodule);
-        yield* thread.write(
-          `${root}/.gitmodules`,
-          '[submodule "lib"]\n\tpath = vendor/lib\n\turl = ../lib\n',
-        );
-        yield* thread.git(root, "add", ".gitmodules", "vendor/lib");
-        yield* thread.git(root, "commit", "-m", "Add lib");
-        yield* Ref.set(thread.folders, [{ name: "lib", path: submodule, isGitRepository: true }]);
-
-        const recorded = yield* thread.turn(
-          1,
-          Effect.gen(function* () {
-            yield* thread.write(`${submodule}/README.md`, "# lib\n");
-            yield* thread.git(submodule, "add", "README.md");
-            yield* thread.git(submodule, "commit", "-m", "Describe lib");
-          }),
-        );
-
-        assert.deepEqual(
-          recorded.flatMap((entry) =>
-            entry.run === true ? [{ label: entry.label, files: entry.files }] : [],
-          ),
-          [
-            { label: "lib", files: ["README.md"] },
-            { label: "root", files: ["vendor/lib"] },
-          ],
         );
       }),
     ),

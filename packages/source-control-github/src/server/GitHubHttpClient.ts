@@ -1,5 +1,4 @@
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import { isExecutableOnPath } from "@onicode/source-control-core/server/discovery";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -16,7 +15,6 @@ export const layer = Layer.effect(
     const fallback = yield* HttpClient.HttpClient;
     const host = yield* SourceControlHost.SourceControlHost;
     const cwd = yield* HostProcess.WorkingDirectory;
-    if (!(yield* isExecutableOnPath("gh", { cwd }))) return fallback;
     const socketPath = yield* host.process
       .run({
         operation: "GitHubHttpClient.config",

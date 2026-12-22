@@ -7,7 +7,7 @@ import {
   type HtmlRenderReference,
 } from "@onicode/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
-import { Maximize2Icon } from "~/icons";
+import { Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -23,16 +23,12 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const MIN_URL_LIFE_MS = 5 * 60_000;
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
 
-// The height each render's page last reported and the frame width it reported it at, so a
-// remounted frame at that width opens at it before its page loads.
-const measuredContentHeights = new Map<
-  string,
-  { readonly width: number; readonly height: number }
->();
+// The height each render's page last reported, so a remounted frame opens at it before its page loads.
+const measuredContentHeights = new Map<string, number>();
 
-function rememberContentHeight(attachmentId: string, width: number, height: number) {
+function rememberContentHeight(attachmentId: string, height: number) {
   measuredContentHeights.delete(attachmentId);
-  measuredContentHeights.set(attachmentId, { width: Math.round(width), height });
+  measuredContentHeights.set(attachmentId, height);
   if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
     const oldest = measuredContentHeights.keys().next().value;
     if (oldest !== undefined) measuredContentHeights.delete(oldest);
@@ -55,13 +51,10 @@ export function HtmlRenderFrame(props: {
     });
   };
   // Client fonts can exceed the server-measured height and cause nested scrolling.
-  const [contentHeight, setContentHeight] = useState<number>();
-  const remembered = measuredContentHeights.get(attachmentId);
-  const height = htmlRenderFrameHeight(
-    props.htmlRender,
-    width,
-    contentHeight ?? (remembered?.width === Math.round(width) ? remembered.height : undefined),
+  const [contentHeight, setContentHeight] = useState(() =>
+    measuredContentHeights.get(attachmentId),
   );
+  const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -102,7 +95,7 @@ export function HtmlRenderFrame(props: {
             className="block size-full"
             containScroll
             onContentHeight={(height) => {
-              rememberContentHeight(attachmentId, width, height);
+              rememberContentHeight(attachmentId, height);
               setContentHeight(height);
             }}
             onFullscreenChange={onFullscreenChange}

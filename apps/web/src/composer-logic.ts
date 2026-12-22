@@ -1,40 +1,35 @@
+import "./composer-markdown-math";
 import type { ClientSettings } from "@onicode/contracts/settings";
 import type {
   AssistantCitation,
   EnvironmentId,
   ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
+import { composerRequiresModifier } from "@onicode/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@onicode/client-runtime/state/threads";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@onicode/shared/assistantCitations";
+import type { ComposerContextReferenceOccurrence } from "@onicode/shared/composerContextReferences";
 import { detectComposerTrigger, type ComposerTrigger } from "@onicode/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
-} from "./composer-editor-mentions";
+} from "@onicode/client-runtime/composer-editor/mentions";
 
 import {
   resolveShortcutCommand,
   type ShortcutEventLike,
   type ShortcutMatchContext,
 } from "./keybindings";
-import type { ProviderSessionView } from "@onicode/client-runtime/provider-session-views";
-import { isImeKeyDown } from "./lib/imeKeyDown";
 
 export {
   detectComposerTrigger,
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@onicode/shared/composerTrigger";
-export type ComposerSlashCommand =
-  | "model"
-  | "side"
-  | "btw"
-  | "clear"
-  | "instructions"
-  | ProviderSessionView;
+export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function isPathSuggestionCurrent(
@@ -55,38 +50,27 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
   return `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
 }
 
-export function composerRequiresModifier(
-  sendShortcut: ClientSettings["sendShortcut"] | undefined,
-  prompt: string,
-) {
-  return (
-    sendShortcut === "mod-enter" ||
-    (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
-  );
-}
-
 export function composerSubmissionIntentForKey(input: {
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
   keybindings: ResolvedKeybindingsConfig;
   /** The when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
   context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
   platform?: string;
+  isSoftwareKeyboardOpen: boolean;
+  /** Whether the client can show a software keyboard at all, open or not. */
+  hasSoftwareKeyboard: boolean;
   isDraftThread: boolean;
   isRunning?: boolean;
-  isSoftwareKeyboardOpen?: boolean;
-  /** Whether the client can show a software keyboard at all, open or not. */
-  hasSoftwareKeyboard?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
   prompt?: string;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
-  if (isImeKeyDown(event) || event.repeat) return null;
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
   // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
   // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
   // Dictation and macro tools on a computer inject Enter with an empty `code` too, and theirs sends.
   const isSoftwareKeyboardEnter =
-    input.isSoftwareKeyboardOpen === true ||
-    (input.hasSoftwareKeyboard === true && event.code === "");
+    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
@@ -152,20 +136,7 @@ export function expandCollapsedComposerCursor(
   let expandedCursor = 0;
 
   for (const segment of segments) {
-    if (
-      segment.type === "mention" ||
-      segment.type === "citation" ||
-      segment.type === "context-reference"
-    ) {
-      const expandedLength = segment.source.length;
-      if (remaining <= 1) {
-        return expandedCursor + (remaining === 0 ? 0 : expandedLength);
-      }
-      remaining -= 1;
-      expandedCursor += expandedLength;
-      continue;
-    }
-    if (segment.type === "skill" || segment.type === "model") {
+    if (segment.type !== "text") {
       const expandedLength = segment.source.length;
       if (remaining <= 1) {
         return expandedCursor + (remaining === 0 ? 0 : expandedLength);
@@ -223,10 +194,11 @@ export function collapseExpandedComposerCursor(
   text: string,
   cursorInput: number,
   literalText = false,
+  contextReferences?: ReadonlyArray<ComposerContextReferenceOccurrence>,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
   const expandedCursor = clampCursor(text, cursorInput);
-  const segments = splitPromptIntoComposerSegments(text);
+  const segments = splitPromptIntoComposerSegments(text, contextReferences);
   if (segments.length === 0) {
     return expandedCursor;
   }
@@ -235,23 +207,7 @@ export function collapseExpandedComposerCursor(
   let collapsedCursor = 0;
 
   for (const segment of segments) {
-    if (
-      segment.type === "mention" ||
-      segment.type === "citation" ||
-      segment.type === "context-reference"
-    ) {
-      const expandedLength = segment.source.length;
-      if (remaining === 0) {
-        return collapsedCursor;
-      }
-      if (remaining <= expandedLength) {
-        return collapsedCursor + 1;
-      }
-      remaining -= expandedLength;
-      collapsedCursor += 1;
-      continue;
-    }
-    if (segment.type === "skill" || segment.type === "model") {
+    if (segment.type !== "text") {
       const expandedLength = segment.source.length;
       if (remaining === 0) {
         return collapsedCursor;

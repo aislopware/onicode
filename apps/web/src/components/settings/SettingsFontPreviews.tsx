@@ -10,13 +10,15 @@ import {
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
-import { observeAppThemeChanges, terminalThemeFromApp } from "../ThreadTerminalDrawer";
+import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
-import { GhosttyTerminalSurface } from "~/terminal/ghostty/surface";
+import { GhosttyTerminalSurface } from "@onicode/terminal-ghostty/surface";
+import { webGhosttyHost } from "~/terminal/ghostty/host";
+import diffFontPreviewCss from "./diffFontPreview.css?inline";
 import { Skeleton } from "../ui/skeleton";
 
 const PREVIEW_SKILLS: ReadonlyArray<ServerProviderSkill> = [
@@ -78,22 +80,6 @@ function loadDiffPreviewHtml(theme: DiffThemeName): Promise<readonly string[]> {
   }).then((results) => results.map((result) => result.prerenderedHTML));
 }
 
-// Unlayered shadow-root rules override Pierre surfaces with app code tokens to match the diff panel.
-const DIFF_PREVIEW_THEME_BRIDGE = `
-  :host {
-    color: var(--code-foreground);
-    background-color: var(--code-background);
-    --diffs-fg: var(--code-foreground);
-    --diffs-bg: var(--code-background);
-    --diffs-light-bg: var(--code-background);
-    --diffs-dark-bg: var(--code-background);
-  }
-  [data-diffs-header] {
-    background-color: var(--code-background);
-    color: var(--code-foreground);
-  }
-`;
-
 // Each host is keyed by its html, so the ref callback runs once per document.
 // React detaches a cleanup-less ref callback with null when an appearance switch drops the host.
 function StaticDiffHtml({ html }: { html: string }) {
@@ -102,7 +88,7 @@ function StaticDiffHtml({ html }: { html: string }) {
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
     shadow.innerHTML = html;
     const bridge = document.createElement("style");
-    bridge.textContent = DIFF_PREVIEW_THEME_BRIDGE;
+    bridge.textContent = diffFontPreviewCss;
     shadow.append(bridge);
   };
   return <div ref={attachHtml} />;
@@ -181,9 +167,10 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount || !surface) return;
-    const syncTheme = () => surface.setTheme(terminalThemeFromApp(mount));
-    syncTheme();
-    return observeAppThemeChanges(syncTheme, mount.ownerDocument);
+    surface.setTheme(terminalThemeFromApp(mount));
+    const observer = new MutationObserver(() => surface.setTheme(terminalThemeFromApp(mount)));
+    observer.observe(document.documentElement, { attributeFilter: ["class", "style"] });
+    return () => observer.disconnect();
   }, [surface]);
 
   const mountSurface = (mount: HTMLDivElement) => {
@@ -216,6 +203,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     };
 
     void GhosttyTerminalSurface.create(mount, {
+      host: webGhosttyHost,
       theme: terminalThemeFromApp(mount),
       font: initialFont,
       onData: echo,

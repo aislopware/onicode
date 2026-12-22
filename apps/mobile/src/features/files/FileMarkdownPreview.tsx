@@ -4,16 +4,15 @@ import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource"
 import { getBrowseDirectoryPath } from "@onicode/client-runtime/state/projects";
 import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import {
-  cutSourceLines,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   splitMarkdown,
+  withMarkdownDefinitions,
 } from "@onicode/shared/markdownChunks";
-import { splitMarkdownFootnotes, splitMarkdownPiece } from "../../lib/markdownDocument";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
@@ -35,7 +34,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
-import { useMarkdownImageRevision } from "../threads/markdownImageRevision";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   SelectableMarkdownText,
@@ -47,21 +45,9 @@ import {
   resolveMarkdownFileLinkPath,
   resolveWorkspaceFilePath,
 } from "./filePath";
+import { SourceFileSurface } from "./SourceFileSurface";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
-
-interface PreviewPiece {
-  readonly text: string;
-  readonly source: boolean;
-  /** The split's piece this renders, or none for the shared footnotes list. */
-  readonly chunk?: number;
-  readonly gapAfter: boolean;
-  /** Rows it takes, for the list's size estimate; a long source line wraps into several. */
-  readonly rows: number;
-}
-
-// About how many monospace characters one phone row holds before a source line wraps.
-const SOURCE_ROW_CHARS = 48;
 
 interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
@@ -143,7 +129,6 @@ export function FileMarkdownPreview(props: {
       workspaceRoot: markdownDirectory,
       captured: props.captured,
       imageEmbed: true,
-      platform: Platform.OS,
     });
     const fileLink = resolveMarkdownLinkPresentation(image.href);
     if (
@@ -212,14 +197,7 @@ export function FileMarkdownPreview(props: {
     );
   };
   const styles = useMarkdownPreviewStyles();
-  const { mathRenderingEnabled } = useAppearancePreferences();
   const resolveImageSource = useMarkdownImageSource({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-    workspaceRoot: markdownDirectory,
-    captured: props.captured,
-  });
-  const imageRevision = useMarkdownImageRevision({
     environmentId: props.environmentId,
     threadId: props.threadId,
     workspaceRoot: markdownDirectory,
@@ -232,7 +210,6 @@ export function FileMarkdownPreview(props: {
       workspaceRoot: markdownDirectory,
       captured: props.captured,
       imageEmbed,
-      platform: Platform.OS,
     });
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
@@ -281,7 +258,6 @@ export function FileMarkdownPreview(props: {
             threadId: props.threadId ?? undefined,
             workspaceRoot: markdownDirectory,
             captured: props.captured,
-            platform: Platform.OS,
           },
           false,
         )
@@ -289,7 +265,6 @@ export function FileMarkdownPreview(props: {
       onLinkPress={onLinkPress}
       renderImage={renderImage}
       resolveImageSource={resolveImageSource}
-      imageRevision={imageRevision}
       onImagePress={onImagePress}
       textStyle={styles.nativeTextStyle}
     />
@@ -300,63 +275,38 @@ export function FileMarkdownPreview(props: {
       <VideoPreviewModal source={expandedVideo} onRequestClose={() => setExpandedVideo(null)} />
     </>
   );
+  const markdown = maskMarkdownFrontmatter(props.markdown);
+
   // Only chunks near the viewport mount, so only they pay for the JS rewrites and native parse.
-  // A piece this long (one huge fence or HTML block) is too slow to parse, so it shows as source,
-  // in runs so no one text view lays out all of it.
-  const { split, pieces } = useMemo(() => {
-    const split = splitMarkdown(maskMarkdownFrontmatter(props.markdown), undefined, {
-      complete: true,
-      math: mathRenderingEnabled,
-    });
-    const pieces = split.chunks.flatMap((chunk, index): PreviewPiece[] => {
-      if (chunk.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-        return [
-          { text: chunk.text, source: false, chunk: index, gapAfter: true, rows: chunk.lines },
-        ];
-      }
-      const runs = cutSourceLines(chunk.text);
-      return runs.map((text, index) => ({
-        text,
-        source: true,
-        gapAfter: index === runs.length - 1,
-        rows: Math.max(text.split("\n").length, Math.ceil(text.length / SOURCE_ROW_CHARS)),
-      }));
-    });
-    const notes = split.footnotes?.definitions;
-    if (notes) {
-      pieces.push({ text: notes, source: false, gapAfter: false, rows: notes.split("\n").length });
-    }
-    return { split, pieces };
-  }, [props.markdown, mathRenderingEnabled]);
+  const { chunks, definitions } = splitMarkdown(markdown);
+  if (chunks.some((chunk) => chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS)) {
+    return (
+      <SourceFileSurface
+        contents={props.markdown}
+        path={props.relativePath}
+        onRefresh={props.onRefresh}
+      />
+    );
+  }
   return (
     <View className="flex-1 bg-sheet">
       <LegendList
         renderScrollComponent={NativeScrollView}
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={refreshControl}
-        data={pieces}
-        keyExtractor={(_piece, index) => String(index)}
+        data={chunks}
+        keyExtractor={(_chunk, index) => String(index)}
         estimatedItemSize={
           (styles.nativeTextStyle.lineHeight *
-            pieces.reduce((rows, piece) => rows + piece.rows, 0)) /
-          pieces.length
+            chunks.reduce((lines, chunk) => lines + chunk.lines, 0)) /
+          chunks.length
         }
         recycleItems={false}
         contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 18 }}
         ItemSeparatorComponent={ChunkSeparator}
         renderItem={({ item }) => (
           <View className="mx-auto w-full max-w-[760px]">
-            {item.source ? (
-              <Text selectable className="font-mono text-xs leading-5 text-foreground">
-                {item.text}
-              </Text>
-            ) : (
-              renderMarkdown(
-                item.chunk === undefined
-                  ? (splitMarkdownFootnotes(split) ?? "")
-                  : splitMarkdownPiece(split, item.chunk),
-              )
-            )}
+            {renderMarkdown(withMarkdownDefinitions(item.text, definitions))}
           </View>
         )}
       />
@@ -365,6 +315,6 @@ export function FileMarkdownPreview(props: {
   );
 }
 
-function ChunkSeparator(props: { readonly leadingItem: PreviewPiece }) {
-  return props.leadingItem.gapAfter ? <View className="h-5" /> : null;
+function ChunkSeparator() {
+  return <View className="h-5" />;
 }

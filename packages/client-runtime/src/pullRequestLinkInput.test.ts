@@ -1,13 +1,8 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
-import {
-  parsePullRequestReference,
-  resolveLinkPullRequestInput,
-  withProjectChangeRequestHost,
-} from "./pullRequestLinkInput.ts";
+import { parsePullRequestReference, resolveLinkPullRequestInput } from "./pullRequestLinkInput.ts";
 
 const changeRequestWebUrl = (kind: string, host: string, repository: string, number: number) =>
   sourceControlClients.get(kind).changeRequestUrl({ host, repository, number });
@@ -20,7 +15,7 @@ const project = {
 };
 
 describe("resolveLinkPullRequestInput", () => {
-  it.each(["git.cafe", "staging.git.cafe"])("canonicalizes both GitCafe routes on %s", (host) => {
+  it.each(["git.cafe"])("canonicalizes both GitCafe routes on %s", (host) => {
     for (const [repository, route] of [
       ["web", "pull"],
       ["web", "pulls"],
@@ -149,29 +144,18 @@ describe("parsePullRequestReference", () => {
   it("rejects non-pull-request input", () => {
     expect(parsePullRequestReference("feature/my-branch")).toBeNull();
   });
-});
 
-describe("withProjectChangeRequestHost", () => {
-  it("names the project's host on a reference to its own repository only", () => {
-    const identity = {
-      canonicalKey: "code.acme.test/acme/web",
-      provider: SourceControlProviderKind.make("github"),
-      displayName: "acme/web",
-      owner: "acme",
-      name: "web",
-    } as never;
-    const ref: { repository: string; number: number; host?: string } = {
-      repository: "Acme/Web",
-      number: 7,
-    };
-    expect(withProjectChangeRequestHost(ref, identity)).toEqual({ ...ref, host: "code.acme.test" });
-    // The server refuses a host-less reference to another repository; naming a host would lend it.
-    expect(withProjectChangeRequestHost({ ...ref, repository: "acme/api" }, identity)).toEqual({
-      ...ref,
-      repository: "acme/api",
-    });
-    expect(withProjectChangeRequestHost({ ...ref, host: "github.com" }, identity).host).toBe(
-      "github.com",
-    );
+  it.each([
+    "#0",
+    "gh pr checkout 0",
+    "9007199254740992",
+    "https://github.com/acme/web/pull/0",
+    "https://gitlab.com/acme/web/-/merge_requests/0",
+  ])("rejects %s, which names no pull request", (input) => {
+    expect(parsePullRequestReference(input)).toBeNull();
+  });
+
+  it("accepts the largest safe pull request number", () => {
+    expect(parsePullRequestReference("9007199254740991")).toBe("9007199254740991");
   });
 });

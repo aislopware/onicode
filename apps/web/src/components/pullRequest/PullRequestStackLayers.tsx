@@ -1,5 +1,5 @@
 import type { PullRequestRef, PullRequestStack } from "@onicode/contracts";
-import { CheckIcon } from "~/icons";
+import { CheckIcon } from "lucide-react";
 import { MenuItem, MenuGroupLabel } from "../ui/menu";
 import { PullRequestStackLayerContent } from "./PullRequestStackLayerContent";
 

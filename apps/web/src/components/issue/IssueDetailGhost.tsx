@@ -1,10 +1,10 @@
-import type { IssueListEntry, ScopedThreadRef } from "@onicode/contracts";
+import type { IssueListEntry } from "@onicode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon } from "~/icons";
+import { ExternalLinkIcon } from "lucide-react";
 
-import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { textDirection } from "~/textDirection";
+import { formatRelativeTimeLabel } from "@onicode/client-runtime/relative-time";
 
 import { Button } from "../ui/button";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
@@ -17,14 +17,7 @@ import {
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 /** The issue panel while its detail loads, showing what the list row already knows. */
-export function IssueDetailGhost({
-  seed,
-  threadRef = null,
-}: {
-  seed?: IssueListEntry | null;
-  threadRef?: ScopedThreadRef | null;
-}) {
-  const openLink = useOpenLink(threadRef);
+export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
   const gt = useGT();
   const messages = useMessages();
   const tracker = seed ? issueTrackerPresentation(seed.tracker) : null;
@@ -52,31 +45,26 @@ export function IssueDetailGhost({
               size="icon-xs"
               variant="ghost"
               aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
-              render={
-                <a
-                  href={seed.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  {...anchorOpenHandlers(openLink, seed.url)}
-                />
-              }
+              render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
             >
               <ExternalLinkIcon aria-hidden className="size-3.5" />
             </Button>
           </PullRequestDetailTitleRow>
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}
-          <h2 className="pr-7 text-base font-semibold leading-snug">{seed.title}</h2>
+          <h2 className="pr-7 text-base font-semibold leading-snug" dir={textDirection(seed.title)}>
+            {seed.title}
+          </h2>
           <PullRequestMetaLine className="text-xs text-muted-foreground">
             <PullRequestActorLabel actor={seed.author} />
             <span>
               <T>
-                opened <Var>{formatRelativeTimeLabel(seed.createdAt, undefined, messages)}</Var>
+                opened <Var>{formatRelativeTimeLabel(seed.createdAt, messages)}</Var>
               </T>
             </span>
             {seed.closedAt ? (
               <span>
                 <T>
-                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, undefined, messages)}</Var>
+                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, messages)}</Var>
                 </T>
               </span>
             ) : null}
@@ -122,7 +110,7 @@ export function IssueDetailGhost({
         </>
       )}
       <div className={cn("flex flex-col gap-4", seed && "motion-safe:animate-skeleton")}>
-        <div className="flex flex-col gap-2.5 rounded-lg border border-border p-3">
+        <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 p-3">
           <GhostBar className="w-20" />
           <GhostBar className="h-3.5 w-full" />
           <GhostBar className="h-3.5 w-5/6" />

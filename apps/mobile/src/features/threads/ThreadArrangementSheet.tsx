@@ -1,5 +1,3 @@
-import { threadTitleText } from "@onicode/client-runtime/operations";
-import type { EnvironmentId } from "@onicode/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -26,7 +24,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   steadyNavigationThreadShellsAtom,
-  steadyShellsHoldingEnvironmentIdsAtom,
+  steadyShellsHoldingAtom,
   useLiveThreadRows,
 } from "../../state/threads";
 import { sortSettledThreads } from "@onicode/client-runtime/state/thread-sort";
@@ -202,7 +200,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const dropBusy = useAtomValue(threadDropBusyAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
-  const holdingEnvironmentIds = useAtomValue(steadyShellsHoldingEnvironmentIdsAtom);
+  const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
   const { workingShelfEnabled, boringSidebarEnabled } = useThreadListShelfPreferences();
   const now = useThreadListNow(threads);
@@ -244,24 +242,20 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const settledCount = sections.settled.length + olderSettledShelf.unloadedCount(threads);
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
   const planners = useMemo(() => {
-    const planner = (section: "pinned" | "active") => {
-      const reorderable =
-        section === "pinned"
-          ? listEnvironments.pinReorderEnvironmentIds
-          : activeAutoSorted
-            ? new Set<EnvironmentId>()
-            : listEnvironments.activeReorderEnvironmentIds;
-      return createThreadMovePlanner({
+    const planner = (section: "pinned" | "active") =>
+      createThreadMovePlanner({
         ordered: sections[section],
         allThreads: threads,
         section,
-        reorderableEnvironmentIds: new Set(
-          [...reorderable].filter((id) => !holdingEnvironmentIds.has(id)),
-        ),
+        reorderableEnvironmentIds:
+          section === "pinned"
+            ? listEnvironments.pinReorderEnvironmentIds
+            : activeAutoSorted
+              ? new Set()
+              : listEnvironments.activeReorderEnvironmentIds,
       });
-    };
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
+  }, [sections, threads, listEnvironments, activeAutoSorted]);
   const rows = useMemo(() => {
     const result: Row[] = [];
     let offset = 0;
@@ -285,10 +279,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const geometry = useRef({ height: 0, offset: 0 });
   const drag = useRef<Drag | null>(null);
   const frame = useRef<number | null>(null);
+  const lastFrameTime = useRef(0);
   const [preview, setPreview] = useState<Drag | null>(null);
   const [translateY] = useState(() => new Animated.Value(0));
   const latest = useRef({ rows, planners, configs, moveThread, activeAutoSorted });
-  // oxlint-disable-next-line react/refs -- The autoscroll rAF loop started at drag start reads the current rows and planners on every frame.
   latest.current = { rows, planners, configs, moveThread, activeAutoSorted };
 
   function stop() {
@@ -304,7 +298,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     .join("|");
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- cancels the in-progress drag gesture when the thread order changes underneath it
   useEffect(() => {
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies, react/set-state-in-effect -- A changed thread order cancels the in-progress drag and clears its preview; stop only touches refs and state setters.
+    // oxlint-disable-next-line react/set-state-in-effect -- A changed thread order cancels the in-progress drag and clears its preview; stop only touches refs and state setters.
     stop();
   }, [orderVersion]);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- cancels the pending drag animation frame on unmount
@@ -315,7 +309,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     [],
   );
 
-  function update(translation: number) {
+  function update(translation: number, rearm = true) {
     const current = drag.current;
     if (current === null) return;
     current.translation = translation;
@@ -359,6 +353,45 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       current.destination = destination;
       setPreview({ ...current });
     }
+    if (rearm) armAutoscroll();
+  }
+  function nextScrollOffset(dt: number) {
+    const bounds = geometry.current;
+    const current = drag.current;
+    if (!current) return bounds.offset;
+    const y = current.startY + current.translation;
+    const speed =
+      y < 48
+        ? -Math.min(1, (48 - y) / 48)
+        : y > bounds.height - 48
+          ? Math.min(1, (y - bounds.height + 48) / 48)
+          : 0;
+    const tail = latest.current.rows.at(-1);
+    const maximum = Math.max(0, (tail ? tail.offset + tail.height : 0) - bounds.height);
+    return Math.max(0, Math.min(maximum, bounds.offset + speed * dt * 0.5));
+  }
+  function armAutoscroll() {
+    // Geometry can also leave an offset out of range with a neutral finger.
+    if (frame.current !== null || nextScrollOffset(1) === geometry.current.offset) return;
+    lastFrameTime.current = performance.now();
+    frame.current = requestAnimationFrame(tick);
+  }
+  function tick() {
+    frame.current = null;
+    const current = drag.current;
+    if (!current) return;
+    const timestamp = performance.now();
+    const dt = Math.min(timestamp - lastFrameTime.current, 32);
+    lastFrameTime.current = timestamp;
+    const bounds = geometry.current;
+    const offset = nextScrollOffset(dt);
+    if (offset !== bounds.offset) {
+      bounds.offset = offset;
+      list.current?.scrollToOffset({ offset, animated: false });
+      update(current.translation, false);
+    }
+    if (frame.current === null && nextScrollOffset(1) !== bounds.offset)
+      frame.current = requestAnimationFrame(tick);
   }
   function start(row: Row) {
     if (!row.thread || preview !== null) return;
@@ -372,33 +405,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     };
     setPreview({ ...drag.current });
     update(0);
-    // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
-    let last = performance.now();
-    const tick = () => {
-      const current = drag.current;
-      if (!current) return;
-      const timestamp = performance.now();
-      const dt = Math.min(timestamp - last, 32);
-      last = timestamp;
-      const bounds = geometry.current;
-      const y = current.startY + current.translation;
-      const speed =
-        y < 48
-          ? -Math.min(1, (48 - y) / 48)
-          : y > bounds.height - 48
-            ? Math.min(1, (y - bounds.height + 48) / 48)
-            : 0;
-      const tail = latest.current.rows.at(-1);
-      const maximum = Math.max(0, (tail ? tail.offset + tail.height : 0) - bounds.height);
-      const offset = Math.max(0, Math.min(maximum, bounds.offset + speed * dt * 0.5));
-      if (offset !== bounds.offset) {
-        bounds.offset = offset;
-        list.current?.scrollToOffset({ offset, animated: false });
-        update(current.translation);
-      }
-      frame.current = requestAnimationFrame(tick);
-    };
-    frame.current = requestAnimationFrame(tick);
   }
   const visiblePreview = preview?.orderVersion === orderVersion ? preview : null;
   const sourceRow = visiblePreview
@@ -421,7 +427,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       visible
       animationType="slide"
       presentationStyle="fullScreen"
-      supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}
       onRequestClose={props.onClose}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
@@ -442,6 +447,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
               <View
                 onLayout={(event) => {
                   geometry.current.height = event.nativeEvent.layout.height;
+                  armAutoscroll();
                 }}
                 className="flex-1"
                 style={{ overflow: "hidden" }}
@@ -466,6 +472,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                   scrollEnabled={visiblePreview === null}
                   onScroll={(event) => {
                     geometry.current.offset = event.nativeEvent.contentOffset.y;
+                    armAutoscroll();
                   }}
                   scrollEventThrottle={16}
                   getFixedItemSize={(row) => row.height}
@@ -520,14 +527,14 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                         {thread ? (
                           <>
                             <Text numberOfLines={2} className="flex-1 text-base">
-                              {threadTitleText(thread.title, m)}
+                              {thread.title}
                             </Text>
                             <DragHandle
-                              title={threadTitleText(thread.title, m)}
+                              title={thread.title}
                               disabled={
                                 dropBusy ||
                                 pendingOrder !== null ||
-                                holdingEnvironmentIds.has(thread.environmentId) ||
+                                holdingRows ||
                                 (!listEnvironments.pinReorderEnvironmentIds.has(
                                   thread.environmentId,
                                 ) &&
@@ -636,7 +643,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                       numberOfLines={visiblePreview.destination?.section ? 1 : 2}
                       className="text-base font-oni-medium"
                     >
-                      {threadTitleText(visiblePreview.thread.title, m)}
+                      {visiblePreview.thread.title}
                     </Text>
                     {visiblePreview.destination?.section ? (
                       <Text className="text-xs text-foreground-muted">

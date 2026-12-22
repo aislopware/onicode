@@ -5,8 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { test as base } from "@e2e-dev/web";
 import {
-  CLIENT_VERSION_HEADER,
-  CLIENT_VERSION_QUERY_PARAM,
+  type ClientSettings,
   CommandId,
   EnvironmentHttpApi,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -42,7 +41,6 @@ import {
 import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-import serverPackageJson from "../../apps/server/package.json" with { type: "json" };
 import { APP_DIR, ONICODE_HOME, readDesktopStack } from "../e2e.config.ts";
 import {
   evaluateInMain,
@@ -81,7 +79,7 @@ export interface Onicode extends OniState {
    * Opens the app at a path or on a thread `onicode.thread` returned. Opening the thread
    * by its link is the reliable way to reach it: a sidebar row covers its own title text.
    */
-  readonly open: (target?: string | OniThread) => Promise<void>;
+  readonly open: (target?: string | OniThread, settings?: Partial<ClientSettings>) => Promise<void>;
 }
 
 /** e2e's fixtures are promise functions; this is the one place an Effect becomes a promise. */
@@ -98,18 +96,8 @@ const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
 
-const SCENARIO_CLIENT_VERSION = serverPackageJson.version;
-
-/** FetchHttpClient that sends Onicode's matching client version header on scenario API calls. */
-export const ScenarioHttpClientLayer: Layer.Layer<HttpClient.HttpClient> = Layer.effect(
-  HttpClient.HttpClient,
-  Effect.map(
-    HttpClient.HttpClient,
-    HttpClient.mapRequest(
-      HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, SCENARIO_CLIENT_VERSION),
-    ),
-  ),
-).pipe(Layer.provide(FetchHttpClient.layer));
+/** The HTTP client scenario API calls use. */
+export const ScenarioHttpClientLayer = FetchHttpClient.layer;
 
 const decodeLaunchedCli = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -174,7 +162,6 @@ const makeMcpClient = Effect.fn("scenario.makeMcpClient")(function* (
   const requestHeaders = () => ({
     accept: "application/json, text/event-stream",
     authorization,
-    [CLIENT_VERSION_HEADER]: SCENARIO_CLIENT_VERSION,
     ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
     ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
   });
@@ -304,7 +291,7 @@ const connectRpc = Effect.fn("scenario.connectRpc")(function* (origin: string, t
     RpcClient.layerProtocolSocket().pipe(
       Layer.provide(
         Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(SCENARIO_CLIENT_VERSION)}&wsTicket=${encodeURIComponent(ticket)}`,
+          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
         ),
       ),
       Layer.provide(RpcSerialization.layerJson),
@@ -546,6 +533,7 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
       const turn = (args: ReadonlyArray<string>) =>
         cli(["thread", ...args, "--wait", "--json"], [0, 2]);
       const replay = ["--provider", "devReplay", "--model", model];
+      // A server that just started lists only a placeholder model until its first agent probe ends.
       const started = yield* turn([
         "start",
         input.project,
@@ -553,7 +541,16 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
         "--title",
         input.title,
         ...replay,
-      ]);
+      ]).pipe(
+        Effect.retry({
+          schedule: Schedule.spaced("500 millis"),
+          times: 40,
+          while: (error) =>
+            error._tag === "ScenarioError" &&
+            error.message.includes(`Model ${model} is not advertised by provider devReplay.`) &&
+            model !== "default",
+        }),
+      );
       const { threadId } = yield* decodeLaunchedCli(started.stdout);
       for (const message of rest) yield* turn(["send", threadId, message]);
       return { threadId } satisfies OniThread;
@@ -742,6 +739,13 @@ export const rpcClient: (
   return yield* connectRpc(origin, issued.stdout.trim());
 });
 
+/** Cleared with the rest of the desktop shell's state before the next scenario. */
+const writeClientSettings = Effect.fn("scenario.writeClientSettings")(function* (json: string) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(`${ONICODE_HOME}/userdata`, { recursive: true });
+  yield* fs.writeFileString(`${ONICODE_HOME}/userdata/client-settings.json`, `${json}\n`);
+});
+
 export const test = base.extend<{ onicode: Onicode }>({
   browser: async ({ browser }, use) => {
     if (HostProcess.Platform.defaultValue() === "darwin") {
@@ -763,7 +767,9 @@ export const test = base.extend<{ onicode: Onicode }>({
       ...state,
       trackProject,
       // The desktop app is its own server's client, so there is no pairing page to sign in on.
-      open: async (target = "/") => {
+      open: async (target = "/", settings) => {
+        // The desktop app keeps client settings in a file, read again when the window reloads.
+        if (settings !== undefined) await runPromise(writeClientSettings(JSON.stringify(settings)));
         if (typeof target === "string") await app.open(target);
         else {
           const environment = await runPromise(environmentId(app.baseUrl ?? ""));

@@ -7,7 +7,7 @@ import {
 } from "@onicode/contracts";
 import { request } from "../rpc/client.ts";
 import { scoreQueryMatch } from "@onicode/shared/searchRanking";
-import { graphemeFloor } from "@onicode/shared/String";
+import { graphemeCutIndex } from "@onicode/shared/String";
 import { Atom } from "effect/reactivity";
 
 import { mSource, msg } from "gt-i18n";
@@ -80,14 +80,14 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
   const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : collapsePosixRoot(query, platform);
   const directoryPath = isBrowsing ? getBrowseDirectoryPath(browseQuery) : "";
-  const namesDirectory = isBrowsing && hasTrailingPathSeparator(browseQuery);
-  const filterQuery = isBrowsing && !namesDirectory ? getBrowseLeafPathSegment(browseQuery) : "";
+  const filterQuery =
+    isBrowsing && !hasTrailingPathSeparator(browseQuery)
+      ? getBrowseLeafPathSegment(browseQuery)
+      : "";
   const parentPath = isBrowsing ? getBrowseParentPath(directoryPath) : null;
 
   return {
     isBrowsing,
-    /** The query is the listed directory itself, not a name to filter it by. */
-    namesDirectory,
     directoryPath,
     filterQuery,
     parentPath,
@@ -189,35 +189,23 @@ export function getFilesystemBrowseTabCompletion(
     : null;
 }
 
-function spellEntry(name: string, spell: (name: string) => string) {
-  const spelled = spell(name);
-  const characters = Array.from(spelled);
-  const offsets = [0];
-  let offset = 0;
-  for (const ch of characters) {
-    offset += ch.length;
-    offsets.push(offset);
-  }
-  return { spelled, characters, offsets };
-}
-
 function sharedNamePrefix(
   entries: ReadonlyArray<FilesystemBrowseEntry>,
   lowerQuery: string,
   spell: (name: string) => string,
 ): string | null {
-  const [firstEntry, ...rest] = entries;
-  if (firstEntry === undefined) return null;
-  const first = spellEntry(firstEntry.name, spell);
-  const allSpelled = [first];
-  let length = first.characters.length;
+  const [first, ...rest] = entries;
+  if (first === undefined) return null;
+  const firstCharacters = Array.from(spell(first.name));
+  const allCharacters = [firstCharacters];
+  let length = firstCharacters.length;
   for (const entry of rest) {
-    const item = spellEntry(entry.name, spell);
-    allSpelled.push(item);
+    const characters = Array.from(spell(entry.name));
+    allCharacters.push(characters);
     let common = 0;
     while (
       common < length &&
-      first.characters[common]?.toLowerCase() === item.characters[common]?.toLowerCase()
+      firstCharacters[common]?.toLowerCase() === characters[common]?.toLowerCase()
     )
       common += 1;
     length = common;
@@ -226,19 +214,19 @@ function sharedNamePrefix(
   let settled = false;
   while (!settled && length > 0) {
     settled = true;
-    for (const item of allSpelled) {
-      const cutOffset = graphemeFloor(item.spelled, item.offsets[length]!);
-      if (cutOffset < item.offsets[length]!) {
-        while (length > 0 && item.offsets[length]! > cutOffset) length -= 1;
+    for (const characters of allCharacters) {
+      const cut = graphemeCutIndex(characters, length);
+      if (cut < length) {
+        length = cut;
         if (length === 0) return null;
         settled = false;
       }
     }
   }
-  const name = first.spelled.slice(0, first.offsets[length]!);
+  const name = firstCharacters.slice(0, length).join("");
   const lowerName = name.toLowerCase();
   return lowerName.length > lowerQuery.length &&
-    allSpelled.every((item) => item.spelled.toLowerCase().startsWith(lowerName))
+    entries.every((entry) => spell(entry.name).toLowerCase().startsWith(lowerName))
     ? name
     : null;
 }
@@ -288,11 +276,6 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       // lists it again. The short TTL only keeps the old listing on screen while it refreshes.
       idleTtlMs: BROWSE_IDLE_TTL_MS,
       staleTimeMs: 0,
-    }),
-    findDirectories: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:filesystem:find-directories",
-      tag: WS_METHODS.filesystemFindDirectories,
-      idleTtlMs: BROWSE_IDLE_TTL_MS,
     }),
     /** Repositories under a folder and in its `.code-workspace` file, read from disk each time. */
     scanFolders: createEnvironmentRpcQueryAtomFamily(runtime, {

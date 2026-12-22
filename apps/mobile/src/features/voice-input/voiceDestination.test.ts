@@ -48,7 +48,7 @@ vi.mock("../../state/presentation", () => ({
         connection: { phase: id === "offline" ? "offline" : "connected" },
         serverConfig: {
           environment: {
-            capabilities: { voiceTranscription: true },
+            capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
           },
         },
       });

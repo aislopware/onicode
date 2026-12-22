@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
 import { useResolveClassNames } from "uniwind";
@@ -12,10 +11,6 @@ export function ListRow(
     readonly onPress: () => void;
     /** Marks the row as the chosen option while it still navigates. */
     readonly selected?: boolean;
-    /** Dims the row visually without disabling presses (e.g. a turned-off item that can still be edited). */
-    readonly dimmed?: boolean;
-    /** Compact trailing badge rendered beside the disclosure chevron. */
-    readonly badge?: ReactNode;
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
@@ -35,10 +30,8 @@ export function ListRow(
     >
       <ListRowLayout
         {...props}
-        disabled={Boolean(props.disabled || props.dimmed)}
         accessory={
-          <View className="flex-row items-center gap-2.5">
-            {props.badge}
+          <View className="flex-row items-center gap-3">
             {props.selected === undefined ? null : (
               <View
                 accessibilityElementsHidden

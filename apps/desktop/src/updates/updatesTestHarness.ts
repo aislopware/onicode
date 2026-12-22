@@ -1,20 +1,21 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { DesktopUpdateState } from "@onicode/contracts";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
@@ -27,6 +28,8 @@ export interface UpdatesHarnessOptions {
     void,
     ElectronUpdater.ElectronUpdaterCheckForUpdatesError
   >;
+  readonly beforeSetUpdateChannel?: Effect.Effect<void>;
+  readonly setUpdateChannelError?: DesktopAppSettings.DesktopSettingsWriteError;
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
   readonly prepareInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
@@ -42,17 +45,20 @@ export interface UpdatesHarnessOptions {
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
-  readonly fileExists?: (path: string) => Effect.Effect<boolean> | undefined;
+  /** Starts from in-memory settings with this track saved, as after a restart. */
+  readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
+  /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
+  readonly wslBackend?: boolean;
+  readonly metered?: boolean;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
   let checkCount = 0;
   let quitAndInstallCount = 0;
   let downloadCount = 0;
-  let allowDowngrade = true;
-  let autoInstallOnAppQuit: boolean | null = null;
-  let idleState: ElectronPowerMonitor.ElectronIdleState = "active";
-  const powerListeners = new Map<string, Set<() => void>>();
+  let allowDowngrade = false;
+  const checkAllowedDowngrade: boolean[] = [];
+  let fullChangelog = false;
   const feedUrls: ElectronUpdater.ElectronUpdaterFeedUrl[] = [];
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
@@ -81,18 +87,23 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         feedUrls.push(options);
       }),
     setAutoDownload: () => Effect.void,
-    setAutoInstallOnAppQuit: (value) =>
-      Effect.sync(() => {
-        autoInstallOnAppQuit = value;
-      }),
+    setAutoInstallOnAppQuit: () => Effect.void,
+    setChannel: () => Effect.void,
+    setAllowPrerelease: () => Effect.void,
+    allowDowngrade: Effect.sync(() => allowDowngrade),
     setAllowDowngrade: (value) =>
       Effect.sync(() => {
         allowDowngrade = value;
+      }),
+    setFullChangelog: (value) =>
+      Effect.sync(() => {
+        fullChangelog = value;
       }),
     setDisableDifferentialDownload: () => options.setDisableDifferentialDownload ?? Effect.void,
     checkForUpdates: () =>
       Effect.sync(() => {
         checkCount += 1;
+        checkAllowedDowngrade.push(allowDowngrade);
       }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),
     downloadUpdate: Effect.sync(() => {
       downloadCount += 1;
@@ -116,16 +127,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   } satisfies ElectronUpdater.ElectronUpdater["Service"]);
 
   const layerPowerMonitor = Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
-    getSystemIdleState: () => Effect.sync(() => idleState),
     onSimpleEvent: (eventName, listener) =>
       Effect.acquireRelease(
-        Effect.sync(() => {
-          const eventListeners = powerListeners.get(eventName) ?? new Set();
-          eventListeners.add(listener);
-          powerListeners.set(eventName, eventListeners);
-        }),
-        () => Effect.sync(() => powerListeners.get(eventName)?.delete(listener)),
-      ).pipe(Effect.asVoid),
+        Effect.sync(() => addListener(eventName, listener)),
+        () => Effect.sync(() => removeListener(eventName, listener)),
+      ),
   });
 
   const layerWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
@@ -137,7 +143,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     clearMain: () => Effect.void,
     prepareReveal: () => Effect.succeed(false),
     reveal: () => Effect.void,
-    sendMain: (_channel, state) =>
+    sendAll: (_channel, state) =>
       Effect.sync(() => {
         sentStates.push(state as DesktopUpdateState);
       }),
@@ -173,11 +179,20 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       restartAttempt: 0,
       restartScheduled: false,
     })),
-    changes: Stream.empty,
     waitForReady: () => Effect.succeed(true),
   };
   const layerBackend = DesktopBackendPool.layerTest(
-    options.backendInstances ?? [stubBackendInstance],
+    options.backendInstances ??
+      (options.wslBackend
+        ? [
+            stubBackendInstance,
+            {
+              ...stubBackendInstance,
+              id: DesktopBackendPool.BackendInstanceId("wsl:Ubuntu"),
+              label: Effect.succeed("Ubuntu"),
+            },
+          ]
+        : [stubBackendInstance]),
   );
 
   const layerEnvironment = DesktopEnvironment.layer({
@@ -204,12 +219,53 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     ),
   );
 
+  let testSettings: DesktopAppSettings.DesktopSettings = {
+    ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+    ...(options.savedChannel === undefined
+      ? {}
+      : { updateChannel: options.savedChannel, updateChannelConfiguredByUser: true }),
+  };
+  const setUpdateChannelError = options.setUpdateChannelError;
+  const layerSettings =
+    setUpdateChannelError || options.beforeSetUpdateChannel || options.savedChannel
+      ? Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
+          get: Effect.sync(() => testSettings),
+          load: Effect.sync(() => testSettings),
+          setMainWindowBounds: () => Effect.die("unexpected main window bounds update"),
+          setServerExposureMode: () => Effect.die("unexpected server exposure update"),
+          setTailscaleServe: () => Effect.die("unexpected Tailscale Serve update"),
+          setUpdateChannel: (channel) =>
+            setUpdateChannelError
+              ? Effect.fail(setUpdateChannelError)
+              : (options.beforeSetUpdateChannel ?? Effect.void).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      const changed = testSettings.updateChannel !== channel;
+                      testSettings = {
+                        ...testSettings,
+                        updateChannel: channel,
+                        updateChannelConfiguredByUser: true,
+                      };
+                      return { settings: testSettings, changed };
+                    }),
+                  ),
+                ),
+          setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
+          setWslDistro: () => Effect.die("unexpected WSL distro change"),
+          setErrorReportingEnabled: () => Effect.die("unexpected error reporting change"),
+          setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
+          setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
+          setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
+          applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
+          applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
+        } satisfies DesktopAppSettings.DesktopAppSettings["Service"])
+      : DesktopAppSettings.layer;
+
+  const updateRestartMarkers = new Set<string>();
   const updateMarkerContents = new Map<string, string>();
   const installRecords = new Map<string, string>();
   const deletedFiles = new Set<string>();
   let previousInstallRecord = options.installRecord;
-  // The app joins paths with the host's separator, so a Windows host hands these backslashes.
-  const posix = (path: string) => path.replaceAll("\\", "/");
   const isInstallRecord = (path: string) =>
     path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
   const layerFileSystem = FileSystem.layerNoop({
@@ -228,12 +284,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
             }),
           ),
     readFileString: (path) => {
+      const marker = updateMarkerContents.get(path);
+      if (marker !== undefined) return Effect.succeed(marker);
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
       if (installRecord !== undefined) return Effect.succeed(installRecord);
-      return posix(path).endsWith("/missing/resources/package-type") &&
-        options.packageType !== undefined
+      return path === "/missing/resources/package-type" && options.packageType !== undefined
         ? Effect.succeed(options.packageType)
         : Effect.fail(
             PlatformError.systemError({
@@ -244,12 +301,15 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
             }),
           );
     },
-    exists: (path) => options.fileExists?.(path) ?? Effect.succeed(!deletedFiles.has(path)),
+    exists: (path) => Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
       Effect.sync(() => {
         if (isInstallRecord(path)) installRecords.set(path, data);
-        else updateMarkerContents.set(path, data);
+        else {
+          if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
+          updateMarkerContents.set(path, data);
+        }
       }),
     rename: (from, to) =>
       Effect.sync(() => {
@@ -259,6 +319,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       }),
     remove: (path) =>
       Effect.sync(() => {
+        updateRestartMarkers.delete(path);
         updateMarkerContents.delete(path);
         installRecords.delete(path);
         if (isInstallRecord(path)) previousInstallRecord = undefined;
@@ -269,12 +330,20 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
+    Layer.provide(
+      Layer.succeed(DesktopNetworkCost.DesktopNetworkCost, {
+        isMetered: Effect.fn("DesktopNetworkCost.isMetered")(function* () {
+          return yield* Effect.succeed(options.metered === true);
+        }),
+      }),
+    ),
     Layer.provideMerge(layerUpdater),
     Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),
     Layer.provideMerge(layerBackend),
     Layer.provideMerge(layerSshEnvironment),
     Layer.provideMerge(DesktopState.layer),
+    Layer.provideMerge(layerSettings),
     Layer.provideMerge(
       DesktopConfig.layerTest({
         ONICODE_HOME: `/tmp/oni-desktop-updates-test-${process.pid}`,
@@ -292,24 +361,19 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     checkCount: () => checkCount,
     quitAndInstalls: () => quitAndInstallCount,
     installSteps,
+    updateRestartMarkers,
     updateInProgressMarker: () =>
-      [...updateMarkerContents].find(([path]) =>
-        posix(path).endsWith("/desktop-update-in-progress"),
-      )?.[1],
+      [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],
     installRecords,
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,
     previousInstallRecord: () => previousInstallRecord,
     downloadCount: () => downloadCount,
     feedUrls: (): ElectronUpdater.ElectronUpdaterFeedUrl[] => feedUrls,
+    fullChangelog: () => fullChangelog,
+    /** Whether each feed check could offer an older release, and the flag now. */
+    checkAllowedDowngrade,
     allowDowngrade: () => allowDowngrade,
-    autoInstallOnAppQuit: () => autoInstallOnAppQuit,
-    setIdleState: (state: ElectronPowerMonitor.ElectronIdleState) => {
-      idleState = state;
-    },
-    emitPower: (eventName: "lock-screen" | "unlock-screen" | "resume") => {
-      for (const listener of powerListeners.get(eventName) ?? []) listener();
-    },
     listenerCount: () =>
       Array.from(listeners.values()).reduce(
         (total, eventListeners) => total + eventListeners.size,

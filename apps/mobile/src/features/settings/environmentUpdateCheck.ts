@@ -53,9 +53,9 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
           duration: "20 seconds",
           orElse: () =>
             Effect.fail(
-              new EnvironmentUpdateCheckError(
-                translatableMessage(msg("Checking for updates timed out. Try again.")),
-              ),
+              new EnvironmentUpdateCheckError({
+                ...translatableMessage(msg("Checking for updates timed out. Try again.")),
+              }),
             ),
         }),
       );
@@ -75,6 +75,5 @@ export function releaseCheckError(
   m: M,
 ): string | null {
   if (!AsyncResult.isFailure(result) || result.waiting) return null;
-  const error = Option.getOrNull(AsyncResult.error(result));
-  return error === null ? null : (errorDisplayMessage(error, m) ?? error.message);
+  return errorDisplayMessage(Option.getOrNull(AsyncResult.error(result)), m);
 }

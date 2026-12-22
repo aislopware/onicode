@@ -1,7 +1,6 @@
 import { T, useGT, Var } from "gt-react";
 import { useId, useState, type KeyboardEvent } from "react";
 
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { Button } from "../ui/button";
 
 export function ThemeCssEditor({
@@ -17,7 +16,9 @@ export function ThemeCssEditor({
   const [tabIndents, setTabIndents] = useState(true);
 
   function updatePosition(editor: HTMLTextAreaElement) {
-    const preceding = editor.value.slice(0, editor.selectionStart).split("\n");
+    const caret =
+      editor.selectionDirection === "backward" ? editor.selectionStart : editor.selectionEnd;
+    const preceding = editor.value.slice(0, caret).split("\n");
     setPosition({ line: preceding.length, column: (preceding.at(-1)?.length ?? 0) + 1 });
   }
 
@@ -31,7 +32,7 @@ export function ThemeCssEditor({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (isImeKeyDown(event.nativeEvent)) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const editor = event.currentTarget;
     if (event.key === "Escape" && (tabIndents || event.repeat)) {
@@ -79,7 +80,7 @@ export function ThemeCssEditor({
 
   return (
     <div className="space-y-2">
-      <div className="overflow-hidden rounded-lg border border-input bg-code text-foreground focus-within:outline-ring-inset">
+      <div className="overflow-hidden rounded-lg border border-input bg-code text-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-inset focus-within:ring-ring/24">
         <textarea
           aria-label={gt`Custom CSS`}
           aria-describedby={hintId}

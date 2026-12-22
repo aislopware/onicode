@@ -4,12 +4,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeTimers from "node:timers";
 import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
-import { parseSync } from "vite-plus";
+import { parse } from "acorn";
 
 const expectedDesktopBridgeApis = [
   "getClientPlatform",
   "getLocalEnvironmentBootstraps",
-  "onLocalEnvironmentBootstrapsChanged",
   "getPathForFile",
   "pickFolder",
 ];
@@ -53,14 +52,7 @@ const inspectBundle = (source) => {
     }
   };
 
-  const { program, errors } = parseSync("preload.cjs", source, {
-    sourceType: "script",
-    lang: "js",
-  });
-  if (errors.length > 0) {
-    throw new Error(`Desktop preload bundle failed to parse: ${errors[0].message}`);
-  }
-  visit(program);
+  visit(parse(source, { ecmaVersion: "latest", sourceType: "script" }));
   return runtimeImports;
 };
 
@@ -97,6 +89,7 @@ const createSandboxModules = (exposedGlobals) => {
 const executeBundle = (source, sandboxModules) => {
   const sandboxProcess = {
     contextIsolated: true,
+    env: {},
     // oxlint-disable-next-line onicode/no-global-process-runtime -- This standalone CI verifier supplies the preload's host platform without loading Effect.
     platform: process.platform,
     versions: { electron: electronVersion },

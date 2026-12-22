@@ -1,13 +1,34 @@
+import { scriptNumber } from "@onicode/shared/scriptNumber";
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@onicode/shared/imageDimensions";
-import { notebookOutputGroups, notebookStreamText } from "@onicode/shared/notebookOutput";
+import {
+  RTF_CHARACTERS,
+  RTF_LIST_BULLETS,
+  RTF_TAB,
+  rtfCodePageDecoder,
+  rtfFontDecoder,
+  rtfStyleFlag,
+  closeRtfParagraph,
+  isRtfTableParagraph,
+  symbolGlyph,
+  symbolText,
+  type RtfCharacterStyle,
+  type RtfDecoder,
+  type RtfParagraph,
+} from "@onicode/shared/rtf";
+import { rtfDropDownChoices } from "@onicode/shared/rtfFormField";
+import {
+  notebookOutputGroups,
+  notebookPlainText,
+  notebookStreamText,
+} from "@onicode/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
-import { terminalOutputPlainText } from "@onicode/shared/terminalOutput";
+import type JSZip from "jszip";
 
 import { base64Bytes } from "../../lib/base64";
-import { officeXmlDecoder, type OfficeArchive } from "./officeArchive";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
+import { officeXmlDecoder } from "./officeArchive";
 import { isSignedNumberDisplay } from "./office/sheet-cells";
 import {
   archivePath,
@@ -22,11 +43,6 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
-const NOTEBOOK_OSC_PATTERN =
-  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
-const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
 function base64ImageFits(base64: string) {
   if (
@@ -54,19 +70,17 @@ function htmlImagesFit(html: string) {
     if (!base64ImageFits(match[2]?.replaceAll(/[\t\n\f\r ]/g, "") ?? match[3]!)) return false;
   return true;
 }
-async function imageData(archive: OfficeArchive, path: string | null): Promise<string> {
+async function imageData(archive: JSZip, path: string | null): Promise<string> {
   if (!path) return "";
   const mime = (
     { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp" } as Record<string, string>
   )[path.split(".").at(-1)?.toLowerCase() ?? ""];
-  const bytes = archive.get(path);
-  if (!mime || typeof bytes !== "object") return "";
+  const entry = archive.file(path);
+  if (!mime || !entry) return "";
+  const bytes = await entry.async("uint8array");
   if (bytes.length > 4 * 1024 * 1024 || !imageFits(bytes)) return "";
   reserveMarkup(4 * Math.ceil(bytes.length / 3) + 100);
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  return `data:image/${mime};base64,${btoa(binary)}`;
+  return `data:image/${mime};base64,${await entry.async("base64")}`;
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
@@ -92,60 +106,23 @@ const odfMarkerlessItem = (item: XmlNode) =>
   item.name === "text:list-item" &&
   item.children.some((child) => child.name === "text:list") &&
   !item.children.some((child) => child.name === "text:p" || child.name === "text:h");
-// Writer hides text whose style sets text:display="none" (paragraph styles hide their paragraph),
-// and Calc hides a sheet whose table style sets table:display="false". A style without the flag
-// inherits from its parent, a common style per ODF 1.3 Part 3 §19.510; a span whose styles set
-// nothing inherits from the enclosing span.
+// Writer hides text whose character style sets text:display="none"; a style without it inherits from its
+// parent style, and a span whose styles set nothing inherits from the enclosing span.
+// ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
+// Paragraph styles hide their paragraph's text the same way, within the paragraph family.
 function odfStyleHidden(
   styles: Map<string, XmlNode>,
-  family: "text" | "paragraph" | "table",
+  family: "text" | "paragraph",
   name = "",
 ): boolean | undefined {
-  const [properties, attribute, hidden] =
-    family === "table"
-      ? ["style:table-properties", "table:display", "false"]
-      : ["style:text-properties", "text:display", "none"];
   let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
     seen.add(style);
-    const display = find(style, properties)[0]?.attrs[attribute]?.trim();
-    if (display === hidden || display === "true") return display === hidden;
+    const display = find(style, "style:text-properties")[0]?.attrs["text:display"]?.trim();
+    if (display) return display === "none";
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
   return undefined;
-}
-// Common styles live in styles.xml; a bad part only loses numbering and hidden content.
-function odfStylesRoot(archive: OfficeArchive): XmlNode | null {
-  const styles = archive.get("styles.xml");
-  try {
-    if (styles?.length)
-      return parseXml(
-        typeof styles === "string" ? styles : officeXmlDecoder(styles).decode(styles),
-      );
-  } catch (cause) {
-    if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
-  }
-  return null;
-}
-function odfCommonStyles(archive: OfficeArchive): XmlNode[] {
-  const stylesRoot = odfStylesRoot(archive);
-  return stylesRoot ? find(stylesRoot, "office:styles") : [];
-}
-function addOdfStyles(
-  styles: Map<string, XmlNode>,
-  common: XmlNode[],
-  root: XmlNode,
-  families: readonly string[],
-) {
-  for (const [prefix, part] of [
-    ...common.map((part) => ["common", part] as const),
-    ["auto", root] as const,
-  ])
-    for (const style of find(part, "style:style", "office:body")) {
-      const family = style.attrs["style:family"] ?? "";
-      if (families.includes(family) && style.attrs["style:name"])
-        styles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
-    }
 }
 // Writer saves bold, italic, underline and strikethrough as character or paragraph style properties, like RTF's \b, \i, \ul and \strike.
 // Impress keeps a shape's text formatting in its drawing (graphic) style, such as the bold Shapes style,
@@ -168,6 +145,13 @@ function odfStyleMarks(
       "style:text-position",
     ])
       found[key] ??= properties[key]?.trim();
+    // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
+    const face = properties["style:font-name"];
+    found.font ??= (
+      face === undefined
+        ? properties["fo:font-family"]
+        : (styles.get(`font\n${face}`)?.attrs["svg:font-family"] ?? face)
+    )?.trim();
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
   // Writer saves raised and lowered text as "super", "sub" or a signed percentage; "0%" is baseline.
@@ -191,6 +175,8 @@ function odfStyleMarks(
     script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
+    // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as in RTF.
+    symbol: found.font === undefined ? undefined : /^(['"]?)symbol\1$/i.test(found.font),
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -209,36 +195,21 @@ function odfFieldHidden(field: XmlNode): boolean | undefined {
   if (/^true$/i.test(condition)) return true;
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(condition) ? Number(condition) !== 0 : undefined;
 }
-// A frame or note anchored in a paragraph holds its own paragraphs, whose fields do not hide this one.
-function odfParagraphHidden(paragraph: XmlNode): boolean {
-  const ownFields = (parent: XmlNode): XmlNode[] =>
-    parent.children.flatMap((child) =>
-      child.name === "text:hidden-paragraph"
-        ? [child]
-        : child.name === "text:p" || child.name === "text:h"
-          ? []
-          : ownFields(child),
-    );
-  const fields = ownFields(paragraph);
-  return fields.length > 0 && fields.every((field) => odfFieldHidden(field));
-}
-const odfSectionHidden = (node: XmlNode) =>
-  node.name === "text:section" && node.attrs["text:display"]?.trim() === "none";
 async function odfHtml(
   node: XmlNode,
-  archive: OfficeArchive,
+  archive: JSZip,
   listStyles: Map<string, XmlNode>,
   imageAlt = "",
   inRepeatedRow = false,
   list: [string, number] = ["", 0],
   orderedLevel?: XmlNode,
   listEnds = new Map<string, number>(),
-  listIds = new Map<string, number>(),
   hidden = false,
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
   // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
   decorations: readonly ("u" | "s")[] = [],
+  symbol = false,
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
@@ -263,7 +234,7 @@ async function odfHtml(
     return "";
   if (node.name === "#text" || slideField !== undefined)
     return pipe(
-      slideField ?? text(node),
+      slideField ?? (symbol ? symbolText(text(node)) : text(node)),
       escape,
       (value) => (value ? decorate(value) : value),
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
@@ -282,7 +253,19 @@ async function odfHtml(
     if (fieldHidden === false && value !== undefined)
       return hidden ? "" : pipe(value, escape, decorate, boundedMarkup);
   }
-  if ((node.name === "text:p" || node.name === "text:h") && odfParagraphHidden(node)) return "";
+  if (node.name === "text:p" || node.name === "text:h") {
+    // A frame or note anchored here holds its own paragraphs, whose fields do not hide this one.
+    const ownFields = (parent: XmlNode): XmlNode[] =>
+      parent.children.flatMap((child) =>
+        child.name === "text:hidden-paragraph"
+          ? [child]
+          : child.name === "text:p" || child.name === "text:h"
+            ? []
+            : ownFields(child),
+      );
+    const fields = ownFields(node);
+    if (fields.length && fields.every((field) => odfFieldHidden(field))) return "";
+  }
   if (node.name === "text:note") {
     const mark = `<sup>${escape(find(node, "text:note-citation", "text:note-body").map(text).join(""))}</sup>`;
     const [body] = find(node, "text:note-body");
@@ -305,11 +288,14 @@ async function odfHtml(
   if (
     [
       "office:annotation",
+      // Impress saves slide comments in its own namespace and shows them only as markers.
+      "{http://openoffice.org/2009/office}annotation",
       "presentation:notes",
       "svg:title",
       "svg:desc",
       "text:tracked-changes",
       "office:scripts",
+      "text:script",
       "draw:object",
       "draw:object-ole",
       "text:table-of-content-source",
@@ -321,7 +307,7 @@ async function odfHtml(
       "text:bibliography-source",
       "table:covered-table-cell",
     ].includes(node.name) ||
-    odfSectionHidden(node) ||
+    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none") ||
     // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
     ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "") ||
     odfHiddenLayers.has(node.attrs["draw:layer"] ?? "")
@@ -369,27 +355,6 @@ async function odfHtml(
           )
       : undefined;
   const numberingLevel = numberStyle?.attrs["style:num-format"] ? numberStyle : undefined;
-  // A list split by a paragraph continues the one it names, or the last one in its style and level.
-  // Read before the children so a list nested inside this one cannot stand in for the one before it.
-  const odpRun = "\nodp";
-  const styleKey = `${nextList[0]}\n${nextList[1]}`;
-  const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
-  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
-  const continueList = node.attrs["text:continue-list"];
-  const continueNumbering = node.attrs["text:continue-numbering"];
-  const continuedFrom = !numberingLevel
-    ? undefined
-    : continueList !== undefined
-      ? listIds.get(continueList)
-      : continueNumbering === "true"
-        ? listEnds.get(styleKey)
-        : odpList && continueNumbering === undefined
-          ? listEnds.get(odpKey)
-          : undefined;
-  // A list in a table or shape can continue one before it, but its own numbering stays inside,
-  // shared by the table's cells. A list named by its xml:id continues from anywhere.
-  const childListEnds =
-    node.name === "table:table" || node.name.startsWith("draw:") ? new Map(listEnds) : listEnds;
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
@@ -402,6 +367,7 @@ async function odfHtml(
   const drawing = node.name.startsWith("draw:") && node.name !== "draw:text-box";
   const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
   const inherited = drawing ? [] : decorations;
+  const childSymbol = style?.symbol ?? (!drawing && symbol);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -411,6 +377,7 @@ async function odfHtml(
   const inline = paragraph || node.name === "text:span";
   // Impress counts a shape's or table cell's numbered lists as one run, over plain paragraphs, until a bullet
   // list or another number format or start value breaks it.
+  const odpRun = "\nodp";
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
   if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
@@ -426,11 +393,11 @@ async function odfHtml(
       repeatedRow,
       nextList,
       numberingLevel,
-      childListEnds,
-      listIds,
+      listEnds,
       childHidden,
       childScript,
       childDecorations,
+      childSymbol,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -487,6 +454,19 @@ async function odfHtml(
       : tag === "td"
         ? repeat(node.attrs["table:number-columns-repeated"], TABLE_PREVIEW_MAX_COLUMNS)
         : 1;
+  // A list split by a paragraph continues the one it names, or the last one in its style and level.
+  const styleKey = `${nextList[0]}\n${nextList[1]}`;
+  const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
+  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
+  const continueNumbering = node.attrs["text:continue-numbering"];
+  const continueKey =
+    node.attrs["text:continue-list"] ??
+    (continueNumbering === "true"
+      ? styleKey
+      : odpList && continueNumbering === undefined
+        ? odpKey
+        : undefined);
+  const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
   let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
@@ -505,7 +485,7 @@ async function odfHtml(
       endOdpRun();
       listEnds.set(odpKey, last);
     }
-    if (node.attrs["xml:id"]) listIds.set(node.attrs["xml:id"], last);
+    if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
   if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
@@ -533,41 +513,51 @@ async function odfHtml(
   // Writer shows a paragraph with no text as a blank line, but hides one whose text is all hidden;
   // an empty <p> collapses into the margins around it.
   const blank = paragraph && !children && !text(node);
-  const markup = `<${tag}${attributes}>${blank ? "<br>" : content}</${tag}>`;
+  // A line break that ends a paragraph gives it one more, empty line in Writer; a <br> that ends a block draws none.
+  const endsInBreak = paragraph && /<br>(?:<\/(?:span|strong|em|u|s|sub|sup)>)*$/.test(content);
+  const markup = `<${tag}${attributes}>${blank ? "<br>" : endsInBreak ? `${content}<br>` : content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
-// Comments and shapes anchored to a cell float over the sheet, even inside its text; their text
-// is not the cell's value.
-const odsCellAside = (node: XmlNode) =>
-  node.name === "office:annotation" || node.name.startsWith("draw:");
-function odsCellParagraphs(node: XmlNode): XmlNode[] {
-  return node.children.flatMap((child) =>
-    odsCellAside(child) || odfSectionHidden(child)
-      ? []
-      : child.name === "text:p"
-        ? odfParagraphHidden(child)
-          ? []
-          : [child]
-        : odsCellParagraphs(child),
-  );
-}
-function odsParagraphText(node: XmlNode): string {
-  if (odsCellAside(node)) return "";
-  if (node.name === "text:hidden-text") {
-    const fieldHidden = odfFieldHidden(node);
-    const value = node.attrs["text:string-value"];
-    if (fieldHidden) return "";
-    if (fieldHidden === false && value !== undefined) return value;
+// A drawing can contain paragraphs of its own, even when anchored inside cell text.
+function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
+  if (node.name.startsWith("draw:")) return undefined;
+  let children: XmlNode[] | undefined;
+  for (const [index, child] of node.children.entries()) {
+    const content = withoutOdsDrawings(child);
+    if (content !== child) children ??= node.children.slice(0, index);
+    if (content) children?.push(content);
   }
-  if (node.name === "text:ruby-text") {
-    const reading = node.children.map(odsParagraphText).join("");
-    return reading.trim() ? `(${reading})` : "";
-  }
-  return node.children.length ? node.children.map(odsParagraphText).join("") : text(node);
+  return children ? { ...node, children } : node;
 }
-function odsCellText(cell: XmlNode): string {
-  const paragraphs = odsCellParagraphs(cell).map(odsParagraphText);
+// Calc saves a raised or lowered run, such as the 2 of m², as a span with a text style.
+// A nested span's own position, including baseline "0%", overrides its parent's.
+function withOdsScriptNumbers(
+  node: XmlNode,
+  styles: Map<string, XmlNode>,
+  script: "sup" | "sub" | null = null,
+): XmlNode {
+  if (node.name === "#text") {
+    const value = script && scriptNumber(script, node.text);
+    return value ? { ...node, text: value } : node;
+  }
+  const own =
+    node.name === "text:span"
+      ? odfStyleMarks(styles, "text", node.attrs["text:style-name"]).script
+      : undefined;
+  const childScript = own === undefined ? script : own;
+  const children = node.children.map((child) => withOdsScriptNumbers(child, styles, childScript));
+  return children.some((child, index) => child !== node.children[index])
+    ? { ...node, children }
+    : node;
+}
+function odsCellText(cell: XmlNode, styles: Map<string, XmlNode>): string {
+  const paragraphs = cell.children
+    .filter((child) => child.name !== "office:annotation")
+    .map(withoutOdsDrawings)
+    .map((child) => child && withOdsScriptNumbers(child, styles))
+    .flatMap((child) => (!child ? [] : child.name === "text:p" ? [child] : find(child, "text:p")))
+    .map(text);
   return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
 }
 function odsColumnRunEnd(node: XmlNode, start: number): number {
@@ -585,24 +575,30 @@ export type ParsedOdsWorkbook = {
 };
 
 export async function openDocument(
-  archive: OfficeArchive,
+  archive: JSZip,
   kind: "odt" | "ods" | "odp",
 ): Promise<Extract<OfficeWorkerResult, { type: "document" }> | ParsedOdsWorkbook> {
   markupBytes = 0;
   odfNotes.length = 0;
-  const content = archive.get("content.xml");
+  const content = await archive.file("content.xml")?.async("uint8array");
   if (!content?.length) throw new PreviewError({ code: "odf-no-content" });
-  const root = parseXml(
-    typeof content === "string" ? content : officeXmlDecoder(content).decode(content),
-  );
+  const root = parseXml(officeXmlDecoder(content).decode(content));
   if (kind === "ods") {
     const tables = find(root, "table:table");
     if (!tables.length || tables.length > 100) throw new PreviewError({ code: "ods-sheet-count" });
-    const tableStyles = new Map<string, XmlNode>();
-    addOdfStyles(tableStyles, odfCommonStyles(archive), root, ["table"]);
-    const visible = tables.filter(
-      (table) => !odfStyleHidden(tableStyles, "table", table.attrs["table:style-name"]),
-    );
+    const hidden = new Set<string>();
+    const textStyles = new Map<string, XmlNode>();
+    for (const style of find(root, "style:style", "office:body")) {
+      const name = style.attrs["style:name"];
+      if (!name) continue;
+      if (style.attrs["style:family"] === "text") textStyles.set(`auto\ntext\n${name}`, style);
+      if (
+        style.attrs["style:family"] === "table" &&
+        find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false"
+      )
+        hidden.add(name);
+    }
+    const visible = tables.filter((table) => !hidden.has(table.attrs["table:style-name"] ?? ""));
     if (!visible.length) throw new PreviewError({ code: "ods-sheet-count" });
     let cellBytes = 0;
     return {
@@ -649,7 +645,7 @@ export async function openDocument(
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
-            const display = odsCellText(cell);
+            const display = odsCellText(cell, textStyles);
             const value =
               cell.name === "table:covered-table-cell" ||
               // An empty display paragraph is how Calc stores a value its number format hides.
@@ -726,24 +722,48 @@ export async function openDocument(
   const pages = kind === "odp" ? find(root, "draw:page") : find(root, "office:text");
   if (!pages.length || pages.length > 500) throw new PreviewError({ code: "odf-page-count" });
   const listStyles = new Map<string, XmlNode>();
-  const stylesRoot = odfStylesRoot(archive);
-  const named = stylesRoot ? find(stylesRoot, "office:styles") : [];
+  // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
+  let named: XmlNode[] = [];
+  let fontFaces: XmlNode[] = [];
   odfHiddenLayers = new Set();
-  if (kind === "odp" && stylesRoot) {
-    for (const layer of find(stylesRoot, "draw:layer")) {
-      if (
-        layer.attrs["draw:name"] &&
-        ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
-      ) {
-        odfHiddenLayers.add(layer.attrs["draw:name"]);
-      }
+  const styles = await archive.file("styles.xml")?.async("uint8array");
+  try {
+    if (styles?.length) {
+      const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
+      named = find(stylesRoot, "office:styles");
+      fontFaces = find(stylesRoot, "style:font-face");
+      if (kind === "odp")
+        for (const layer of find(stylesRoot, "draw:layer"))
+          if (
+            layer.attrs["draw:name"] &&
+            ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
+          )
+            odfHiddenLayers.add(layer.attrs["draw:name"]);
     }
+  } catch (cause) {
+    if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
   }
   for (const style of [...named, root].flatMap((part) =>
     find(part, "text:list-style", "office:body"),
   ))
     if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
-  addOdfStyles(listStyles, named, root, ["text", "paragraph", "graphic", "presentation"]);
+  for (const face of [...fontFaces, ...find(root, "style:font-face", "office:body")])
+    if (face.attrs["style:name"]) listStyles.set(`font\n${face.attrs["style:name"]}`, face);
+  for (const [prefix, part] of [
+    ...named.map((part) => ["common", part] as const),
+    ["auto", root] as const,
+  ])
+    for (const style of find(part, "style:style", "office:body")) {
+      const family = style.attrs["style:family"];
+      if (
+        (family === "text" ||
+          family === "paragraph" ||
+          family === "graphic" ||
+          family === "presentation") &&
+        style.attrs["style:name"]
+      )
+        listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
+    }
   const rendered = [];
   for (const page of pages) {
     odfSlide = kind === "odp" ? rendered.length + 1 : 0;
@@ -790,147 +810,85 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
     throw new PreviewError({ code: "notebook-unsupported" });
   const metadata = record(notebook.metadata);
   const kernelspec = record(metadata.kernelspec);
-  const languageName = (value: unknown) =>
-    typeof value === "string" ? value.replaceAll(/[^a-z\d+#-]/gi, "").slice(0, 40) : "";
+  const explicitLanguage = [record(metadata.language_info).name, kernelspec.language].find(
+    (value): value is string => typeof value === "string" && value !== "",
+  );
   const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
   // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
   const language =
-    languageName(record(metadata.language_info).name) ||
-    languageName(kernelspec.language) ||
-    (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "text");
+    (
+      explicitLanguage ??
+      (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "")
+    )
+      .replaceAll(/[^a-z\d+#-]/gi, "")
+      .slice(0, 40) || "text";
   const cells: NotebookCell[] = notebook.cells.map((value) => {
     const cell = record(value);
     // Count outputs as shown: consecutive stream records of one name join into one block.
-    const groups = [];
-    for (const group of notebookOutputGroups(
-      Array.isArray(cell.outputs) ? cell.outputs : [],
-      notebookText,
-      NOTEBOOK_TEXT_LIMIT,
-    )) {
-      if (groups.length === 100) throw new PreviewError({ code: "notebook-too-many-outputs" });
-      groups.push(group);
-    }
+    const groups = Array.from(
+      notebookOutputGroups(Array.isArray(cell.outputs) ? cell.outputs : [], notebookText),
+    );
+    if (groups.length > 100) throw new PreviewError({ code: "notebook-too-many-outputs" });
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
-      outputs: groups
-        .map((group) => {
-          if (group.kind === "stream") {
-            return {
-              kind: "text" as const,
-              // The cap applies to the merged stream, not to each saved record of it.
-              text: notebookStreamText(notebookText(group.text), notebookPlainText),
-            };
+      outputs: Array.from(groups, (group) => {
+        if (group.kind === "stream") {
+          return {
+            kind: "text" as const,
+            text: notebookStreamText(group.text),
+          };
+        }
+        const output = record(group.output);
+        const data = record(output.data);
+        for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
+          if (data[mime]) {
+            const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
+            if (base64ImageFits(base64))
+              return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
           }
-          const output = record(group.output);
-          const data = record(output.data);
-          for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
-            if (data[mime]) {
-              const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
-              if (base64ImageFits(base64))
-                return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
-            }
+        }
+        const html = notebookText(data["text/html"]);
+        if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+        const plain = notebookPlainText(notebookText(data["text/plain"]));
+        const trimmedPlain = plain.trim();
+        const plainIsBlank = !trimmedPlain;
+        if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+          if (trimmedPlain === "<IPython.core.display.Markdown object>") {
+            // This Markdown is optional; when oversized, keep the label instead of failing the preview.
+            const raw = notebookText(data["text/markdown"], Infinity);
+            const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
+            if (markdown.trim()) return { kind: "text" as const, text: markdown };
           }
-          const html = notebookText(data["text/html"]);
-          if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
-          // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-          const plain = notebookPlainText(notebookText(data["text/plain"]));
-          const plainIsBlank = !plain.trim();
-          if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-            return { kind: "text" as const, text: plain };
-          }
-          const raw = notebookText(
-            output.text ??
-              (plainIsBlank ? undefined : data["text/plain"]) ??
-              data["text/markdown"] ??
-              tracebackLines(output.traceback),
-          );
-          const text =
-            output.output_type === "stream"
-              ? notebookStreamText(raw, notebookPlainText)
-              : notebookPlainText(raw);
-          if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
-          const summary = [output.ename, output.evalue]
-            .filter((part) => typeof part === "string")
-            .map((part) => notebookPlainText(notebookText(part)))
-            .filter((part) => part.trim().length > 0)
-            .join(": ");
-          return { kind: "text" as const, text: summary };
-        })
-        .filter((output) => output.text.trim().length > 0),
+          return { kind: "text" as const, text: plain };
+        }
+        const raw = notebookText(
+          output.text ??
+            (plainIsBlank ? undefined : data["text/plain"]) ??
+            data["text/markdown"] ??
+            tracebackLines(output.traceback),
+        );
+        const text =
+          output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
+        if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
+        const summary = [output.ename, output.evalue]
+          .filter((part) => typeof part === "string")
+          .map((part) => notebookPlainText(notebookText(part)))
+          .filter((part) => part.trim().length > 0)
+          .join(": ");
+        return { kind: "text" as const, text: summary };
+      }).filter((output) => output.text.trim().length > 0),
     };
   });
   return { type: "notebook", language, cells };
 }
 
-// Characters RTF writes as control symbols (`\~`) and control words (`\emspace`).
-const RTF_CHARACTERS = new Map([
-  ["~", "\u00a0"],
-  ["_", "\u2011"],
-  ["-", "\u00ad"],
-  ["tab", "\t"],
-  ["endash", "–"],
-  // oxlint-disable-next-line onicode/no-em-dash-copy -- Preserve the RTF document's punctuation.
-  ["emdash", "—"],
-  ["bullet", "•"],
-  ["lquote", "‘"],
-  ["rquote", "’"],
-  ["ldblquote", "“"],
-  ["rdblquote", "”"],
-  ["enspace", "\u2002"],
-  ["emspace", "\u2003"],
-  ["qmspace", "\u2005"],
-  ["zwbo", "\u200b"],
-  ["zwnbo", "\u2060"],
-  ["zwnj", "\u200c"],
-  ["zwj", "\u200d"],
-  ["ltrmark", "\u200e"],
-  ["rtlmark", "\u200f"],
-]);
-
-// LibreOffice writes Word's Symbol and Wingdings list bullets as private-use characters, which no
-// system font draws. It does not always name the font in the marker, so the marker decides.
-const RTF_LIST_BULLETS = new Map([
-  [0xf0b7, "\u2022"],
-  [0xf0a7, "\u25aa"],
-]);
-
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
-const RTF_MAC_CYRILLIC = "x-mac-cyrillic";
-
-// Code page decoders set ignoreBOM: each decode reads a text fragment that can begin with a
-// literal U+FEFF.
-const rtfCodePage = (value: number) =>
-  (
-    {
-      0: "windows-1252",
-      866: "ibm866",
-      65001: "utf-8",
-      932: "shift_jis",
-      936: "gbk",
-      949: "euc-kr",
-      950: "big5",
-      874: "windows-874",
-      10000: "macintosh",
-      10007: RTF_MAC_CYRILLIC,
-      20866: "koi8-r",
-      21866: "koi8-u",
-      28591: "iso-8859-1",
-      28592: "iso-8859-2",
-      28593: "iso-8859-3",
-      28594: "iso-8859-4",
-      28595: "iso-8859-5",
-      28596: "iso-8859-6",
-      28597: "iso-8859-7",
-      28598: "iso-8859-8",
-      28599: "iso-8859-9",
-      28603: "iso-8859-13",
-      28605: "iso-8859-15",
-      54936: "gb18030",
-    } as Record<number, string>
-  )[value] ?? `windows-${value}`;
+// Text on either side of these belongs to different paragraphs, cells or pages.
+const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page|footnote)$/;
 
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
@@ -942,12 +900,19 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let state = {
     skip: false,
     nestedTableProperties: false,
-    deleted: false,
-    hiddenText: false,
-    inTable: false,
-    // A text box in a cell resets its paragraphs with \pard but stays on the row.
-    inCell: false,
-    textBox: false,
+    // \v and \deleted written in the run win over its character style's.
+    deleted: undefined as boolean | undefined,
+    hiddenText: undefined as boolean | undefined,
+    styleDeleted: false,
+    styleHidden: false,
+    // The enclosing group's style flags, for a style that sets neither.
+    inheritedDeleted: false,
+    inheritedHidden: false,
+    stylesheet: false,
+    definedStyle: undefined as RtfCharacterStyle | undefined,
+    paragraph: { inTable: false } as RtfParagraph,
+    // A text box in a cell stays in that cell after its own \pard.
+    storyInTable: false,
     pageBreakBefore: false,
     bold: false,
     italic: false,
@@ -959,14 +924,20 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     fontTable: false,
     fontFile: false,
     listText: false,
-    decoder: new TextDecoder("windows-1252"),
+    decoder: new TextDecoder("windows-1252") as RtfDecoder,
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fontCodePages = new Map<number, TextDecoder>();
-  const fonts = new Map<number, TextDecoder>();
+  const characterStyles = new Map<number, RtfCharacterStyle>();
+  const fontCharsets = new Map<number, RtfDecoder>();
+  const fontCodePages = new Map<number, RtfDecoder>();
   // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
   const symbolFonts = new Set<number>();
+  const symbolNamedFonts = new Set<number>();
+  // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
+  let fontName: { depth: number; text: string } | undefined;
+  const symbolCharacter = (code: number) =>
+    symbolNamedFonts.has(state.font) ? symbolGlyph(code) : undefined;
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -975,12 +946,36 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Footnotes follow the page text, as in ODT previews; noteDepth marks the open footnote group.
   let notes = "";
   let noteCount = 0;
-  let openedNotes = 0;
   let noteDepth: number | undefined;
-  // The page text around the open footnote, with the row and text box marks that point into it.
-  const noNoteParent = { html: "", nestedRowEnd: -1, textBoxEnd: -1, softSpace: false };
-  let noteParent = noNoteParent;
+  let noteParent = "";
+  // A table cell's lines share its column, so the row stays on one line.
+  const lineBreak = () => (state.paragraph.inTable ? " " : "<br>");
+  // \pard and \intbl can follow the text they format, so the text before each \line or encoded
+  // line break waits here until its paragraph ends.
+  let heldLines: { html: string; end: string; paragraph: RtfParagraph }[] = [];
+  const holdLine = (end = "<br>") => {
+    heldLines.push({ html, end, paragraph: state.paragraph });
+    // Count each break as a space until its paragraph ends.
+    completedLength += html.length + 1;
+    html = "";
+  };
+  const checkLength = () => {
+    if (completedLength + html.length + run.length > 8 * 1024 * 1024)
+      throw new PreviewError({ code: "rtf-too-much-content" });
+  };
+  const resolveLines = () => {
+    if (!heldLines.length) return;
+    let resolved = "";
+    for (const line of heldLines) {
+      resolved += line.html + (isRtfTableParagraph(line.paragraph) ? " " : line.end);
+      completedLength -= line.html.length + 1;
+    }
+    html = resolved + html;
+    heldLines = [];
+    checkLength();
+  };
   const finishPage = () => {
+    resolveLines();
     if (pages.length >= 500) throw new PreviewError({ code: "rtf-too-many-pages" });
     pages.push({
       title: undefined,
@@ -989,7 +984,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     completedLength += html.length;
     html = notes = "";
     nestedRowEnd = -1;
-    textBoxEnd = -1;
   };
   let nestedRowEnd = -1;
   let run = "";
@@ -1003,55 +997,23 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (html && state.pageBreakBefore) finishPage();
   };
   const endParagraph = () => {
+    resolveLines();
     if (noteDepth === undefined) paragraphStarted = false;
   };
-  const hidden = () => state.skip || state.deleted || state.hiddenText;
-  const onRow = () => state.inTable || state.inCell;
-  // A table cell's lines share its column, so the row stays on one line.
-  const lineBreak = () => (onRow() ? " " : "<br>");
-  // A text box holds its own paragraphs: its edges start a line, or space it from text on a row.
-  let softSpace = false;
-  // Where a text box ended its line, so a paragraph mark right after it adds no blank line.
-  let textBoxEnd = -1;
-  const textBoxEdge = (closing = false) => {
-    if (hidden()) return;
-    if (onRow()) softSpace = true;
-    else {
-      if (html && !html.endsWith("<br>")) html += "<br>";
-      if (closing) textBoxEnd = html.length;
-    }
-  };
-  // Only the first paragraph mark after a text box is the one the box already ended.
-  const paragraphMark = () => {
-    startParagraph();
-    if (html.length === textBoxEnd) textBoxEnd = -1;
-    else html += lineBreak();
-    endParagraph();
-  };
+  const hidden = (run = state) =>
+    run.skip || (run.deleted ?? run.styleDeleted) || (run.hiddenText ?? run.styleHidden);
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
   const decodeBytes = () => {
     if (!encodedLength) return;
-    const decoder = fontCodePages.get(state.font) ?? fonts.get(state.font) ?? state.decoder;
-    const text = decoder.decode(encoded.subarray(0, encodedLength));
-    // Microsoft CP10007 and the browser's Mac Cyrillic decoder differ at three byte values.
-    run += escape(
-      decoder.encoding === RTF_MAC_CYRILLIC
-        ? text.replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤")
-        : text,
-    );
+    const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
+    run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
     encodedLength = 0;
-  };
-  const checkSize = () => {
-    if (completedLength + noteParent.html.length + html.length + run.length > 8 * 1024 * 1024)
-      throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const flush = () => {
     decodeBytes();
-    checkSize();
+    checkLength();
     if (!run) return;
-    if (softSpace && /^\S/.test(run) && html && !/(?:\s|<br>)$/.test(html)) html += " ";
-    softSpace = false;
     let span = run;
     if (state.bold) span = `<strong>${span}</strong>`;
     if (state.italic) span = `<em>${span}</em>`;
@@ -1068,14 +1030,27 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     }
     if (skip) return;
     startParagraph();
+    if (value === "\n" || value === "\r") {
+      flush();
+      holdLine(value);
+      return;
+    }
     decodeBytes();
     run += escape(value);
-    checkSize();
+    checkLength();
   };
   const emitByte = (value: number) => {
+    if (state.fontTable && fontName?.depth === stack.length) {
+      if (value !== 0x3b) fontName.text += String.fromCharCode(value);
+      else {
+        if (fontName.text.trim().toLowerCase() === "symbol") symbolNamedFonts.add(state.font);
+        fontName = undefined;
+      }
+    }
     const bullet =
       state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
     if (bullet) emit(bullet);
+    else if (value === 10 || value === 13) emit(String.fromCharCode(value));
     else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
@@ -1083,14 +1058,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     }
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
-  // Control words are case-sensitive: \*\FOOTNOTE is an unknown destination, so it is skipped.
-  const keptDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![a-zA-Z])/y;
+  // OpenOffice and StarWriter star the character style of a text run: {\*\cs7 text}.
+  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|footnote)(?![A-Za-z])|cs-?\d)/y;
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
+  const dropDownChoice = rtfDropDownChoices(source);
+  let shownEntry: number | undefined;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1106,6 +1083,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const enterGroup = () => {
     if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
     stack.push({ ...state });
+    state.paragraph = { inTable: state.paragraph.inTable };
+    state.definedStyle = undefined;
+    state.inheritedDeleted = state.styleDeleted;
+    state.inheritedHidden = state.styleHidden;
   };
   for (let i = 0; i < source.length;) {
     const char = source[i++];
@@ -1120,17 +1101,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       flush();
       fallback = 0;
       if (noteDepth === stack.length) {
+        resolveLines();
         notes += `<p data-rtf-whitespace>${html}</p>`;
         completedLength += html.length;
-        ({ html, nestedRowEnd, textBoxEnd, softSpace } = noteParent);
-        noteParent = noNoteParent;
+        html = noteParent;
         noteDepth = undefined;
       }
       const parent = stack.pop();
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
-      const textBox = state.textBox;
+      closeRtfParagraph(state.paragraph, parent.paragraph);
       state = parent;
-      if (textBox && !state.textBox) textBoxEdge(true);
     } else if (char === "\\") {
       const next = source[i];
       if (next === "'") {
@@ -1140,32 +1120,34 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         emitByte(Number.parseInt(hex, 16));
         continue;
       }
-      // An escaped character can be the trail byte of a double-byte character.
-      if (next === "\\" || next === "{" || next === "}") {
-        i++;
-        emitByte(next.charCodeAt(0));
-        continue;
-      }
       // \u, \uc and skipped fallbacks change no formatting, so a character written as two \u
       // words stays in one run.
       if (fallback === 0 && !/^uc?-?\d/.test(source.slice(i, i + 4))) flush();
-      if (next === "*") {
-        // Optional destinations are skipped, but a text box or footnote keeps its text there.
-        keptDestination.lastIndex = i;
-        const keep = keptDestination.test(source);
+      if (next === "\\" || next === "{" || next === "}") {
         i++;
-        if (fallback > 0) fallback--;
-        else if (!keep) state.skip = true;
+        emit(next);
+        continue;
+      }
+      if (next === "*") {
+        // Shape instructions are an optional destination, but a text box keeps its text there.
+        keptOptionalDestination.lastIndex = i;
+        if (!keptOptionalDestination.test(source)) state.skip = true;
+        i++;
         continue;
       }
       const match = /^([a-z]+)(-?\d+)? ?/i.exec(source.slice(i));
       if (!match) {
-        const character = RTF_CHARACTERS.get(next!);
+        const character = next === "-" ? "\u00ad" : RTF_CHARACTERS.get(next!);
         if (character) emit(character);
-        // Any control symbol is one character of a Unicode fallback.
-        else if (fallback > 0) fallback--;
         // A backslash before a line break is \par; TextEdit ends paragraphs this way.
-        else if ((next === "\n" || next === "\r") && !hidden()) paragraphMark();
+        else if (next === "\n" || next === "\r") {
+          if (fallback > 0) fallback--;
+          else if (!hidden()) {
+            startParagraph();
+            html += lineBreak();
+            endParagraph();
+          }
+        }
         i++;
         continue;
       }
@@ -1181,6 +1163,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         fallback--;
         continue;
       }
+      if (RTF_LINE_SCOPE_END.test(word!) && (!state.skip || state.nestedTableProperties))
+        resolveLines();
       if (word === "fonttbl") {
         state.fontTable = true;
         state.skip = true;
@@ -1188,34 +1172,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "f") {
         state.font = arg;
         if (state.fontTable) {
+          fontCharsets.delete(arg);
           fontCodePages.delete(arg);
-          fonts.delete(arg);
           symbolFonts.delete(arg);
+          symbolNamedFonts.delete(arg);
+          fontName = { depth: stack.length, text: "" };
         }
       } else if (word === "fcharset" && state.fontTable) {
-        const label = (
-          {
-            0: "windows-1252",
-            77: "macintosh",
-            89: RTF_MAC_CYRILLIC,
-            128: "shift_jis",
-            129: "euc-kr",
-            134: "gbk",
-            136: "big5",
-            161: "windows-1253",
-            162: "windows-1254",
-            163: "windows-1258",
-            177: "windows-1255",
-            178: "windows-1256",
-            186: "windows-1257",
-            204: "windows-1251",
-            222: "windows-874",
-            238: "windows-1250",
-            255: "ibm866",
-          } as Record<number, string>
-        )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
-        else if (arg === 1) fonts.delete(state.font);
+        const fontDecoder = rtfFontDecoder(arg);
+        if (fontDecoder) fontCharsets.set(state.font, fontDecoder);
+        else if (arg === 1) fontCharsets.delete(state.font);
         else if (arg === 2) symbolFonts.add(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
@@ -1225,23 +1191,24 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           enterGroup();
           i = body;
         }
-      } else if (word === "cpg" && state.fontTable && !state.fontFile && arg !== 0) {
-        try {
-          fontCodePages.set(state.font, new TextDecoder(rtfCodePage(arg), { ignoreBOM: true }));
-        } catch {
-          // An unsupported font code page leaves the font's \fcharset in effect.
-        }
+      } else if (word === "cpg" && state.fontTable && !state.fontFile) {
+        const fontDecoder = rtfCodePageDecoder(arg);
+        if (fontDecoder) fontCodePages.set(state.font, fontDecoder);
       } else if (word === "fldinst") {
         state.skip = true;
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
         const button = macroButtonHeader.exec(source.slice(i, i + 4096));
         const field = stack.at(-1);
-        if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+        if (button && field && !hidden(field)) {
           startParagraph();
           decodeBytes();
           state.skip = false;
           i += button[0].length;
-        }
+        } else if (field && !hidden(field)) shownEntry = dropDownChoice(i);
+      } else if (word === "ffl" && i === shownEntry) {
+        // A drop-down form field with no cached result shows the entry its instruction picks.
+        decodeBytes();
+        state.skip = false;
       } else if (
         [
           "colortbl",
@@ -1265,15 +1232,25 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "datastore",
           "themedata",
         ].includes(word!)
-      )
+      ) {
         state.skip = true;
-      else if (word === "mac") state.decoder = new TextDecoder("macintosh");
-      else if (word === "ansicpg") {
-        try {
-          state.decoder = new TextDecoder(rtfCodePage(arg), { ignoreBOM: true });
-        } catch {
-          throw new PreviewError({ code: "rtf-code-page" });
+        if (word === "stylesheet") state.stylesheet = true;
+      } else if (word === "cs" && match[2] !== undefined) {
+        if (state.stylesheet) characterStyles.set(arg, (state.definedStyle = {}));
+        else {
+          state.styleDeleted =
+            rtfStyleFlag(characterStyles, arg, "deleted") ?? state.inheritedDeleted;
+          state.styleHidden =
+            rtfStyleFlag(characterStyles, arg, "hiddenText") ?? state.inheritedHidden;
         }
+      } else if (word === "sbasedon" && state.definedStyle) state.definedStyle.basedOn = arg;
+      else if (word === "mac") state.decoder = new TextDecoder("macintosh");
+      else if (word === "pc") state.decoder = rtfCodePageDecoder(437)!;
+      else if (word === "pca") state.decoder = rtfCodePageDecoder(850)!;
+      else if (word === "ansicpg") {
+        const documentDecoder = rtfCodePageDecoder(arg);
+        if (!documentDecoder) throw new PreviewError({ code: "rtf-code-page" });
+        state.decoder = documentDecoder;
       } else if (word === "b") state.bold = arg !== 0;
       else if (word === "i") state.italic = arg !== 0;
       else if (RTF_UNDERLINE_WORD.test(word!)) state.underline = arg !== 0;
@@ -1285,21 +1262,25 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // \up and \dn raise or lower by half-points; LibreOffice writes them for x² and H₂O.
       else if (word === "up" || word === "dn")
         state.script = arg === 0 ? null : word === "up" ? "sup" : "sub";
-      else if (word === "deleted") state.deleted = arg !== 0;
-      else if (word === "v") state.hiddenText = arg !== 0;
+      else if (word === "deleted") (state.definedStyle ?? state).deleted = arg !== 0;
+      else if (word === "v") (state.definedStyle ?? state).hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
       else if (word === "intbl" || word === "pard") {
-        state.inTable = word === "intbl" && arg !== 0;
+        state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
       } else if (word === "shptxt") {
-        state.inCell ||= state.inTable;
-        state.textBox = true;
-        textBoxEdge();
-      } else if (word === "plain")
+        state.paragraph.textBox = true;
+        state.storyInTable = state.paragraph.inTable;
+      } else if (word === "plain") {
+        if (state.definedStyle) state.definedStyle.deleted = state.definedStyle.hiddenText = false;
         state = {
           ...state,
-          deleted: false,
-          hiddenText: false,
+          deleted: undefined,
+          hiddenText: undefined,
+          styleDeleted: false,
+          styleHidden: false,
+          inheritedDeleted: false,
+          inheritedHidden: false,
           bold: false,
           italic: false,
           underline: false,
@@ -1307,7 +1288,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           script: null,
           font: defaultFont,
         };
-      else if (word === "uc") state.uc = Math.max(0, arg);
+      } else if (word === "uc") state.uc = Math.max(0, arg);
       // WordPad and older Word versions write list markers as \pntext.
       else if (word === "listtext" || word === "pntext") state.listText = true;
       else if (word === "u") {
@@ -1315,26 +1296,26 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
         if (code !== 0x2028 && code !== 0x2029)
-          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
+          emit(
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+              symbolCharacter(code) ||
+              String.fromCharCode(code),
+          );
         else if (!hidden()) {
           flush();
           startParagraph();
-          html += lineBreak();
-          if (arg === 0x2029) endParagraph();
+          if (code === 0x2028) holdLine();
+          else {
+            html += lineBreak();
+            endParagraph();
+          }
         }
         fallback = state.uc;
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
         else {
-          // The note's text sits below the page, apart from the table row that cites it.
-          noteParent = { html, nestedRowEnd, textBoxEnd, softSpace };
-          noteDepth = stack.length;
-          html = "";
-          nestedRowEnd = textBoxEnd = -1;
-          softSpace = false;
-          // A note without a citation in the text still takes the next number.
-          noteCount = Math.max(noteCount, ++openedNotes);
-          state = { ...state, inTable: false, inCell: false };
+          [noteDepth, noteParent, html] = [stack.length, html, ""];
+          state.paragraph.inTable = state.storyInTable = false;
         }
       } else if (word === "chftn" && !hidden()) {
         startParagraph();
@@ -1355,10 +1336,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         else html += "<br>";
         nestedRowEnd = -1;
         endParagraph();
-      } else if (!hidden() && word === "par") paragraphMark();
-      else if (!hidden() && word === "line") {
+      } else if (!hidden() && word === "line") {
+        startParagraph();
+        holdLine();
+      } else if (!hidden() && word === "par") {
         startParagraph();
         html += lineBreak();
+        endParagraph();
       }
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
       // A footnote has no page of its own, so its \page is one of these breaks.
@@ -1366,13 +1350,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (html && !html.endsWith("<br>")) html += "<br>";
         endParagraph();
       } else {
-        const character = RTF_CHARACTERS.get(word!);
+        const character = RTF_TAB.test(word!) ? "\t" : RTF_CHARACTERS.get(word!);
         if (character) emit(character);
       }
     } else if (char !== "\r" && char !== "\n" && char) emitByte(char.charCodeAt(0));
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();
+  resolveLines();
   if (html || notes || !pages.length) finishPage();
   return { type: "document", navigation: "page", pages };
 }

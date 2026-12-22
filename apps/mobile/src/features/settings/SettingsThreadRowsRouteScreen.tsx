@@ -43,9 +43,8 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@onicode/client-runtime/relative-time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { NO_PROJECT_ICON_FALLBACKS } from "../../state/project-icon-fallbacks";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -91,7 +90,7 @@ function useSampleChipContent(): ThreadRowItemContent {
     titleClassName: "text-base font-oni-medium text-foreground",
     project: {
       title: "onicode",
-      projectIcon: { kind: "monogram", text: "ON", color: "blue" },
+      projectIcon: { kind: "monogram", text: "Onicode", color: "blue" },
       workspaceRoot: null,
       faviconPath: null,
     },
@@ -122,7 +121,11 @@ function useSampleChipContent(): ThreadRowItemContent {
       nameLabel: null,
     },
     subagents: 2,
-    timeLabel: relativeTime(new Date(SAMPLE_NOW - 3 * HOUR).toISOString(), SAMPLE_NOW, m),
+    timeLabel: formatCompactRelativeTime(
+      new Date(SAMPLE_NOW - 3 * HOUR).toISOString(),
+      m,
+      SAMPLE_NOW,
+    ),
     metrics,
     tone: {
       text: "text-foreground-tertiary",
@@ -379,15 +382,15 @@ export function SettingsThreadRowsRouteScreen() {
                   variant="card"
                   pinned={sample.pinned}
                   wokeAt={sample.wokeAt}
-                  timeLabel={relativeTime(
+                  timeLabel={formatCompactRelativeTime(
                     resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                    previewNow,
                     m,
+                    previewNow,
                   )}
                   snoozePresetMinute={undefined}
                   resolvedSnoozePresets={undefined}
                   project={sample.project}
-                  projectIconFallbacks={NO_PROJECT_ICON_FALLBACKS}
+                  projectIconFallbacks={undefined}
                   providers={previewProviders}
                   providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}
                   environmentLabel={
@@ -423,6 +426,7 @@ export function SettingsThreadRowsRouteScreen() {
                   titleRegenerationSupported={false}
                   canOperateThread={false}
                   triageOnly={false}
+                  canShareWithGuest={false}
                   canMoveThreads={false}
                   onSwipeableWillOpen={noop}
                   onSwipeableClose={noop}

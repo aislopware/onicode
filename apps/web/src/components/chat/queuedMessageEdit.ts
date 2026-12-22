@@ -1,19 +1,19 @@
 import { resolveQueuedEditExit } from "@onicode/client-runtime/queued-run-edit";
-import {
-  type ChatAttachment,
-  type ChatFileAttachment,
-  type ChatImageAttachment,
-  type ComposerContextId,
-  type ComposerContextRecord,
-  type EnvironmentId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type ResponseContextRecord,
+import type {
+  ChatAttachment,
+  ChatFileAttachment,
+  ChatImageAttachment,
+  ComposerContextId,
+  ComposerContextRecord,
+  EnvironmentId,
+  ModelSelection,
+  OrchestrationMessageContext,
+  ResponseContextRecord,
 } from "@onicode/contracts";
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -21,12 +21,13 @@ import {
 } from "../../composerDraftStore";
 import { getMessages, msg } from "gt-react";
 
+import { movePendingKeys } from "./pendingKeys";
 import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
 import {
   attachmentContextRecord,
   isSameComposerContextPayload,
 } from "../../lib/composerContextRecords";
-import { removeInlineContextReference } from "../../lib/composerContextReferences";
+import { removeInlineContextReference } from "@onicode/client-runtime/composer-editor/inline-context-references";
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,
@@ -85,22 +86,6 @@ export function matchRestorableQueuedAttachment(input: {
   return { attachment: match.attachment, contextId };
 }
 
-/** Counts the queued attachments one paste restores, which the edit shows once it re-renders. */
-export function trackPastedRestores() {
-  const restored = new Set<string>();
-  const hasRoom = (reserved: number) =>
-    reserved + restored.size < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
-  return {
-    hasRoom,
-    /** Whether the attachment fits the message's limit; more chips of it take no more slots. */
-    restore: (attachment: Pick<ChatAttachment, "id">, reserved: number) => {
-      if (!restored.has(attachment.id) && !hasRoom(reserved)) return false;
-      restored.add(attachment.id);
-      return true;
-    },
-  };
-}
-
 export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
   discardComposerDraftContent(target);
   useComposerDraftStore.getState().clearDraftThread(target);
@@ -145,6 +130,11 @@ export function recoverQueuedMessageEdit(input: {
       composerDraftHasUserContent(recoveredDraft) &&
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
+  // Keys can join an occupied draft without copying the original queued message back into it.
+  const movedKeys = movePendingKeys(
+    composerTargetKey(input.editTarget),
+    composerTargetKey(input.threadTarget),
+  );
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
@@ -160,7 +150,7 @@ export function recoverQueuedMessageEdit(input: {
   } else {
     discardQueuedEditDraft(input.editTarget);
   }
-  return recovery;
+  return movedKeys && recovery === "clean" ? "kept" : recovery;
 }
 
 export async function prepareQueuedEditAttachments(input: {

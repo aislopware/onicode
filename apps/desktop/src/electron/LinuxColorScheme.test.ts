@@ -1,5 +1,5 @@
 import * as NodeEvents from "node:events";
-import { DBusError, Message, MessageType, Variant, type MessageBus } from "@particle/dbus-next";
+import { DBusError, Message, MessageType, Variant, type MessageBus } from "dbus-next";
 import { expect, it, vi } from "vite-plus/test";
 
 import { watchLinuxColorScheme, type LinuxColorScheme } from "./LinuxColorScheme.ts";

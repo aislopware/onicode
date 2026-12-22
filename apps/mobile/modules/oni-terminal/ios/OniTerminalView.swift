@@ -156,60 +156,44 @@ private final class TerminalInputField: UITextField {
   }
 }
 
-private extension UInt32 {
-  /// Parses `#RRGGBB` or `#AARRGGBB` into the core's opaque ARGB.
-  init?(terminalHex value: String) {
-    var hex = Substring(value.trimmingCharacters(in: .whitespaces))
-    if hex.hasPrefix("#") { hex = hex.dropFirst() }
-    guard hex.count == 6 || hex.count == 8, let parsed = UInt32(hex, radix: 16) else { return nil }
-    self = 0xFF00_0000 | (parsed & 0xFF_FFFF)
-  }
-}
-
 private extension UIColor {
-  convenience init(argb: UInt32) {
+  convenience init(hexString: String) {
+    let sanitized = hexString.replacingOccurrences(of: "#", with: "")
+    let value = Int(sanitized, radix: 16) ?? 0
     self.init(
-      red: CGFloat((argb >> 16) & 0xFF) / 255,
-      green: CGFloat((argb >> 8) & 0xFF) / 255,
-      blue: CGFloat(argb & 0xFF) / 255,
-      alpha: 1)
+      red: CGFloat((value >> 16) & 0xFF) / 255,
+      green: CGFloat((value >> 8) & 0xFF) / 255,
+      blue: CGFloat(value & 0xFF) / 255,
+      alpha: 1
+    )
   }
 }
 
-private extension String {
-  init(terminalBytes bytes: OniTerminalBytes) {
-    guard let data = bytes.data else {
-      self = ""
-      return
-    }
-    self = String(bytes: UnsafeBufferPointer(start: data, count: bytes.len), encoding: .utf8) ?? ""
-  }
-}
-
-/// The libghostty-vt terminal surface (via cpp/oni_terminal_core.h); mirrors Android's OniTerminalView.kt.
 public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInteractionDelegate {
-  private let canvas = TerminalCanvasView(fontSize: 10)
+  private static let minimumVerticalScrollStepPoints: CGFloat = 18
+  private static let verticalScrollStepMultiplier: CGFloat = 1.15
+
+  private let terminalViewport = VTTerminalViewport()
+
   private let inputField = TerminalInputField()
   private let focusTapGesture = UITapGestureRecognizer()
+  private let scrollPanGesture = UIPanGestureRecognizer()
   private let editMenuGesture = UILongPressGestureRecognizer()
   private lazy var editMenuInteraction = UIEditMenuInteraction(delegate: self)
-  private var terminal: OpaquePointer?
-  private var fedBuffer = ""
+  private var lastViewportSize: CGSize = .zero
+  private var lastContentScale: CGFloat = 0
+  private var lastReportedGrid: (cols: Int, rows: Int)?
+  private var lastAppliedBuffer = ""
   private var streamedOutput: TerminalOutputBuffer?
-  private var grid = (cols: 0, rows: 0)
-  private var cellPixels = (width: 0, height: 0)
-  private var measuredGrid = (cols: 0, rows: 0)
-  private var renderScheduled = false
+  private var pendingVerticalScrollPoints: CGFloat = 0
   private var menuText: String?
   // The keyboard stops repeating a held delete once nothing precedes the caret, so the field
   // always starts with this invisible character; deleting it sends DEL and puts it back.
   fileprivate static let inputSentinel = "\u{200B}"
   private var sentInput = ""
-  private var foregroundColorValue: UInt32 = 0xFFD1_D5DA
-  private var backgroundColorValue: UInt32 = 0xFF24_292E
-  private var cursorColorValue: UInt32 = 0xFF00_9FFF
-  private var cursorTextColorValue: UInt32?
-  private var paletteColors: [UInt32] = []
+
+  private var surfaceCreationFailed = false
+  private var backgroundColorValue = UIColor(hexString: "#24292e")
 
   let onInput = EventDispatcher()
   let onResize = EventDispatcher()
@@ -218,7 +202,18 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
   var captureRequest: Double = 0 {
     didSet {
       guard captureRequest > 0, captureRequest != oldValue else { return }
-      onCapture(["text": captureText()])
+      let text = readViewportText() ?? ""
+      // Android joins snapshot rows with "\n" and trims each row's trailing whitespace, so do
+      // the same here: identical terminal content must capture identically on both platforms.
+      let normalized = text.split(separator: "\n", omittingEmptySubsequences: false)
+        .map { row -> String in
+          var line = String(row)
+          // Kotlin's trimEnd only strips ASCII whitespace; match it exactly.
+          while let last = line.last, last.isASCII && last.isWhitespace { line.removeLast() }
+          return line
+        }
+        .joined(separator: "\n")
+      onCapture(["text": normalized])
     }
   }
 
@@ -226,7 +221,7 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     didSet {
       accessibilityIdentifier = "oni-terminal-\(terminalKey)"
       if oldValue != terminalKey {
-        recreateTerminal()
+        resetSurface()
       }
     }
   }
@@ -236,32 +231,26 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
   // previous grid.
   var initialBuffer: String = "" {
     didSet {
-      guard oldValue != initialBuffer else { return }
       hasPendingBuffer = true
     }
   }
   private var hasPendingBuffer = false
 
   // The PTY grid shared by every attached client, or empty before the server reports one.
-  // The terminal draws this grid, clamped to the view's own fit (the server's grid lags a
-  // local resize, and read-only observers never constrain it), so its wrapping and cursor
-  // match the PTY; the view's own fit still goes out through onResize.
+  // The surface draws this grid so its wrapping and cursor match the PTY; the view's own
+  // fit still goes out through onResize.
   var sharedGrid: [Int] = [] {
     didSet {
       guard oldValue != sharedGrid else { return }
-      applyGrid()
+      resizeSurface()
     }
   }
-
-  /// Copy of the text selection screen in the app's language; English where missing.
-  var labels: [String: String] = [:]
 
   var fontSize: CGFloat = 10 {
     didSet {
       guard oldValue != fontSize else { return }
       inputField.font = terminalMonoFont(family: fontFamily, size: max(fontSize, 13))
-      canvas.fontSize = fontSize
-      emitResize()
+      applyConfigInPlace()
     }
   }
 
@@ -270,8 +259,7 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     didSet {
       guard oldValue != fontFamily else { return }
       inputField.font = terminalMonoFont(family: fontFamily, size: max(fontSize, 13))
-      canvas.fontFamily = fontFamily
-      emitResize()
+      applyConfigInPlace()
     }
   }
 
@@ -303,40 +291,45 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     }
   }
 
-  // The core derives the reported color scheme from the background, as on Android.
+  // Colors arrive through themeConfig and the hex props; the scheme stays for contract parity.
   var appearanceScheme: String = "dark"
 
   var themeConfig: String = "" {
     didSet {
       guard oldValue != themeConfig else { return }
-      parseThemeConfig(themeConfig)
-      applyTheme()
+      applyConfigInPlace()
     }
   }
 
   var backgroundColorHex: String = "#24292e" {
     didSet {
-      backgroundColorValue = UInt32(terminalHex: backgroundColorHex) ?? backgroundColorValue
+      backgroundColorValue = UIColor(hexString: backgroundColorHex)
       applyTheme()
     }
   }
 
   var foregroundColorHex: String = "#d1d5da" {
     didSet {
-      foregroundColorValue = UInt32(terminalHex: foregroundColorHex) ?? foregroundColorValue
-      applyTheme()
+      updateVTTheme()
     }
   }
-
   var mutedForegroundColorHex: String = "#959da5"
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
-    clipsToBounds = true
-
-    canvas.onScrollRows = { [weak self] rows, col, row in
-      self?.scrollRows(rows, col: col, row: row)
+    terminalViewport.onReply = { [weak self] reply in
+      self?.emitInput(reply, fromUser: false)
     }
+
+    applyTheme()
+    clipsToBounds = true
+    // The real scale arrives with the window; layoutSubviews corrects it.
+    contentScaleFactor = traitCollection.displayScale
+
+    terminalViewport.clipsToBounds = true
+    terminalViewport.contentScaleFactor = contentScaleFactor
+    terminalViewport.translatesAutoresizingMaskIntoConstraints = false
+    terminalViewport.isUserInteractionEnabled = true
 
     inputField.delegate = self
     inputField.backgroundColor = UIColor.clear
@@ -371,37 +364,52 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     }
 
     focusTapGesture.addTarget(self, action: #selector(handleViewportTap))
-    canvas.addGestureRecognizer(focusTapGesture)
+    terminalViewport.addGestureRecognizer(focusTapGesture)
+    scrollPanGesture.addTarget(self, action: #selector(handleViewportPan(_:)))
+    scrollPanGesture.maximumNumberOfTouches = 1
+    scrollPanGesture.cancelsTouchesInView = false
+    terminalViewport.addGestureRecognizer(scrollPanGesture)
     editMenuGesture.addTarget(self, action: #selector(handleViewportLongPress(_:)))
-    canvas.addGestureRecognizer(editMenuGesture)
-    canvas.addInteraction(editMenuInteraction)
+    terminalViewport.addGestureRecognizer(editMenuGesture)
+    terminalViewport.addInteraction(editMenuInteraction)
     focusTapGesture.require(toFail: editMenuGesture)
 
-    addSubview(canvas)
+    addSubview(terminalViewport)
     addSubview(inputField)
 
     NSLayoutConstraint.activate([
+      terminalViewport.leadingAnchor.constraint(equalTo: leadingAnchor),
+      terminalViewport.trailingAnchor.constraint(equalTo: trailingAnchor),
+      terminalViewport.topAnchor.constraint(equalTo: topAnchor),
+      terminalViewport.bottomAnchor.constraint(equalTo: bottomAnchor),
+
       inputField.trailingAnchor.constraint(equalTo: trailingAnchor),
       inputField.topAnchor.constraint(equalTo: bottomAnchor, constant: 8),
       inputField.widthAnchor.constraint(equalToConstant: 1),
       inputField.heightAnchor.constraint(equalToConstant: 1),
     ])
-    applyTheme()
   }
 
   deinit {
-    if let terminal {
-      oni_terminal_destroy(terminal)
-    }
+    destroySurface()
   }
 
   public override func layoutSubviews() {
     super.layoutSubviews()
-    canvas.frame = bounds
-    // The trait collection follows the scene the view is in, which matters once
-    // iPhone apps run resizable and on external displays; UIScreen.main does not.
-    canvas.updateScale(traitCollection.displayScale)
-    emitResize()
+    updateContentScale()
+
+    let viewportSize = terminalViewport.bounds.size
+    if !hasSurface {
+      createSurfaceIfPossible()
+    }
+
+    guard viewportSize != lastViewportSize || contentScaleFactor != lastContentScale else {
+      return
+    }
+
+    lastViewportSize = viewportSize
+    lastContentScale = contentScaleFactor
+    resizeSurface()
   }
 
   public override func didMoveToWindow() {
@@ -433,243 +441,85 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     return false
   }
 
-  // MARK: Terminal lifecycle
-
-  private func emitResize() {
-    guard bounds.width > 0, bounds.height > 0 else { return }
-    let usable = canvas.usableSize
-    let cols = min(max(Int(usable.width / canvas.fonts.cellWidth), 2), 400)
-    let rows = min(max(Int(usable.height / canvas.fonts.cellHeight), 2), 200)
-    if cols != measuredGrid.cols || rows != measuredGrid.rows {
-      measuredGrid = (cols, rows)
-      onResize(["cols": cols, "rows": rows])
-    }
-    applyGrid()
-  }
-
-  private func applyGrid() {
-    guard measuredGrid.cols > 0, measuredGrid.rows > 0 else { return }
-    let shared = sharedGrid.count == 2 && sharedGrid[0] > 0 && sharedGrid[1] > 0 ? sharedGrid : nil
-    let nextGrid = (
-      cols: min(shared?[0] ?? measuredGrid.cols, measuredGrid.cols),
-      rows: min(shared?[1] ?? measuredGrid.rows, measuredGrid.rows)
-    )
-    let scale = canvas.contentScaleFactor
-    let nextCell = (
-      width: Int((canvas.fonts.cellWidth * scale).rounded()),
-      height: Int((canvas.fonts.cellHeight * scale).rounded())
-    )
-    if nextGrid == grid, nextCell == cellPixels, terminal != nil { return }
-    grid = nextGrid
-    cellPixels = nextCell
-    if let terminal {
-      emitResponse(
-        oni_terminal_resize(
-          terminal, Int32(grid.cols), Int32(grid.rows), Int32(cellPixels.width), Int32(cellPixels.height)))
-    } else {
-      createTerminal()
-    }
-    if !hasPendingBuffer { feedPendingBuffer() }
-    scheduleRender()
-  }
-
-  private func createTerminal() {
-    guard terminal == nil, grid.cols > 0, grid.rows > 0 else { return }
-    terminal = withTheme { theme in
-      oni_terminal_create(
-        Int32(grid.cols), Int32(grid.rows), Int32(cellPixels.width), Int32(cellPixels.height), theme)
-    }
-    fedBuffer = ""
-    if let streamedOutput {
-      feed(streamedOutput.data)
-    }
-  }
-
-  private func recreateTerminal() {
-    guard terminal != nil else { return }
-    destroyTerminal()
-    createTerminal()
-    if !hasPendingBuffer { feedPendingBuffer() }
-    scheduleRender()
-  }
-
-  private func destroyTerminal() {
-    guard let terminal else { return }
-    oni_terminal_destroy(terminal)
-    self.terminal = nil
-    fedBuffer = ""
-  }
-
-  func applyPendingBuffer() {
-    guard hasPendingBuffer else { return }
-    hasPendingBuffer = false
-    feedPendingBuffer()
-  }
-
-  private func feedPendingBuffer() {
-    guard streamedOutput == nil, terminal != nil, initialBuffer != fedBuffer else { return }
-    if !initialBuffer.utf8.starts(with: fedBuffer.utf8) {
-      recreateTerminal()
-      guard terminal != nil else { return }
-    }
-    let suffix = initialBuffer.utf8.dropFirst(fedBuffer.utf8.count)
-    if !suffix.isEmpty {
-      feed(Data(suffix))
-    }
-    fedBuffer = initialBuffer
-    scheduleRender()
-  }
-
-  func writeOutput(_ data: String, reset: Bool) {
-    let output = streamedOutput ?? TerminalOutputBuffer()
-    let bytes = Data(data.utf8)
-    output.write(bytes, reset: reset)
-    streamedOutput = output
-    if reset {
-      recreateTerminal()
-    } else if terminal != nil {
-      feed(bytes)
-      scheduleRender()
-    }
-  }
-
-  private func feed(_ data: Data) {
-    guard let terminal, !data.isEmpty else { return }
-    let response = data.withUnsafeBytes { buffer in
-      oni_terminal_feed(terminal, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count)
-    }
-    emitResponse(response)
-  }
-
-  private func scrollRows(_ rows: Int, col: Int, row: Int) {
-    guard let terminal else { return }
-    emitResponse(oni_terminal_scroll_wheel(terminal, Int32(rows), Int32(col), Int32(row)))
-    scheduleRender()
-  }
-
-  /// Output arrives in bursts; one snapshot per main-queue turn is enough.
-  private func scheduleRender() {
-    guard !renderScheduled else { return }
-    renderScheduled = true
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      self.renderScheduled = false
-      if let frame = self.snapshot() {
-        self.canvas.setFrame(frame)
-      }
-    }
-  }
-
-  private func snapshot() -> TerminalFrame? {
-    guard let terminal else { return nil }
-    let bytes = oni_terminal_snapshot(terminal)
-    defer { oni_terminal_bytes_free(bytes) }
-    guard let data = bytes.data else { return nil }
-    return TerminalFrame.decode(UnsafeRawBufferPointer(start: data, count: bytes.len))
-  }
-
-  private func emitResponse(_ bytes: OniTerminalBytes) {
-    defer { oni_terminal_bytes_free(bytes) }
-    guard bytes.len > 0, let data = bytes.data else { return }
-    let buffer = UnsafeBufferPointer(start: data, count: bytes.len)
-    if let text = String(bytes: buffer, encoding: .utf8) {
-      emitInput(text, fromUser: false)
-    } else if let latin1 = String(bytes: buffer, encoding: .isoLatin1) {
-      // Legacy X10 mouse reports past column 95 are not UTF-8; one character per byte.
-      emitInput(latin1, binary: true, fromUser: false)
-    }
-  }
-
-  private func captureText() -> String {
-    guard let frame = snapshot() else { return "" }
-    // Android joins snapshot rows with "\n" and trims each row's trailing whitespace; identical
-    // terminal content must capture identically on both platforms.
-    return (0..<frame.rows).map { row -> String in
-      var line = frame.cellText[(row * frame.cols)..<((row + 1) * frame.cols)].joined()
-      // Kotlin's trimEnd only strips ASCII whitespace; match it exactly.
-      while let last = line.last, last.isASCII && last.isWhitespace { line.removeLast() }
-      return line
-    }.joined(separator: "\n")
-  }
-
-  private func viewportText() -> String? {
-    guard let terminal else { return nil }
-    var bytes = OniTerminalBytes(data: nil, len: 0)
-    guard oni_terminal_viewport_text(terminal, &bytes) else { return nil }
-    defer { oni_terminal_bytes_free(bytes) }
-    return String(terminalBytes: bytes)
-  }
-
-  // MARK: Theme
-
-  private func withTheme<Result>(_ body: (UnsafePointer<OniTerminalTheme>) -> Result) -> Result {
-    paletteColors.withUnsafeBufferPointer { palette in
-      var theme = OniTerminalTheme(
-        foreground: foregroundColorValue,
-        background: backgroundColorValue,
-        cursor: cursorColorValue,
-        palette: palette.baseAddress,
-        palette_len: palette.count)
-      return withUnsafePointer(to: &theme, body)
-    }
-  }
-
-  private func applyTheme() {
-    let background = UIColor(argb: backgroundColorValue)
-    backgroundColor = background
-    canvas.backgroundColor = background
-    canvas.cursorTextColor = cursorTextColorValue
-    guard let terminal else { return }
-    emitResponse(withTheme { oni_terminal_set_theme(terminal, $0) })
-    scheduleRender()
-  }
-
-  private func parseThemeConfig(_ config: String) {
-    var palette: [Int: UInt32] = [:]
-    for line in config.split(whereSeparator: \.isNewline) {
-      let parts = line.split(separator: "=", maxSplits: 1)
-      guard parts.count == 2 else { continue }
-      let value = parts[1].trimmingCharacters(in: .whitespaces)
-      switch parts[0].trimmingCharacters(in: .whitespaces) {
-      case "background":
-        backgroundColorValue = UInt32(terminalHex: value) ?? backgroundColorValue
-      case "foreground":
-        foregroundColorValue = UInt32(terminalHex: value) ?? foregroundColorValue
-      case "cursor-color":
-        cursorColorValue = UInt32(terminalHex: value) ?? cursorColorValue
-      case "cursor-text":
-        cursorTextColorValue = UInt32(terminalHex: value) ?? cursorTextColorValue
-      case "palette":
-        let entry = value.split(separator: "=", maxSplits: 1)
-        guard entry.count == 2, let index = Int(entry[0].trimmingCharacters(in: .whitespaces)),
-          (0...255).contains(index)
-        else { continue }
-        palette[index] = UInt32(terminalHex: String(entry[1])) ?? foregroundColorValue
-      default:
-        break
-      }
-    }
-    if let lastIndex = palette.keys.max() {
-      paletteColors = (0...lastIndex).map { palette[$0] ?? foregroundColorValue }
-    }
-  }
-
-  // MARK: Gestures and edit menu
-
   @objc
   private func handleViewportTap() {
-    canvas.stopFling()
     requestKeyboardFocus()
+  }
+
+  private func readViewportText() -> String? {
+    return terminalViewport.viewportText()
+  }
+
+  @objc
+  private func handleViewportPan(_ gesture: UIPanGestureRecognizer) {
+    guard hasSurface else { return }
+
+    switch gesture.state {
+    case .began:
+      pendingVerticalScrollPoints = 0
+      gesture.setTranslation(.zero, in: terminalViewport)
+    case .changed:
+      let translation = gesture.translation(in: terminalViewport)
+      let stepSize = max(
+        fontSize * Self.verticalScrollStepMultiplier,
+        Self.minimumVerticalScrollStepPoints
+      )
+      let totalVerticalPoints = pendingVerticalScrollPoints + translation.y
+      let verticalSteps = Int(totalVerticalPoints / stepSize)
+      pendingVerticalScrollPoints = totalVerticalPoints - (CGFloat(verticalSteps) * stepSize)
+
+      guard verticalSteps != 0 else {
+        gesture.setTranslation(.zero, in: terminalViewport)
+        return
+      }
+
+      let location = gesture.location(in: terminalViewport)
+      if let input = terminalViewport.scrollInput(rows: -verticalSteps, at: location) {
+        emitInput(input)
+      }
+      gesture.setTranslation(.zero, in: terminalViewport)
+    default:
+      pendingVerticalScrollPoints = 0
+      gesture.setTranslation(.zero, in: terminalViewport)
+    }
+  }
+
+  // Korean keyboards build a syllable by replacing the committed character before the cursor,
+  // so the field keeps what was sent and each change goes out as DELs plus the new suffix.
+  // Scalars, not Characters: a Thai or Indic mark joins the previous grapheme, and resending
+  // that grapheme after one DEL would leave its base twice in a code-point line editor.
+  @objc
+  private func handleInputEditingChanged() {
+    guard inputField.markedTextRange == nil else { return }
+    let text = inputField.text ?? ""
+    let fieldScalars = text.unicodeScalars
+    let sentScalars = sentInput.unicodeScalars
+    let commonCount = zip(fieldScalars, sentScalars).prefix { $0.0 == $0.1 }.count
+    let unsent = String(String.UnicodeScalarView(sentScalars.dropFirst(commonCount)))
+    let added = String(String.UnicodeScalarView(fieldScalars.dropFirst(commonCount)))
+    // Some software keyboards deliver Return as an inserted newline instead of textFieldShouldReturn.
+    emitInput(String(repeating: "\u{7F}", count: unsent.count) + TerminalInputSequence.normalizingReturn(added))
+    sentInput = text
+    // A Hangul syllable never spans whitespace; past the cap, keep the last character to compose onto.
+    if text.isEmpty || text.last?.isWhitespace == true {
+      resetInputField()
+    } else if text.count > 64 {
+      let last = Self.inputSentinel + String(text.suffix(1))
+      inputField.text = last
+      sentInput = last
+    }
   }
 
   @objc
   private func handleViewportLongPress(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     // Freeze the text the user pressed on; output keeps streaming while the menu is open.
-    menuText = viewportText().flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+    menuText = terminalViewport.viewportText(unwrap: true).flatMap {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+    }
     guard menuText != nil || canPaste else { return }
     editMenuInteraction.presentEditMenu(
-      with: UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: canvas))
+      with: UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: terminalViewport))
     )
   }
 
@@ -683,9 +533,7 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     var children: [UIMenuElement] = Self.pasteCommand(in: suggestedActions).map { [$0] } ?? []
     if let text = menuText {
       children.append(
-        UIAction(
-          title: labels["selectText"] ?? "Select Text", image: UIImage(systemName: "text.cursor")
-        ) { [weak self] _ in
+        UIAction(title: "Select Text", image: UIImage(systemName: "text.cursor")) { [weak self] _ in
           self?.presentTextSelection(text)
         })
     }
@@ -708,7 +556,7 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
 
     inputField.resignFirstResponder()
     let controller = TerminalTextSelectionViewController(
-      text: text, font: terminalMonoFont(family: fontFamily, size: max(fontSize, 14)), labels: labels)
+      text: text, font: terminalMonoFont(family: fontFamily, size: max(fontSize, 14)))
     let navigation = UINavigationController(rootViewController: controller)
     navigation.modalPresentationStyle = .pageSheet
     presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -742,34 +590,6 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     !readOnly && UIPasteboard.general.hasStrings
   }
 
-  // MARK: Input
-
-  // Korean keyboards build a syllable by replacing the committed character before the cursor,
-  // so the field keeps what was sent and each change goes out as DELs plus the new suffix.
-  // Scalars, not Characters: a Thai or Indic mark joins the previous grapheme, and resending
-  // that grapheme after one DEL would leave its base twice in a code-point line editor.
-  @objc
-  private func handleInputEditingChanged() {
-    guard inputField.markedTextRange == nil else { return }
-    let text = inputField.text ?? ""
-    let fieldScalars = text.unicodeScalars
-    let sentScalars = sentInput.unicodeScalars
-    let commonCount = zip(fieldScalars, sentScalars).prefix { $0.0 == $0.1 }.count
-    let unsent = String(String.UnicodeScalarView(sentScalars.dropFirst(commonCount)))
-    let added = String(String.UnicodeScalarView(fieldScalars.dropFirst(commonCount)))
-    // Some software keyboards deliver Return as an inserted newline instead of textFieldShouldReturn.
-    emitInput(String(repeating: "\u{7F}", count: unsent.count) + TerminalInputSequence.normalizingReturn(added))
-    sentInput = text
-    // A Hangul syllable never spans whitespace; past the cap, keep the last character to compose onto.
-    if text.isEmpty || text.last?.isWhitespace == true {
-      resetInputField()
-    } else if text.count > 64 {
-      let last = Self.inputSentinel + String(text.suffix(1))
-      inputField.text = last
-      sentInput = last
-    }
-  }
-
   @objc
   private func handleInputEditingDidBegin() {
     // A composition abandoned by losing focus must not reach the PTY with the next keystroke.
@@ -781,29 +601,169 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     sentInput = Self.inputSentinel
   }
 
+  private var hasSurface: Bool {
+    terminalViewport.hasTerminal
+  }
+
+  private func createSurfaceIfPossible() {
+    guard !hasSurface, !surfaceCreationFailed,
+      terminalViewport.bounds.width > 0, terminalViewport.bounds.height > 0
+    else { return }
+    guard terminalViewport.start() else {
+      surfaceCreationFailed = true
+      return
+    }
+    updateVTTheme()
+    resizeSurface()
+    if let streamedOutput {
+      feedData(streamedOutput.data)
+    } else if !hasPendingBuffer {
+      feedBuffer(initialBuffer)
+    }
+  }
+
+  private func resetSurface() {
+    destroySurface()
+    lastAppliedBuffer = ""
+    lastViewportSize = .zero
+    lastContentScale = 0
+    lastReportedGrid = nil
+    surfaceCreationFailed = false
+    setNeedsLayout()
+  }
+
+  private func applyConfigInPlace() {
+    updateVTTheme()
+    resizeSurface()
+  }
+
+  private func updateVTTheme() {
+    terminalViewport.applyTheme(
+      foreground: foregroundColorHex, background: backgroundColorHex, config: themeConfig)
+  }
+
+  private func destroySurface() {
+    terminalViewport.reset()
+  }
+
+  func applyPendingBuffer() {
+    guard hasPendingBuffer else { return }
+    hasPendingBuffer = false
+    applyRemoteBuffer(initialBuffer)
+  }
+
+  private func applyRemoteBuffer(_ buffer: String) {
+    guard streamedOutput == nil else { return }
+    guard hasSurface else {
+      createSurfaceIfPossible()
+      return
+    }
+
+    if buffer.isEmpty {
+      feedData(Data("\u{1B}[3J\u{1B}[H\u{1B}[2J".utf8))
+      lastAppliedBuffer = ""
+      return
+    }
+
+    if buffer.hasPrefix(lastAppliedBuffer) {
+      let suffix = String(buffer.dropFirst(lastAppliedBuffer.count))
+      feedData(Data(suffix.utf8))
+      lastAppliedBuffer = buffer
+      return
+    }
+
+    resetSurface()
+    createSurfaceIfPossible()
+  }
+
+  func writeOutput(_ data: String, reset: Bool) {
+    let output = streamedOutput ?? TerminalOutputBuffer()
+    let bytes = Data(data.utf8)
+    output.write(bytes, reset: reset)
+    streamedOutput = output
+    if reset {
+      resetSurface()
+    } else if !hasSurface {
+      createSurfaceIfPossible()
+    } else {
+      feedData(bytes)
+    }
+  }
+
+  private func feedBuffer(_ buffer: String) {
+    guard !buffer.isEmpty else { return }
+    feedData(Data(buffer.utf8))
+    lastAppliedBuffer = buffer
+  }
+
+  private func feedData(_ data: Data) {
+    terminalViewport.feed(data)
+  }
+
+  private func resizeSurface() {
+    guard hasSurface else { return }
+    let font = terminalMonoFont(family: fontFamily, size: max(fontSize, 1))
+    let fitted = terminalViewport.resize(font: font, scale: max(contentScaleFactor, 1), sharedGrid: sharedGrid)
+    emitResize(cols: fitted.cols, rows: fitted.rows)
+  }
+
+  private func emitEstimatedResize() {
+    guard bounds.width > 0, bounds.height > 0 else { return }
+
+    let cellWidth = max(fontSize * 0.62, 1)
+    let cellHeight = max(fontSize * 1.35, 1)
+    let cols = max(20, min(400, Int(bounds.width / cellWidth)))
+    let terminalHeight = max(bounds.height, 0)
+    let rows = max(5, min(200, Int(terminalHeight / cellHeight)))
+    emitResize(cols: cols, rows: rows)
+  }
+
+  private func emitResize(cols: Int, rows: Int) {
+    guard lastReportedGrid?.cols != cols || lastReportedGrid?.rows != rows else {
+      return
+    }
+
+    lastReportedGrid = (cols, rows)
+    onResize([
+      "cols": cols,
+      "rows": rows,
+    ])
+  }
+
+  private func updateContentScale() {
+    // The trait collection follows the scene the view is in, which matters once
+    // iPhone apps run resizable and on external displays; UIScreen.main does not.
+    let scale = traitCollection.displayScale
+    if contentScaleFactor != scale {
+      contentScaleFactor = scale
+    }
+  }
+
   private func requestKeyboardFocus() {
     guard window != nil, !readOnly else { return }
     inputField.becomeFirstResponder()
   }
 
-  private func scrollToBottom() {
-    canvas.stopFling()
-    guard let terminal else { return }
-    oni_terminal_scroll_to_bottom(terminal)
-    scheduleRender()
-  }
-
-  private func emitInput(_ data: String, binary: Bool = false, fromUser: Bool = true) {
+  private func emitInput(_ data: String, fromUser: Bool = true) {
     guard !readOnly, !data.isEmpty else { return }
-    if fromUser { scrollToBottom() }
-    onInput(binary ? ["data": data, "binary": true] : ["data": data])
+    // Ghostty's scroll-to-bottom = keystroke. A viewport left in scrollback stays pinned, so a
+    // later clear (ED 3) would leave it below the top of the screen.
+    if fromUser { terminalViewport.scrollToBottom() }
+    onInput(["data": data])
   }
 
   private func emitPaste() {
-    guard !readOnly, let text = UIPasteboard.general.string, !text.isEmpty else { return }
-    scrollToBottom()
+    guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+    terminalViewport.scrollToBottom()
     onPaste(["text": text])
   }
+
+  private func applyTheme() {
+    backgroundColor = backgroundColorValue
+    terminalViewport.backgroundColor = backgroundColorValue
+    updateVTTheme()
+  }
+
 }
 
 func terminalMonoFont(family: String, size: CGFloat) -> UIFont {

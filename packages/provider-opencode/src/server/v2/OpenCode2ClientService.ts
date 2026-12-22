@@ -81,14 +81,13 @@ const IMAGE_MIME: Readonly<Record<string, string>> = {
 };
 export const imagePreviewMime = (extension: string) => IMAGE_MIME[extension.toLowerCase()];
 
-export const NativeMediaJob = Schema.Struct({
-  kind: Schema.Literals(["image", "video"]),
+export const NativeImageJob = Schema.Struct({
+  kind: Schema.Literal("image"),
   id: Schema.String,
   sessionID: Schema.String,
   status: Schema.Literals(["running", "completed", "error", "cancelled"]),
   path: Schema.String,
-  // Video jobs (OpenCode 2.4+) carry no model.
-  model: Schema.optional(Schema.String),
+  model: Schema.String,
 });
 
 /** events resolves on subscription acceptance; subscribe before work because the stream is volatile. */
@@ -104,10 +103,9 @@ export interface OpenCode2Api {
     sessionID: string,
   ) => Effect.Effect<typeof ScriptJobs.Type, HttpClientError.HttpClientError | Schema.SchemaError>;
   readonly cancelScript: (id: string) => Effect.Effect<void, HttpClientError.HttpClientError>;
-  readonly mediaJobs: (
+  readonly imageJobs: (
     sessionID: string,
-    kind: typeof NativeMediaJob.Type.kind,
-  ) => Effect.Effect<ReadonlyArray<typeof NativeMediaJob.Type>, OpenCode2ImageError>;
+  ) => Effect.Effect<ReadonlyArray<typeof NativeImageJob.Type>, OpenCode2ImageError>;
   readonly readImage: (
     path: string,
     directory: string,

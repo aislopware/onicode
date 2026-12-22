@@ -1,4 +1,3 @@
-import { toServerClock } from "@onicode/client-runtime/clock";
 import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
@@ -16,7 +15,6 @@ import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export function ProviderSubagentBar(props: {
-  readonly environmentId: EnvironmentId;
   readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
@@ -31,11 +29,7 @@ export function ProviderSubagentBar(props: {
   const { status } = props;
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
   const nowMs = useVisibleSecondClock(live);
-  const visibleStatus = formatProviderSubagentStatus(
-    status,
-    toServerClock(props.environmentId, nowMs),
-    messages,
-  );
+  const visibleStatus = formatProviderSubagentStatus(status, nowMs, messages);
   const statusLabel = live
     ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, messages)
     : visibleStatus;

@@ -1,12 +1,10 @@
 import { useAtomMount } from "@effect/atom-react";
-import { errorDisplayMessage } from "@onicode/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@onicode/client-runtime/errors";
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import type { AtomCommandResult } from "@onicode/client-runtime/state/runtime";
-import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import {
   createVcsStatusRevalidationAtomFamily,
-  gitActionResultTitle,
   type GitActionRequestInput,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
@@ -234,7 +232,10 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
-      const message = errorDisplayMessage(error, m) ?? m(msg("Git action failed."));
+      const message =
+        gitCommandErrorDetail(error) ??
+        errorDisplayMessage(error, m) ??
+        m(msg("Git action failed."));
       setPendingConnectionError(message);
       reportGitActionResult({
         type: "error",
@@ -415,7 +416,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     return await runSelectedThreadGitMutation(
       "run_change_request",
       m(msg("Running source control action")),
-      async ({ thread, project, cwd }) => {
+      async ({ thread, cwd }) => {
         const result = await runStackedAction({
           actionId,
           action: input.action,
@@ -447,11 +448,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         }
         reportGitActionResult({
           type: "success",
-          title: gitActionResultTitle(
-            result.value,
-            sourceControlClients.get(project.repositoryIdentity?.provider).changeRequest,
-            m,
-          ),
+          title: result.value.toast.title,
           description: result.value.toast.description,
           prUrl: result.value.toast.cta.kind === "open_pr" ? result.value.toast.cta.url : undefined,
         });

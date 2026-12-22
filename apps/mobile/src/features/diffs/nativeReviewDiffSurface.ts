@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -16,7 +15,6 @@ import { msg, useMessages } from "gt-react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { NativeViewResolutionError } from "../../native/nativeViewResolutionError";
 
 const NATIVE_REVIEW_DIFF_MODULE_NAME = "OniReviewDiffSurface";
@@ -195,13 +193,6 @@ type NativeReviewDiffRawViewProps = Omit<
   NativeReviewDiffViewProps,
   "nativeViewRef" | "rowsJson" | "tokensJson" | "tokensPatchJson"
 > & {
-  readonly labels: {
-    readonly commentTitle: string;
-    readonly commentLine: string;
-    readonly commentBody: string;
-  };
-  /** BCP 47 tag for the file header counts, so they match `formatDiffCount` in JS. */
-  readonly formattingLocale: string;
   readonly refreshEnabled: boolean;
   readonly ref?: Ref<NativeReviewDiffViewRef>;
 };
@@ -354,16 +345,6 @@ function NativeReviewDiffContent(
     ...nativeProps
   } = props;
   const nativeRef = useRef<NativeReviewDiffViewRef>(null);
-  const messages = useMessages();
-  const labels = useMemo(
-    () => ({
-      commentTitle: messages(msg`Comment on ${{ line: "{line}" }}`),
-      commentLine: messages(msg({ context: "review comment range" })`line`),
-      commentBody: messages(msg({ context: "noun, an empty review comment" })`Comment`),
-    }),
-    [messages],
-  );
-  const formattingLocale = useFormattingLocale();
   const contentResetKey = props.contentResetKey ?? "";
   // Native clears its rows on every key change, so each change waits for its own rows-decoded.
   const [readiness, setReadiness] = useState({ key: contentResetKey, ready: false });
@@ -440,8 +421,6 @@ function NativeReviewDiffContent(
   /* oxlint-disable react/refs -- The native view receives this ref; only event callbacks access its current value. */
   const nativeView = createElement(RawNativeView, {
     ...nativeProps,
-    labels,
-    formattingLocale,
     style: StyleSheet.absoluteFill,
     refreshEnabled: props.onPullToRefresh !== undefined,
     onDebug: (event) => {

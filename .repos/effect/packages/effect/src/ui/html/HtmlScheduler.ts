@@ -2,7 +2,7 @@
  * A Scheduler for the browser, which keeps fiber work from holding up the
  * page's rendering and input.
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Duration from "../../Duration.ts"
@@ -13,7 +13,7 @@ import * as Scheduler from "../../Scheduler.ts"
 /**
  * The options of `make` and `layer`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -89,7 +89,7 @@ export interface Options {
  * Effect.runFork(reindex.pipe(Effect.provide(HtmlScheduler.layer())))
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -102,7 +102,7 @@ export const makeDefault = (): Scheduler.Scheduler => new HtmlScheduler(5)
 /**
  * Provides a Scheduler made by `make`.
  *
- * @stability experimental
+ * @stability unstable
  * @category layers
  * @since 4.2.0
  */

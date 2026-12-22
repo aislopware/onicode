@@ -5,7 +5,7 @@ import {
   type HtmlRenderReference,
 } from "@onicode/shared/htmlRender";
 import { useGT } from "gt-react";
-import { MinusIcon, PlusIcon, XIcon } from "~/icons";
+import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -60,7 +60,7 @@ export function HtmlRenderDialog(props: {
             <XIcon />
           </Button>
           {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
-          <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border">
+          <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
             <div ref={measureBox}>
               <div style={{ zoom, height }}>
                 <HtmlRenderDocument

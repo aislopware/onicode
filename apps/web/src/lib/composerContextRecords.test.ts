@@ -7,12 +7,7 @@ import {
   type PreviewAnnotationPayload,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { isMsg, mSource, type Msg } from "gt-react";
-
 import { describe, expect, it } from "vite-plus/test";
-
-import de from "../i18n/translations/de.json";
-import type { MessageResolver } from "../i18n/messages";
 
 import {
   buildMessageContext,
@@ -20,12 +15,12 @@ import {
   previewAnnotationFromRecord,
   previewAnnotationTargetText,
   resolveUserMessageContext,
-  reviewCommentContextLabel,
   selectedMessageContextFragment,
   reviewCommentContextRecord,
   terminalContextRecord,
   uploadedAttachmentContextRecord,
 } from "./composerContextRecords";
+import { mSource } from "gt-react";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
@@ -147,12 +142,6 @@ describe("composerContextRecords", () => {
             sizeBytes: 1,
             file: new File(["x"], "shot.png"),
             previewUrl: "blob:shot",
-            source: {
-              kind: "snap-shot",
-              capturedAt: "2026-01-01T00:00:00.000Z",
-              appName: "Safari",
-              windowTitle: "Example",
-            },
           },
           attachmentId: "uploaded-image",
         },
@@ -174,8 +163,6 @@ describe("composerContextRecords", () => {
     const image = context.records.find((record) => record.kind === "image");
     expect(preview).toMatchObject({ screenshotContextId: image!.contextId });
     expect(image).toMatchObject({ attachmentId: "uploaded-image" });
-    // The sent attachment carries the SnapShot source; the record must not repeat it on the wire.
-    expect(image).not.toHaveProperty("source");
   });
 
   it("restores multiple edits on one target without parsing display strings", () => {
@@ -365,56 +352,6 @@ describe("composerContextRecords", () => {
     });
     expect(legacy.text).toBe("hi\n\n[T line 1](oni-context://v1/terminal/legacy_terminal_1)");
     expect(legacy.recordsById.get("legacy_terminal_1")?.kind).toBe("terminal");
-  });
-});
-
-describe("reviewCommentContextLabel", () => {
-  const selection = (sectionId: string) => ({
-    id: "selection",
-    sectionId,
-    sectionTitle: "Review",
-    filePath: "apps/web/src/page.tsx",
-    startIndex: 0,
-    endIndex: 0,
-    rangeLabel: "+12 to +18",
-    text: "",
-    diff: "",
-  });
-
-  it("keeps the diff context so removed lines find their translation", () => {
-    const catalog: Record<string, unknown> = de;
-    const renderTree = (node: unknown, values: Record<string, unknown>): string => {
-      if (typeof node === "string") return node;
-      if (Array.isArray(node)) {
-        if (node.length === 1 && typeof node[0] === "string") return String(values[node[0]]);
-        return node.map((part) => renderTree(part, values)).join("");
-      }
-      return "";
-    };
-    const german = ((message: string | Msg) => {
-      if (!isMsg(message)) return mSource(message);
-      const entry = catalog[message.$_hash];
-      return entry === undefined ? mSource(message) : renderTree(entry, message.values);
-    }) as MessageResolver;
-    expect(
-      reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "-12 to -18" }, german),
-    ).toBe("page.tsx Z. 12 bis Z. 18 (vorher)");
-  });
-
-  it("shows a range without line numbers in the app language", () => {
-    const french = ((message: string | Msg) => {
-      if (!isMsg(message) || message.context !== "review comment range") return mSource(message);
-      return message.tree === "line" ? "ligne" : `${String(message.values.count)} lignes`;
-    }) as MessageResolver;
-    expect(
-      reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "3 lines" }, french),
-    ).toBe("page.tsx 3 lignes");
-    expect(
-      reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "line" }, french),
-    ).toBe("page.tsx ligne");
-    expect(reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "3 lines" })).toBe(
-      "page.tsx 3 lines",
-    );
   });
 });
 

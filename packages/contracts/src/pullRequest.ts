@@ -7,14 +7,13 @@ import {
   GitRefName,
   ForwardCompatibleArray,
   IsoDateTime,
-  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { SourceControlProviderKind } from "./sourceControl.ts";
+import { SourceControlFailureReason, SourceControlProviderKind } from "./sourceControl.ts";
 
 export const PullRequestInvolvement = Schema.Literals(["all", "reviewing", "authored"]);
 export type PullRequestInvolvement = typeof PullRequestInvolvement.Type;
@@ -191,7 +190,7 @@ export type PullRequestThreadComment = typeof PullRequestThreadComment.Type;
 
 export const PullRequestReviewThread = Schema.Struct({
   id: TrimmedNonEmptyString,
-  path: NonBlankString,
+  path: Schema.NonEmptyString,
   line: Schema.NullOr(PositiveInt),
   side: PullRequestDiffSide,
   isResolved: Schema.Boolean,
@@ -310,6 +309,7 @@ export const PullRequestCapabilities = Schema.Struct({
   review: PullRequestReviewCapabilities,
   reviewers: PullRequestReviewerCapabilities,
   edit: Schema.optional(PullRequestEditCapabilities),
+  artifacts: Schema.optional(Schema.Boolean),
   stacks: Schema.optional(Schema.Boolean),
   stackActions: Schema.optional(Schema.Boolean),
   /** Stack actions also arm and cancel auto-merge for a layer and the open layers below it. */
@@ -369,6 +369,12 @@ export type PullRequestVisibility = typeof PullRequestVisibility.Type;
 
 export const PullRequestListEntry = Schema.Struct({
   stack: Schema.optional(PullRequestStackMembership),
+  /**
+   * The login this row was read as, which is what "authored" compares its author with. Absent
+   * from a server that predates it, where `viewers` names the host's one account. Two rows on one
+   * host can differ: GitHub reads each repository owner as the account Settings choose for it.
+   */
+  viewer: Schema.optional(TrimmedNonEmptyString),
   provider: SourceControlProviderKind,
   host: TrimmedNonEmptyString,
   projectId: ProjectId,
@@ -439,11 +445,16 @@ export const PullRequestListProjectError = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,
+  reason: Schema.optional(SourceControlFailureReason),
 });
 export type PullRequestListProjectError = typeof PullRequestListProjectError.Type;
 
 export const PullRequestListResult = Schema.Struct({
-  /** Unreadable hosts are absent; JSON codecs reject optional record values. */
+  /**
+   * The signed-in account per host, for rows without a `viewer` of their own; a host read as
+   * several accounts names the first. Unreadable hosts are absent; JSON codecs reject optional
+   * record values.
+   */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
   providers: Schema.Array(PullRequestProviderSummary),
   /** Re-sort after appending: one repository's older slice may outrank another's existing rows. */
@@ -464,6 +475,30 @@ export const PullRequestRef = Schema.Struct({
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
 
+export const PullRequestArtifactsInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  page: PositiveInt,
+  headSha: Schema.optional(TrimmedNonEmptyString),
+  html: Schema.optional(Schema.Struct({ number: PositiveInt, updatedAt: Schema.String })),
+});
+export type PullRequestArtifactsInput = typeof PullRequestArtifactsInput.Type;
+
+export const PullRequestArtifacts = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      number: PositiveInt,
+      name: Schema.String,
+      author: Schema.NullOr(Schema.String),
+      commitSha: Schema.NullOr(Schema.String),
+      markdown: Schema.NullOr(Schema.String),
+      htmlUpdatedAt: Schema.optional(Schema.String),
+    }),
+  ),
+  hasNextPage: Schema.Boolean,
+  html: Schema.optional(Schema.String),
+});
+export type PullRequestArtifacts = typeof PullRequestArtifacts.Type;
+
 /** `query` asks the host for matches past the first page of candidates. */
 export const PullRequestReviewerCandidatesInput = Schema.Struct({
   ...PullRequestRef.fields,
@@ -473,6 +508,12 @@ export type PullRequestReviewerCandidatesInput = typeof PullRequestReviewerCandi
 
 export const PullRequestRoutingIdentityInput = Schema.Struct({
   host: TrimmedNonEmptyString,
+  /**
+   * The `owner/name` the routed request is about, for a host that signs in per repository owner.
+   * Absent asks for the host's own account; a server that predates it ignores it, answers for
+   * that account, and so is only chosen when the two accounts match.
+   */
+  repository: Schema.optional(TrimmedNonEmptyString),
 });
 export type PullRequestRoutingIdentityInput = typeof PullRequestRoutingIdentityInput.Type;
 
@@ -668,8 +709,6 @@ export const PullRequestDetail = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
-  /** `workspaceRoot` is a checkout of another repository that only lends its credentials. */
-  borrowedCheckout: Schema.optional(Schema.Boolean),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   title: TrimmedNonEmptyString,
@@ -697,8 +736,6 @@ export const PullRequestDetail = Schema.Struct({
   reviewers: Schema.Array(PullRequestActor),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
-  /** The host listed only some checks, so a failed one can be past the cut. */
-  checksTruncated: Schema.optional(Schema.Boolean),
   mergeCapabilities: PullRequestMergeCapabilities,
   viewer: Schema.optional(TrimmedNonEmptyString),
   baseComparison: Schema.optional(PullRequestBaseComparison),
@@ -875,6 +912,8 @@ export const PullRequestActionInput = Schema.Struct({
   action: PullRequestAction,
   mergeMethod: Schema.optional(PullRequestMergeMethod),
   updateMethod: Schema.optional(PullRequestUpdateMethod),
+  /** Opt-in, because older clients decode the action's success as void and reject a summary. */
+  replyWithSummary: Schema.optional(Schema.Literal(true)),
 });
 export type PullRequestActionInput = typeof PullRequestActionInput.Type;
 
@@ -1040,7 +1079,12 @@ export const PullRequestRefreshEvent = Schema.Struct({
 export type PullRequestRefreshEvent = typeof PullRequestRefreshEvent.Type;
 
 /** Legacy subscribers decode bare revision integers; scoped subscribers decode full refresh events. */
-export const PullRequestSubscribeRefreshesInput = Schema.Struct({});
+export const PullRequestRefreshSignal = Schema.Union([NonNegativeInt, PullRequestRefreshEvent]);
+export type PullRequestRefreshSignal = typeof PullRequestRefreshSignal.Type;
+
+export const PullRequestSubscribeRefreshesInput = Schema.Struct({
+  scoped: Schema.optional(Schema.Boolean),
+});
 export type PullRequestSubscribeRefreshesInput = typeof PullRequestSubscribeRefreshesInput.Type;
 
 /**
@@ -1051,6 +1095,7 @@ export const PullRequestUnavailableReason = Schema.Literals([
   "cli-missing",
   "cli-unauthenticated",
   "provider-unsupported",
+  "repository-without-project",
 ]);
 export type PullRequestUnavailableReason = typeof PullRequestUnavailableReason.Type;
 
@@ -1080,12 +1125,12 @@ export class PullRequestUnavailableError extends Schema.TaggedError<PullRequestU
      * shipped no such field, and for a host that names nothing.
      */
     requirement: Schema.optional(TrimmedNonEmptyString),
-    /**
-     * For `provider-unsupported`, the repository no project has. Older clients decode only the
-     * reasons above, so a repository without a project rides on that reason instead of a new one.
-     */
+    /** The repository no project has, for `repository-without-project`. */
     repository: Schema.optional(TrimmedNonEmptyString),
-    /** For `provider-unsupported` on a host read through any checkout on it: the host no project is on. */
+    /**
+     * For `repository-without-project` on a host read through any checkout on it: the host no
+     * project is on.
+     */
     host: Schema.optional(TrimmedNonEmptyString),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -1102,12 +1147,12 @@ export class PullRequestUnavailableError extends Schema.TaggedError<PullRequestU
       case "cli-unauthenticated":
         return this.requirement ?? "This host has no working credentials.";
       case "provider-unsupported":
+        return "Change requests cannot be browsed for this project's host yet.";
+      case "repository-without-project":
         if (this.host !== undefined) {
           return `No project in Onicode is on ${this.host}. Add any ${this.host} project to read its change requests.`;
         }
-        return this.repository === undefined
-          ? "Change requests cannot be browsed for this project's host yet."
-          : `${this.repository} is not a project in Onicode. Add it as a project to read its change requests.`;
+        return `${this.repository ?? "This repository"} is not a project in Onicode. Add it as a project to read its change requests.`;
     }
   }
 }
@@ -1121,10 +1166,11 @@ export class PullRequestOperationError extends Schema.TaggedError<PullRequestOpe
     listResult: Schema.optional(PullRequestListResult),
     cause: Schema.optional(Schema.Defect()),
   },
-  { httpApiStatus: 502 },
+  // Not 502: Cloudflare, in front of T3 Connect, swaps an origin 502 for its own page.
+  { httpApiStatus: 503 },
 ) {
   [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(PullRequestOperationError)(this, { status: 502 });
+    return HttpServerResponse.schemaJson(PullRequestOperationError)(this, { status: 503 });
   }
 
   override get message(): string {

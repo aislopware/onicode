@@ -1,31 +1,27 @@
 import {
   addStrokePoint,
-  annotatedImageType,
   openStrokePath,
   startStroke,
   strokeBounds,
   type StrokeGeometry,
-} from "@onicode/shared/annotationStroke";
+} from "~/lib/annotationStroke";
 import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@onicode/contracts";
+import { resolveEventKeys } from "@onicode/shared/keybindingMatching";
 import { useGT } from "gt-react";
-import { ArrowUpRightIcon, EraserIcon, PencilIcon, TypeIcon, Undo2Icon } from "~/icons";
+import { EraserIcon, MoveUpRightIcon, PencilIcon, TypeIcon, Undo2Icon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { createCanvas, readImageColorSpace } from "../../lib/imageCanvas";
 import { encodeCanvas } from "../../lib/imageCompression";
-import {
-  isHtmlButtonElementOfAnyWindow,
-  isHtmlInputElementOfAnyWindow,
-  isSvgPathElementOfAnyWindow,
-  useOwnerWindow,
-} from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { usePortalContainer } from "../ui/portal-container";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { ZoomableImageNaturalSize } from "./ZoomableImage";
+import { isPressMove } from "~/lib/pressPointer";
+import { textDirection } from "~/textDirection";
 
 const TOOL_SHORTCUTS = { d: "draw", e: "erase", a: "arrow", t: "text" } as const;
 type AnnotationTool = (typeof TOOL_SHORTCUTS)[keyof typeof TOOL_SHORTCUTS];
@@ -83,6 +79,7 @@ interface LabelDraft {
 interface ActiveStroke {
   readonly kind: "draw" | "arrow";
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly color: string;
   readonly width: number;
   readonly geometry: StrokeGeometry;
@@ -100,23 +97,29 @@ const LABEL_FONT_WEIGHT = 600;
 const PRIMARY_COLOR = "var(--primary)";
 const STROKE_COLORS = [PRIMARY_COLOR, "#ef4444", "#f59e0b", "#22c55e", "#ffffff", "#000000"];
 
-function resolveColor(color: string, doc: Document = document): string {
+function resolveColor(color: string): string {
   if (color !== PRIMARY_COLOR) return color;
-  const view = doc.defaultView ?? window;
   return (
-    view.getComputedStyle(doc.documentElement).getPropertyValue("--primary").trim() || "#2563eb"
+    getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#2563eb"
   );
 }
 
-function labelColors(swatch: string, doc: Document = document) {
+function labelColors(swatch: string) {
   return {
-    color: resolveColor(swatch, doc),
+    color: resolveColor(swatch),
     outline:
       swatch === "#000000" || swatch === PRIMARY_COLOR
         ? "rgba(255,255,255,0.85)"
         : "rgba(0,0,0,0.6)",
   };
 }
+
+function annotatedFileName(name: string, mimeType: string): string {
+  if (mimeType !== "image/png") return name;
+  const dot = name.lastIndexOf(".");
+  return `${dot > 0 ? name.slice(0, dot) : name}.png`;
+}
+
 function arrowPath(
   from: PreviewAnnotationPoint,
   to: PreviewAnnotationPoint,
@@ -148,6 +151,11 @@ function labelFont(size: number) {
   return `${LABEL_FONT_WEIGHT} ${size}px ${LABEL_FONT_FAMILY}`;
 }
 
+// Labels stay left-aligned at `x`; only the bidi order follows the text.
+function labelDirection(text: string) {
+  return textDirection(text) ?? "ltr";
+}
+
 function labelOutlineWidth(size: number) {
   return size / 7;
 }
@@ -164,7 +172,7 @@ function positionLabel(
   if (!surface) return null;
   const { context } = surface;
   context.font = labelFont(draft.size);
-  context.direction = "ltr";
+  context.direction = labelDirection(text);
   context.textAlign = "left";
   const unscaled = context.measureText(text);
   const width = unscaled.actualBoundingBoxLeft + unscaled.actualBoundingBoxRight;
@@ -195,6 +203,7 @@ function positionLabel(
 }
 
 function ImageTextLabel({ label }: { readonly label: TextLabel }) {
+  const direction = labelDirection(label.text);
   return (
     <text
       x={label.x}
@@ -205,7 +214,8 @@ function ImageTextLabel({ label }: { readonly label: TextLabel }) {
       fontFamily={LABEL_FONT_FAMILY}
       fontWeight={LABEL_FONT_WEIGHT}
       fontSize={label.size}
-      direction="ltr"
+      direction={direction}
+      textAnchor={direction === "rtl" ? "end" : "start"}
       className="whitespace-pre [paint-order:stroke]"
     >
       {label.text}
@@ -235,7 +245,7 @@ async function flattenAnnotatedImage(
     for (const mark of marks) {
       if (mark.kind === "text") {
         context.font = labelFont(mark.size);
-        context.direction = "ltr";
+        context.direction = labelDirection(mark.text);
         context.textAlign = "left";
         context.lineWidth = labelOutlineWidth(mark.size);
         context.strokeStyle = mark.outline;
@@ -248,10 +258,13 @@ async function flattenAnnotatedImage(
         context.stroke(new Path2D(mark.path));
       }
     }
-    const { name, mimeType } = annotatedImageType(target.name, target.mimeType);
+    const mimeType =
+      target.mimeType === "image/jpeg" || target.mimeType === "image/webp"
+        ? target.mimeType
+        : "image/png";
     const blob = await encodeCanvas(surface.canvas, colorSpace, 0.92, mimeType);
     if (!blob) return null;
-    return new File([blob], name, {
+    return new File([blob], annotatedFileName(target.name, mimeType), {
       type: mimeType,
       lastModified: Date.now(),
     });
@@ -277,8 +290,7 @@ export function ImageAnnotationOverlay({
   readonly onExit: () => void;
 }) {
   const gt = useGT();
-  const ownerWindow = useOwnerWindow();
-  const portalContainer = usePortalContainer();
+  const ownerDocument = useOwnerWindow().document;
   const naturalSize = use(ZoomableImageNaturalSize);
   const [tool, setTool] = useState<AnnotationTool>("draw");
   const [color, setColor] = useState(PRIMARY_COLOR);
@@ -372,19 +384,20 @@ export function ImageAnnotationOverlay({
       doneButtonRef.current?.focus({ preventScroll: true });
       return;
     }
-    if (isHtmlInputElementOfAnyWindow(event.target)) return;
+    const targetTag = isElementOfAnyWindow(event.target) ? event.target.tagName : null;
+    if (targetTag === "INPUT") return;
     const isMac = isMacPlatform(navigator.platform);
     const mod = isMac ? event.metaKey : event.ctrlKey;
     const otherMod = isMac ? event.ctrlKey : event.metaKey;
     const key = event.key.toLowerCase();
-    if (mod && !otherMod && !event.altKey && !event.shiftKey && key === "z") {
+    if (mod && !otherMod && !event.altKey && !event.shiftKey && resolveEventKeys(event).has("z")) {
       event.preventDefault();
       undo();
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     // Enter on a focused button presses that button instead.
-    if (event.key === "Enter" && !isHtmlButtonElementOfAnyWindow(event.target)) {
+    if (event.key === "Enter" && targetTag !== "BUTTON") {
       event.preventDefault();
       void done();
       return;
@@ -394,23 +407,18 @@ export function ImageAnnotationOverlay({
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
   useEffect(() => {
-    const doc =
-      doneButtonRef.current?.ownerDocument ??
-      liveLayerRef.current?.ownerDocument ??
-      portalContainer?.ownerDocument ??
-      ownerWindow.document;
     doneButtonRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: globalThis.KeyboardEvent) => handleKey(event);
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") handleKey(event);
     };
-    doc.addEventListener("keydown", onKeyDown);
-    doc.addEventListener("keydown", onEscape, true);
+    ownerDocument.addEventListener("keydown", onKeyDown);
+    ownerDocument.addEventListener("keydown", onEscape, true);
     return () => {
-      doc.removeEventListener("keydown", onKeyDown);
-      doc.removeEventListener("keydown", onEscape, true);
+      ownerDocument.removeEventListener("keydown", onKeyDown);
+      ownerDocument.removeEventListener("keydown", onEscape, true);
     };
-  }, [ownerWindow, portalContainer]);
+  }, [ownerDocument]);
 
   const toViewPoint = (event: PointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -428,9 +436,8 @@ export function ImageAnnotationOverlay({
     event.preventDefault();
     const { x, y, scale } = toViewPoint(event);
     if (tool === "erase") {
-      const arrowId = isSvgPathElementOfAnyWindow(event.target)
-        ? event.target.dataset.arrow
-        : undefined;
+      const arrowId =
+        event.target instanceof SVGPathElement ? event.target.dataset.arrow : undefined;
       const index = marks.findLastIndex((mark) => {
         if (mark.kind === "arrow") return arrowId === String(mark.id);
         if (arrowId !== undefined) return false;
@@ -449,7 +456,7 @@ export function ImageAnnotationOverlay({
       finishLabel();
       setLabelDraft({
         anchor: { x, y },
-        ...labelColors(color, event.currentTarget.ownerDocument),
+        ...labelColors(color),
         size: LABEL_SCREEN_SIZE * scale,
         input: "",
         mark: null,
@@ -460,17 +467,17 @@ export function ImageAnnotationOverlay({
     const layer = liveLayerRef.current;
     if (!layer) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const svgDoc = layer.ownerDocument;
-    const strokeColor = resolveColor(color, svgDoc);
+    const strokeColor = resolveColor(color);
     const width = STROKE_SCREEN_WIDTH * scale;
-    const group = svgDoc.createElementNS(SVG_NS, "g");
+    const group = document.createElementNS(SVG_NS, "g");
     group.setAttribute("stroke", strokeColor);
     group.setAttribute("stroke-width", String(width));
-    const path = group.appendChild(svgDoc.createElementNS(SVG_NS, "path"));
+    const path = group.appendChild(document.createElementNS(SVG_NS, "path"));
     layer.appendChild(group);
     activeStrokeRef.current = {
       kind: tool,
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       color: strokeColor,
       width,
       geometry: startStroke({ x, y }),
@@ -484,7 +491,7 @@ export function ImageAnnotationOverlay({
   // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const active = activeStrokeRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
+    if (!active || !isPressMove(active, event)) return;
     const { x, y } = toViewPoint(event);
     if (active.kind === "arrow") {
       const path = arrowPath(active.geometry.points[0]!, { x, y }, active.width, naturalSize);
@@ -495,9 +502,7 @@ export function ImageAnnotationOverlay({
     if (closedPath) {
       active.path.setAttribute("d", closedPath);
       active.closedPaths.push(closedPath);
-      active.path = active.group.appendChild(
-        active.group.ownerDocument.createElementNS(SVG_NS, "path"),
-      );
+      active.path = active.group.appendChild(document.createElementNS(SVG_NS, "path"));
     }
     active.path.setAttribute("d", openStrokePath(active.geometry));
   };
@@ -599,6 +604,7 @@ export function ImageAnnotationOverlay({
             size="compact"
             aria-label={gt`Text label`}
             placeholder={gt`Text label`}
+            dir={textDirection(labelDraft.input)}
             value={labelDraft.input}
             onChange={(event) => {
               const input = event.target.value;
@@ -638,7 +644,7 @@ export function ImageAnnotationOverlay({
               </span>
             </ToggleGroupItem>
             <ToggleGroupItem value="arrow" aria-label={gt`Draw an arrow (A)`}>
-              <ArrowUpRightIcon />
+              <MoveUpRightIcon />
               <span className="max-lg:sr-only">{gt`Arrow`}</span>
             </ToggleGroupItem>
             <ToggleGroupItem value="text" aria-label={gt`Add a text label (T)`}>
@@ -660,13 +666,12 @@ export function ImageAnnotationOverlay({
                 role="radio"
                 aria-checked={color === swatch}
                 aria-label={colorLabels[swatch]}
-                onClick={(event) => {
-                  const swatchDoc = event.currentTarget.ownerDocument;
+                onClick={() => {
                   setColor(swatch);
                   if (tool === "erase") setTool("draw");
                   setLabelDraft((current) => {
                     if (!current) return null;
-                    const colors = labelColors(swatch, swatchDoc);
+                    const colors = labelColors(swatch);
                     return {
                       ...current,
                       ...colors,

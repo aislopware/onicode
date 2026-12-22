@@ -88,7 +88,6 @@ export interface OrchestrationEffectExecutorV2Shape {
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
-  readonly onSettled?: (effect: EffectOutbox.OrchestrationEffectV2) => Effect.Effect<void>;
 }
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -165,33 +164,6 @@ export const layerExecutor: Layer.Layer<
         ),
       );
     return OrchestrationEffectExecutorV2.of({
-      onSettled: Effect.fn("OrchestrationEffectExecutorV2.onSettled")(
-        function* (effect) {
-          const request = effect.request;
-          if (request.type !== "provider-turn.steer") return;
-          yield* threads.recoverDelegatedTask(effect.threadId, {
-            settledSteer: {
-              messageId: request.messageId,
-              providerTurnId: request.providerTurnId,
-            },
-          });
-        },
-        (result, effect) =>
-          result.pipe(
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.void
-                : Effect.logWarning(
-                    "Failed to reconcile delegated completion after steer settled",
-                    {
-                      effectId: effect.id,
-                      threadId: effect.threadId,
-                      cause,
-                    },
-                  ),
-            ),
-          ),
-      ),
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -204,9 +176,6 @@ export const layerExecutor: Layer.Layer<
                 ? {}
                 : { processLossCount: effect.request.processLossCount }),
               ...(effect.request.cause === undefined ? {} : { cause: effect.request.cause }),
-              ...(effect.request.recovery === undefined
-                ? {}
-                : { recovery: effect.request.recovery }),
             }).pipe(
               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
               Effect.provideService(ServerSettings.ServerSettingsService, settings),
@@ -295,20 +264,19 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
-          case "provider-session.refresh-mcp-servers":
-            // A thread outside code mode reads its switches on its next prepare.
-            return providerSessions.refreshThreadMcpServers(effect.threadId).pipe(Effect.asVoid);
           case "provider-session.apply-thread-title":
-            return providerTurnControl.applyThreadTitle({ threadId: effect.threadId }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
+            return providerTurnControl
+              .applyThreadTitle({ threadId: effect.threadId, title: effect.request.title })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "provider-turn.start":
             return startRun(effect, effect.request.runId, willRetry, options?.launchSlot).pipe(
               Effect.mapError(
@@ -400,19 +368,6 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           }
-          case "provider-turn.steer-now":
-            return providerTurnControl
-              .sendSteerNow({ threadId: effect.threadId, ...effect.request })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
-                ),
-              );
           case "provider-turn.steer":
             return providerTurnControl
               .steer({
@@ -426,11 +381,9 @@ export const layerExecutor: Layer.Layer<
                   : { modelSelection: effect.request.modelSelection }),
               })
               .pipe(
-                Effect.tap((steered) =>
+                Effect.tap(() =>
                   Effect.gen(function* () {
                     if (effect.request.type !== "provider-turn.steer") return;
-                    // A steer the provider only queued is accepted once the agent reads it.
-                    if (steered !== undefined && steered.awaitsRead) return;
                     const messageId = effect.request.messageId;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -451,78 +404,44 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined && !error.turnAbandoned) ||
+                      (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
                     }
-                    const { messageId, providerTurnId } = effect.request;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
-                      ["messages", "runs", "attempts", "providerTurns"],
-                      { messageIds: [messageId], providerTurnIds: [providerTurnId] },
+                      ["messages", "runs"],
+                      { messageIds: [effect.request.messageId] },
                     );
+                    const messageId = effect.request.messageId;
                     const message = projection.messages.find((item) => item.id === messageId);
-                    // The run this effect steered, which the message may have left since.
-                    const turn = projection.providerTurns.find(
-                      (item) => item.id === providerTurnId,
-                    );
-                    const attempt = projection.attempts.find(
-                      (item) => item.id === turn?.runAttemptId,
-                    );
-                    const run = projection.runs.find((item) => item.id === attempt?.runId);
+                    const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
-                    // The steered run's requeue already moved the message, into a run of its own
-                    // or another run's turn, and whatever holds it now delivers it.
-                    if (message.runId !== run.id) return;
-                    const automatic =
-                      message.delegatedCompletion !== undefined ||
-                      message.notification !== undefined;
-                    // An automatic delivery that missed a failed or stopped turn is planned again.
-                    if (error.turnAbandoned && automatic) return yield* error;
-                    // Notifications must be queued messages.
-                    const queued =
-                      automatic || error.steerDeclined === true || error.turnAbandoned === true;
-                    // A follow-up that names its run is skipped once that run's requeue has
-                    // moved the message, so an unread notice is not queued twice.
-                    const followsRun = error.steerDeclined === true || automatic;
-                    // Reuse message ids and receipts so retries cannot duplicate messages or follow-ups.
+                    // A turn can complete while Stop is in flight. Keep the source run so the
+                    // orchestrator checks its Stop marker instead of treating this as a new send.
                     yield* threads
                       .dispatch({
                         type: "message.dispatch",
                         commandId: CommandId.make(`command:steer-follow-up:${effect.id}`),
                         threadId: effect.threadId,
                         messageId: message.id,
-                        ...(followsRun
-                          ? { steerFollowUpOfRunId: run.id }
-                          : { steerMissedRunId: run.id }),
-                        // An automatic delivery that missed its turn queues in arrival order.
-                        ...((error.steerDeclined === true || !automatic) &&
-                        effect.request.steerFollowUpAfterRunOrdinal !== undefined
+                        steerFollowUpOfRunId: run.id,
+                        ...(effect.request.steerFollowUpAfterRunOrdinal !== undefined
                           ? {
                               steerFollowUpAfterRunOrdinal:
                                 effect.request.steerFollowUpAfterRunOrdinal,
-                              ...(effect.request.steerFollowUpAfterMessageIds === undefined
-                                ? {}
-                                : {
-                                    steerFollowUpAfterMessageIds:
-                                      effect.request.steerFollowUpAfterMessageIds,
-                                  }),
                             }
                           : {}),
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
-                        ...((error.steerDeclined || error.turnAbandoned) &&
-                        effect.request.modelSelection !== undefined &&
-                        message.followsThreadSelection !== true
+                        ...(error.steerDeclined && effect.request.modelSelection !== undefined
                           ? { modelSelection: effect.request.modelSelection }
                           : message.delegatedCompletion === undefined
                             ? {}
                             : { modelSelection: run.modelSelection }),
-                        dispatchMode: {
-                          type: queued ? "queue_after_active" : "start_immediately",
-                        },
+                        dispatchMode: { type: "queue_after_active" },
                         createdBy: message.createdBy,
                         creationSource: message.creationSource,
                         ...(message.delegatedCompletion === undefined
@@ -738,18 +657,12 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           // Archive and delete queue this one per-thread teardown, so it also releases the
-          // thread's device claims, its scripts and its code-mode desktop session; devices and the
-          // cua daemon stay up for other threads.
+          // thread's device claims; the devices stay booted for other threads.
           case "terminal.cleanup":
             return Effect.partition(
               [
                 resourceCleanup.cleanupTerminals(effect.threadId),
                 resourceCleanup.cleanupDevices(effect.threadId),
-                resourceCleanup.cleanupCodeMode(
-                  effect.threadId,
-                  effect.request.threadDeleted === true ? "delete" : "archive",
-                ),
-                resourceCleanup.cleanupComputerSessions(effect.threadId),
               ],
               (cleanup) => cleanup,
             ).pipe(
@@ -802,16 +715,7 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            // The purge deletes the state rows anyway; a failed cleanup only leaves blobs for the
-            // orphan sweep, so it never holds the purge back.
-            return resourceCleanup.cleanupCodeModeState(effect.threadId).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("code-mode state cleanup failed", {
-                  threadId: effect.threadId,
-                  cause,
-                }),
-              ),
-              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
+            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>
@@ -863,35 +767,27 @@ export const layerExecutor: Layer.Layer<
 );
 
 // A running effect blocks later work on its thread and its lease is never reclaimed in-process,
-// so a stop or steer-now that hangs must give up and fall through to the normal retry/fail path.
+// so a stop that hangs must give up and fall through to the normal retry/fail path.
 const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
-const STEER_NOW_TIMEOUT = Duration.seconds(30);
 
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
-  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) => {
-    const duration =
-      effect.request.type === "delegated-tasks.stop"
-        ? DELEGATED_TASKS_STOP_TIMEOUT
-        : effect.request.type === "provider-turn.steer-now"
-          ? STEER_NOW_TIMEOUT
-          : undefined;
-    return duration === undefined
-      ? execution
-      : execution.pipe(
+  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
+    effect.request.type === "delegated-tasks.stop"
+      ? execution.pipe(
           Effect.timeoutOrElse({
-            duration,
+            duration: DELEGATED_TASKS_STOP_TIMEOUT,
             orElse: () =>
               Effect.fail(
                 new OrchestrationEffectExecutionError({
                   effectId: effect.id,
                   effectType: effect.request.type,
-                  cause: `Timed out after ${Duration.format(duration)}.`,
+                  cause: `Timed out after ${Duration.format(DELEGATED_TASKS_STOP_TIMEOUT)}.`,
                 }),
               ),
           }),
-        );
-  };
+        )
+      : execution;
 
 export class OrchestrationEffectWorkerError extends Schema.TaggedError<OrchestrationEffectWorkerError>()(
   "OrchestrationEffectWorkerError",
@@ -956,13 +852,6 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
-      const workerScope = yield* Effect.scope;
-      if (executor.onSettled !== undefined && outbox.onCancelled !== undefined) {
-        const onSettled = executor.onSettled;
-        yield* outbox.onCancelled((effect) =>
-          onSettled(effect).pipe(Effect.ignore, Effect.forkIn(workerScope), Effect.asVoid),
-        );
-      }
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
@@ -1098,12 +987,7 @@ export const layerWithOptions = (
             }
             return false;
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
-          const notifySettled = () =>
-            executor.onSettled === undefined ? Effect.void : executor.onSettled(effect);
-          if (cancelledBeforeExecution) {
-            yield* notifySettled();
-            return true;
-          }
+          if (cancelledBeforeExecution) return true;
 
           const slot =
             launchSlot &&
@@ -1128,11 +1012,10 @@ export const layerWithOptions = (
             Effect.ensuring(outbox.clearCancellation(effect.id)),
           );
           if (Exit.isSuccess(exit) && exit.value === "cancelled") {
-            yield* notifySettled();
             return true;
           }
           if (Exit.isSuccess(exit)) {
-            const settled = yield* Effect.gen(function* () {
+            return yield* Effect.gen(function* () {
               const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
@@ -1144,16 +1027,10 @@ export const layerWithOptions = (
               }
               return true;
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
-            yield* notifySettled();
-            return settled;
           }
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          const terminalFailure =
-            nonRetryable ||
-            (effect.attemptCount >= maxAttempts &&
-              (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause)));
           if (effect.request.type !== "provider-runtime.continue") {
             yield* Effect.logWarning("Orchestration effect execution failed", {
               effectId: effect.id,
@@ -1171,14 +1048,15 @@ export const layerWithOptions = (
               errorTag:
                 failure?.cause == null ? causeErrorTag(exit.cause) : errorTag(failure.cause),
               attemptCount: effect.attemptCount,
-              willRetry: !terminalFailure,
+              willRetry: effect.attemptCount < maxAttempts,
             });
           }
           const updated = nonRetryable
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : terminalFailure
+            : effect.attemptCount >= maxAttempts &&
+                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
@@ -1191,18 +1069,12 @@ export const layerWithOptions = (
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
-            if (yield* wasCancelled(effect.id)) {
-              yield* notifySettled();
-              return true;
-            }
+            if (yield* wasCancelled(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({
               operation: "reschedule",
               effectId: effect.id,
               cause: "The worker no longer owns the effect lease.",
             });
-          }
-          if (terminalFailure) {
-            yield* notifySettled();
           }
           return true;
         },

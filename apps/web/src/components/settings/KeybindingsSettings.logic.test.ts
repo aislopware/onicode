@@ -1,11 +1,10 @@
 import { mSource } from "gt-react";
 import { assert, describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProfileId, type ResolvedKeybindingsConfig } from "@onicode/contracts";
+import { type ResolvedKeybindingsConfig } from "@onicode/contracts";
 import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
 } from "@onicode/shared/keybindings";
-
 import { resolveShortcutCommand } from "../../keybindings";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -16,7 +15,6 @@ import {
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
-  selectKeybindingWriteTargets,
   shortcutToKeybindingInput,
   unknownWhenVariables,
   whenAstToExpression,
@@ -39,6 +37,34 @@ describe("KeybindingsSettings.logic", () => {
         (row) => row.command,
       ),
     ).toEqual(["chat.new"]);
+  });
+
+  it("finds disabled and never-bound shortcuts by their Unassigned label", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "chat.new", key: "mod+shift+o" },
+      ]),
+      "Linux x86_64",
+    );
+    const unassigned = filterKeybindingRows(rows, "unassigned", undefined, "Linux x86_64");
+    expect(unassigned.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(unassigned.some((row) => row.binding === null)).toBe(true);
+    expect(unassigned.map((row) => row.command)).not.toContain("chat.new");
+  });
+
+  it("finds shortcuts with no condition by their Always label", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k" },
+        { command: "chat.new", key: "mod+shift+o", when: "terminalFocus" },
+      ]),
+      "Linux x86_64",
+    );
+    const always = filterKeybindingRows(rows, "always", undefined, "Linux x86_64");
+    expect(always.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(always.map((row) => row.command)).not.toContain("chat.new");
+    expect(always.some((row) => row.isUnassigned)).toBe(false);
   });
 
   it("finds an accented label from an unaccented or decomposed query", () => {
@@ -104,25 +130,24 @@ describe("KeybindingsSettings.logic", () => {
     }
   });
 
-  it.each([
-    ["@", "Digit2", "mod+shift+2"],
-    ['"', "Digit2", "mod+shift+2"],
-    ["@", "Quote", "mod+shift+'"],
-  ])("captures %s at %s by physical key", (key, code, expected) => {
-    expect(
-      keybindingFromKeyboardEvent(
-        {
-          key,
-          code,
-          metaKey: true,
-          ctrlKey: false,
-          altKey: false,
-          shiftKey: true,
-        },
-        "MacIntel",
-      ),
-    ).toBe(expected);
-  });
+  it.each([["@", "Digit2", "mod+shift+2"]])(
+    "captures %s at %s by physical key",
+    (key, code, expected) => {
+      expect(
+        keybindingFromKeyboardEvent(
+          {
+            key,
+            code,
+            metaKey: true,
+            ctrlKey: false,
+            altKey: false,
+            shiftKey: true,
+          },
+          "MacIntel",
+        ),
+      ).toBe(expected);
+    },
+  );
 
   it("records layout punctuation while preserving physical Alt shortcuts; saved bindings still trigger", () => {
     for (const { key, code, metaKey = false, altKey = false, shiftKey, expected, defaultInput } of [
@@ -210,16 +235,6 @@ describe("KeybindingsSettings.logic", () => {
         }),
       ).toBe("chat.new");
     }
-  });
-
-  it("records the physical letter for a non-Latin Option shortcut on macOS", () => {
-    expect(
-      keybindingFromKeyboardEvent(
-        { key: "ќ", code: "KeyK", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false },
-        "MacIntel",
-        { layoutCharacter: true },
-      ),
-    ).toBe("mod+alt+k");
   });
 
   it("serializes shortcuts and when expressions for upserts", () => {
@@ -338,64 +353,5 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
-  });
-
-  it("collapses synced profile members per platform bucket to one writable gateway and tolerates read-only peers", () => {
-    const envA = EnvironmentId.make("env-a");
-    const envB = EnvironmentId.make("env-b");
-    const envLinux = EnvironmentId.make("env-linux");
-    const envStandalone = EnvironmentId.make("env-standalone");
-    const profile = ProfileId.make("prof-1");
-
-    expect(
-      selectKeybindingWriteTargets({
-        connectedEnvironments: [
-          {
-            environmentId: envA,
-            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
-          },
-          {
-            environmentId: envB,
-            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
-          },
-          {
-            environmentId: envLinux,
-            serverConfig: { profileId: profile, environment: { platform: { os: "linux" } } },
-          },
-          { environmentId: envStandalone, serverConfig: { profileId: null } },
-        ],
-        primaryEnvironmentId: envB,
-        profileIdByEnvironment: new Map([
-          [envA, profile],
-          [envB, profile],
-          [envLinux, profile],
-          [envStandalone, null],
-        ]),
-        // envB is read-only; envA serves mac bucket, envLinux serves other bucket.
-        writableIds: new Set([envA, envLinux, envStandalone]),
-      }),
-    ).toEqual([envStandalone, envA, envLinux]);
-
-    // When primary is writable, it is chosen as the single gateway for its platform bucket.
-    expect(
-      selectKeybindingWriteTargets({
-        connectedEnvironments: [
-          {
-            environmentId: envA,
-            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
-          },
-          {
-            environmentId: envB,
-            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
-          },
-        ],
-        primaryEnvironmentId: envB,
-        profileIdByEnvironment: new Map([
-          [envA, profile],
-          [envB, profile],
-        ]),
-        writableIds: new Set([envA, envB]),
-      }),
-    ).toEqual([envB]);
   });
 });

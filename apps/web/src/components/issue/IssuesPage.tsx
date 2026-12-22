@@ -1,18 +1,18 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
-  askMoreIssues,
-  createIssuePageReader,
+  applyIssueContinuations,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
   issueMoreFailureForHost,
   issueFilterScopes,
-  issuePageLoading,
   issueTrackerKey,
+  createIssuePageRereader,
   type HeldIssuePage,
 } from "@onicode/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@onicode/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@onicode/client-runtime/state/issues";
+import { leftOutEnvironmentIds } from "@onicode/client-runtime/state/workspace";
 import type {
   EnvironmentId,
   IssueInvolvement,
@@ -20,6 +20,7 @@ import type {
   IssueListInput,
   IssueListSort,
   IssueListState,
+  IssueTrackerKind,
   IssueTrackerSummary,
   ProjectId,
 } from "@onicode/contracts";
@@ -35,14 +36,26 @@ import {
   Plug2Icon,
   UserCheckIcon,
   UsersIcon,
-} from "~/icons";
+} from "lucide-react";
+import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
-import { useIssueIntentPrefetch } from "~/components/issue/useIssueIntentPrefetch";
+import {
+  issuePanelReference,
+  useIssueIntentPrefetch,
+} from "~/components/issue/useIssueIntentPrefetch";
 import {
   issueListPreferences,
   writeIssueListPreferences,
@@ -61,14 +74,7 @@ import {
 import { type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import {
-  issueFilterProjects,
-  issueListTargets,
-  issueProjectKeys,
-  issueRowHidden,
-  issueSurfaceTargetFromSearch,
-  selectedIssueHost,
-} from "./issuesSearch.logic";
+import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -91,12 +97,11 @@ import {
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { isElectron } from "~/env";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { copyActiveReference } from "~/lib/copyThreadReference";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
-import { issueLinkWorkspace } from "@onicode/client-runtime/issue-links";
-import { issueSurfaceRef } from "~/lib/openIssueLink";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -112,9 +117,10 @@ import {
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
+import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
+import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
@@ -127,8 +133,6 @@ export interface IssuesSearch extends IssueListPreferences {
   readonly tracker?: string | undefined;
   readonly scope?: string | undefined;
   readonly key?: string | undefined;
-  /** The issue's link: a tab Back recreates reads in the workspace it names. */
-  readonly selectedIssueUrl?: string | undefined;
 }
 
 const STATE_TABS = [
@@ -165,6 +169,8 @@ function getShortcutContext() {
     previewFocus: false,
     previewOpen: false,
     modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
   };
 }
 
@@ -218,7 +224,7 @@ export function IssuesPage() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   const capableEnvironments = environments.filter(
-    (environment) => environment.serverConfig !== null,
+    (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
   const filterProjects = issueFilterProjects(
@@ -243,7 +249,7 @@ export function IssuesPage() {
   const everyProjectHidden =
     filterProjects.length > 0 &&
     filterProjects.every((project) => hiddenProjects.has(pullRequestProjectKey(project)));
-  const targets = everyProjectHidden
+  const eligibleTargets = everyProjectHidden
     ? []
     : issueListTargets(
         capableEnvironments.map((e) => e.environmentId),
@@ -251,7 +257,28 @@ export function IssuesPage() {
         search.hideProjects,
         listInput,
       );
-  const list = useIssueList(targets);
+  const connections = useAtomValue(environmentSummaries.environmentsAtom);
+  const targetIds = new Set(eligibleTargets.map((target) => target.environmentId));
+  const leftOut = leftOutEnvironmentIds(
+    connections.filter((connection) => targetIds.has(connection.environmentId)),
+  );
+  const targets = eligibleTargets.filter((target) => !leftOut.has(target.environmentId));
+  const read = useIssueList(targets);
+  // A saved list settles while its machine connects. It counts as loading then, as without one, but
+  // not once connecting has failed before the first answer: a machine that is down holds up no other.
+  const list = {
+    ...read,
+    isPending:
+      read.isPending ||
+      read.answers.some(([environmentId, answer]) =>
+        connections.some(
+          (each) =>
+            each.environmentId === environmentId &&
+            (each.connectionState === "connecting" || each.connectionState === "reconnecting") &&
+            (each.connectionError === null || !("saved" in answer)),
+        ),
+      ),
+  };
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
@@ -260,46 +287,67 @@ export function IssuesPage() {
     { key: JSON.stringify(targets) },
   );
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages, targets);
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  // A peer joining or leaving does not change the pages loaded for this machine.
+  const keys = new Map(
+    targets.map(({ environmentId, input }) => [environmentId, JSON.stringify(input)] as const),
+  );
+  const held = holdIssuePages(list.answers, pages, keys);
+  const activeList = useRef<{ keys: typeof keys; readAnswers: typeof list.readAnswers } | null>(
+    null,
+  );
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Read the mounted targets and their latest answers when a continuation settles.
+  useLayoutEffect(() => {
+    activeList.current = { keys, readAnswers: list.readAnswers };
+    return () => {
+      activeList.current = null;
+    };
+  });
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
-  const readPage = async (
-    environmentId: EnvironmentId,
-    cursors: IssueListCursors,
-    signal: AbortSignal,
-  ) => {
+  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
     if (!input) return { failure: resolve(msg("The next page failed.")) };
-    const result = await loadPage({ environmentId, input: { ...input, cursors } }, { signal });
+    const result = await loadPage({ environmentId, input: { ...input, cursors } });
     if (result._tag !== "Failure") return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
       failure: failure instanceof Error ? failure.message : resolve(msg("The next page failed.")),
     };
   };
-  const [pageReader] = useState(createIssuePageReader);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Reads the pages "Load more" asked for, and those it had reached again under a refreshed first page.
+  const [rereadPages] = useState(createIssuePageRereader);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
   useEffect(() => {
-    pageReader.sync(held, readPage, (environmentId, next) =>
+    rereadPages(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
     );
   });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Leaving the page cancels the page reads still in flight.
-  useEffect(() => pageReader.stop, [pageReader]);
+  const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
-  const loadMore = (environmentId: EnvironmentId, host: string) =>
-    setPages((current) => {
-      const page = holdIssuePages(list.answers, current, targets).get(environmentId);
-      if (!page) return current;
-      const asked = askMoreIssues(page, issueCursorsForHost(page.nextCursors, host));
-      return asked === page ? current : new Map(current).set(environmentId, asked);
-    });
+  const loadMore = async (environmentId: EnvironmentId, host: string) => {
+    const page = held.get(environmentId);
+    const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
+    if (!page || page.rereading || Object.keys(cursors).length === 0 || loadingMore !== null)
+      return;
+    setLoadingMore(`${environmentId} ${host}`);
+    const result = await readPage(environmentId, cursors);
+    setLoadingMore(null);
+    const active = activeList.current;
+    if (active?.keys.get(environmentId) !== page.list) return;
+    setPages((current) =>
+      applyIssueContinuations(current, active.readAnswers(), active.keys, [
+        { environmentId, page, result, cursors },
+      ]),
+    );
+  };
 
   // Rows grouped per tracker account, so a tracker that cannot be read says so where its rows
   // would be, and each tracker's rows carry on from their own cursors.
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
-  const rowHidden = issueRowHidden(hiddenProjects, projects);
+  // A server older than `excludeProjectIds` still answers for hidden projects.
   const shown =
     chosenHost || hiddenProjects.size > 0
       ? new Map(
@@ -307,11 +355,26 @@ export function IssuesPage() {
             environmentId,
             {
               ...page,
-              entries: page.entries.filter((entry) => !rowHidden(environmentId, entry)),
-              errors: page.errors.filter((error) => !rowHidden(environmentId, error)),
+              entries: page.entries.filter(
+                (entry) =>
+                  !hiddenProjects.has(
+                    pullRequestProjectKey({ environmentId, id: entry.projectId }),
+                  ),
+              ),
+              errors: page.errors.filter(
+                (error) =>
+                  !hiddenProjects.has(
+                    pullRequestProjectKey({ environmentId, id: error.projectId }),
+                  ),
+              ),
               answer: {
                 ...page.answer,
-                scopes: page.answer.scopes?.filter((scope) => !rowHidden(environmentId, scope)),
+                scopes: page.answer.scopes?.filter(
+                  (scope) =>
+                    !hiddenProjects.has(
+                      pullRequestProjectKey({ environmentId, id: scope.projectId }),
+                    ),
+                ),
                 trackers: chosenHost
                   ? page.answer.trackers.filter(
                       (tracker) => tracker.host.toLowerCase() === chosenHost,
@@ -353,7 +416,6 @@ export function IssuesPage() {
       ...(merged.tracker ? { tracker: merged.tracker } : {}),
       ...(merged.scope ? { scope: merged.scope } : {}),
       ...(merged.key ? { key: merged.key } : {}),
-      ...(merged.selectedIssueUrl ? { selectedIssueUrl: merged.selectedIssueUrl } : {}),
     };
     writeIssueListPreferences(issueListPreferences(next));
     void navigate({ search: next });
@@ -365,7 +427,6 @@ export function IssuesPage() {
     tracker: undefined,
     scope: undefined,
     key: undefined,
-    selectedIssueUrl: undefined,
   } as const;
 
   // One shared panel for the page, with a fixed sentinel ref, as the pull-request page does.
@@ -395,8 +456,6 @@ export function IssuesPage() {
     capableEnvironments[0]?.environmentId ??
     null;
 
-  const panelWorkspace =
-    renderedSurface?.kind === "issue" ? issueSurfaceRef(renderedSurface).workspace : undefined;
   const panelListEntry =
     renderedSurface?.kind === "issue"
       ? (groups
@@ -409,8 +468,7 @@ export function IssuesPage() {
                   ...renderedSurface,
                   host: renderedSurface.host ?? row.host,
                   projectId: renderedSurface.projectId as ProjectId,
-                }) &&
-              (panelWorkspace === undefined || issueLinkWorkspace(row.url) === panelWorkspace),
+                }),
           ) ?? null)
       : null;
 
@@ -424,7 +482,6 @@ export function IssuesPage() {
             tracker: surface.tracker,
             scope: surface.scope,
             key: surface.key,
-            selectedIssueUrl: surface.url,
           }
         : clearedSelection,
     );
@@ -434,7 +491,9 @@ export function IssuesPage() {
       group.rows.some(
         (row) =>
           row.environmentId === target.environmentId &&
-          issueEntryKey(row) === issueEntryKey(target),
+          issueEntryKey(row) === issueEntryKey(target) &&
+          // The issue of a saved row can be closed since, so the row loads nothing ahead.
+          !("saved" in (held.get(row.environmentId)?.answer ?? {})),
       ),
     ),
   );
@@ -448,63 +507,42 @@ export function IssuesPage() {
       tracker: entry.tracker,
       scope: entry.scope,
       key: entry.key,
-      selectedIssueUrl: entry.url,
     });
   };
 
   // A link into the page names an issue before any row was pressed.
-  const {
-    selectedEnvironmentId,
-    selectedProjectId,
-    tracker,
-    scope,
-    key: issueKey,
-    selectedIssueUrl,
-  } = search;
-  // A link that left the host out opens the tab a row or link with the host opens.
-  const projectsLoaded = useAllEnvironmentShellsBootstrapped();
-  const selectedHost = selectedIssueHost(search, projects, projectsLoaded);
   const urlNamedIssueRef = useRef(false);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
   useEffect(() => {
     const wasNamed = urlNamedIssueRef.current;
-    if (rightPanelRef === null) {
-      urlNamedIssueRef.current = false;
-      return;
-    }
-    if (!tracker || !scope || !issueKey || !selectedProjectId) {
-      urlNamedIssueRef.current = false;
+    urlNamedIssueRef.current = false;
+    if (rightPanelRef === null) return;
+    if (!search.tracker || !search.scope || !search.key || !search.selectedProjectId) {
       // Back past the first selection: hide the issue, keeping its tab and any open pull request.
       const store = useRightPanelStore.getState();
       const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
       if (wasNamed && active?.kind === "issue") store.close(rightPanelRef);
       return;
     }
-    if (selectedHost === null) return;
-    const target = issueSurfaceTargetFromSearch({
-      selectedEnvironmentId,
-      selectedProjectId,
-      selectedHost,
-      tracker,
-      scope,
-      key: issueKey,
-      selectedIssueUrl,
-    });
-    if (target === null) {
-      urlNamedIssueRef.current = false;
-      return;
-    }
     urlNamedIssueRef.current = true;
-    useRightPanelStore.getState().openIssue(rightPanelRef, target);
+    useRightPanelStore.getState().openIssue(rightPanelRef, {
+      ...(search.selectedEnvironmentId === undefined
+        ? {}
+        : { environmentId: search.selectedEnvironmentId }),
+      projectId: search.selectedProjectId,
+      ...(search.selectedHost === undefined ? {} : { host: search.selectedHost }),
+      tracker: search.tracker,
+      scope: search.scope,
+      key: search.key,
+    });
   }, [
     rightPanelRef,
-    selectedEnvironmentId,
-    selectedProjectId,
-    selectedHost,
-    tracker,
-    scope,
-    issueKey,
-    selectedIssueUrl,
+    search.tracker,
+    search.scope,
+    search.key,
+    search.selectedProjectId,
+    search.selectedHost,
+    search.selectedEnvironmentId,
   ]);
 
   const closeSurfaces = (surfaces: readonly RightPanelSurface[]) => {
@@ -575,13 +613,16 @@ export function IssuesPage() {
 
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState
+      icon={<IssueGlyph.issue />}
       title={gt`Issues unavailable`}
       error={gt`Update this environment's Onicode server to browse issues.`}
     />
   ) : noneAnswered && list.isPending ? (
-    <PullRequestListGhost />
+    <PullRequestListGhost ariaLabel={gt`Loading issues`} />
   ) : noneAnswered && list.error ? (
     <PullRequestsUnavailableState
+      icon={<IssueGlyph.issue />}
+      title={gt`Could not load issues`}
       error={list.error}
       onRetry={list.retry}
       refreshing={list.isPending}
@@ -597,11 +638,7 @@ export function IssuesPage() {
         </EmptyTitle>
       </EmptyHeader>
       <EmptyContent>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => updateSearch({ hideProjects: undefined })}
-        >
+        <Button variant="outline" onClick={() => updateSearch({ hideProjects: undefined })}>
           <T>Show all projects</T>
         </Button>
       </EmptyContent>
@@ -647,7 +684,13 @@ export function IssuesPage() {
                   ? `· ${group.tracker.host} `
                   : null}
                 ·{" "}
-                {gt`${plural({ count: group.tracker.projectCount }, { one: part`${{ count: group.tracker.projectCount }} project`, other: part`${{ count: group.tracker.projectCount }} projects` })}`}
+                {gt`${plural(
+                  { count: group.tracker.projectCount },
+                  {
+                    one: part`${{ count: group.tracker.projectCount }} project`,
+                    other: part`${{ count: group.tracker.projectCount }} projects`,
+                  },
+                )}`}
               </span>
             </h2>
             {!group.tracker.configured ? (
@@ -695,9 +738,6 @@ export function IssuesPage() {
             {group.more.map((environmentId) => {
               const page = held.get(environmentId);
               const moreFailure = page ? issueMoreFailureForHost(page, group.tracker.host) : null;
-              const loading = page !== undefined && issuePageLoading(page, group.tracker.host);
-              // One read runs per environment, so another tracker's page waits for it.
-              const busy = page === undefined || issuePageLoading(page);
               return (
                 <Fragment key={environmentId}>
                   {moreFailure === null ? null : (
@@ -707,10 +747,10 @@ export function IssuesPage() {
                     size="sm"
                     variant="ghost-muted"
                     className="self-start"
-                    disabled={busy}
-                    onClick={() => loadMore(environmentId, group.tracker.host)}
+                    disabled={loadingMore !== null}
+                    onClick={() => void loadMore(environmentId, group.tracker.host)}
                   >
-                    {loading ? (
+                    {loadingMore === `${environmentId} ${group.tracker.host}` ? (
                       <T>Loading…</T>
                     ) : moreFailure === null ? (
                       <T>Load more</T>
@@ -735,6 +775,7 @@ export function IssuesPage() {
       <div className="relative flex min-h-0 flex-1">
         <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
           <WorkspacePageHeader
+            electron={isElectron}
             reserveNativeControls={!rightPanelState.isOpen}
             className="relative bg-background"
           >
@@ -918,11 +959,17 @@ export function IssuesPage() {
             <PullRequestMarkdownPanelContext value={rightPanelRef}>
               {renderedSurface.kind === "issue" ? (
                 <IssueDetailPanel
-                  // Another workspace's issue under the same key is another issue.
-                  key={`${panelEnvironmentId}:${renderedSurface.id}:${issueSurfaceRef(renderedSurface).workspace ?? ""}`}
+                  key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}
                   listEntry={panelListEntry}
-                  reference={issueSurfaceRef(renderedSurface)}
+                  reference={issuePanelReference({
+                    projectId: renderedSurface.projectId as ProjectId,
+                    tracker: renderedSurface.tracker as IssueTrackerKind,
+                    host: renderedSurface.host,
+                    scope: renderedSurface.scope,
+                    key: renderedSurface.key,
+                  })}
+                  url={renderedSurface.url}
                   onSelectPullRequest={(reference) => {
                     useRightPanelStore.getState().openPullRequest(rightPanelRef, {
                       projectId: reference.projectId,

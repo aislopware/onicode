@@ -16,6 +16,7 @@ import type {
 
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
   PullRequestProviderError,
   type PullRequestProviderFailure,
@@ -70,6 +71,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   },
   reviewers: { request: true, listCandidates: true, searchCandidates: true },
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
+  artifacts: true,
   stacks: true,
   stackActions: true,
   stackAutoMerge: true,
@@ -131,6 +133,7 @@ function gitHubProviderFailure(
       return { reason: "missing-tool" };
     case "GitHubNotSignedInError":
     case "GitHubHostDisabledError":
+    case "SettingsSecretUnresolvedError":
     case "GitHubApiAuthenticationError":
       return { reason: "unauthenticated" };
     case "GitHubApiRateLimitError":
@@ -142,12 +145,7 @@ function gitHubProviderFailure(
       };
     case "GitHubApiResponseError":
       return {
-        reason:
-          error.status === 403 ||
-          (error.githubErrorTypes?.includes("FORBIDDEN") &&
-            error.githubErrorTypes.every((type) => type === "FORBIDDEN" || type === "NOT_FOUND"))
-            ? "forbidden"
-            : "failed",
+        reason: GitHubRequestPolicy.isForbiddenResponse(error) ? "forbidden" : "failed",
       };
     case "GitHubApiNotFoundError":
       return { reason: "not-found", accessHint: error.accessHint };
@@ -241,8 +239,6 @@ function loginAvatarUrl(login: string, host: string): string | null {
 const SEARCH_COVERAGE_TTL = Duration.hours(1);
 const SEARCH_COVERAGE_CAPACITY = 4096;
 const SEARCH_COVERAGE_CONCURRENCY = 4;
-// The activity reads a pull request's newest 100 commits.
-const ACTIVITY_COMMIT_PAGE_SIZE = 100;
 
 /**
  * Whether GitHub search covers a repository. `cwd` only says where to ask, so equality ignores
@@ -271,6 +267,7 @@ class SearchCoverage {
 
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+  const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
 
   // A cold list can start GitHub's calculation. Recheck just unresolved IDs once,
   // without fetching reviews, checks and diff stats or forking a fiber per row.
@@ -435,23 +432,38 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const provider: PullRequestProviderApi = {
+  const asRepository = (input: {
+    readonly host: string;
+    readonly repository?: string | undefined;
+  }) => ({ host: input.host, repository: input.repository?.trim() || null });
+
+  const provider = {
     kind: SourceControlProviderKind.make("github"),
     capabilities: CAPABILITIES,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     readsPublicHostWithoutCheckout: true,
     batchesReads: true,
     mergeMessageRewrite: removeAgentCredits,
+    // Repositories read with one credential share a viewer and batched reads.
+    credentialScope: ({ host, repository }) => policy.credentialScope(host, repository),
     getRoutingIdentity: (input) =>
-      cli.getRoutingIdentity(input).pipe(Effect.mapError(fail("routeIdentity"))),
+      policy
+        .withRepositoryAccount(asRepository(input), cli.getRoutingIdentity(input))
+        .pipe(Effect.mapError(fail("routeIdentity"))),
     withVerifiedCredential: (input, use) =>
-      cli
-        .withVerifiedCredential(input, (identity) => use(identity).pipe(Effect.result))
+      policy
+        .withRepositoryAccount(
+          asRepository(input),
+          cli.withVerifiedCredential(input, (identity) => use(identity).pipe(Effect.result)),
+        )
         .pipe(Effect.mapError(fail("routeIdentity")), Effect.flatMap(Effect.fromResult)),
 
     getViewer: (input) =>
-      cli
-        .getViewerLogin({ cwd: input.cwd, host: input.host ?? "github.com" })
+      policy
+        .withRepositoryAccount(
+          asRepository({ host: input.host ?? "github.com", repository: input.repository }),
+          cli.getViewerLogin({ cwd: input.cwd, host: input.host ?? "github.com" }),
+        )
         .pipe(Effect.mapError(fail("getViewer"))),
 
     listChangeRequests: (input) =>
@@ -515,6 +527,8 @@ export const make = Effect.gen(function* () {
             ),
           ),
         ),
+
+    forgetListedChangeRequests: cli.forgetPullRequestLists,
 
     listChangeRequestStats: (input) =>
       cli
@@ -596,6 +610,8 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequest")),
       ),
 
+    getChangeRequestArtifacts: (input) =>
+      cli.getPullRequestArtifacts(input).pipe(Effect.mapError(fail("getChangeRequestArtifacts"))),
     getChangeRequestActivity: (input, mode) => {
       if (mode !== undefined) {
         return cli
@@ -621,7 +637,6 @@ export const make = Effect.gen(function* () {
               reviewers: [],
               avatarsByLogin: new Map<string, string>(),
               botLogins: new Set<string>(),
-              commits: [],
               viewer: { canUpdate: true, didAuthor: false },
             }),
         ),
@@ -631,17 +646,6 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.mapError(fail("getChangeRequestActivity")),
         Effect.map(([pullRequest, reviewThreads]): ProviderChangeRequestActivity => {
-          const commitStats = new Map(
-            pullRequest.commits.map(({ oid, additions, deletions, changedFiles }) => [
-              oid,
-              {
-                ...(additions === undefined ? {} : { additions, deletions }),
-                ...(changedFiles === undefined ? {} : { changedFiles }),
-              },
-            ]),
-          );
-          const commits =
-            reviewThreads.commits.length > 0 ? reviewThreads.commits : pullRequest.commits;
           return {
             author: withAvatar(
               pullRequest.author,
@@ -651,9 +655,8 @@ export const make = Effect.gen(function* () {
             ),
             reviewers: reviewThreads.reviewers,
             reactions: reviewThreads.reactions,
-            commits: commits.map((commit) => ({
+            commits: pullRequest.commits.map((commit) => ({
               ...commit,
-              ...commitStats.get(commit.oid),
               authors: commit.authors?.map(
                 (author) =>
                   withAvatar(
@@ -664,7 +667,6 @@ export const make = Effect.gen(function* () {
                   ) ?? author,
               ),
             })),
-            commitsTruncated: commits.length >= ACTIVITY_COMMIT_PAGE_SIZE,
             comments: [...pullRequest.comments, ...reviewThreads.comments]
               .map((comment) => ({
                 ...comment,
@@ -675,7 +677,7 @@ export const make = Effect.gen(function* () {
                   input.host,
                   reviewThreads.botLogins,
                 ),
-                reactions: comment.reactions ?? reviewThreads.reactionsById.get(comment.id) ?? [],
+                reactions: reviewThreads.reactionsById.get(comment.id) ?? comment.reactions ?? [],
                 editedAt: reviewThreads.editedAtById.get(comment.id) ?? comment.editedAt ?? null,
               }))
               .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
@@ -686,6 +688,7 @@ export const make = Effect.gen(function* () {
               ...thread,
               comments: thread.comments.map((comment) => ({
                 ...comment,
+                reactions: reviewThreads.reactionsById.get(comment.id) ?? comment.reactions,
                 author: withAvatar(
                   comment.author,
                   reviewThreads.avatarsByLogin,
@@ -704,22 +707,27 @@ export const make = Effect.gen(function* () {
         .getReviewThreadComments(input, mode)
         .pipe(Effect.mapError(fail("getReviewThreadComments"))),
 
+    admitsRead: ({ host, repository }) => policy.admitsRead(host, repository),
+
     getViewerPermissions: (input) => {
       const lightAccess = cli
         .getViewerAccess({ ...input, allowReserve: true })
-        .pipe(Effect.map((access) => gitHubViewerPermissions(access)));
+        .pipe(
+          Effect.map((access) => ({ ...gitHubViewerPermissions(access), headSha: access.headSha })),
+        );
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
       return cli.getPullRequestDetail(input).pipe(
         Effect.provideService(SourceControlRateLimit.Interactive, true),
-        Effect.map((pullRequest) =>
-          gitHubViewerPermissions({
+        Effect.map((pullRequest) => ({
+          ...gitHubViewerPermissions({
             ...pullRequest.viewerAccess,
             canUpdateBranch:
               pullRequest.state === "open" && pullRequest.comparison?.viewerCanUpdate === true,
           }),
-        ),
+          headSha: pullRequest.headSha,
+        })),
         Effect.catchIf(
           (error) =>
             error._tag !== "GitHubApiRateLimitError" &&
@@ -734,8 +742,6 @@ export const make = Effect.gen(function* () {
 
     getDiffFileContents: (input) =>
       cli.getPullRequestDiffFileContents(input).pipe(Effect.mapError(fail("getDiffFileContents"))),
-
-    hasCommit: (input) => cli.pullRequestHasCommit(input).pipe(Effect.mapError(fail("hasCommit"))),
 
     getFilesViewed: (input) =>
       cli.getPullRequestFilesViewed(input).pipe(Effect.mapError(fail("getFilesViewed"))),
@@ -878,7 +884,69 @@ export const make = Effect.gen(function* () {
           resolved: input.resolved,
         })
         .pipe(Effect.mapError(fail("setThreadResolution"))),
-  };
+  } satisfies PullRequestProviderApi;
 
-  return provider;
+  // Batched callers group by credentialScope, so every repository shares the first one's account.
+  const owned =
+    <I extends { readonly host: string }, A>(
+      call: (input: I) => Effect.Effect<A, PullRequestProviderError>,
+      repositoryOf: (input: I) => string | undefined,
+    ) =>
+    (input: I) =>
+      policy.withRepositoryAccount(
+        asRepository({ host: input.host, repository: repositoryOf(input) }),
+        call(input),
+      );
+  const inRepository =
+    <I extends ProviderRepositoryRef, Args extends ReadonlyArray<unknown>, A>(
+      call: (input: I, ...args: Args) => Effect.Effect<A, PullRequestProviderError>,
+    ) =>
+    (input: I, ...args: Args) =>
+      policy.withRepositoryAccount(asRepository(input), call(input, ...args));
+
+  const scoped: PullRequestProviderApi = {
+    ...provider,
+    listChangeRequests: inRepository(provider.listChangeRequests),
+    listChangeRequestsAcross: owned(
+      provider.listChangeRequestsAcross,
+      (input) => input.repositories[0],
+    ),
+    listChangeRequestStats: owned(
+      provider.listChangeRequestStats,
+      (input) => input.changeRequests[0]?.repository,
+    ),
+    getChangeRequestSummary: inRepository(provider.getChangeRequestSummary),
+    getChangeRequestStack: inRepository(provider.getChangeRequestStack),
+    linkChangeRequestStack: inRepository(provider.linkChangeRequestStack),
+    getChangeRequestWatchFingerprint: inRepository(provider.getChangeRequestWatchFingerprint),
+    getChangeRequestPreview: inRepository(provider.getChangeRequestPreview),
+    getChangeRequestChecks: inRepository(provider.getChangeRequestChecks),
+    getChangeRequest: inRepository(provider.getChangeRequest),
+    getChangeRequestActivity: inRepository(provider.getChangeRequestActivity),
+    getReviewThreadComments: inRepository(provider.getReviewThreadComments),
+    getViewerPermissions: inRepository(provider.getViewerPermissions),
+    getDiff: inRepository(provider.getDiff),
+    getDiffFileContents: inRepository(provider.getDiffFileContents),
+    getFilesViewed: inRepository(provider.getFilesViewed),
+    getFileStats: inRepository(provider.getFileStats),
+    setFilesViewed: inRepository(provider.setFilesViewed),
+    listReviewerCandidates: inRepository(provider.listReviewerCandidates),
+    setReviewerRequest: inRepository(provider.setReviewerRequest),
+    listLabelCandidates: inRepository(provider.listLabelCandidates),
+    listRepositoryLabels: inRepository(provider.listRepositoryLabels),
+    searchRepositoryAuthors: inRepository(provider.searchRepositoryAuthors),
+    searchRepositoryReferences: inRepository(provider.searchRepositoryReferences),
+    setLabels: inRepository(provider.setLabels),
+    runAction: inRepository(provider.runAction),
+    getCheckLogs: inRepository(provider.getCheckLogs),
+    rerunChecks: inRepository(provider.rerunChecks),
+    updateChangeRequest: inRepository(provider.updateChangeRequest),
+    comment: inRepository(provider.comment),
+    updateComment: inRepository(provider.updateComment),
+    submitReview: inRepository(provider.submitReview),
+    replyToThread: inRepository(provider.replyToThread),
+    setReaction: inRepository(provider.setReaction),
+    setThreadResolution: inRepository(provider.setThreadResolution),
+  };
+  return scoped;
 });

@@ -9,14 +9,16 @@ import Animated, { clamp, useAnimatedStyle, useSharedValue } from "react-native-
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { useServerConfig } from "../../state/entities";
+import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 
 const FOLLOW_SLACK = 8;
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return useServerConfig(environmentId, (config) => config != null);
+  return (
+    useServerConfigs().get(environmentId)?.environment.capabilities.commandOutputStreaming === true
+  );
 }
 
 /** Mount only while useCommandOutputStreaming holds; unmount to stop subscriptions for collapsed rows or other threads. */

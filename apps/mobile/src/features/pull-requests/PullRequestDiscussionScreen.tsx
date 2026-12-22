@@ -23,7 +23,8 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { compareTimestamps, relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@onicode/client-runtime/relative-time";
+import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
@@ -32,7 +33,7 @@ import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
-import { pullRequestReviewKey } from "./pullRequestReviewDrafts";
+import { pullRequestReviewKey } from "@onicode/client-runtime/pull-request-review-drafts";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
 
@@ -261,13 +262,13 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     : "gap-3 border-b border-border-subtle py-4"
                 }
               >
-                <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-                  <PullRequestAvatar actor={comment.author} size={28} decorative />
+                <View className="flex-row items-center gap-2">
+                  <PullRequestAvatar actor={comment.author} size={28} />
                   <Text className="min-w-0 flex-1 text-sm font-oni-medium">
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    {relativeTime(comment.createdAt, undefined, messages)}
+                    {formatCompactRelativeTime(comment.createdAt, messages)}
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />

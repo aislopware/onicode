@@ -79,8 +79,8 @@ const snapshot = (
   probe: ProviderProbeResult,
   listed?: ReadonlyArray<ServerProviderModel>,
   agents?: ProviderOptionDescriptor,
-) => ({
-  ...buildServerProvider({
+) =>
+  buildServerProvider({
     // Gives the snapshot its version advisory; Kiro runs no enrichment pass.
     driver: KIRO_DRIVER_KIND,
     presentation: KIRO_PRESENTATION,
@@ -90,10 +90,7 @@ const snapshot = (
     // `/compact` runs `_kiro/session/compact`; see kiroCompactSession.
     slashCommands: [COMPACT_SLASH_COMMAND],
     probe,
-  }),
-  // The driver refuses every application text generation operation.
-  supportsTextGeneration: false,
-});
+  });
 
 export const buildInitialKiroProviderSnapshot = Effect.fn(
   "KiroProvider.buildInitialKiroProviderSnapshot",
@@ -376,7 +373,8 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
     });
   }
 
-  const probeEnvironment = providerProbeEnvironment(environment);
+  // Short-lived probes can interrupt Kiro's updater and leave a partial installer on disk.
+  const probeEnvironment = { ...providerProbeEnvironment(environment), KIRO_NO_AUTO_UPDATE: "1" };
   const versionResult = yield* runKiroCli(settings, ["--version"], probeEnvironment).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("kiro", VERSION_PROBE_TIMEOUT_MS, environment),

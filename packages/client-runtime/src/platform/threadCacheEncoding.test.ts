@@ -5,7 +5,6 @@ import {
   EnvironmentId,
   NodeId,
   ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -27,6 +26,7 @@ import {
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
 } from "./threadCacheEncoding.ts";
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
@@ -58,33 +58,12 @@ const notice = (index: number, threadId = v2ThreadId) => ({
   message: `Notice ${index}`,
 });
 
-// A fork's row carries its source record's model, which no event brings back after a reopen.
-const inheritedSubagent = (index: number): OrchestrationV2TurnItem => {
-  const { type: _type, message: _message, ...base } = notice(index, otherThreadId);
-  const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-  return {
-    ...base,
-    type: "subagent",
-    subagentId: NodeId.make(`subagent-${index}`),
-    origin: "provider_native",
-    driver: ProviderDriverKind.make("claudeAgent"),
-    providerInstanceId,
-    childThreadId: null,
-    prompt: "Look",
-    result: "Done",
-    model: "claude-haiku-4-5",
-    modelSelection: { instanceId: providerInstanceId, model: "claude-haiku-4-5" },
-  };
-};
-
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
 function projectionWith(
   noticeCount: number,
   ...previews: OrchestrationV2TurnItem[]
 ): OrchestrationV2ThreadProjection {
-  const inherited = Array.from({ length: 5 }, (_, index) =>
-    index === 4 ? inheritedSubagent(index) : notice(index, otherThreadId),
-  );
+  const inherited = Array.from({ length: 5 }, (_, index) => notice(index, otherThreadId));
   const turnItems = [
     ...previews,
     ...Array.from({ length: noticeCount }, (_, index) => notice(index + previews.length)),
@@ -111,6 +90,12 @@ function projectionWith(
   };
 }
 
+// Compact records omit visible local items, so keep the last one stored in turnItems.
+const withHiddenLocalItem = (projection: OrchestrationV2ThreadProjection) => ({
+  ...projection,
+  visibleTurnItems: projection.visibleTurnItems.slice(0, -1),
+});
+
 const stored = (projection: OrchestrationV2ThreadProjection) => ({
   environmentId,
   threadId: v2ThreadId,
@@ -118,6 +103,29 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
+  it.effect("reads a stored record's sequence from its head in both formats", () =>
+    Effect.gen(function* () {
+      // Thread ids have no length cap, so the sequence can sit far into the record.
+      const longId = ThreadId.make("a".repeat(1100));
+      const projection = projectionWith(3);
+      const long = {
+        ...stored({ ...projection, thread: { ...projection.thread, id: longId } }),
+        threadId: longId,
+      };
+      for (const format of ["full", "compact"] as const) {
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        for (const record of [stored(projection), long]) {
+          const raw = Option.getOrThrow(yield* encode(record));
+          expect(storedThreadIsOlderThan(raw, 8)).toBe(true);
+          expect(storedThreadIsOlderThan(raw, 7)).toBe(false);
+        }
+      }
+      expect(storedThreadIsOlderThan(undefined, 0)).toBe(true);
+      // A record whose sequence cannot be read is left for a reader to discard.
+      expect(storedThreadIsOlderThan("{}", 8)).toBe(false);
+    }),
+  );
+
   it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
     Effect.gen(function* () {
       const order = makeThreadCacheWriteOrder();
@@ -238,6 +246,40 @@ describe("cooperative thread cache encoding", () => {
           schemaVersion: format === "full" ? 5 : 6,
         });
         expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
+      }
+    }),
+  );
+
+  it.effect("drops cached items of unknown types but discards malformed known ones", () =>
+    Effect.gen(function* () {
+      const projection = withHiddenLocalItem(projectionWith(6));
+      const raw = Option.getOrThrow(
+        yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(stored(projection)),
+      );
+      const record = JSON.parse(raw);
+      const { turnItems, visibleTurnItems } = record.snapshot.projection;
+      expect(turnItems.map((item: { type: string }) => item.type)).toEqual(["system_notice"]);
+      const withRows = (turnItem: unknown, visibleItem: unknown) =>
+        JSON.stringify({
+          ...record,
+          snapshot: {
+            ...record.snapshot,
+            projection: {
+              ...record.snapshot.projection,
+              turnItems: [...turnItems, turnItem],
+              visibleTurnItems: [
+                ...visibleTurnItems,
+                { ...visibleTurnItems[0], position: 999, item: visibleItem },
+              ],
+            },
+          },
+        });
+      const future = { type: "future_item" };
+      const decoded = yield* decodeStoredThreadSnapshot(withRows(future, future));
+      expect(decoded.snapshot.projection).toEqual(projection);
+      const malformed = { ...turnItems[0], message: 5 };
+      for (const raw of [withRows(malformed, future), withRows(future, malformed)]) {
+        expect((yield* Effect.exit(decodeStoredThreadSnapshot(raw)))._tag).toBe("Failure");
       }
     }),
   );

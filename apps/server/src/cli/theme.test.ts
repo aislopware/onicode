@@ -19,11 +19,8 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
-const runCli = (args: ReadonlyArray<string>, cwd?: string) =>
+const runCli = (args: ReadonlyArray<string>) =>
   runCliWith(args, { version: "0.0.0" }).pipe(
-    cwd === undefined
-      ? (effect) => effect
-      : Effect.provideService(HostProcess.WorkingDirectory, cwd),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -34,8 +31,6 @@ const runCli = (args: ReadonlyArray<string>, cwd?: string) =>
       ),
     ),
   );
-
-const runCliIn = (cwd: string, args: ReadonlyArray<string>) => runCli(args, cwd);
 
 const makeBaseDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-theme-cli-"));
 
@@ -68,47 +63,32 @@ describe("onicode theme", () => {
         somethingFromANewerBuild: { nested: true },
       });
 
-      yield* runCli(["theme", "set", "onicode", "--base-dir", baseDir]);
+      yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir]);
 
       const settings = readSettings(baseDir);
-      assert.equal(settings.defaultTheme, "onicode");
+      assert.equal(settings.defaultTheme, "ocean");
       assert.equal(settings.enableProviderUpdateChecks, false);
       assert.deepEqual(settings.somethingFromANewerBuild, { nested: true });
     }),
   );
 
-  it.effect.each([
-    { extension: "json", relativePath: null },
-    { extension: "JSON", relativePath: "nightfall.JSON" },
-  ])(
-    "publishes a .$extension theme file under its filename and sets it",
-    ({ extension, relativePath }) =>
-      Effect.gen(function* () {
-        const baseDir = makeBaseDir();
-        const themeFile = NodePath.join(baseDir, `nightfall.${extension}`);
-        NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
+  it.effect("publishes a .json theme file under its filename and sets it", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themeFile = NodePath.join(baseDir, "nightfall.json");
+      NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
 
-        yield* runCliIn(baseDir, [
-          "theme",
-          "set",
-          relativePath ?? themeFile,
-          "--base-dir",
-          baseDir,
-        ]);
+      yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]);
 
-        const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
-        assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
-        assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
-        const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
-          (entry) => !entry.endsWith(".json"),
-        );
-        assert.deepEqual(residue, []);
-      }),
+      const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
+      assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
+      assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
+      const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
+        (entry) => !entry.endsWith(".json"),
+      );
+      assert.deepEqual(residue, []);
+    }),
   );
-
-  // Win32 resolves both names to one file.
-
-  // Simulates Win32 on other hosts; on Windows itself the two fixtures would be one file.
 
   it.effect("names the clear command for the same home when no theme is given", () =>
     Effect.gen(function* () {
@@ -134,6 +114,34 @@ describe("onicode theme", () => {
       );
 
       assert.include(String(failure), "not a valid theme file");
+      assert.equal(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "themes")), false);
+      assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
+    }),
+  );
+
+  it.effect("rejects a theme whose CSS loads remote files and sets nothing", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themeFile = NodePath.join(baseDir, "remote-css.json");
+      NodeFS.writeFileSync(
+        themeFile,
+        `${JSON.stringify({
+          name: "Remote CSS",
+          appearance: "dark",
+          canvas: "#1a1b26",
+          accent: "#7aa2f7",
+          css: '@import url("https://example.com/theme.css");',
+        })}\n`,
+      );
+
+      const failure = yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      assert.include(
+        String(failure),
+        'Theme "remote-css" has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.',
+      );
       assert.equal(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "themes")), false);
       assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
     }),

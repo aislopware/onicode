@@ -18,7 +18,8 @@ import {
 import {
   AgentSessionSource,
   AuthProvidersManageScope,
-  AuthAccessWriteScope,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
   AuthTerminalOperateScope,
   CommandId,
   AuthOrchestrationOperateScope,
@@ -28,24 +29,32 @@ import {
   withProviderUsageAccess,
 } from "@onicode/contracts";
 import { Link, useBlocker } from "@tanstack/react-router";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FolderSearchIcon,
-  GaugeIcon,
   PlusIcon,
   SmartphoneIcon,
   TerminalIcon,
-} from "~/icons";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+} from "lucide-react";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
+import { MOBILE_APP_URL } from "../../branding";
+import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import { useCloudLinkState } from "../../cloud/cloudLinkState";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useAuth } from "../clerk/useAuth";
+import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
   groupOnboardingProjects,
@@ -79,12 +88,12 @@ import {
 import { newProjectId, randomUUID } from "../../lib/utils";
 import { agentSessionImport } from "../../state/agentSessions";
 import { readProjects, useProjects, waitForProject } from "../../state/entities";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { projectEnvironment } from "../../state/projects";
-import { serverEnvironment } from "../../state/server";
+import { environmentProvidersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -96,7 +105,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
-import { useDeveloperToolsAccess } from "../settings/DeveloperToolsSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -110,16 +118,17 @@ import { ACPRegistryIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { QRCodeSvg } from "../ui/qr-code";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { cn } from "../../lib/utils";
-import { formatRelativeTime } from "../../timestampFormat";
+import { formatCompactRelativeTime } from "@onicode/client-runtime/relative-time";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const AGENT_ONBOARDING_THREAD_ID = ThreadId.make("onboarding-agent-setup");
-export const SCAN_LIMIT_MESSAGE = msg(
+const SCAN_LIMIT_MESSAGE = msg(
   "Scan limit reached. Some projects or conversations may be missing.",
 );
 
@@ -142,7 +151,7 @@ export function WelcomePage({
   // An agent to start setting up on arrival, such as from a chat banner's Set up button.
   readonly setupInstanceId?: ProviderInstanceId | undefined;
 }) {
-  const { environments } = useEnvironments();
+  const environments = useEnvironmentIdentities();
   const gt = useGT();
   const label =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
@@ -153,11 +162,13 @@ export function WelcomePage({
   const projectsOpen = agentReady || reviewProjects;
   // The phone and `onicode` on PATH belong to the primary computer, so only it offers them.
   const isPrimary = usePrimaryEnvironmentId() === environmentId;
-  // Creating a pairing link in Settings → Sharing & access needs this access.
-  const canPair = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  // The same access Settings → Sharing & access checks.
+  const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
+  const canWriteRelay = useEnvironmentScope(environmentId, AuthRelayWriteScope);
   const showPhone = welcomeOffersPhone({
     isPrimary,
-    canPair,
+    cloud: hasCloudPublicConfig(),
+    canShare: canReadRelay && canWriteRelay,
     policy: useManagedPolicy(environmentId),
   });
   const [storedSelection, storeSelection] = useLocalStorage(
@@ -165,8 +176,10 @@ export function WelcomePage({
     null,
     StoredWelcomeImportSelection,
   );
-  // Agent history is read only after the user asks, or once they have a saved selection.
-  const [scanRequested, setScanRequested] = useState(() => storedSelection !== null);
+  // Agent history is read only after the user asks: a saved selection or the Settings import shortcut.
+  const [scanRequested, setScanRequested] = useState(
+    () => storedSelection !== null || reviewProjects,
+  );
   const scans = useProjectScans(scanRequested ? [environmentId] : []);
   // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
   const [importSelection, setImportSelectionState] = useState(storedSelection);
@@ -218,7 +231,25 @@ export function WelcomePage({
         holdPageRef.current = false;
         await onDone(projectRef);
         if (!keepChoicesRef.current) setImportSelection(null);
-        reportImportResult(gt, importWarning, importedThreadCount);
+        if (importWarning) {
+          toastManager.add({
+            type: "warning",
+            title: gt`Some history was not imported`,
+            description: importWarning,
+            timeout: 0,
+          });
+        } else if (importedThreadCount > 0) {
+          toastManager.add({
+            type: "success",
+            title: gt`${plural(
+              { count: importedThreadCount },
+              {
+                one: part`Imported ${{ count: importedThreadCount }} thread`,
+                other: part`Imported ${{ count: importedThreadCount }} threads`,
+              },
+            )}`,
+          });
+        }
         return true;
       })
       .catch(() => {
@@ -289,7 +320,7 @@ export function WelcomePage({
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
-        <WorkspacePageHeader />
+        {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             <AgentsSection
@@ -318,7 +349,7 @@ export function WelcomePage({
                 )}
               </div>
             ) : null}
-            {projectsOpen && showPhone ? <PhoneSection /> : null}
+            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {projectsOpen ? (
                 <span />
@@ -344,7 +375,13 @@ export function WelcomePage({
                       ? gt`Importing…`
                       : gt`Starting…`
                     : newCount > 0
-                      ? gt`${plural({ count: newCount }, { one: part`Import ${{ count: newCount }} project and start`, other: part`Import ${{ count: newCount }} projects and start` })}`
+                      ? gt`${plural(
+                          { count: newCount },
+                          {
+                            one: part`Import ${{ count: newCount }} project and start`,
+                            other: part`Import ${{ count: newCount }} projects and start`,
+                          },
+                        )}`
                       : selected.length > 0
                         ? gt`Import threads and start`
                         : gt({ context: "verb, finishes setup" })`Start`}
@@ -398,6 +435,7 @@ function WelcomeHeadline({
     </div>
   );
 }
+
 // Each part of the page is one band: its label on the left, its rows on the right.
 function WelcomeSection({
   title,
@@ -429,7 +467,30 @@ interface AgentTerminalSession {
  * What the setup terminal types for an agent: the vendor's install script, or the CLI's sign-in
  * once installed. Null when the agent has no such command.
  */
-function terminalCommandFor(provider: ServerProvider, serverConfig: ServerConfig | null) {
+type WelcomeServerConfig = Pick<ServerConfig, "environment" | "managedPolicy" | "settings">;
+
+const welcomeServerConfigAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): WelcomeServerConfig | null => {
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    if (config === null) return null;
+    const previous = Option.getOrNull(get.self<WelcomeServerConfig | null>());
+    if (
+      previous !== null &&
+      previous.environment === config.environment &&
+      previous.managedPolicy === config.managedPolicy &&
+      previous.settings === config.settings
+    ) {
+      return previous;
+    }
+    return {
+      environment: config.environment,
+      settings: config.settings,
+      ...(config.managedPolicy !== undefined ? { managedPolicy: config.managedPolicy } : {}),
+    };
+  }).pipe(Atom.withLabel(`web-welcome-server-config:${environmentId}`)),
+);
+
+function terminalCommandFor(provider: ServerProvider, serverConfig: WelcomeServerConfig | null) {
   if (serverConfig === null) return null;
   const os = serverConfig.environment.platform.os;
   if (provider.installed) {
@@ -442,8 +503,8 @@ function terminalCommandFor(provider: ServerProvider, serverConfig: ServerConfig
 
 // Shared by the page (to enable Start) and the agents section, so both agree on what is ready.
 function useWelcomeAgents(environmentId: EnvironmentId) {
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
+  const serverConfig = useAtomValue(welcomeServerConfigAtom(environmentId));
   const managedPolicy = serverConfig?.managedPolicy;
   return {
     providers,
@@ -795,7 +856,6 @@ function AgentsSection({
             </CollapsiblePanel>
           </Collapsible>
           {isPrimary ? <CliPathSetup /> : null}
-          {isPrimary ? <DeveloperToolsSetup /> : null}
           {terminalSession !== null ? (
             <AgentInstallTerminal
               key={`${terminalSession.environmentId}:${terminalSession.providerInstanceId}:${terminalSession.command}`}
@@ -925,7 +985,9 @@ function FindProjectsSection({
           />
         </RowIcon>
         <span className="text-muted-foreground">
-          <T>Also show my usage stats from these agents</T>
+          <T>
+            Also show my usage stats from these agents, which can read their sign-in to check limits
+          </T>
         </span>
       </label>
     </WelcomeSection>
@@ -937,13 +999,13 @@ function ProjectsSection({
   scan,
   projectImport,
   isImporting,
-  initiallyReviewing = false,
+  initiallyReviewing,
 }: {
   readonly environmentId: EnvironmentId;
   readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
   readonly projectImport: ReturnType<typeof useProjectImport>;
   readonly isImporting: boolean;
-  readonly initiallyReviewing?: boolean;
+  readonly initiallyReviewing: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -999,6 +1061,7 @@ function ProjectsSection({
     ) : null;
   }
 
+  const allKeys = candidates.map((candidate) => candidate.key);
   // Checking the box picks recent new projects, else any new ones, else everything listed.
   const fresh = candidates.filter(isNew);
   const defaultKeys = (recent.length > 0 ? recent : fresh.length > 0 ? fresh : candidates).map(
@@ -1050,7 +1113,13 @@ function ProjectsSection({
           >
             {reviewing
               ? gt`Hide`
-              : gt`${plural({ count: candidates.length }, { one: part`Review all ${{ count: candidates.length }}`, other: part`Review all ${{ count: candidates.length }}` })}`}
+              : gt`${plural(
+                  { count: candidates.length },
+                  {
+                    one: part`Review all ${{ count: candidates.length }}`,
+                    other: part`Review all ${{ count: candidates.length }}`,
+                  },
+                )}`}
             <ChevronDownIcon className={cn("size-3.5", reviewing && "rotate-180")} />
           </Button>
         ) : null}
@@ -1058,7 +1127,44 @@ function ProjectsSection({
       {reviewing && canWrite ? (
         // The negative margin lines the list's checkboxes up with the one above it.
         <fieldset className="-mx-1.5 mt-1 min-w-0" disabled={isImporting}>
-          <ImportSelectionList projectImport={projectImport} />
+          <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
+            <span role="status">
+              {gt`${plural(
+                { selected: selected.length },
+                {
+                  one: part`${{ selected: selected.length }} of ${{ total: candidates.length }} selected`,
+                  other: part`${{ selected: selected.length }} of ${{ total: candidates.length }} selected`,
+                },
+              )}`}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={selected.length === candidates.length}
+                onClick={() => setSelectedKeys(new Set(allKeys))}
+              >
+                <T>Select all</T>
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={selected.length === 0}
+                onClick={() => setSelectedKeys(new Set(), { optedOut: true })}
+              >
+                <T>Select none</T>
+              </Button>
+            </div>
+          </div>
+          <ScrollArea scrollFade chainVerticalScroll className="mt-1 h-auto max-h-80">
+            <div className="space-y-0.5 pr-3">
+              <ImportCandidateList
+                candidates={candidates}
+                selectedKeys={selectedKeys}
+                onSelectionChange={setSelectedKeys}
+              />
+            </div>
+          </ScrollArea>
         </fieldset>
       ) : null}
       {scan.data?.truncated ? (
@@ -1082,76 +1188,150 @@ function ProjectsSection({
   );
 }
 
-/** Every project found, with its checkbox, under a count and the select-all buttons. */
-export function ImportSelectionList({
-  projectImport,
-}: {
-  readonly projectImport: Pick<
-    ReturnType<typeof useProjectImport>,
-    "candidates" | "selected" | "selectedKeys" | "setSelectedKeys"
-  >;
-}) {
+function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const { candidates, selected, selectedKeys, setSelectedKeys } = projectImport;
+  const [open, setOpen] = useState(false);
   return (
-    <>
-      <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
-        <span role="status">
-          {gt`${plural({ selected: selected.length }, { one: part`${{ selected: selected.length }} of ${{ total: candidates.length }} selected`, other: part`${{ selected: selected.length }} of ${{ total: candidates.length }} selected` })}`}
-        </span>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={selected.length === candidates.length}
-            onClick={() => setSelectedKeys(new Set(candidates.map((candidate) => candidate.key)))}
-          >
-            <T>Select all</T>
-          </Button>
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={selected.length === 0}
-            onClick={() => setSelectedKeys(new Set(), { optedOut: true })}
-          >
-            <T>Select none</T>
-          </Button>
+    <WelcomeSection title={gt`Phone`}>
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <div className="flex min-h-10 items-center gap-3 py-1">
+          <RowIcon>
+            <SmartphoneIcon className="size-4" />
+          </RowIcon>
+          <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
+            <T>Use Onicode on your phone</T>
+          </span>
+          <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
+            {open ? gt`Hide` : gt`Set up`}
+            <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />
+          </CollapsibleTrigger>
         </div>
-      </div>
-      <ScrollArea scrollFade className="mt-1 h-auto max-h-80">
-        <div className="space-y-0.5 pr-3">
-          <ImportCandidateList
-            candidates={candidates}
-            selectedKeys={selectedKeys}
-            onSelectionChange={setSelectedKeys}
-          />
-        </div>
-      </ScrollArea>
-    </>
+        <CollapsiblePanel>
+          <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
+            <ol className="min-w-0 flex-1 space-y-5">
+              <PhoneStep step={1}>
+                <p className="text-sm text-foreground">
+                  <T>Scan with your phone to get the app.</T>
+                </p>
+              </PhoneStep>
+              <PhoneStep step={2}>
+                <PhoneConnectLink environmentId={environmentId} />
+              </PhoneStep>
+            </ol>
+            {/* One code for both stores: the link opens the store that matches the phone. */}
+            <div className="shrink-0 rounded-lg bg-white p-1.5">
+              <QRCodeSvg
+                value={MOBILE_APP_URL}
+                size={124}
+                level="M"
+                marginSize={2}
+                title={gt`Onicode app for iPhone and Android`}
+              />
+            </div>
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </WelcomeSection>
   );
 }
 
-function PhoneSection() {
-  const gt = useGT();
+function PhoneStep({ step, children }: { readonly step: number; readonly children: ReactNode }) {
   return (
-    <WelcomeSection title={gt`Phone`}>
-      <div className="flex min-h-10 items-center gap-3 py-1">
-        <RowIcon>
-          <SmartphoneIcon className="size-4" />
-        </RowIcon>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-sm font-medium text-foreground">
-            <T>Use Onicode on your phone</T>
-          </span>
-          <span className="text-xs text-muted-foreground">
-            <T>Pair the app with a link or QR code from Sharing &amp; access.</T>
-          </span>
-        </span>
-        <Button variant="ghost-muted" size="xs" render={<Link to="/settings/access" />}>
-          <T>Pair a phone</T>
+    <li className="flex gap-3">
+      <span className="w-3 shrink-0 text-sm text-muted-foreground tabular-nums">{step}</span>
+      <div className="flex min-w-0 flex-col items-start gap-2">{children}</div>
+    </li>
+  );
+}
+
+function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const gt = useGT();
+  const loadFailed = useClerkLoadFailed();
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const linkState = useCloudLinkState(environmentId);
+  const refreshLinkState = useEffectEvent(linkState.refresh);
+  // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
+  useEffect(() => {
+    const interval = window.setInterval(() => refreshLinkState(), 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const link = linkState.data;
+  // The phone reaches this computer through its tunnel; older servers leave that flag out.
+  const shared =
+    link !== null &&
+    link.linked &&
+    link.linkRevoked !== true &&
+    link.cloudUserId === userId &&
+    link.managedTunnelActive !== false;
+  // The server checks the tunnel on its own; until it has, the result is unknown.
+  const reachability = shared ? link.reachability?.status : undefined;
+  const settingsLink = (label: string) => (
+    <Button variant="outline" size="xs" render={<Link to="/settings/access" />}>
+      {label}
+    </Button>
+  );
+  if (isSignedIn && link === null && linkState.isPending) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        <T>Checking T3 Connect…</T>
+      </p>
+    );
+  }
+  if (isSignedIn && linkState.error !== null) {
+    return (
+      <>
+        <p className="text-sm text-foreground">
+          <T>Could not check T3 Connect.</T>
+        </p>
+        {settingsLink(gt`Check T3 Connect`)}
+      </>
+    );
+  }
+  if (isSignedIn && reachability === "reachable") {
+    return (
+      <p className="flex gap-1.5 text-sm text-foreground">
+        <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
+        <T>Your phone can reach this computer. Sign in to the app with the same account.</T>
+      </p>
+    );
+  }
+  if (isSignedIn && shared && reachability === undefined) {
+    return (
+      <p className="text-sm text-foreground">
+        <T>T3 Connect is on for this computer. Sign in to the app with the same account.</T>
+      </p>
+    );
+  }
+  if (isSignedIn) {
+    // Signing in alone does not share this computer, for example after "Not now".
+    return (
+      <>
+        <p className="text-sm text-foreground">
+          {shared
+            ? gt`T3 Connect is on, but the app cannot reach this computer.`
+            : gt`Signed in. Share this computer so the app can reach it.`}
+        </p>
+        {settingsLink(shared ? gt`Check T3 Connect` : gt`Set up T3 Connect`)}
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="text-sm text-foreground">
+        <T>Sign in to T3 Connect here, then in the app with the same account.</T>
+      </p>
+      {loadFailed ? (
+        <Button variant="outline" size="xs" onClick={retryClerkLoad}>
+          <T>Retry sign-in</T>
         </Button>
-      </div>
-    </WelcomeSection>
+      ) : (
+        <Button variant="outline" size="xs" disabled={!isLoaded} onClick={openAuthPrompt}>
+          <T>Sign in to T3 Connect</T>
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -1347,16 +1527,16 @@ function AgentInstallTerminal({
   return (
     <div
       data-thread-terminal-drawer
-      className="mt-4 overflow-hidden rounded-lg border border-border bg-background text-foreground"
+      className="mt-4 overflow-hidden rounded-lg border border-border/70 bg-background text-foreground"
     >
-      <div className="flex items-center justify-between border-b border-border bg-background/60 px-3 py-1.5">
+      <div className="flex items-center justify-between border-b border-border/60 bg-background/60 px-3 py-1.5">
         <span className="text-2xs font-medium text-muted-foreground">
           {!canOperateTerminal ? (
             gt`This connection cannot control terminals.`
           ) : setupState === "writeFailed" ? (
             <T>
               Run{" "}
-              <code className="rounded-sm bg-muted px-1 font-mono">
+              <code className="rounded bg-muted px-1 font-mono">
                 <Var>{command}</Var>
               </code>{" "}
               in this terminal.
@@ -1366,7 +1546,7 @@ function AgentInstallTerminal({
           ) : setupState === "openFailed" ? (
             gt`Could not open the setup terminal.`
           ) : (
-            gt`Preparing command…`
+            gt`Preparing command...`
           )}
         </span>
         <div className="flex items-center gap-1">
@@ -1410,34 +1590,11 @@ function AgentInstallTerminal({
   );
 }
 
-/** Toasts what an import did. False when it brought nothing in and nothing failed. */
-export function reportImportResult(
-  gt: ReturnType<typeof useGT>,
-  importWarning: string | undefined,
-  importedThreadCount: number,
-) {
-  if (importWarning) {
-    toastManager.add({
-      type: "warning",
-      title: gt`Some history was not imported`,
-      description: importWarning,
-      timeout: 0,
-    });
-    return true;
-  }
-  if (importedThreadCount === 0) return false;
-  toastManager.add({
-    type: "success",
-    title: gt`${plural({ count: importedThreadCount }, { one: part`Imported ${{ count: importedThreadCount }} thread`, other: part`Imported ${{ count: importedThreadCount }} threads` })}`,
-  });
-  return true;
-}
-
 const IMPORT_PERMISSION_MESSAGE = msg("This connection cannot import projects or thread history.");
 
 // Creates the selected projects, then imports each one's agent history. Owns retry state so a
 // second Start resumes instead of recreating projects.
-export function useProjectImport({
+function useProjectImport({
   scans,
   importSelection,
   onImportSelectionChange,
@@ -1672,11 +1829,35 @@ export function useProjectImport({
     const importedThreadCount = importedThreadTotal();
     if (importedProjectsCount < selection.length) {
       if (importedThreadCount > 0 && skippedThreadCount > 0) {
-        importWarningRef.current = `${gt`${plural({ count: importedThreadCount }, { one: part`Imported ${{ count: importedThreadCount }} thread.`, other: part`Imported ${{ count: importedThreadCount }} threads.` })}`} ${gt`${plural({ count: skippedThreadCount }, { one: part`${{ count: skippedThreadCount }} thread could not be imported.`, other: part`${{ count: skippedThreadCount }} threads could not be imported.` })}`}`;
+        importWarningRef.current = `${gt`${plural(
+          { count: importedThreadCount },
+          {
+            one: part`Imported ${{ count: importedThreadCount }} thread.`,
+            other: part`Imported ${{ count: importedThreadCount }} threads.`,
+          },
+        )}`} ${gt`${plural(
+          { count: skippedThreadCount },
+          {
+            one: part`${{ count: skippedThreadCount }} thread could not be imported.`,
+            other: part`${{ count: skippedThreadCount }} threads could not be imported.`,
+          },
+        )}`}`;
       } else if (skippedThreadCount > 0) {
-        importWarningRef.current = gt`${plural({ count: skippedThreadCount }, { one: part`${{ count: skippedThreadCount }} thread could not be imported.`, other: part`${{ count: skippedThreadCount }} threads could not be imported.` })}`;
+        importWarningRef.current = gt`${plural(
+          { count: skippedThreadCount },
+          {
+            one: part`${{ count: skippedThreadCount }} thread could not be imported.`,
+            other: part`${{ count: skippedThreadCount }} threads could not be imported.`,
+          },
+        )}`;
       } else if (importedThreadCount > 0) {
-        importWarningRef.current = gt`${plural({ count: importedThreadCount }, { one: part`Imported ${{ count: importedThreadCount }} thread. Some thread history could not be imported.`, other: part`Imported ${{ count: importedThreadCount }} threads. Some thread history could not be imported.` })}`;
+        importWarningRef.current = gt`${plural(
+          { count: importedThreadCount },
+          {
+            one: part`Imported ${{ count: importedThreadCount }} thread. Some thread history could not be imported.`,
+            other: part`Imported ${{ count: importedThreadCount }} threads. Some thread history could not be imported.`,
+          },
+        )}`;
       } else {
         importWarningRef.current = gt`Could not import thread history.`;
       }
@@ -1712,6 +1893,7 @@ function ImportCandidateList({
   readonly selectedKeys: ReadonlySet<string>;
   readonly onSelectionChange: (next: ReadonlySet<string>) => void;
 }) {
+  const otherLabelId = useId();
   const { repositories, other } = groupOnboardingProjects(candidates);
   const setKeys = (keys: ReadonlyArray<string>, checked: boolean) => {
     const next = new Set(selectedKeys);
@@ -1736,8 +1918,9 @@ function ImportCandidateList({
       ))}
       {other.length > 0 ? (
         <Collapsible>
-          <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent/60">
+          <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40">
             <Checkbox
+              aria-labelledby={otherLabelId}
               checked={otherSelected === other.length}
               indeterminate={otherSelected > 0 && otherSelected < other.length}
               onCheckedChange={(checked) =>
@@ -1749,11 +1932,17 @@ function ImportCandidateList({
             />
             <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 text-left">
               <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
-              <span className="truncate text-sm text-muted-foreground">
+              <span id={otherLabelId} className="truncate text-sm text-muted-foreground">
                 <T>Other folders</T>
               </span>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-                {gt`${plural({ count: other.length }, { one: part`${{ count: other.length }} folder`, other: part`${{ count: other.length }} folders` })}`}
+                {gt`${plural(
+                  { count: other.length },
+                  {
+                    one: part`${{ count: other.length }} folder`,
+                    other: part`${{ count: other.length }} folders`,
+                  },
+                )}`}
               </span>
             </CollapsibleTrigger>
           </div>
@@ -1801,8 +1990,9 @@ function ImportRepositoryGroup({
   }
   return (
     <Collapsible defaultOpen>
-      <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent/60">
+      <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40">
         <Checkbox
+          aria-label={group.label}
           checked={selectedCount === keys.length}
           indeterminate={selectedCount > 0 && selectedCount < keys.length}
           onCheckedChange={(checked) => onToggle(keys, checked === true)}
@@ -1867,7 +2057,7 @@ function ImportCandidateRow({
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent/60 has-disabled:cursor-default",
+        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40 has-disabled:cursor-default",
         nested && "pl-8",
       )}
     >
@@ -1900,14 +2090,14 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   pi: "Pi",
 };
 // The scan reads only agents that are turned on, so name only those.
-export function useImportSourcesLabel(environmentId: EnvironmentId) {
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+function useImportSourcesLabel(environmentId: EnvironmentId) {
+  const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
   const sources = AgentSessionSource.literals.filter((source) =>
     providers?.some((provider) => provider.enabled && provider.driver === source),
   );
   return {
     count: sources.length,
-    label: new Intl.ListFormat(useFormattingLocale(), { type: "conjunction" }).format(
+    label: new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
       sources.map((source) => IMPORT_SOURCE_NAMES[source]),
     ),
   };
@@ -1922,16 +2112,8 @@ function ImportRowMeta({
   readonly threadCount: number;
   readonly lastActiveAt: string | null;
 }) {
-  const gt = useGT();
   const messages = useMessages();
-  const relative =
-    lastActiveAt === null ? null : formatRelativeTime(lastActiveAt, undefined, messages);
-  const age =
-    relative === null
-      ? ""
-      : relative.suffix === null
-        ? gt({ context: "relative time" })`now`
-        : relative.value;
+  const age = lastActiveAt === null ? "" : formatCompactRelativeTime(lastActiveAt, messages);
   return (
     <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
       {AgentSessionSource.literals.map((source) => (
@@ -1981,25 +2163,6 @@ function CliPathSetup() {
           <T>Add to PATH</T>
         </Button>
       )}
-    </div>
-  );
-}
-
-function DeveloperToolsSetup() {
-  const { granted, openSettings } = useDeveloperToolsAccess();
-  if (granted !== false) return null;
-  return (
-    <div className="flex min-h-10 items-center gap-3">
-      <RowIcon>
-        <GaugeIcon className="size-4" />
-      </RowIcon>
-      <p className="min-w-0 flex-1 text-sm text-muted-foreground">
-        Skip the macOS scans that slow down programs agents build. Add Onicode to Developer Tools in
-        System Settings.
-      </p>
-      <Button size="xs" variant="outline" onClick={openSettings}>
-        Allow
-      </Button>
     </div>
   );
 }

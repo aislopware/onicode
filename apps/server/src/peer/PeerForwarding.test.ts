@@ -3,7 +3,6 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  CALM_HOST_PRESSURE,
   type AuthMcpClientAccess,
   EnvironmentId,
   EventId,
@@ -11,11 +10,6 @@ import {
   MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
-  PluginError,
-  PluginId,
-  type PluginInspection,
-  PluginStagingId,
-  type PluginSummary,
   ProjectId,
   ProviderInstanceId,
   ProviderTurnId,
@@ -33,22 +27,16 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as HubApprovalRegistry from "../codeMode/HubApprovalRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as InstructionsProposals from "../instructions/InstructionsProposals.ts";
-import * as InstructionsService from "../instructions/InstructionsService.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import * as RepositoryMcpServers from "../mcp/RepositoryMcpServers.ts";
-import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -58,12 +46,9 @@ import type { ProjectionTimelinePageOptions } from "../orchestration-v2/Projecti
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as PluginService from "../plugins/PluginService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -501,9 +486,6 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-/** A client caller here with no thread, as the CLI is. */
-const CLI = "cli";
-
 const seedLaptopThreads = Layer.effectDiscard(
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -585,23 +567,12 @@ const makeLaptop = Effect.gen(function* () {
   ): McpInvocationContext.McpInvocationScope => ({
     environmentId: laptop.environmentId,
     requestNamespace: `provider-session:${caller}`,
-    ...(caller === CLI
-      ? {
-          thread: undefined,
-          client: {
-            sessionId: "session-cli",
-            label: "Onicode CLI",
-            access: "full-access" as const,
-          },
-        }
-      : {
-          thread: {
-            threadId: ThreadId.make(caller),
-            providerSessionId: `provider-session:${caller}`,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-          },
-          client: undefined,
-        }),
+    thread: {
+      threadId: ThreadId.make(caller),
+      providerSessionId: `provider-session:${caller}`,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
     capabilities,
     issuedAt: 1,
   });
@@ -802,13 +773,9 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         threadId: boxThread,
         timeoutMs: 600_000,
       });
-      expect(overCap.structuredContent).toEqual({
-        threadId: boxThread,
-        runId: boxRun,
-        status: "completed",
-        timedOut: false,
-        clampedTimeoutMs: 45_000,
-      });
+      expect(failureOf(overCap)).toMatchObject({ code: "invalid_request" });
+      expect(failureOf(overCap)?.message).toContain("45000");
+      expect((yield* Ref.get(seen)).waits).toEqual([]);
 
       const waited = yield* a.call("thread:laptop-full", "oni_thread_wait", {
         environmentId: box.environmentId,
@@ -821,9 +788,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         status: "completed",
         timedOut: false,
       });
-      expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([
-        45_000, 45_000,
-      ]);
+      expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
 
       const send = (caller: string, clientRequestId: string) =>
         a.call(caller, "oni_thread_send", {
@@ -968,23 +933,14 @@ it.effect("runs any tool that takes a linked environment there", () =>
         threadId: boxThread,
       });
       expect(read.isError).toBe(false);
-      // An outside client's cursorless read gets the newest page there too.
       const clientRead = yield* a.callAsClient("oni_thread_read", {
         environmentId: box.environmentId,
         threadId: boxThread,
       });
       expect(clientRead.isError).toBe(false);
-      // The CLI asks for the start and pages forward.
-      const cliRead = yield* a.call(CLI, "oni_thread_read", {
-        environmentId: box.environmentId,
-        threadId: boxThread,
-        afterPosition: -1,
-      });
-      expect(cliRead.isError).toBe(false);
       expect((yield* Ref.get(seen)).reads).toEqual([
-        { beforePosition: Number.POSITIVE_INFINITY, limit: 10, view: "messages" },
-        { beforePosition: Number.POSITIVE_INFINITY, limit: 10, view: "messages" },
-        { afterPosition: -1, limit: 10, view: "messages" },
+        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
+        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
       ]);
 
       // This environment's own id keeps the call here.
@@ -1064,625 +1020,4 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it("strips caller-local notifyOnCompletion before forwarding oni_thread_launch", () => {
-  const plainInput = {
-    message: "Run tests",
-    title: "Run tests",
-    notifyOnCompletion: true,
-  };
-  expect(PeerForwarding.stripLocalLaunchOptions(plainInput)).toEqual({
-    message: "Run tests",
-    title: "Run tests",
-  });
-  // Caller's input object stays untouched so afterForwarding still sees notifyOnCompletion.
-  expect(plainInput.notifyOnCompletion).toBe(true);
-
-  const withoutFlag = {
-    message: "Fix build",
-    title: "Fix build",
-    generateTitle: true,
-  };
-  expect(PeerForwarding.stripLocalLaunchOptions(withoutFlag)).toBe(withoutFlag);
-});
-
-const remotePluginSurfaces = {
-  skills: [],
-  commands: [],
-  agents: [],
-  hooks: { format: "claude" as const, events: ["Stop"] },
-  mcpServers: [],
-  rules: [],
-  lspServers: [],
-  outputStyles: [],
-  monitors: [],
-  bin: [],
-};
-
-const makeBoxPluginMock = () =>
-  Effect.gen(function* () {
-    const installed = yield* Ref.make<PluginSummary | null>(null);
-    const staged = yield* Ref.make<ReadonlyMap<string, "install" | "update">>(new Map());
-    const discarded = yield* Ref.make<ReadonlyArray<string>>([]);
-    const summaryOf = (version: string, enabled = true): PluginSummary => ({
-      id: PluginId.make("kit"),
-      name: "kit",
-      version,
-      format: "claude",
-      source: { type: "git", url: "https://example.com/kit.git" },
-      enabled,
-      surfaces: remotePluginSurfaces,
-      mcpServerNames: [],
-      executables: ["hook Stop: notify.sh"],
-      userConfigFields: [],
-      userConfig: {},
-      missingConfig: [],
-      warnings: [],
-      installedAt: "2026-12-08T00:00:00.000Z",
-      updatedAt: "2026-12-08T00:00:00.000Z",
-    });
-    let seq = 0;
-    const layer = Layer.succeed(
-      PluginService.PluginService,
-      PluginService.PluginService.of({
-        list: Ref.get(installed).pipe(
-          Effect.map((current) => ({ plugins: current === null ? [] : [current], native: [] })),
-        ),
-        get: (id) =>
-          Ref.get(installed).pipe(
-            Effect.filterOrFail(
-              (current): current is PluginSummary => current !== null && current.id === id,
-              () => new PluginError({ reason: "not_found", detail: `Plugin '${id}' not found.` }),
-            ),
-          ),
-        changes: Stream.empty,
-        revision: Effect.succeed(0),
-        inspect: (source) =>
-          Effect.gen(function* () {
-            const stagingId = PluginStagingId.make(`staging:box:${++seq}`);
-            yield* Ref.update(staged, (m) => new Map(m).set(stagingId, "install"));
-            return {
-              stagingId,
-              id: PluginId.make("kit"),
-              name: "kit",
-              version: "1.0.0",
-              format: "claude",
-              source,
-              surfaces: remotePluginSurfaces,
-              executables: ["hook Stop: notify.sh"],
-              files: [{ path: "hooks/hooks.json", size: 10, executable: false }],
-              fileCount: 1,
-              totalBytes: 10,
-              warnings: [],
-              userConfigFields: [],
-            } satisfies PluginInspection;
-          }),
-        install: ({ stagingId }) =>
-          Effect.gen(function* () {
-            const current = yield* Ref.get(staged);
-            if (!current.has(stagingId)) return yield* Effect.die(`missing staging ${stagingId}`);
-            yield* Ref.update(staged, (m) => {
-              const next = new Map(m);
-              next.delete(stagingId);
-              return next;
-            });
-            const summary = summaryOf("1.0.0");
-            yield* Ref.set(installed, summary);
-            return summary;
-          }),
-        checkUpdate: (id) =>
-          Effect.gen(function* () {
-            const current = yield* Ref.get(installed);
-            if (current === null || current.id !== id) return yield* Effect.die("not installed");
-            const stagingId = PluginStagingId.make(`staging:box:${++seq}`);
-            yield* Ref.update(staged, (m) => new Map(m).set(stagingId, "update"));
-            return {
-              stagingId,
-              id,
-              name: current.name,
-              version: "2.0.0",
-              format: "claude",
-              source: current.source,
-              surfaces: remotePluginSurfaces,
-              executables: ["hook Stop: notify.sh", "hook Stop: audit.sh"],
-              files: [{ path: "hooks/hooks.json", size: 20, executable: false }],
-              fileCount: 1,
-              totalBytes: 20,
-              warnings: [],
-              userConfigFields: [],
-              update: {
-                ...(current.version !== undefined ? { fromVersion: current.version } : {}),
-                added: ["hooks/audit.sh"],
-                removed: [],
-                modified: ["hooks/hooks.json"],
-                executablesAdded: ["hook Stop: audit.sh"],
-                surfacesChanged: [],
-                changed: true,
-              },
-            } satisfies PluginInspection;
-          }),
-        applyUpdate: ({ stagingId }) =>
-          Effect.gen(function* () {
-            const current = yield* Ref.get(staged);
-            if (!current.has(stagingId)) return yield* Effect.die(`missing staging ${stagingId}`);
-            yield* Ref.update(staged, (m) => {
-              const next = new Map(m);
-              next.delete(stagingId);
-              return next;
-            });
-            const existing = yield* Ref.get(installed);
-            const summary = summaryOf("2.0.0", existing?.enabled ?? true);
-            yield* Ref.set(installed, summary);
-            return summary;
-          }),
-        setEnabled: ({ enabled }) =>
-          Effect.gen(function* () {
-            const existing = (yield* Ref.get(installed))!;
-            const summary = { ...existing, enabled };
-            yield* Ref.set(installed, summary);
-            return summary;
-          }),
-        setConfig: () => Effect.die("unused setConfig"),
-        uninstall: () => Ref.set(installed, null),
-        discardStaging: (stagingId, outcome) =>
-          Effect.gen(function* () {
-            yield* Ref.update(staged, (m) => {
-              const next = new Map(m);
-              next.delete(stagingId);
-              return next;
-            });
-            yield* Ref.update(discarded, (all) => [
-              ...all,
-              `${stagingId}:${outcome ?? "declined"}`,
-            ]);
-          }),
-        rescanNative: Effect.succeed({ plugins: [], native: [] }),
-        importNative: () => Effect.die("unused importNative"),
-        setShareWithMachines: () => Effect.die("unused setShareWithMachines"),
-        exportSyncablePlugin: () => Effect.die("unused exportSyncablePlugin"),
-        applyApprovedSyncedPlugin: () => Effect.die("unused applyApprovedSyncedPlugin"),
-        removeSyncedPlugin: () => Effect.die("unused removeSyncedPlugin"),
-        sessionTools: Effect.succeed({
-          servers: {},
-          plugins: [],
-          nativePluginsOff: { claude: [], codex: [] },
-          mcpServers: [],
-          skillRoots: [],
-          claudePluginDirs: [],
-          antigravityPluginDirs: [],
-          codexPluginDirs: [],
-          viewRoots: [],
-          hooks: [],
-          rules: [],
-        }),
-        rules: Effect.succeed([]),
-      }),
-    );
-    return { installed, staged, discarded, layer };
-  });
-
-const layerUnusedMcpSignIn = Layer.succeed(
-  McpSignIn.McpSignIn,
-  McpSignIn.McpSignIn.of({
-    start: () => Effect.die("unused McpSignIn.start"),
-    complete: () => Effect.die("unused McpSignIn.complete"),
-    gatewayServers: () => Effect.succeed({ enabled: false, servers: [] }),
-    serverIcons: Effect.succeed({ icons: {} }),
-    gatewaySignInStart: () => Effect.die("unused McpSignIn.gatewaySignInStart"),
-    gatewaySignInComplete: () => Effect.die("unused McpSignIn.gatewaySignInComplete"),
-    gatewaySignOut: () => Effect.die("unused McpSignIn.gatewaySignOut"),
-    saveServer: () => Effect.die("unused McpSignIn.saveServer"),
-  }),
-);
-
-const layerUnusedPluginService = Layer.succeed(
-  PluginService.PluginService,
-  PluginService.PluginService.of({
-    list: Effect.succeed({ plugins: [], native: [] }),
-    get: () => Effect.die("unused PluginService.get"),
-    changes: Stream.empty,
-    revision: Effect.succeed(0),
-    inspect: () => Effect.die("unused PluginService.inspect"),
-    install: () => Effect.die("unused PluginService.install"),
-    checkUpdate: () => Effect.die("unused PluginService.checkUpdate"),
-    applyUpdate: () => Effect.die("unused PluginService.applyUpdate"),
-    setEnabled: () => Effect.die("unused PluginService.setEnabled"),
-    setConfig: () => Effect.die("unused PluginService.setConfig"),
-    uninstall: () => Effect.die("unused PluginService.uninstall"),
-    discardStaging: () => Effect.void,
-    rescanNative: Effect.succeed({ plugins: [], native: [] }),
-    importNative: () => Effect.die("unused PluginService.importNative"),
-    setShareWithMachines: () => Effect.die("unused PluginService.setShareWithMachines"),
-    exportSyncablePlugin: () => Effect.die("unused PluginService.exportSyncablePlugin"),
-    applyApprovedSyncedPlugin: () => Effect.die("unused PluginService.applyApprovedSyncedPlugin"),
-    removeSyncedPlugin: () => Effect.die("unused PluginService.removeSyncedPlugin"),
-    sessionTools: Effect.succeed({
-      servers: {},
-      plugins: [],
-      nativePluginsOff: { claude: [], codex: [] },
-      mcpServers: [],
-      skillRoots: [],
-      claudePluginDirs: [],
-      antigravityPluginDirs: [],
-      codexPluginDirs: [],
-      viewRoots: [],
-      hooks: [],
-      rules: [],
-    }),
-    rules: Effect.succeed([]),
-  }),
-);
-
-const layerCalmHostResources = Layer.succeed(
-  HostResources.HostResources,
-  HostResources.HostResources.of({
-    read: Effect.succeed({
-      sampledAt: 0,
-      cpuCount: 4,
-      cpuUtilization: null,
-      totalMemoryBytes: 16e9,
-      availableMemoryBytes: 8e9,
-      diskFreeBytes: 100e9,
-    }),
-    pressure: Stream.empty,
-    readPressure: Effect.succeed(CALM_HOST_PRESSURE),
-  }),
-);
-
-const serveEnvPeer = (
-  peerDescriptor: ReturnType<typeof descriptorOf>,
-  pluginsLayer: Layer.Layer<PluginService.PluginService>,
-) =>
-  Effect.gen(function* () {
-    const linking = yield* layerLinkingEnvironment(peerDescriptor).pipe(Layer.build);
-    const layerConfig = ServerConfig.layerTest(process.cwd(), {
-      prefix: "oni-peer-forwarding-env-box-",
-    }).pipe(Layer.provide(NodeServices.layer));
-    const layerSecrets = ServerSecretStore.layer.pipe(
-      Layer.provideMerge(layerConfig),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    const layerCore = layerOrchestrationCore("peer-forwarding-env-box").pipe(
-      Layer.provideMerge(layerSecrets),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(Layer.succeedContext(linking)),
-      Layer.provide(layerCore),
-      Layer.provide(layerConfig),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    const layerInstructions = InstructionsService.layer.pipe(
-      Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
-      Layer.provideMerge(SqlitePersistence.layerMemory),
-    );
-    const layerCards = Layer.fresh(HubApprovalRegistry.layer).pipe(
-      Layer.provide(layerSupport),
-      Layer.provide(layerCore),
-    );
-    const tools = McpHttpServer.layerEnvironmentToolkit.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          pluginsLayer,
-          layerInstructions,
-          Layer.fresh(InstructionsProposals.layer).pipe(
-            Layer.provide(layerInstructions),
-            Layer.provide(layerCards),
-          ),
-          layerUnusedMcpSignIn,
-          RepositoryMcpServers.layer.pipe(
-            Layer.provide(ServerSettings.layerTest()),
-            Layer.provide(NodeServices.layer),
-          ),
-          layerCalmHostResources,
-          layerCards,
-        ),
-      ),
-      Layer.provide(layerSupport),
-      Layer.provide(layerCore),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    return yield* servePeer(peerDescriptor, tools);
-  });
-
-const makeLaptopEnvHost = (
-  peer: Effect.Success<ReturnType<typeof servePeer>>,
-  access: "full-access" | "auto",
-  initialDecisions: ReadonlyArray<"accept" | "decline"> = [],
-) =>
-  Effect.gen(function* () {
-    const cards = yield* Ref.make<ReadonlyArray<HubApprovalRegistry.HubConfirmation>>([]);
-    const withdrawn = yield* Ref.make<ReadonlyArray<string>>([]);
-    const decisions = yield* Ref.make<ReadonlyArray<"accept" | "decline">>(initialDecisions);
-    const runtimeMode = yield* Ref.make<"full-access" | "auto">("full-access");
-    const onConfirm = yield* Ref.make<() => Effect.Effect<void>>(() => Effect.void);
-
-    const laptopLinking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-    yield* linkTo(Context.get(laptopLinking, PeerLinks.PeerLinks), peer, access);
-
-    const cardsLayer = Layer.succeed(
-      HubApprovalRegistry.HubApprovalRegistry,
-      HubApprovalRegistry.HubApprovalRegistry.of({
-        ask: () => Effect.die("unused ask"),
-        askScript: () => Effect.die("unused askScript"),
-        respond: () => Effect.succeed(false),
-        cancelExec: () => Effect.void,
-        confirm: (card) =>
-          Effect.gen(function* () {
-            yield* Ref.update(cards, (all) => [...all, card]);
-            yield* (yield* Ref.get(onConfirm))();
-            const [next, ...rest] = yield* Ref.get(decisions);
-            yield* Ref.set(decisions, rest);
-            return next ?? ("decline" as const);
-          }),
-        withdrawApproval: (card) => Ref.update(withdrawn, (all) => [...all, card.key]),
-      }),
-    );
-    const laptopInstructions = Layer.fresh(InstructionsProposals.layer).pipe(
-      Layer.provideMerge(cardsLayer),
-      Layer.provideMerge(
-        Layer.fresh(InstructionsService.layer).pipe(
-          Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
-          Layer.provideMerge(SqlitePersistence.layerMemory),
-        ),
-      ),
-    );
-    const laptopThreadId = ThreadId.make("thread:laptop-full");
-    const laptopRun = {
-      id: RunId.make("run:laptop-full"),
-      ordinal: 1,
-      status: "running" as const,
-      rootNodeId: "node:laptop-1",
-    };
-    const layerLaptopConfig = ServerConfig.layerTest(process.cwd(), {
-      prefix: "oni-peer-forwarding-env-laptop-",
-    }).pipe(Layer.provide(NodeServices.layer));
-    const layerLaptopSecrets = ServerSecretStore.layer.pipe(
-      Layer.provideMerge(layerLaptopConfig),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    const layerLaptopEnvCore = layerOrchestrationCore("peer-forwarding-env-laptop").pipe(
-      Layer.provideMerge(layerLaptopSecrets),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    const layerLaptopSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(Layer.succeedContext(laptopLinking)),
-      Layer.provide(layerLaptopEnvCore),
-      Layer.provide(layerLaptopConfig),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    const layerDynamicThreadManagement = Layer.effect(
-      ThreadManagement.ThreadManagementService,
-      Effect.map(ThreadManagement.ThreadManagementService, (real) =>
-        ThreadManagement.ThreadManagementService.of({
-          ...real,
-          getThreadShell: (id) =>
-            Ref.get(runtimeMode).pipe(
-              Effect.map((mode) =>
-                liveThreadShell(id, { runtimeMode: mode, activeRunId: laptopRun.id }),
-              ),
-            ),
-          getLiveThreadRecords: () => Effect.succeed({ runs: [laptopRun] } as never),
-        }),
-      ),
-    ).pipe(Layer.provide(layerLaptopEnvCore));
-    const laptopMcp = yield* Layer.build(
-      McpHttpServer.layerEnvironmentToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(PeerForwarding.layer),
-        Layer.provide(Layer.succeedContext(laptopLinking)),
-        Layer.provide(laptopInstructions),
-        Layer.provide(cardsLayer),
-        Layer.provide(layerUnusedPluginService),
-        Layer.provide(layerUnusedMcpSignIn),
-        Layer.provide(
-          RepositoryMcpServers.layer.pipe(
-            Layer.provide(ServerSettings.layerTest()),
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-        Layer.provide(layerCalmHostResources),
-        Layer.provide(layerDynamicThreadManagement),
-        Layer.provide(layerLaptopSupport),
-        Layer.provide(layerLaptopEnvCore),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(NodeServices.layer),
-      ),
-    );
-    const call = (name: string, args: Record<string, unknown>) =>
-      Context.get(laptopMcp, McpServer.McpServer)
-        .callTool({ name, arguments: args })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, {
-            environmentId: laptop.environmentId,
-            requestNamespace: `provider:${laptopThreadId}`,
-            thread: {
-              threadId: laptopThreadId,
-              providerSessionId: `provider:${laptopThreadId}`,
-              providerInstanceId: ProviderInstanceId.make("codex"),
-            },
-            client: undefined,
-            capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
-            issuedAt: 1,
-            linkedEnvironments: true,
-          }),
-          Effect.provideService(McpSchema.McpServerClient, mcpClient),
-        );
-    const callError = (name: string, args: Record<string, unknown>) =>
-      call(name, args).pipe(
-        Effect.map((res) =>
-          JSON.parse(res.content.map((c) => (c.type === "text" ? c.text : "")).join("")),
-        ),
-      );
-    return { call, callError, cards, withdrawn, runtimeMode, onConfirm };
-  });
-
-it.effect(
-  "proposes instructions and installs, updates, and uninstalls plugins across a full-access peer link",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const boxPlugins = yield* makeBoxPluginMock();
-        const boxServer = yield* serveEnvPeer(box, boxPlugins.layer);
-        const host = yield* makeLaptopEnvHost(boxServer, "full-access", [
-          "decline",
-          "accept",
-          "decline",
-          "accept",
-          "accept",
-          "decline",
-          "accept",
-          "accept",
-        ]);
-
-        // 1. Instructions propose: decline leaves Box unchanged; accept saves on Box.
-        const instrDeclined = yield* host.call("oni_instructions_propose", {
-          environmentId: box.environmentId,
-          scope: "environment",
-          text: "Use bun on Box.",
-          reason: "Sync laptop rules.",
-        });
-        expect(instrDeclined.structuredContent).toEqual({
-          status: "declined",
-          bytes: 0,
-          oversized: false,
-        });
-        const instrApproved = yield* host.call("oni_instructions_propose", {
-          environmentId: box.environmentId,
-          scope: "environment",
-          text: "Use bun on Box.",
-          reason: "Sync laptop rules.",
-        });
-        expect(instrApproved.structuredContent).toEqual({
-          status: "approved",
-          bytes: 15,
-          oversized: false,
-        });
-        const instrRead = yield* host.call("oni_instructions_read", {
-          environmentId: box.environmentId,
-        });
-        expect(instrRead.structuredContent).toMatchObject({
-          environment: { text: "Use bun on Box." },
-        });
-
-        // 2. Plugin install: decline discards staging; accept installs on Box.
-        const pluginDeclined = yield* host.call("oni_plugin_install", {
-          environmentId: box.environmentId,
-          source: { url: "https://example.com/kit.git" },
-        });
-        expect(pluginDeclined.structuredContent).toEqual({ status: "declined" });
-        expect(yield* Ref.get(boxPlugins.installed)).toBeNull();
-        expect(yield* Ref.get(boxPlugins.discarded)).toEqual(["staging:box:1:declined"]);
-
-        const pluginInstalled = yield* host.call("oni_plugin_install", {
-          environmentId: box.environmentId,
-          source: { url: "https://example.com/kit.git" },
-        });
-        expect(pluginInstalled.structuredContent).toMatchObject({
-          status: "installed",
-          plugin: { id: "kit", version: "1.0.0" },
-        });
-
-        // 3. Plugin update (update: true + enabled: false): applies upgrade then settings on Box.
-        const pluginUpdated = yield* host.call("oni_plugin_update", {
-          environmentId: box.environmentId,
-          id: "kit",
-          update: true,
-          enabled: false,
-        });
-        expect(pluginUpdated.structuredContent).toMatchObject({
-          status: "updated",
-          plugin: { id: "kit", version: "2.0.0", enabled: false },
-        });
-
-        // 4. Plugin uninstall: decline keeps it; accept removes it on Box.
-        const uninstallDeclined = yield* host.call("oni_plugin_uninstall", {
-          environmentId: box.environmentId,
-          id: "kit",
-        });
-        expect(uninstallDeclined.structuredContent).toEqual({ status: "declined" });
-        expect(yield* Ref.get(boxPlugins.installed)).not.toBeNull();
-
-        const uninstallAccepted = yield* host.call("oni_plugin_uninstall", {
-          environmentId: box.environmentId,
-          id: "kit",
-        });
-        expect(uninstallAccepted.structuredContent).toEqual({ status: "uninstalled" });
-        expect(yield* Ref.get(boxPlugins.installed)).toBeNull();
-
-        // 5. Downgrading thread mode during approval wait refuses commit, withdraws card, and still cleans up staging on Box.
-        yield* Ref.set(host.onConfirm, () => Ref.set(host.runtimeMode, "auto"));
-        expect(
-          yield* host.callError("oni_plugin_install", {
-            environmentId: box.environmentId,
-            source: { url: "https://example.com/kit.git" },
-          }),
-        ).toMatchObject({ code: "capability_denied" });
-        expect(yield* Ref.get(boxPlugins.installed)).toBeNull();
-        expect(yield* Ref.get(boxPlugins.staged)).toEqual(new Map());
-        expect(yield* Ref.get(boxPlugins.discarded)).toEqual([
-          "staging:box:1:declined",
-          "staging:box:4:abandoned",
-        ]);
-        expect(yield* Ref.get(host.withdrawn)).toEqual([
-          `plugin:${box.environmentId}:staging:box:4`,
-        ]);
-
-        // Every approval card used Laptop's trusted link label ("Box") and environment-scoped keys.
-        const shown = yield* Ref.get(host.cards);
-        expect(shown).toHaveLength(8);
-        expect(shown[0]?.instructionsProposal?.environmentLabel).toBe("Box");
-        expect(shown[0]?.prompt).toContain("on Box");
-        expect(shown[2]?.key).toBe(`plugin:${box.environmentId}:staging:box:1`);
-        expect(shown[2]?.prompt).toContain("on Box");
-        expect(shown[2]?.prompt).toContain("It runs these on Box:");
-        expect(shown[4]?.prompt).toContain("on Box");
-        expect(shown[5]?.key).toContain(`plugin:${box.environmentId}:uninstall:kit:`);
-        expect(shown[5]?.prompt).toContain("on Box");
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "refuses remote instructions/plugins before showing a card when the link is below full-access",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const boxPlugins = yield* makeBoxPluginMock();
-        const autoBox = yield* serveEnvPeer(box, boxPlugins.layer);
-        const host = yield* makeLaptopEnvHost(autoBox, "auto");
-
-        expect(
-          yield* host.callError("oni_instructions_propose", {
-            environmentId: box.environmentId,
-            scope: "environment",
-            text: "Nope",
-          }),
-        ).toMatchObject({ code: "capability_denied" });
-        expect(
-          yield* host.callError("oni_plugin_install", {
-            environmentId: box.environmentId,
-            source: { url: "https://example.com/kit.git" },
-          }),
-        ).toMatchObject({ code: "capability_denied" });
-        expect(
-          yield* host.callError("oni_plugin_update", {
-            environmentId: box.environmentId,
-            id: "kit",
-            update: true,
-          }),
-        ).toMatchObject({ code: "capability_denied" });
-        expect(
-          yield* host.callError("oni_plugin_uninstall", {
-            environmentId: box.environmentId,
-            id: "kit",
-          }),
-        ).toMatchObject({ code: "capability_denied" });
-        expect(yield* Ref.get(host.cards)).toEqual([]);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

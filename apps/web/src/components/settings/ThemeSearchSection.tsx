@@ -1,14 +1,14 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ExternalLinkIcon, PackagePlusIcon, PaletteIcon, SearchIcon } from "~/icons";
+import { ExternalLinkIcon, PackagePlusIcon, PaletteIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
   importOpenVsxThemeExtension,
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
   type OpenVsxThemeSort,
-} from "../../openVsxThemes";
+} from "@onicode/shared/openVsxThemes";
 import {
   getCustomThemes,
   getStoredCustomThemeCollection,
@@ -32,7 +32,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { getMessages, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SORT_OPTIONS: ReadonlyArray<{ value: OpenVsxThemeSort; label: string }> = [
@@ -95,7 +94,8 @@ type SearchThemes = typeof searchOpenVsxThemes;
 export function createThemeSearch(
   view: ThemeSearchView,
   signal: AbortSignal,
-  search: SearchThemes = searchOpenVsxThemes,
+  search: SearchThemes = async (query, options) =>
+    searchOpenVsxThemes(query, { ...options, resolve: await getMessages() }),
 ) {
   let query = "";
   let sortBy: OpenVsxThemeSort = "downloadCount";
@@ -290,7 +290,7 @@ export function ThemeSearchSection({
     const installSignal = themeSearch.beginInstall();
     setInstallingId(extension.id);
     try {
-      const themes = await importOpenVsxThemeExtension(extension, installSignal);
+      const themes = await importOpenVsxThemeExtension(extension, installSignal, messages);
       if (!installSignal.aborted) {
         const imported = replaceCustomThemeCollection(extension.collectionId, themes, {
           expectedCollection: installedCollection,
@@ -330,7 +330,7 @@ export function ThemeSearchSection({
           autoFocus
           onChange={(event) => changeQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (isImeKeyDown(event.nativeEvent)) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Escape" && (query || event.repeat)) {
               event.preventDefault();
               event.stopPropagation();
@@ -339,7 +339,7 @@ export function ThemeSearchSection({
             if (event.key === "Enter" && !isSearching && installingId === null)
               themeSearch.searchNow();
           }}
-          placeholder={gt`Search themes…`}
+          placeholder={gt`Search themes...`}
           role="searchbox"
           size="lg"
           type="text"
@@ -401,9 +401,15 @@ export function ThemeSearchSection({
 
       <div className="sr-only" role="status">
         {isSearching
-          ? gt`Searching themes…`
+          ? gt`Searching themes...`
           : results
-            ? gt`${plural({ count: results.length }, { one: part`${{ count: results.length }} supported theme found.`, other: part`${{ count: results.length }} supported themes found.` })}`
+            ? gt`${plural(
+                { count: results.length },
+                {
+                  one: part`${{ count: results.length }} supported theme found.`,
+                  other: part`${{ count: results.length }} supported themes found.`,
+                },
+              )}`
             : ""}
       </div>
 
@@ -415,7 +421,7 @@ export function ThemeSearchSection({
 
       {isSearching && results === null ? (
         <div className="flex min-h-20 items-center justify-center gap-2 text-muted-foreground text-sm">
-          <Spinner /> <T>Searching themes…</T>
+          <Spinner /> <T>Searching themes...</T>
         </div>
       ) : null}
 
@@ -425,7 +431,7 @@ export function ThemeSearchSection({
             <p className="text-sm font-medium">
               <T>No supported open-source themes found</T>
             </p>
-            <p className="mt-1 text-muted-foreground text-ui">
+            <p className="mt-1 text-muted-foreground text-xs">
               <T>Try a broader search.</T>
             </p>
           </div>
@@ -439,20 +445,31 @@ export function ThemeSearchSection({
               const action = isInstalled ? gt`Update` : gt`Install`;
               return (
                 <article
-                  className="group flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card/60 p-3 transition-colors hover:bg-accent/60"
+                  className="group flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/60 p-3 transition-colors hover:bg-accent/20"
                   key={extension.id}
                 >
                   <div className="flex min-w-0 gap-3">
                     <ThemeExtensionIcon key={extension.iconUrl} extension={extension} />
                     <div className="min-w-0 flex-1">
-                      <h4 className="truncate text-sm font-medium">{extension.name}</h4>
+                      <h4 dir="auto" className="truncate text-sm font-medium">
+                        {extension.name}
+                      </h4>
                       <p className="truncate text-muted-foreground text-xs">
                         {extension.publisher} ·{" "}
-                        {gt`${plural({ count: extension.downloadCount }, { one: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} download`, other: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} downloads` })}`}
+                        {gt`${plural(
+                          { count: extension.downloadCount },
+                          {
+                            one: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} download`,
+                            other: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} downloads`,
+                          },
+                        )}`}
                       </p>
                     </div>
                   </div>
-                  <p className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4">
+                  <p
+                    dir="auto"
+                    className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4"
+                  >
                     {extension.description || gt`A community color theme for your editor.`}
                   </p>
                   <div className="mt-auto flex items-center justify-between gap-2">
@@ -490,7 +507,7 @@ export function ThemeSearchSection({
                       ) : (
                         <PackagePlusIcon />
                       )}
-                      {isInstalling ? (isInstalled ? gt`Updating…` : gt`Installing…`) : action}
+                      {isInstalling ? (isInstalled ? gt`Updating...` : gt`Installing...`) : action}
                     </Button>
                   </div>
                 </article>

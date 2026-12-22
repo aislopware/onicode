@@ -77,14 +77,14 @@ describe("AcpClientTerminals", () => {
           command: process.execPath,
           args: [
             "-e",
-            "const env = process.env; process.stdout.write([env.ONICODE_ACP_MCP_AUTHORIZATION ?? '', env.onicode_Acp_Mcp_Endpoint ?? '', env.ONICODE_THREAD_ID ?? '', env.ONICODE_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'ONICODE_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
+            "const env = process.env; process.stdout.write([env.ONICODE_ACP_MCP_AUTHORIZATION ?? '', env.Onicode_Acp_Mcp_Endpoint ?? '', env.ONICODE_THREAD_ID ?? '', env.ONICODE_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'ONICODE_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
           ],
           ...(sessionId === "unknown"
             ? {}
             : {
                 env: [
                   { name: "ONICODE_TEST_OVERRIDE", value: "first" },
-                  { name: "oni_Test_Override", value: "second" },
+                  { name: "Onicode_Test_Override", value: "second" },
                   { name: "ONICODE_TEST_OVERRIDE", value: "request" },
                 ],
               }),
@@ -97,7 +97,7 @@ describe("AcpClientTerminals", () => {
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
         ONICODE_ACP_MCP_AUTHORIZATION: "launching-thread-token",
-        onicode_Acp_Mcp_Endpoint: "launching-thread-endpoint",
+        Onicode_Acp_Mcp_Endpoint: "launching-thread-endpoint",
         ONICODE_THREAD_ID: "launching-thread",
         ONICODE_TEST_INHERITED: "kept",
         ONICODE_TEST_OVERRIDE: "inherited",
@@ -135,7 +135,11 @@ describe("AcpClientTerminals", () => {
           const created = yield* terminals.create({
             sessionId: "session",
             command: process.execPath,
-            args: ["-e", `process.stdout.write(${JSON.stringify(text)});`],
+            // One write per timer tick so the buffer trims across many chunks.
+            args: [
+              "-e",
+              `const t = ${JSON.stringify(text)}; let i = 0; const w = () => { if (i < t.length) { process.stdout.write(t[i++]); setTimeout(w); } }; w();`,
+            ],
             outputByteLimit: limit,
           });
           yield* terminals.waitForExit({ sessionId: "session", terminalId: created.terminalId });
@@ -145,9 +149,7 @@ describe("AcpClientTerminals", () => {
             terminalId: created.terminalId,
           });
           expect(output.truncated).toBe(true);
-          expect(output.output.endsWith("TAIL")).toBe(true);
-          expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(limit);
-          expect(output.output).not.toContain("\uFFFD");
+          expect(output.output).toBe(text.slice(-limit));
         }),
       ),
   );

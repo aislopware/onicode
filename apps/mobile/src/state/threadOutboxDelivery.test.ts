@@ -143,7 +143,6 @@ vi.mock("./thread-outbox", async () => {
     storage: {
       load: async () => ({ messages: [], errors: [] }),
       write: async () => undefined,
-      discardDamaged: async () => undefined,
       remove: (message) => harness.removeOutboxMessage(message),
     },
   });
@@ -214,6 +213,7 @@ beforeEach(() => {
 afterEach(() => {
   appAtomRegistry.set(harness.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(composerDrafts.composerDraftsAtom, {});
+  appAtomRegistry.set(composerDrafts.composerCloudDraftsAtom, { accountId: null, signedOut: {} });
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   appAtomRegistry.set(threadComposerErrorsAtom, {});
@@ -222,8 +222,6 @@ afterEach(() => {
   harness.removeOutboxMessage.mockClear();
   harness.prepareTurnAttachments.mockReset();
 });
-
-/** True once a delivery step handled its message, false when it asks to retry. */
 
 describe("thread outbox attachment preparation", () => {
   it.effect("uses the known next revision after persisting uploaded references", () =>

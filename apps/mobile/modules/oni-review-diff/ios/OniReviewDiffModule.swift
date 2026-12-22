@@ -49,14 +49,6 @@ public class OniReviewDiffModule: Module {
         view.setStyleJson(styleJson)
       }
 
-      Prop("labels") { (view: OniReviewDiffView, labels: [String: String]) in
-        view.setLabels(labels)
-      }
-
-      Prop("formattingLocale") { (view: OniReviewDiffView, tag: String) in
-        view.setFormattingLocale(tag)
-      }
-
       Prop("rowHeight") { (view: OniReviewDiffView, rowHeight: Double) in
         view.setRowHeight(CGFloat(rowHeight))
       }

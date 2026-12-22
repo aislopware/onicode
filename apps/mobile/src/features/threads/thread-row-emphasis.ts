@@ -5,14 +5,8 @@ export function shouldFadeThreadRow(input: {
   readonly status: ThreadListStatus;
   readonly selected: boolean;
 }): boolean {
-  // Connection statuses only replace these on threads with work open, so they recede alike.
   return (
     !input.selected &&
-    (input.status === "preparing" ||
-      input.status === "working" ||
-      input.status === "waiting" ||
-      input.status === "connecting" ||
-      input.status === "reconnecting" ||
-      input.status === "offline")
+    (input.status === "preparing" || input.status === "working" || input.status === "waiting")
   );
 }

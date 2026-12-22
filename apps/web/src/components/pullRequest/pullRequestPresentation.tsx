@@ -11,7 +11,6 @@ import type {
   ScopedThreadRef,
 } from "@onicode/contracts";
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -22,12 +21,12 @@ import {
   UserCheckIcon,
   UserRoundIcon,
   UserRoundXIcon,
-} from "~/icons";
+} from "lucide-react";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
-import { type MessageResolver } from "~/i18n/messages";
-import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
+import type { MessageResolver } from "~/i18n/messages";
+import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
@@ -100,7 +99,7 @@ export function reviewDecisionPresentation(decision: PullRequestReviewDecision) 
       return {
         Icon: UserRoundIcon,
         label: msg("Awaiting review"),
-        toneClassName: "text-muted-foreground",
+        toneClassName: "text-muted-foreground/60",
       };
   }
 }
@@ -252,17 +251,17 @@ const CHECK_STATUS_PRESENTATION = {
   cancelled: {
     label: msg({ context: "check status" })`Cancelled`,
     Icon: OctagonXIcon,
-    toneClassName: "text-muted-foreground",
+    toneClassName: "text-muted-foreground/70",
   },
   skipped: {
     label: msg({ context: "check status" })`Skipped`,
     Icon: CircleSlashIcon,
-    toneClassName: "text-muted-foreground",
+    toneClassName: "text-muted-foreground/70",
   },
   neutral: {
     label: msg({ context: "check status" })`Neutral`,
     Icon: CircleDashedIcon,
-    toneClassName: "text-muted-foreground",
+    toneClassName: "text-muted-foreground/70",
   },
 } as const satisfies Record<
   PullRequestCheckStatus,
@@ -368,7 +367,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
       context: "tooltip: a review of an older version, before the latest commits, was dismissed",
     })`Review dismissed earlier changes`,
     Icon: CircleDashedIcon,
-    toneClassName: "text-muted-foreground",
+    toneClassName: "text-muted-foreground/70",
     ringClassName: "ring-2 ring-muted-foreground/60",
     staleRingClassName:
       "ring-2 ring-[color-mix(in_srgb,var(--contrast-muted-foreground)_30%,var(--background))]",
@@ -545,9 +544,12 @@ export function PullRequestActorLabel({
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={gt`Open ${{ login }}'s profile`}
-                {...anchorOpenHandlers(openLink, profileUrl)}
               />
             }
+            onClick={(event) => {
+              event.preventDefault();
+              void openLink(profileUrl, { event }).catch(console.error);
+            }}
           />
         ) : (
           <span className={placement} />
@@ -566,16 +568,17 @@ export function PullRequestActorLabel({
 }
 
 export function PullRequestDiffStat({
+  formatCount = formatDiffCount,
   additions,
   deletions,
   className,
 }: {
+  formatCount?: typeof formatDiffCount;
   additions: number;
   deletions: number;
   className?: string;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
   if (additions === 0 && deletions === 0) {
     return null;
   }
@@ -586,10 +589,10 @@ export function PullRequestDiffStat({
       className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
     >
       <span aria-hidden="true" className="text-diff-addition-foreground">
-        +{formatDiffCount(additions, locale)}
+        +{formatCount(additions)}
       </span>
-      <span aria-hidden="true" className="text-diff-deletion-foreground">
-        −{formatDiffCount(deletions, locale)}
+      <span aria-hidden="true" className="text-diff-deletion">
+        -{formatCount(deletions)}
       </span>
     </span>
   );
@@ -615,7 +618,7 @@ export function PullRequestMetaLine({
           : [
               <span
                 aria-hidden
-                className="shrink-0 text-muted-foreground"
+                className="shrink-0 text-muted-foreground/50"
                 key={separatorKey(segment)}
               >
                 ·
@@ -637,19 +640,37 @@ export function pullRequestChecksCountLabel(
   const failed = count(["failure", "cancelled"]);
   if (failed > 0) {
     return resolve(
-      msg`${plural({ count: failed }, { one: part`${{ count: failed }} failed`, other: part`${{ count: failed }} failed` })}`,
+      msg`${plural(
+        { count: failed },
+        {
+          one: part`${{ count: failed }} failed`,
+          other: part`${{ count: failed }} failed`,
+        },
+      )}`,
     );
   }
   const awaitingAction = count(["action-required"]);
   if (awaitingAction > 0) {
     return resolve(
-      msg`${plural({ count: awaitingAction }, { one: part`${{ count: awaitingAction }} awaiting action`, other: part`${{ count: awaitingAction }} awaiting action` })}`,
+      msg`${plural(
+        { count: awaitingAction },
+        {
+          one: part`${{ count: awaitingAction }} awaiting action`,
+          other: part`${{ count: awaitingAction }} awaiting action`,
+        },
+      )}`,
     );
   }
   const running = count(["pending"]);
   if (running > 0) {
     return resolve(
-      msg`${plural({ count: running }, { one: part`${{ count: running }} running`, other: part`${{ count: running }} running` })}`,
+      msg`${plural(
+        { count: running },
+        {
+          one: part`${{ count: running }} running`,
+          other: part`${{ count: running }} running`,
+        },
+      )}`,
     );
   }
   return null;
@@ -671,17 +692,41 @@ export function summarizePullRequestChecks(
   if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
   if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
     return resolve(
-      msg`${plural({ workflows: workflowApprovalRequired }, { one: part`${{ workflows: workflowApprovalRequired }} workflow`, other: part`${{ workflows: workflowApprovalRequired }} workflows` })} and ${plural({ checks: otherActionRequired }, { one: part`${{ checks: otherActionRequired }} check`, other: part`${{ checks: otherActionRequired }} checks` })} awaiting action`,
+      msg`${plural(
+        { workflows: workflowApprovalRequired },
+        {
+          one: part`${{ workflows: workflowApprovalRequired }} workflow`,
+          other: part`${{ workflows: workflowApprovalRequired }} workflows`,
+        },
+      )} and ${plural(
+        { checks: otherActionRequired },
+        {
+          one: part`${{ checks: otherActionRequired }} check`,
+          other: part`${{ checks: otherActionRequired }} checks`,
+        },
+      )} awaiting action`,
     );
   }
   if (workflowApprovalRequired > 0) {
     return resolve(
-      msg`${plural({ count: workflowApprovalRequired }, { one: part`${{ count: workflowApprovalRequired }} workflow awaiting approval`, other: part`${{ count: workflowApprovalRequired }} workflows awaiting approval` })}`,
+      msg`${plural(
+        { count: workflowApprovalRequired },
+        {
+          one: part`${{ count: workflowApprovalRequired }} workflow awaiting approval`,
+          other: part`${{ count: workflowApprovalRequired }} workflows awaiting approval`,
+        },
+      )}`,
     );
   }
   if (otherActionRequired > 0) {
     return resolve(
-      msg`${plural({ count: otherActionRequired }, { one: part`${{ count: otherActionRequired }} check awaiting action`, other: part`${{ count: otherActionRequired }} checks awaiting action` })}`,
+      msg`${plural(
+        { count: otherActionRequired },
+        {
+          one: part`${{ count: otherActionRequired }} check awaiting action`,
+          other: part`${{ count: otherActionRequired }} checks awaiting action`,
+        },
+      )}`,
     );
   }
   if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);

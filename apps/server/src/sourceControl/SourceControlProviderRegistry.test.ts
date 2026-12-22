@@ -86,9 +86,6 @@ function makeRegistry(input: {
   readonly discovery?: ReadonlyArray<SourceControlProviderDiscoverySpec>;
   readonly run?: SourceControlHost.SourceControlHost["Service"]["process"]["run"];
   readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
-  /** `git config --get-regexp` output for the remotes' configured URLs. */
-  readonly configuredUrls?: string;
-  readonly onConfigRead?: () => void;
 }) {
   const vcsProcessLayer = Layer.succeed(
     VcsProcess.VcsProcess,
@@ -108,10 +105,6 @@ function makeRegistry(input: {
             )
             .join("");
           return Effect.succeed(TestSourceControlHost.processOutput(stdout));
-        }
-        if (args[0] === "config" && args[1] === "--get-regexp") {
-          input.onConfigRead?.();
-          return Effect.succeed(TestSourceControlHost.processOutput(input.configuredUrls ?? ""));
         }
         return Effect.succeed(TestSourceControlHost.processOutput(""));
       },
@@ -191,31 +184,6 @@ it.effect("routes an unknown remote to the integration that claims its server", 
     });
     assert.deepStrictEqual(asked, ["gitlab-cli auth status --hostname self-hosted.example.test"]);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
-);
-
-it.effect("reads a remote by its configured URL when insteadOf points it at a proxy", () =>
-  Effect.gen(function* () {
-    const registry = yield* makeRegistry({
-      remotes: [{ name: "origin", url: "https://proxy.example.test/acme/web.git" }],
-      configuredUrls: "remote.origin.url https://github.com/acme/web.git\n",
-    });
-
-    const handle = yield* registry.resolveHandle({ cwd: "/repo" });
-
-    assert.strictEqual(handle.provider.kind, kind("github"));
-    assert.strictEqual(handle.context?.remoteUrl, "https://github.com/acme/web.git");
-
-    let configReads = 0;
-    const named = yield* makeRegistry({
-      remotes: [{ name: "origin", url: "git@github.com:acme/web.git" }],
-      onConfigRead: () => configReads++,
-    });
-    assert.strictEqual(
-      (yield* named.resolveHandle({ cwd: "/repo" })).provider.kind,
-      kind("github"),
-    );
-    assert.strictEqual(configReads, 0);
-  }),
 );
 
 it.effect("asks only the host that claims a remote to place it", () =>
@@ -465,17 +433,16 @@ it.effect("asks again once discovery finds a new sign-in, not on every discovery
         );
       },
     });
-    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
-    signedIn = true;
     yield* registry.discover;
-    assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "gitlab");
+    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
+    yield* registry.discover;
+    assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "unknown");
+    assert.strictEqual(refinements, 1);
+
+    signedIn = true;
     yield* registry.discover;
     assert.strictEqual((yield* resolveUnknown(registry, "c")).provider.kind, "gitlab");
     assert.strictEqual(refinements, 2);
-    signedIn = false;
-    yield* registry.discover;
-    assert.strictEqual((yield* resolveUnknown(registry, "d")).provider.kind, "unknown");
-    assert.strictEqual(refinements, 3);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 

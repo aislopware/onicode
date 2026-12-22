@@ -7,7 +7,8 @@ import { Rolldown } from "vite-plus/pack";
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
-const domTests = ["src/preview/PickPreload.test.ts", "src/preview/RecordingCursor.test.ts"];
+const repoEnv = loadRepoEnv();
+const domTests = ["src/preview/PickPreload.test.ts"];
 
 // Install only bundle externals; the server bundle already carries its dependency tree.
 const isMainProcessExternal = (id: string) =>
@@ -20,6 +21,21 @@ const devElectronCommand =
   NodeOS.platform() === "win32"
     ? "node scripts/dev-electron.mjs"
     : "exec node scripts/dev-electron.mjs";
+const publicConfigDefine = {
+  // A build with a Sentry project names it here; without one the app never starts Sentry.
+  __ONICODE_SENTRY_DESKTOP_DSN__: JSON.stringify(repoEnv.ONICODE_SENTRY_DESKTOP_DSN?.trim() ?? ""),
+};
+
+// vp pack uses Rolldown directly, without Vite's ?raw loader.
+const rawAssets: Rolldown.Plugin = {
+  name: "onicode:raw-assets",
+  async load(id) {
+    if (!id.endsWith("?raw")) return null;
+    const file = id.slice(0, -4);
+    this.addWatchFile(file);
+    return { code: await this.fs.readFile(file, { encoding: "utf8" }), moduleType: "text" };
+  },
+};
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
 
@@ -60,7 +76,7 @@ export default defineConfig({
       },
       dev: {
         command:
-          "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && ONICODE_DESKTOP_DEV=1 vp pack --watch",
+          "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && cross-env ONICODE_DESKTOP_DEV=1 vp pack --watch",
         dependsOn: ["onicode#build"],
         cache: false,
       },
@@ -83,6 +99,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      define: publicConfigDefine,
       // Main only uses a small set of schemas; avoid pulling unused client/RPC re-exports at boot.
       inputOptions: {
         treeshake: {
@@ -97,13 +114,8 @@ export default defineConfig({
       },
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
+      plugins: [rawAssets],
       clean: true,
-      define: {
-        // A build with a Sentry project names it here; without one the app never starts Sentry.
-        __ONICODE_SENTRY_DESKTOP_DSN__: JSON.stringify(
-          loadRepoEnv().ONICODE_SENTRY_DESKTOP_DSN?.trim() ?? "",
-        ),
-      },
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
         neverBundle: isMainProcessExternal,
@@ -117,6 +129,7 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      define: publicConfigDefine,
       entry: [
         "src/backend/DesktopBackendRecoveryWorker.ts",
         "src/electron/WindowsForegroundFocusWorker.ts",
@@ -141,8 +154,7 @@ export default defineConfig({
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
       deps: {
-        neverBundle: (id) =>
-          id === "./main.cjs" || id === "./compileCache.cjs" || id === "electron",
+        neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
       },
     },
     {
@@ -151,7 +163,12 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
+      define: publicConfigDefine,
       entry: ["src/preload.ts"],
+      deps: {
+        // Sandboxed preloads cannot resolve imports inside ASAR; bundle Clerk's bridge.
+        alwaysBundle: (id) => id === "@clerk/electron" || id.startsWith("@clerk/electron/"),
+      },
     },
     {
       format: "cjs",

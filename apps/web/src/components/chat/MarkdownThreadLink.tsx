@@ -4,9 +4,9 @@ import type { EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
-import { MessagesSquareIcon } from "~/icons";
+import { MessagesSquareIcon } from "lucide-react";
 import {
-  formatThreadLink,
+  formatHostedThreadLink,
   guessThreadLinkRef,
   threadLinkCandidates,
   type ThreadLink,
@@ -14,11 +14,13 @@ import {
 import { unknownThreadLinkLabel } from "@onicode/shared/threadLinksCopy";
 import { resolveLinkedThreadOpen } from "@onicode/client-runtime/linked-thread";
 
+import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useThreadRefs } from "../../state/entities";
-import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
+import { readPreparedConnection } from "../../state/session";
+import { useEnvironmentConnected, useEnvironmentSaved } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useLinkedEnvironmentLabel } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells } from "../../state/threads";
@@ -26,6 +28,13 @@ import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { UnresolvedChip } from "../contextChipParts";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+/** Origins whose thread routes show as chips: this page's, the hosted app's, the message's server's. */
+export const threadLinkOrigins = (environmentId: EnvironmentId | null) => [
+  window.location.origin,
+  configuredHostedAppUrl(),
+  ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
+];
 
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
@@ -57,15 +66,13 @@ export function MarkdownThreadLink(props: {
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
   const written = useThreadLinkShellSummary(writtenRef);
-  const saved = useEnvironmentIdentities().some(
-    (environment) => environment.environmentId === writtenRef.environmentId,
-  );
-  const connected = useConnectedEnvironmentIds().includes(writtenRef.environmentId);
+  const saved = useEnvironmentSaved(writtenRef.environmentId);
+  const connected = useEnvironmentConnected(writtenRef.environmentId);
   // A thread on a machine this client is not connected to still reads through the one that links to it.
-  const linkedLabel = useLinkedEnvironments(
+  const linkedLabel = useLinkedEnvironmentLabel(
     connected || writtenRef.environmentId === props.environmentId ? null : props.environmentId,
     writtenRef.environmentId,
-  ).get(writtenRef.environmentId);
+  );
   // A shell cached from an earlier connection does not make the thread open there now.
   const linked =
     resolveLinkedThreadOpen({
@@ -132,7 +139,7 @@ export function MarkdownThreadLink(props: {
               />
             }
             aria-label={gt`Thread, ${{ title }}`}
-            data-markdown-copy={formatThreadLink(writtenRef, title)}
+            data-markdown-copy={formatHostedThreadLink(writtenRef, title, configuredHostedAppUrl())}
           >
             <MessagesSquareIcon />
             <ContextChipLabel>{title}</ContextChipLabel>
@@ -152,7 +159,7 @@ export function MarkdownThreadLink(props: {
     <ThreadContextChip
       record={{ ...ref, title }}
       projectId={resolved?.metadata.projectId ?? null}
-      copyMarkdown={formatThreadLink(ref, title)}
+      copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
     />
   );
 }

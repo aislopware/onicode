@@ -5,8 +5,6 @@ import type {
   Options as ClaudeQueryOptions,
   PermissionMode,
   Query as ClaudeQuery,
-  SDKControlGetContextUsageResponse,
-  SDKControlInitializeResponse,
   SDKMessage,
   SDKUserMessage,
   Settings as ClaudeSdkSettings,
@@ -21,43 +19,39 @@ import {
 } from "@onicode/contracts";
 import type * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import type * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionConfig } from "@onicode/provider-core/server/mcpSession";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import { parseCliArgs } from "@onicode/shared/cliArgs";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import type * as Path from "effect/Path";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
-import type * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
-import type * as HubExecControl from "../../codeMode/HubExecControl.ts";
-import type * as ServerConfig from "../../config.ts";
+import * as ServerConfig from "../../config.ts";
+import { isProcessAlive } from "../../serverRuntimeState.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
 import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
-import type * as ClaudeSessionSettings from "./ClaudeSessionSettings.ts";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
 export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
   "Claude provider query ended before the turn could start.";
 export const CLAUDE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CLAUDE_PROVIDER);
-
-export const claudeViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 10 * 60 * 1000,
-  invalidated,
-});
 
 export const ClaudeProviderCapabilities = {
   sessions: {
@@ -78,7 +72,6 @@ export const ClaudeProviderCapabilities = {
     exposesNativeThreadId: true,
   },
   turns: {
-    supportsNativeGoals: true,
     exposesNativeTurnId: false,
     emitsTurnStarted: true,
     emitsTurnCompleted: true,
@@ -86,7 +79,6 @@ export const ClaudeProviderCapabilities = {
     supportsNativeResume: true,
     supportsActiveSteering: true,
     activeSteeringInterruptsTools: false,
-    activeSteeringConfirmsRead: true,
     // A "next" steer waits in Claude Code until the compaction ends, then joins the same turn.
     activeSteeringDuringCompaction: true,
     supportsSteeringByInterruptRestart: false,
@@ -163,6 +155,12 @@ export const ClaudeProviderCapabilities = {
 
 export type ClaudeFlagSettings = Parameters<ClaudeQuery["applyFlagSettings"]>[0];
 
+export interface ClaudePermissionRule {
+  readonly behavior: "allow" | "deny" | "ask";
+  readonly rule: string;
+  readonly notInEffect?: boolean | undefined;
+}
+
 export type ClaudeAgentSdkThreadIdentity =
   | {
       readonly sessionId: string;
@@ -183,12 +181,13 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 } & ClaudeAgentSdkThreadIdentity;
 
 export interface ClaudeAgentSdkQueryOpenInput {
+  readonly forgetMcpTimeouts?: () => void;
+  readonly retryMcpInBackground?: (name: string) => boolean;
+  readonly mcpSession?: McpProviderSessionConfig | undefined;
   readonly resume?: true;
   /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
   readonly untracked?: true;
   readonly options: ClaudeAgentSdkQueryOptions;
-  /** Regional transcript home for read-only history workers; never passed to the CLI spawn. */
-  readonly transcriptHome?: string;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
@@ -205,23 +204,26 @@ export interface ClaudeAgentSdkQuerySession {
   readonly applyFlagSettings: (
     settings: ClaudeFlagSettings,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Resolves with the mode now in effect when Claude Code names it; it can differ from `mode`. */
   readonly setPermissionMode: (
     mode: PermissionMode,
-  ) => Effect.Effect<PermissionMode | undefined, ClaudeAgentSdkQueryRunnerError>;
+  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly renameSession: (title: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Tells Claude Code the person is typing the next prompt. Absent when the runner cannot say so. */
-  readonly draftActivity?: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly backgroundTasks: (
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
-  /** Takes back a prompt Claude queued but has not started. False once Claude is reading it. */
-  readonly cancelQueuedMessage?: (
-    uuid: string,
-  ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
+  readonly lostStdioRoute?: () => boolean;
+  readonly retriedMcpServers?: ReadonlyArray<string>;
+  readonly failedStdio?: () => ReadonlyArray<string>;
   readonly mcpServerStatus: Effect.Effect<
     ReadonlyArray<ClaudeMcpServerStatus>,
+    ClaudeAgentSdkQueryRunnerError
+  >;
+  readonly readMcpResource: (input: {
+    readonly server: string;
+    readonly uri: string;
+  }) => Effect.Effect<
+    { readonly contents: ReadonlyArray<unknown> },
     ClaudeAgentSdkQueryRunnerError
   >;
   /** Starts an MCP server's sign-in. The CLI never opens a browser; null means none is needed. */
@@ -236,35 +238,27 @@ export interface ClaudeAgentSdkQuerySession {
   readonly reconnectMcpServer: (
     server: string,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  readonly getContextUsage: Effect.Effect<
-    SDKControlGetContextUsageResponse,
-    ClaudeAgentSdkQueryRunnerError
-  >;
+  /** Runs an MCP tool without a model turn and returns the server's raw `CallToolResult`. */
+  readonly callMcpTool: (input: {
+    readonly tool: string;
+    readonly arguments: Record<string, unknown>;
+  }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
   readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
-  /** Untyped dialog replies; ClaudeSessionSettings decodes them. */
-  readonly sessionDialog: (
-    subtype: ClaudeSessionSettings.ClaudeSessionDialog,
-  ) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
-  readonly initializationResult: Effect.Effect<
-    SDKControlInitializeResponse,
+  readonly listPermissionRules: Effect.Effect<
+    ReadonlyArray<ClaudePermissionRule>,
     ClaudeAgentSdkQueryRunnerError
   >;
-  readonly reloadOutputStyles: Effect.Effect<ReadonlyArray<string>, ClaudeAgentSdkQueryRunnerError>;
-  readonly toggleMcpServer: (
-    server: string,
-    enabled: boolean,
-  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  readonly clearMcpServerAuth: (
-    server: string,
-  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Forcefully terminates the underlying CLI process when graceful close does not finish. */
-  readonly forceKill?: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
+  /**
+   * Whether a server the thread's agent started, such as a dev server or a database, is listening.
+   * Closing this process ends it. Scans the host's ports, so ask only before closing.
+   */
+  readonly hasListeningServer: Effect.Effect<boolean>;
   /** User MCP servers left out after Claude never finished registering them. */
   readonly unavailableMcpServers?: ReadonlyArray<string>;
 }
@@ -353,9 +347,36 @@ export type ClaudeAdapterDriverEnv =
   | McpProviderSessions.McpProviderSessions
   | Path.Path
   | ProviderInstallationGate.ProviderInstallationGate
-  | ServerConfig.ServerConfig
-  | HubExecControl.HubExecControl
-  | CodeModeDirs.CodeModeDirs;
+  | ServerConfig.ServerConfig;
+
+// Claude Code’s MCP_DISCOVERY_CACHE_MAX_STALE_S default.
+export const catalogMaxAgeMs = 4 * 60 * 60_000;
+
+// Session settings may outlive the catalog TTL. Another server may share this directory.
+export const liveClaudeSettings = new Set<string>();
+
+const cleanClaudeCatalogs = Effect.fn("ClaudeAdapter.cleanCatalogs")(
+  function* (directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cutoff = (yield* Clock.currentTimeMillis) - catalogMaxAgeMs;
+    for (const name of yield* fs.readDirectory(directory)) {
+      const file = path.join(directory, name);
+      const owner = /^settings-(\d+)-[a-f0-9-]{36}\.json$/.exec(name);
+      if (owner) {
+        const pid = Number(owner[1]);
+        if (pid === process.pid ? !liveClaudeSettings.has(file) : !isProcessAlive(pid))
+          yield* fs.remove(file).pipe(Effect.ignore);
+        continue;
+      }
+      if (!/^[a-f0-9]{64}(?:\.(?:stale|[a-f0-9-]{36}))?$/.test(name)) continue;
+      const stat = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined));
+      if (stat && Option.isSome(stat.mtime) && stat.mtime.value.getTime() <= cutoff)
+        yield* fs.remove(file).pipe(Effect.ignore);
+    }
+  },
+  (effect) => Effect.ignore(effect),
+);
 
 export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
@@ -364,7 +385,15 @@ export const layerQueryRunner: Layer.Layer<
 > = Layer.effect(
   ClaudeAgentSdkQueryRunner,
   Effect.gen(function* () {
-    const services = yield* Effect.context<ClaudeQueryRunnerLayerEnv | Scope.Scope>();
+    const services = yield* Effect.context<ClaudeQueryRunnerLayerEnv>();
+    const state = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    if (Option.isSome(state)) {
+      const path = yield* Path.Path;
+      yield* cleanClaudeCatalogs(path.join(state.value.stateDir, "mcp-catalogs")).pipe(
+        Effect.repeat(Schedule.spaced("15 minutes")),
+        Effect.forkScoped,
+      );
+    }
     let loaded: ClaudeAgentSdkQueryRunnerShape | undefined;
 
     const cache = yield* Cache.makeWith(

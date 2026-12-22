@@ -16,7 +16,6 @@ import * as ServerConfig from "../config.ts";
 import * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 import * as ServerLogger from "../serverLogger.ts";
 import * as BrowserTraceCollector from "./BrowserTraceCollector.ts";
-import * as FeatureMetrics from "./FeatureMetrics.ts";
 import * as HeapAttribution from "./HeapAttribution.ts";
 import * as OtlpExportFailures from "./OtlpExportFailures.ts";
 import * as ServerSentry from "./ServerSentry.ts";
@@ -65,7 +64,6 @@ export const layer = Layer.unwrap(
                 exportInterval: `${traces.exportIntervalMs} millis`,
                 headers: traces.headers,
                 resource,
-                onDrop: yield* OtlpExportFailures.onDrop("traces"),
               }).pipe(Effect.provide(OtlpExportFailures.layer("traces")));
 
         const sentryDelegate =
@@ -90,7 +88,6 @@ export const layer = Layer.unwrap(
 
         return Layer.mergeAll(
           Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
-          Layer.succeed(HeapAttribution.ActiveSpanTracker, heapAttribution.spanTracker),
           BrowserTraceCollector.layer(sink, { sampleRoutineSpans }),
         );
       }),
@@ -118,7 +115,6 @@ export const layer = Layer.unwrap(
         Layer.mergeAll(
           ServerLogger.layerWithSentry(sentry),
           layerTraceReferences,
-          Layer.succeed(FeatureMetrics.FeatureMetricSink, sentry?.metrics),
           layerTracer,
           metricsLayer,
         ),

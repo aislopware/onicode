@@ -10,6 +10,11 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
+  // Generating the cache runs the bundle, and a PR preview's bundle must never run next to signing secrets.
+  if (process.env.ONICODE_DESKTOP_UNTRUSTED_BUNDLE === "true") {
+    console.log("[server-compile-cache] Skipping untrusted bundle");
+    return;
+  }
   const targetArch = ["ia32", "x64", "armv7l", "arm64", "universal"][arch];
   const runsWithRosetta =
     electronPlatformName === "darwin" &&
@@ -32,13 +37,7 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
       : path.join(appOutDir, "resources");
   const executable =
     electronPlatformName === "darwin"
-      ? path.join(
-          appOutDir,
-          `${product}.app`,
-          "Contents",
-          "MacOS",
-          packager.platformSpecificBuildOptions?.extendInfo?.CFBundleExecutable ?? product,
-        )
+      ? path.join(appOutDir, `${product}.app`, "Contents", "MacOS", product)
       : path.join(
           appOutDir,
           electronPlatformName === "win32" ? `${product}.exe` : packager.executableName,

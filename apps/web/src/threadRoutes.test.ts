@@ -1,9 +1,3 @@
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
@@ -50,26 +44,6 @@ describe("threadRoutes", () => {
         scopeThreadRef("env-1" as never, ThreadId.make("mcp%3Aexample")),
       ),
     ).toBe(true);
-  });
-
-  it("matches encoded MCP thread IDs from router locations", () => {
-    const root = createRootRoute();
-    const thread = createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" });
-    const newThread = createRoute({ getParentRoute: () => root, path: "new" });
-    const router = createRouter({
-      routeTree: root.addChildren([thread, newThread]),
-      history: createMemoryHistory({ initialEntries: ["/new"] }),
-    });
-    const ref = scopeThreadRef("local" as never, ThreadId.make("mcp:example"));
-    // Navigation does not commit in this unit environment, so build and match the location.
-    const location = router.buildLocation({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ref.environmentId, threadId: ref.threadId },
-    });
-    expect(location.pathname).toBe("/local/mcp%3Aexample");
-    expect(router.matchRoutes(location).at(-1)?.params).toEqual(ref);
-    expect(isThreadRoutePathname(location.pathname, ref)).toBe(true);
-    expect(isThreadRoutePathname("/new", ref)).toBe(false);
   });
 
   it("resolves the backing thread while a draft route is being promoted", () => {

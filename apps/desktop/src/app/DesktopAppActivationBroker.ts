@@ -63,7 +63,12 @@ export class DesktopAppActivationBroker {
           ),
         );
       }, this.#requestTimeoutMs);
-      this.#pending.set(request.requestId, { request, resolve, timeout, dispatched: false });
+      this.#pending.set(request.requestId, {
+        request,
+        resolve,
+        timeout,
+        dispatched: false,
+      });
     });
 
     this.#activate();
@@ -74,11 +79,6 @@ export class DesktopAppActivationBroker {
   registerRenderer(send: RendererSender): void {
     this.#renderer = send;
     this.#flush();
-  }
-
-  /** Holds new requests; one already sent can still complete, since its page is still loaded. */
-  pauseRenderer(): void {
-    this.#renderer = null;
   }
 
   clearRenderer(): void {
@@ -94,11 +94,6 @@ export class DesktopAppActivationBroker {
         );
       }
     }
-  }
-
-  /** The page opens a sent request only while this holds, so an answered command opens nothing. */
-  claim(requestId: string): boolean {
-    return this.#pending.get(requestId)?.dispatched === true;
   }
 
   complete(response: DesktopAppActivationResponse): void {
@@ -127,6 +122,7 @@ export class DesktopAppActivationBroker {
     if ([...this.#pending.values()].some((pending) => pending.dispatched)) return;
 
     for (const pending of this.#pending.values()) {
+      if (pending.dispatched) continue;
       try {
         pending.dispatched = true;
         renderer(pending.request);

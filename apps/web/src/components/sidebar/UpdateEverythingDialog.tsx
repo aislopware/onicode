@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
-import { ChevronRightIcon } from "~/icons";
+import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type RefObject, useRef } from "react";
 
@@ -49,8 +49,15 @@ interface UpdateEverythingDialogProps {
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
-  readonly notes?: ReadonlyArray<string>;
   readonly onConfirm: () => void;
+  /** Overrides the "Update N machines?" title, for an update-track switch. */
+  readonly title?: string;
+  readonly confirmLabel?: string;
+  readonly notes?: ReadonlyArray<string>;
+  /** Shown in place of running-thread counts; disables the confirm button. */
+  readonly disabledReason?: string | null;
+  /** The confirmed work is starting; it cannot be cancelled from here. */
+  readonly busy?: boolean;
   /** Machines are still looking for provider updates, so more rows can appear. */
   readonly checking?: boolean;
 }
@@ -94,9 +101,13 @@ function UpdateEverythingDialogContent({
   providerCount,
   rows,
   restarts,
-  notes = [],
   onConfirm,
   cancelRef,
+  title,
+  confirmLabel,
+  notes = [],
+  disabledReason = null,
+  busy = false,
   checking = false,
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
@@ -121,20 +132,27 @@ function UpdateEverythingDialogContent({
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
-  const hasNothingToUpdate = updating.length === 0;
+  const hasNothingToUpdate = title === undefined && updating.length === 0;
   const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
 
   return (
     <>
       <AlertDialogHeader className="shrink-0">
         <AlertDialogTitle>
-          {updating.length === 0
-            ? checking
-              ? gt`Checking for updates…`
-              : skipped.length > 0
-                ? gt`Nothing to update`
-                : gt`Up to date`
-            : gt`${plural({ count: updating.length }, { one: part`Update ${{ count: updating.length }} machine?`, other: part`Update ${{ count: updating.length }} machines?` })}`}
+          {title ??
+            (updating.length === 0
+              ? checking
+                ? gt`Checking for updates…`
+                : skipped.length > 0
+                  ? gt`Nothing to update`
+                  : gt`Up to date`
+              : gt`${plural(
+                  { count: updating.length },
+                  {
+                    one: part`Update ${{ count: updating.length }} machine?`,
+                    other: part`Update ${{ count: updating.length }} machines?`,
+                  },
+                )}`)}
         </AlertDialogTitle>
         {!hasNothingToUpdate ? (
           <AlertDialogDescription>
@@ -153,7 +171,13 @@ function UpdateEverythingDialogContent({
             )}
             {version !== null && providerCount > 0 ? " · " : null}
             {providerCount > 0
-              ? gt`${plural({ count: providerCount }, { one: part`${{ count: providerCount }} provider update`, other: part`${{ count: providerCount }} provider updates` })}`
+              ? gt`${plural(
+                  { count: providerCount },
+                  {
+                    one: part`${{ count: providerCount }} provider update`,
+                    other: part`${{ count: providerCount }} provider updates`,
+                  },
+                )}`
               : null}
             {checking
               ? `${version !== null || providerCount > 0 ? " · " : ""}${gt`Checking for more…`}`
@@ -192,7 +216,7 @@ function UpdateEverythingDialogContent({
                   <div
                     key={row.environmentId ?? "this-app"}
                     role="row"
-                    className="col-span-full grid grid-cols-subgrid border-b border-border py-1.5 last:border-b-0"
+                    className="col-span-full grid grid-cols-subgrid border-b border-border/50 py-1.5 last:border-b-0"
                   >
                     <span role="cell" className="max-w-32 min-w-0">
                       <span className="sr-only">{row.label}</span>
@@ -232,7 +256,13 @@ function UpdateEverythingDialogContent({
               <Collapsible>
                 <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90">
                   <ChevronRightIcon className="size-3.5 transition-transform" aria-hidden />
-                  {gt`${plural({ count: skipped.length }, { one: part`${{ count: skipped.length }} skipped`, other: part`${{ count: skipped.length }} skipped` })}`}
+                  {gt`${plural(
+                    { count: skipped.length },
+                    {
+                      one: part`${{ count: skipped.length }} skipped`,
+                      other: part`${{ count: skipped.length }} skipped`,
+                    },
+                  )}`}
                 </CollapsibleTrigger>
                 <CollapsiblePanel>
                   <div className="grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1.5 ps-4.5 text-muted-foreground text-xs">
@@ -252,20 +282,51 @@ function UpdateEverythingDialogContent({
         </ScrollArea>
       ) : null}
       <AlertDialogFooter>
-        {running > 0 ? (
+        {disabledReason !== null ? (
+          <p className="self-center text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
+            {disabledReason}
+          </p>
+        ) : running > 0 ? (
           <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
             {stopped === 0
-              ? gt`${plural({ count: running }, { one: part`${{ count: running }} running thread will be interrupted and can resume after the restart.`, other: part`${{ count: running }} running threads will be interrupted and can resume after the restart.` })}`
+              ? gt`${plural(
+                  { count: running },
+                  {
+                    one: part`${{ count: running }} running thread will be interrupted and can resume after the restart.`,
+                    other: part`${{ count: running }} running threads will be interrupted and can resume after the restart.`,
+                  },
+                )}`
               : continuing === 0
-                ? gt`${plural({ count: running }, { one: part`${{ count: running }} running thread will be interrupted.`, other: part`${{ count: running }} running threads will be interrupted.` })}`
-                : `${gt`${plural({ count: running }, { one: part`${{ count: running }} running thread will be interrupted.`, other: part`${{ count: running }} running threads will be interrupted.` })}`} ${gt`${plural({ count: continuing }, { one: part`${{ count: continuing }} can resume after the restart.`, other: part`${{ count: continuing }} can resume after the restart.` })}`}`}
+                ? gt`${plural(
+                    { count: running },
+                    {
+                      one: part`${{ count: running }} running thread will be interrupted.`,
+                      other: part`${{ count: running }} running threads will be interrupted.`,
+                    },
+                  )}`
+                : `${gt`${plural(
+                    { count: running },
+                    {
+                      one: part`${{ count: running }} running thread will be interrupted.`,
+                      other: part`${{ count: running }} running threads will be interrupted.`,
+                    },
+                  )}`} ${gt`${plural(
+                    { count: continuing },
+                    {
+                      one: part`${{ count: continuing }} can resume after the restart.`,
+                      other: part`${{ count: continuing }} can resume after the restart.`,
+                    },
+                  )}`}`}
           </p>
         ) : null}
-        <AlertDialogClose ref={cancelRef} render={<Button variant="outline" />}>
+        <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
           <T>Cancel</T>
         </AlertDialogClose>
-        <Button disabled={hasNothingToUpdate} onClick={onConfirm}>
-          {gt({ context: "verb, confirms the update" })`Update`}
+        <Button
+          disabled={disabledReason !== null || busy || hasNothingToUpdate}
+          onClick={onConfirm}
+        >
+          {confirmLabel ?? gt({ context: "verb, confirms the update" })`Update`}
         </Button>
       </AlertDialogFooter>
     </>
@@ -277,7 +338,13 @@ function RunningThreads({ environmentId }: { readonly environmentId: Environment
   const gt = useGT();
   return count > 0 ? (
     <span className="whitespace-nowrap text-warning">
-      {gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`}
+      {gt`${plural(
+        { count: count },
+        {
+          one: part`${{ count }} running`,
+          other: part`${{ count }} running`,
+        },
+      )}`}
     </span>
   ) : null;
 }

@@ -2,7 +2,6 @@ import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connect
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export function connectionPhaseDotClassName(phase: EnvironmentConnectionPhase): string {
@@ -20,7 +19,7 @@ export function connectionPhaseDotClassName(phase: EnvironmentConnectionPhase): 
 }
 
 export function connectionPhasePingClassName(phase: EnvironmentConnectionPhase): string | null {
-  return phase === "connecting" || phase === "reconnecting" ? "bg-warning/60" : null;
+  return phase === "connecting" || phase === "reconnecting" ? "bg-warning/60 duration-2000" : null;
 }
 
 type ConnectionStatusDotProps = {
@@ -40,9 +39,8 @@ export function ConnectionStatusDot({
     <>
       {pingClassName ? (
         <span
-          ref={observeVisibleAnimation}
           className={cn(
-            "absolute inline-flex h-full w-full motion-safe:visible-animate-status-ping rounded-full",
+            "absolute inline-flex h-full w-full motion-safe:animate-status-ping rounded-full",
             pingClassName,
           )}
         />
@@ -63,7 +61,7 @@ export function ConnectionStatusDot({
     <button
       type="button"
       aria-label={tooltipText}
-      className="relative flex size-3 shrink-0 cursor-help items-center justify-center rounded-full outline-hidden focus-visible:outline-ring-inset"
+      className="relative flex size-3 shrink-0 cursor-help items-center justify-center rounded-full outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       {dotContent}
     </button>

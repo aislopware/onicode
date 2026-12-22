@@ -1,11 +1,12 @@
-import { translatableError } from "@onicode/client-runtime/errors";
+import { thrownErrorMessage } from "@onicode/client-runtime/errors";
+
 import {
   isModifierPairShortcut,
   type SnapShotModifier,
   type SnapShotShortcut,
 } from "@onicode/contracts";
 import { parseKeybindingShortcut } from "@onicode/shared/keybindings";
-import { msg, useGT } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import {
@@ -14,7 +15,7 @@ import {
 } from "../../lib/snapShotShortcut";
 import { SnapShotShortcutKeys } from "../desktop/SnapShotShortcutKeys";
 import { Button } from "../ui/button";
-import { isBareEscape, keybindingFromKeyboardEvent } from "./KeybindingsSettings.logic";
+import { keybindingFromKeyboardEvent } from "./KeybindingsSettings.logic";
 import { createRecordingRequestTracker } from "./SnapShotSettings.logic";
 
 const MODIFIER_FROM_KEY: Readonly<Record<string, SnapShotModifier>> = {
@@ -47,26 +48,33 @@ export function useSnapShotShortcutRecorder({
   allowModifierPairs?: boolean;
   onRecord: (shortcut: SnapShotShortcut) => void;
   onStart?: () => void;
-  /** The error worded where it renders, so it follows a language switch. */
-  onError: (cause: Error) => void;
+  onError: (message: string) => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const bridge = getDesktopSnapShotBridge();
   const displayShortcut = shortcutLabel ? parseDesktopSnapShotShortcut(shortcutLabel) : shortcut;
   const [recording, setRecording] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
   const [requests] = useState(createRecordingRequestTracker);
   const heldModifierCodes = useRef(new Set<string>());
   const stopRecording = () => {
     requests.clear();
     heldModifierCodes.current.clear();
     setRecording(false);
+    setHint(null);
     void bridge?.setSnapShotShortcutSuppressed(false).catch(() => undefined);
   };
   const startRecording = async () => {
     if (!bridge || disabled) return;
+    if (recording || requests.isActive()) {
+      stopRecording();
+      return;
+    }
     const request = requests.tryBegin();
     if (!request) return;
     heldModifierCodes.current.clear();
+    setHint(null);
     onStart?.();
     try {
       await bridge.setSnapShotShortcutSuppressed(true);
@@ -76,8 +84,8 @@ export function useSnapShotShortcutRecorder({
       requests.clear();
       onError(
         error instanceof Error
-          ? error
-          : translatableError(msg("Could not start shortcut recording.")),
+          ? (thrownErrorMessage(error, m) ?? error.message)
+          : gt`Could not start shortcut recording.`,
       );
     }
   };
@@ -93,7 +101,7 @@ export function useSnapShotShortcutRecorder({
     if (!recording || event.key === "Tab" || event.repeat) return;
     event.preventDefault();
     event.stopPropagation();
-    if (isBareEscape(event)) {
+    if (event.key === "Escape") {
       stopRecording();
       return;
     }
@@ -104,9 +112,7 @@ export function useSnapShotShortcutRecorder({
       const [left, right] = MODIFIER_CODES[modifier];
       if (held.has(left) && held.has(right)) {
         if (!allowModifierPairs) {
-          onError(
-            translatableError(msg("Add a letter, number, or function key to your shortcut.")),
-          );
+          setHint(gt`Add a letter, number, or function key to your shortcut.`);
           return;
         }
         stopRecording();
@@ -117,7 +123,10 @@ export function useSnapShotShortcutRecorder({
       return;
     }
     // A global shortcut without a modifier would take that key from every app.
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return;
+    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      setHint(gt`Try a shortcut such as Ctrl+Shift+2.`);
+      return;
+    }
     const input = keybindingFromKeyboardEvent(event, navigator.platform);
     if (!input) return;
     const next = parseKeybindingShortcut(input);
@@ -128,6 +137,7 @@ export function useSnapShotShortcutRecorder({
 
   return {
     recording,
+    hint,
     stopRecording,
     input: (
       <Button

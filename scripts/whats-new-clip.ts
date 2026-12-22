@@ -169,6 +169,7 @@ export const makeClip = Effect.fn("whatsNewClip.makeClip")(function* (input: {
     },
     onSome: (value) => path.resolve(value),
   });
+  yield* fs.makeDirectory(path.dirname(output), { recursive: true });
   const base = output.replace(/\.mp4$/i, "");
   const poster = `${base}.webp`;
   const gif = `${base}.gif`;
@@ -282,7 +283,7 @@ const command = Command.make(
   "whats-new-clip",
   {
     recording: Argument.String("recording").pipe(
-      Argument.withDescription("An MP4 or WebM from oni.preview.stopRecording."),
+      Argument.withDescription("An MP4 or WebM from preview_recording_stop."),
     ),
     output: Flag.String("output").pipe(
       Flag.withDescription("Clip path; defaults to <recording>.clip.mp4. Poster and GIF share it."),

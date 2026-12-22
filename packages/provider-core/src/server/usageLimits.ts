@@ -32,23 +32,8 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
-  readonly zeroSpendCap?: ServerProviderUsageLimits["zeroSpendCap"];
-  readonly overageState?: ServerProviderUsageLimits["overageState"];
-  readonly credentialFingerprint?: ServerProviderUsageLimits["credentialFingerprint"];
-  readonly resetCredits?: ServerProviderUsageLimits["resetCredits"];
-  readonly externalUsage?: ServerProviderUsageLimits["externalUsage"];
 }): ServerProviderUsageLimits {
-  return {
-    checkedAt: input.checkedAt,
-    windows: sortWindows(input.windows),
-    ...(input.zeroSpendCap !== undefined ? { zeroSpendCap: input.zeroSpendCap } : {}),
-    ...(input.overageState !== undefined ? { overageState: input.overageState } : {}),
-    ...(input.credentialFingerprint !== undefined
-      ? { credentialFingerprint: input.credentialFingerprint }
-      : {}),
-    ...(input.resetCredits !== undefined ? { resetCredits: input.resetCredits } : {}),
-    ...(input.externalUsage !== undefined ? { externalUsage: input.externalUsage } : {}),
-  };
+  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -144,21 +129,13 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  const limits = makeUsageLimits({
-    checkedAt: input.checkedAt,
-    windows: merged.values(),
-    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
-    ...(previous?.overageState !== undefined ? { overageState: previous.overageState } : {}),
-    ...(previous?.credentialFingerprint !== undefined
-      ? { credentialFingerprint: previous.credentialFingerprint }
-      : {}),
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-    ...(previous?.externalUsage !== undefined ? { externalUsage: previous.externalUsage } : {}),
-  });
+  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
     ...limits,
+    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
+    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }

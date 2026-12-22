@@ -1,16 +1,13 @@
-import { getFilesystemBrowsePath } from "@onicode/client-runtime/state/filesystem";
-import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
   buildProjectActionItems,
   buildThreadActionItems,
-  buildFolderSearchGroup,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
   resolveAddProjectEntry,
-  browsedFolder,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
@@ -33,20 +30,6 @@ describe("reduceCommandPaletteUiState", () => {
       mode: "command",
       openIntent: { kind: "add-project" },
       session: 3,
-    });
-  });
-});
-
-describe("browsedFolder", () => {
-  it("adds a bare Windows drive the server listed instead of offering to create it", () => {
-    const listed = { parentPath: "D:\\", entries: [] };
-    expect(browsedFolder(getFilesystemBrowsePath("D:", "Win32"), listed, null)).toEqual({
-      exists: true,
-      path: "D:\\",
-    });
-    expect(browsedFolder(getFilesystemBrowsePath("D:\\new", "Win32"), listed, null)).toEqual({
-      exists: false,
-      path: undefined,
     });
   });
 });
@@ -152,6 +135,35 @@ describe("buildThreadActionItems", () => {
     ]);
     expect(labels("up")).toEqual(["Actions", "Threads"]);
     expect(labels("pnpm up")).toEqual(["Threads"]);
+  });
+
+  it("labels a thread by its latest run, not only its last message", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-04T00:01:00.000Z"));
+    try {
+      const [item] = buildThreadActionItems({
+        threads: [
+          makeThread({
+            latestUserMessageAt: "2026-03-01T00:00:00.000Z",
+            latestRun: {
+              runId: RunId.make("run-1"),
+              status: "completed",
+              requestedAt: "2026-03-01T00:00:00.000Z",
+              startedAt: "2026-03-01T00:00:00.000Z",
+              completedAt: "2026-03-04T00:00:00.000Z",
+              assistantMessageId: null,
+            },
+          }),
+        ],
+        projectByKey: new Map(),
+        icon: null,
+        runThread: async () => undefined,
+      });
+
+      expect(item?.timestamp).toBe("1m ago");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reuses a thread's search subject across builds", () => {
@@ -340,81 +352,44 @@ describe("buildThreadActionItems", () => {
   });
 });
 
-it.each([
-  "#10839",
-  "10839",
-  "aislopware/onicode#10839",
-  "https://github.com/aislopware/onicode/pull/10839",
-])("finds linked threads from PR query %s", (query) => {
-  const items = buildThreadActionItems({
-    threads: [
-      makeThread({
-        title: "Implementation",
-        pullRequests: [
-          {
-            host: "github.com",
-            repository: "aislopware/onicode",
-            number: 10839,
-            url: "https://github.com/aislopware/onicode/pull/10839",
-            source: "manual",
-            linkedAt: "2026-09-08T00:00:00Z",
-            snapshot: null,
-            stack: null,
-          },
-        ],
-      }),
-      makeThread({ id: ThreadId.make("unrelated"), title: "Other work" }),
-    ],
-    projectByKey: new Map(),
-    icon: null,
-    runThread: async () => undefined,
-  });
-  const groups = filterCommandPaletteGroups({
-    activeGroups: [],
-    query,
-    isInSubmenu: false,
-    projectSearchItems: [],
-    threadSearchItems: items,
-  });
-  expect(groups.flatMap((group) => group.items.map((item) => item.title))).toEqual([
-    "Implementation",
-  ]);
-});
-
-describe("buildFolderSearchGroup", () => {
-  it("keeps the server's order and leaves out folders that are already active projects", () => {
-    const entries = [
-      { name: "onicode", fullPath: "/home/u/work/onicode" },
-      { name: "old", fullPath: "/home/u/work/old" },
-      { name: "notes", fullPath: "/home/u/notes" },
-    ];
-    const group = buildFolderSearchGroup({
-      value: "folders",
-      label: "Folders",
-      entries,
-      skipProjects: [
-        { workspaceRoot: "/home/u/work/onicode/", archivedAt: null },
-        { workspaceRoot: "/home/u/work/old", archivedAt: "2026-09-01T00:00:00.000Z" },
+it.each(["#10839", "https://github.com/aislopware/onicode/pull/10839"])(
+  "finds linked threads from PR query %s",
+  (query) => {
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({
+          title: "Implementation",
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "aislopware/onicode",
+              number: 10839,
+              url: "https://github.com/aislopware/onicode/pull/10839",
+              source: "manual",
+              linkedAt: "2026-09-08T00:00:00Z",
+              snapshot: null,
+              stack: null,
+            },
+          ],
+        }),
+        makeThread({ id: ThreadId.make("unrelated"), title: "Other work" }),
       ],
+      projectByKey: new Map(),
       icon: null,
-      run: () => {},
+      runThread: async () => undefined,
     });
-    expect(group?.items.map((item) => item.value)).toEqual([
-      "folder:/home/u/work/old",
-      "folder:/home/u/notes",
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query,
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: items,
+    });
+    expect(groups.flatMap((group) => group.items.map((item) => item.title))).toEqual([
+      "Implementation",
     ]);
-    expect(
-      buildFolderSearchGroup({
-        value: "folders",
-        label: "Folders",
-        entries: entries.slice(0, 1),
-        skipProjects: [{ workspaceRoot: "/home/u/work/onicode", archivedAt: null }],
-        icon: null,
-        run: () => {},
-      }),
-    ).toBeNull();
-  });
-});
+  },
+);
 
 describe("command palette search return", () => {
   const picker = { addonIcon: null, groups: [] };

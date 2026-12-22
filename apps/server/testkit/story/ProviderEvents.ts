@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -185,17 +186,20 @@ export const ProviderEvents = {
       }),
     ),
 
-  providerTurnStatus: (threadId: ThreadId, status: OrchestrationV2ProviderTurn["status"]) =>
-    builder(
-      threadId,
-      `provider turn ${status}`,
-      Effect.fn("Story.Provider.providerTurnStatus")(function* (turn) {
-        const completedAt =
-          status === "running" || status === "pending" ? null : yield* DateTime.now;
-        return {
-          events: [providerTurn(turn, status, completedAt)],
-          ingested: providerTurnIs(turn, status),
-        };
+  /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
+  usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
+    builder(threadId, `${count} usage ticks from ${from}`, (turn) =>
+      Effect.succeed({
+        events: Array.from({ length: count }, (_, tick) => {
+          const event = providerTurn(turn, "running", null, from + tick);
+          return {
+            ...event,
+            providerTurn: {
+              ...event.providerTurn,
+              tokenUsage: { ...event.providerTurn.tokenUsage!, autoCompactThreshold },
+            },
+          };
+        }),
       }),
     ),
 
@@ -522,7 +526,6 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
-      readonly threadDisposition?: "reusable" | "broken";
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
       /** The provider's last retry before giving up, which started this long ago. */
@@ -569,7 +572,7 @@ export const ProviderEvents = {
                       milliseconds: input.retry.startedMsAgo,
                     }),
                   }),
-              threadDisposition: input.threadDisposition ?? "reusable",
+              threadDisposition: "reusable",
               ...(input.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
             },
           ],
@@ -946,7 +949,6 @@ export const ProviderEvents = {
         const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const now = yield* DateTime.now;
         const itemId = TurnItemId.make(item.id);
-        const existingItem = turnItems.find((candidate) => candidate.id === itemId);
         const turnItem: OrchestrationV2TurnItem = {
           ...item,
           id: itemId,
@@ -958,12 +960,11 @@ export const ProviderEvents = {
           nativeItemRef: null,
           parentItemId: null,
           ordinal:
-            existingItem?.ordinal ??
             turn.runOrdinal * 100 +
-              turnItems.filter((existing) => existing.runId === turn.runId).length +
-              1,
+            turnItems.filter((existing) => existing.runId === turn.runId).length +
+            1,
           title: null,
-          startedAt: existingItem?.startedAt ?? now,
+          startedAt: now,
           completedAt: settledItemStatuses.has(item.status) ? now : null,
           updatedAt: now,
         };
@@ -991,67 +992,33 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`), or dropped (`cancelled`). */
+  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`) or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
     input: {
       readonly status: "pending" | "completed" | "cancelled";
       readonly atPromptStart?: true;
-      readonly notification?: true;
     },
   ) =>
     builder(
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { messages, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
-        if (input.notification === true) {
-          const notificationMessage = messages.findLast(
-            (message) => message.delegatedCompletion !== undefined && message.runId === turn.runId,
-          );
-          const notificationItem =
-            notificationMessage === undefined
-              ? undefined
-              : turnItems.findLast(
-                  (item) =>
-                    item.type === "notification" && item.runId === notificationMessage.runId,
-                );
-          if (
-            notificationMessage === undefined ||
-            notificationMessage.runId === null ||
-            notificationItem === undefined
-          ) {
-            return yield* new StepFailed({
-              message: `Provider.steerUpdated: ${turn.threadId} has no notification steer`,
-            });
-          }
-          return {
-            events: [
-              {
-                type: "steer.updated",
-                driver: turn.driver,
-                threadId: turn.threadId,
-                runId: notificationMessage.runId,
-                messageId: notificationMessage.id,
-                status: input.status,
-                ...(input.atPromptStart === undefined
-                  ? {}
-                  : { atPromptStart: input.atPromptStart }),
-              },
-            ],
-            ingested: (event) =>
-              event.type === "turn-item.updated" &&
-              event.payload.id === notificationItem.id &&
-              event.payload.status === input.status,
-          };
-        }
+        const { turnItems, messages, runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const run = runs.find((candidate) => candidate.id === turn.runId);
         const steer = turnItems.findLast(
           (item) =>
-            item.runId === turn.runId &&
-            item.type === "user_message" &&
-            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+            (item.type === "user_message" &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")) ||
+            (item.type === "notification" &&
+              item.runId === turn.runId &&
+              (run === undefined ||
+                item.id !== IdAllocator.derive.userTurnItem({ messageId: run.userMessageId }))),
         );
-        if (steer === undefined || steer.type !== "user_message" || steer.runId === null) {
+        const messageId = messages.find(
+          (message) => IdAllocator.derive.userTurnItem({ messageId: message.id }) === steer?.id,
+        )?.id;
+        if (steer?.runId == null || messageId === undefined) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
@@ -1063,15 +1030,21 @@ export const ProviderEvents = {
               driver: turn.driver,
               threadId: turn.threadId,
               runId: steer.runId,
-              messageId: steer.messageId,
+              messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
           ],
-          ingested: (event) =>
-            event.type === "turn-item.updated" &&
-            event.payload.id === steer.id &&
-            event.payload.status === input.status,
+          // A repeated status, or a launch notice dropped unread, changes nothing.
+          ...(steer.status === input.status ||
+          (steer.type === "notification" && input.status === "cancelled")
+            ? {}
+            : {
+                ingested: (event: OrchestrationV2DomainEvent) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.id === steer.id &&
+                  event.payload.status === input.status,
+              }),
         };
       }),
     ),

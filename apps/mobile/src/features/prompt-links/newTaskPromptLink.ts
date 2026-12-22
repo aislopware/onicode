@@ -13,7 +13,6 @@ import {
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
-  hasPendingPromptLinkProject,
   parseNewThreadLink,
   resolvePromptLinkModelSelection,
 } from "@onicode/client-runtime/prompt-links";
@@ -89,7 +88,6 @@ const shellsSettledAtom = Atom.make((get) => {
 
 let pendingLink: string | null = null;
 let stopWaitingForShells: (() => void) | null = null;
-let stopWaitingForLookup: (() => void) | null = null;
 
 /**
  * `new?prompt=…&repo=…` drops its params as it arrives, so the screen never sees them and each
@@ -104,7 +102,6 @@ export function takeNewTaskPromptLink(
     route?.params as Readonly<Record<string, unknown>> | undefined,
   );
   if (search === null) return state;
-  stopWaitingForLookup?.();
   pendingLink = search;
   return updateLinkedRoute(state, NEW_TASK_ROUTES, (linked) => ({
     ...linked,
@@ -114,10 +111,6 @@ export function takeNewTaskPromptLink(
 
 /** Wired to the navigation container's state changes. */
 export function resolvePendingNewTaskPromptLink(state: NavigationState | undefined): void {
-  // A link still waiting on a lookup must not alert or navigate over the screen the user went to.
-  if (stopWaitingForLookup !== null && findStackRoute(state, NEW_TASK_ROUTE)?.focused !== true) {
-    stopWaitingForLookup();
-  }
   if (pendingLink === null) return;
   const step = stepPendingPromptLink(pendingLink, {
     // A screen pushed above New task (such as Add project) drops the link, so it never lands
@@ -387,52 +380,14 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
   );
 }
 
-function repositoryLookupPending(): boolean {
-  const connected = new Set(
-    appAtomRegistry
-      .get(workspaceConnections.environmentsAtom)
-      .filter((environment) => environment.connectionState === "connected")
-      .map((environment) => environment.environmentId),
-  );
-  return hasPendingPromptLinkProject(
-    appAtomRegistry
-      .get(environmentProjects.projectsAtom)
-      .filter((project) => connected.has(project.environmentId)),
-  );
-}
-
-/**
- * Retries `open` as projects and threads arrive while a connected project is still being looked
- * up, and falls back to `missing` once none is. The server always reports a lookup's end.
- */
-function openOnceLookupsEnd(open: () => boolean, missing: () => void): void {
-  if (!repositoryLookupPending()) {
-    missing();
-    return;
-  }
-  const settle = () => {
-    if (open()) stop();
-    else if (!repositoryLookupPending()) {
-      stop();
-      missing();
-    }
-  };
-  const subscriptions = [
-    appAtomRegistry.subscribe(environmentProjects.projectsAtom, settle),
-    appAtomRegistry.subscribe(environmentThreadShells.threadShellsAtom, settle),
-    appAtomRegistry.subscribe(workspaceConnections.environmentsAtom, settle),
-  ];
-  function stop() {
-    if (stopWaitingForLookup !== stop) return;
-    stopWaitingForLookup = null;
-    for (const unsubscribe of subscriptions) unsubscribe();
-  }
-  stopWaitingForLookup = stop;
-}
-
 async function resolveLink(linkSearch: string) {
-  stopWaitingForLookup?.();
   const m = await getMessages();
+  if (
+    pendingLink !== null ||
+    !findStackRoute(rootNavigationRef.getRootState(), NEW_TASK_ROUTE)?.focused
+  )
+    return;
+  const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
   if (!parsed.ok) {
     Dialog.alert(m(msg("Could not open link")), parsed.error);
@@ -444,66 +399,54 @@ async function resolveLink(linkSearch: string) {
       ? { prompt: link.prompt, provider: link.provider, model: link.model, pullRequest: null }
       : { prompt: link.prompt, provider: null, model: null, pullRequest: link.pullRequest };
 
+  if (link.kind === "pull-request") {
+    const thread = findPromptLinkPullRequestThread(threads, link.pullRequest);
+    if (thread) {
+      openThread(thread, link.prompt);
+      return;
+    }
+  }
+
   const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
   if (repository === null) {
     void openScratchDraft(request);
     return;
   }
-  // Read again on Clone: a project's repository identity can arrive after the shells settle.
-  const openMatchingProject = () => {
-    const lastActivity = new Map<string, string>();
-    for (const thread of appAtomRegistry.get(environmentThreadShells.threadShellsAtom)) {
-      const key = `${thread.environmentId}:${thread.projectId}`;
-      if (thread.updatedAt > (lastActivity.get(key) ?? "")) lastActivity.set(key, thread.updatedAt);
-    }
-    const activityOf = (project: EnvironmentProject) =>
-      lastActivity.get(`${project.environmentId}:${project.id}`) ?? "";
-    const projects = findPromptLinkProjects(
-      [...appAtomRegistry.get(environmentProjects.projectsAtom)].sort((left, right) =>
-        activityOf(right).localeCompare(activityOf(left)),
-      ),
-      repository,
-    );
-    const project = projects[0];
-    if (!project) return false;
+  const lastActivity = new Map<string, string>();
+  for (const thread of threads) {
+    const key = `${thread.environmentId}:${thread.projectId}`;
+    if (thread.updatedAt > (lastActivity.get(key) ?? "")) lastActivity.set(key, thread.updatedAt);
+  }
+  const activityOf = (project: EnvironmentProject) =>
+    lastActivity.get(`${project.environmentId}:${project.id}`) ?? "";
+  const projects = findPromptLinkProjects(
+    [...appAtomRegistry.get(environmentProjects.projectsAtom)].sort((left, right) =>
+      activityOf(right).localeCompare(activityOf(left)),
+    ),
+    repository,
+  );
+  const project = projects[0];
+  if (project) {
     const { pullRequest } = request;
     void (async () => {
       const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
       if (thread) openThread(thread, request.prompt);
       else await openProjectDraft(project, request);
     })();
-    return true;
-  };
-  const openLinked = () => {
-    const thread =
-      link.kind === "pull-request"
-        ? findPromptLinkPullRequestThread(
-            appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-            link.pullRequest,
-          )
-        : undefined;
-    if (thread) openThread(thread, link.prompt);
-    return thread !== undefined || openMatchingProject();
-  };
-  if (openLinked()) return;
-  const showMissingRepository = () =>
-    Dialog.alert(
-      m(msg`You don't have ${{ repository: promptLinkRepositoryName(repository) }}`),
-      undefined,
-      [
-        { text: m(msg("Cancel")), style: "cancel" },
-        ...(request.prompt
-          ? [{ text: m(msg("Use without project")), onPress: () => void openScratchDraft(request) }]
-          : []),
-        {
-          text: m(msg({ context: "verb, clones the repository" })`Clone`),
-          onPress: () => {
-            if (!openLinked()) cloneRepository(repository, request, m);
-          },
-        },
-      ],
-    );
-  // A project whose identity is still being looked up may be this repository, and an alert
-  // cannot be taken back once shown.
-  openOnceLookupsEnd(openLinked, showMissingRepository);
+    return;
+  }
+  Dialog.alert(
+    m(msg`You don't have ${{ repository: promptLinkRepositoryName(repository) }}`),
+    undefined,
+    [
+      { text: m(msg("Cancel")), style: "cancel" },
+      ...(request.prompt
+        ? [{ text: m(msg("Use without project")), onPress: () => void openScratchDraft(request) }]
+        : []),
+      {
+        text: m(msg({ context: "verb, clones the repository" })`Clone`),
+        onPress: () => cloneRepository(repository, request, m),
+      },
+    ],
+  );
 }

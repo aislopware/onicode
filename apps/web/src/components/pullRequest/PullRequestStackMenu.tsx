@@ -5,7 +5,7 @@ import type {
   PullRequestMergeMethod,
 } from "@onicode/contracts";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "~/icons";
+import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, Var, plural, part, select } from "gt-react";
 import { useState } from "react";
 
@@ -129,10 +129,10 @@ export function PullRequestStackMenu({
       type: "loading",
       title:
         action === "merge"
-          ? m(msg("Merging stack…"))
+          ? m(msg("Merging stack..."))
           : action === "enable-auto-merge"
-            ? m(msg("Enabling stack auto-merge…"))
-            : m(msg("Rebasing stack…")),
+            ? m(msg("Enabling stack auto-merge..."))
+            : m(msg("Rebasing stack...")),
     });
     const result = await runAction({
       environmentId,
@@ -451,7 +451,7 @@ export function PullRequestStackMenu({
               {confirmationLayers.map((layer) => (
                 <li
                   key={layer.number}
-                  className="flex items-center gap-2 rounded-md bg-muted px-3 py-2"
+                  className="flex items-center gap-2 rounded-md bg-muted/50 px-3 py-2"
                 >
                   <PullRequestStackLayerContent layer={layer} compact />
                 </li>

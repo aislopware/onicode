@@ -4,7 +4,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
-import * as Plist from "plist";
+import { macOfficeUnpackPatterns } from "./lib/mac-update-assets.ts";
+// plist is CommonJS; Node cannot load its named exports from an ES module.
+import Plist from "plist";
 
 import {
   createPackageWithOptions,
@@ -390,7 +392,6 @@ export class LinuxDesktopBuildPrerequisitesMissingError extends Schema.TaggedErr
 
 const MAC_DESKTOP_BUILD_PREREQUISITES = [
   { id: "rust", description: "Rust/Cargo and the requested Rust target" },
-  { id: "swift", description: "Xcode Swift toolchain (swift, for Onicode Approver.app)" },
   { id: "clang", description: "Xcode Command Line Tools (clang)" },
   { id: "make", description: "Xcode Command Line Tools (make)" },
   { id: "sips", description: "macOS image tool (sips)" },
@@ -473,21 +474,6 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
 ) {
   override get message(): string {
     return `Resource monitor build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
-  }
-}
-
-export class SecretBrokerBuildOutputMissingError extends Schema.TaggedError<SecretBrokerBuildOutputMissingError>()(
-  "SecretBrokerBuildOutputMissingError",
-  {
-    binaryName: Schema.String,
-    binaryPath: Schema.String,
-    rustTarget: Schema.String,
-    platform: BuildPlatform,
-    arch: BuildArch,
-  },
-) {
-  override get message(): string {
-    return `Secret broker build (${this.binaryName}) for ${this.rustTarget} did not produce ${this.binaryPath}.`;
   }
 }
 
@@ -777,16 +763,12 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     missingFiles: Schema.optionalKey(Schema.Array(Schema.String)),
     fileCount: Schema.optionalKey(Schema.Int),
     fileLimit: Schema.optionalKey(Schema.Int),
-    largestFolders: Schema.optionalKey(Schema.Array(Schema.String)),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message(): string {
     if (this.reason === "file-limit-exceeded") {
-      const folders = this.largestFolders?.length
-        ? ` Most files: ${this.largestFolders.join(", ")}.`
-        : "";
-      return `Windows packaged payload contains ${String(this.fileCount)} files; expected at most ${String(this.fileLimit)}.${folders}`;
+      return `Windows packaged payload contains ${String(this.fileCount)} files; expected at most ${String(this.fileLimit)}.`;
     }
     if (this.reason === "unpacked-native-missing") {
       return `Windows server sidecar is missing ${String(this.missingFiles?.length ?? 0)} unpacked native files.`;
@@ -1015,14 +997,6 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
-  "!apps/desktop/resources/secret-broker",
-  "!apps/desktop/resources/secret-broker/**/*",
-  "!apps/desktop/prod-resources/secret-broker",
-  "!apps/desktop/prod-resources/secret-broker/**/*",
-  "!apps/desktop/resources/approver",
-  "!apps/desktop/resources/approver/**/*",
-  "!apps/desktop/prod-resources/approver",
-  "!apps/desktop/prod-resources/approver/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
@@ -1149,17 +1123,9 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 ] as const;
 export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   `resource-monitor/${resourceMonitorExecutableName("linux")}`,
-  "secret-broker/onicode-broker",
-  "secret-broker/oni-secret",
   "kde-capture/oni-kde-snap-shot",
   "hyprland-capture/oni-hyprland-snap-shot",
   "browser-secret/oni-browser-secret",
-] as const;
-export const SECRET_BROKER_EXTRA_RESOURCES = [
-  { from: "apps/desktop/prod-resources/secret-broker", to: "secret-broker" },
-] as const;
-export const MAC_APPROVER_EXTRA_RESOURCES = [
-  { from: "apps/desktop/prod-resources/approver", to: "approver" },
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
@@ -1315,30 +1281,6 @@ export function resolveFffNativeDependencies(
   );
 }
 
-export interface CodeModeNativeVersions {
-  readonly "oxc-parser": string;
-}
-
-/** electron-builder drops pnpm-nested platform packages, so code mode's become direct dependencies. */
-export function resolveCodeModeNativeDependencies(
-  platform: typeof BuildPlatform.Type,
-  arch: typeof BuildArch.Type,
-  versions: CodeModeNativeVersions,
-): Record<string, string> {
-  const architectures = arch === "universal" ? (["arm64", "x64"] as const) : [arch];
-  return Object.fromEntries(
-    architectures.map((architecture) => {
-      const binding =
-        platform === "mac"
-          ? `darwin-${architecture}`
-          : platform === "win"
-            ? `win32-${architecture}-msvc`
-            : `linux-${architecture}-gnu`;
-      return [`@oxc-parser/binding-${binding}`, versions["oxc-parser"]];
-    }),
-  );
-}
-
 // macOS and Linux share one app.asar; stage the union of both bundles' external dependencies.
 export function resolveMergedStageDependencies(input: {
   readonly platform: "mac" | "linux";
@@ -1346,27 +1288,11 @@ export function resolveMergedStageDependencies(input: {
   readonly desktopDependencies: Record<string, string>;
   readonly arch: typeof BuildArch.Type;
   readonly fffNodeVersion: string;
-  readonly codeModeVersions: CodeModeNativeVersions;
 }) {
   return {
     ...selectCliRuntimeExternalDependencies(input.serverDependencies),
     ...input.desktopDependencies,
     ...resolveFffNativeDependencies(input.platform, input.arch, input.fffNodeVersion),
-    ...resolveCodeModeNativeDependencies(input.platform, input.arch, input.codeModeVersions),
-  };
-}
-
-// Windows stages the server's externals into its sidecar, never the desktop app dir.
-export function resolveWindowsServerSidecarDependencies(input: {
-  readonly runtimeExternalDependencies: Record<string, string>;
-  readonly arch: typeof BuildArch.Type;
-  readonly fffNodeVersion: string;
-  readonly codeModeVersions: CodeModeNativeVersions;
-}) {
-  return {
-    ...input.runtimeExternalDependencies,
-    ...resolveFffNativeDependencies("win", input.arch, input.fffNodeVersion),
-    ...resolveCodeModeNativeDependencies("win", input.arch, input.codeModeVersions),
   };
 }
 
@@ -1926,10 +1852,7 @@ export const preflightLinuxDesktopBuild = Effect.fn("preflightLinuxDesktopBuild"
   const reuseCaptureHelpers = yield* Config.Boolean(
     "ONICODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS",
   ).pipe(Config.withDefault(false));
-  const reuseSecretBroker = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_SECRET_BROKER").pipe(
-    Config.withDefault(false),
-  );
-  const needsRust = !reuseResourceMonitor || !reuseCaptureHelpers || !reuseSecretBroker;
+  const needsRust = !reuseResourceMonitor || !reuseCaptureHelpers;
   const rustTarget = resolveResourceMonitorRustTargets("linux", arch)[0]!;
 
   const checks = yield* Effect.all(
@@ -1967,13 +1890,9 @@ export const preflightMacDesktopBuild = Effect.fn("preflightMacDesktopBuild")(fu
   const reuseResourceMonitor = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
   );
-  const reuseSecretBroker = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_SECRET_BROKER").pipe(
-    Config.withDefault(false),
-  );
-  const needsRust = !reuseResourceMonitor || !reuseSecretBroker;
   const checks = yield* Effect.all(
     {
-      rust: !needsRust
+      rust: reuseResourceMonitor
         ? Effect.succeed(true)
         : Effect.all([
             desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo"),
@@ -1981,7 +1900,6 @@ export const preflightMacDesktopBuild = Effect.fn("preflightMacDesktopBuild")(fu
               Effect.map((results) => results.every(Boolean)),
             ),
           ]).pipe(Effect.map(([cargo, targets]) => cargo && targets)),
-      swift: desktopBuildProbeSucceeds(ChildProcess.make("swift", ["--version"]), "swift"),
       clang: desktopBuildProbeSucceeds(ChildProcess.make("clang", ["--version"]), "clang"),
       make: desktopBuildProbeSucceeds(ChildProcess.make("make", ["--version"]), "make"),
       sips: desktopBuildProbeSucceeds(ChildProcess.make("sips", ["--help"]), "sips"),
@@ -2215,6 +2133,13 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
 
 export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBundleIsSelfContained")(
   function* (input: { readonly asarPath: string; readonly verbose: boolean }) {
+    // A PR preview's bundle is untrusted and this job may hold signing secrets, so never run it.
+    if (yield* Config.Boolean("ONICODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false))) {
+      yield* Effect.log(
+        "[desktop-artifact] Skipped the bundle self-check for an untrusted bundle.",
+      );
+      return;
+    }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -2489,135 +2414,6 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
-const SECRET_BROKER_BINARIES = ["onicode-broker", "oni-secret"] as const;
-
-export const stageSecretBroker = Effect.fn("stageSecretBroker")(function* (input: {
-  readonly repoRoot: string;
-  readonly stageResourcesDir: string;
-  readonly platform: typeof BuildPlatform.Type;
-  readonly arch: typeof BuildArch.Type;
-  readonly verbose: boolean;
-}) {
-  if (input.platform !== "mac" && input.platform !== "linux") return;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/onicode-broker/Cargo.toml");
-  const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
-  const reuseSecretBroker = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_SECRET_BROKER").pipe(
-    Config.withDefault(false),
-  );
-  const builtByBinary = new Map<(typeof SECRET_BROKER_BINARIES)[number], string[]>([
-    ["onicode-broker", []],
-    ["oni-secret", []],
-  ]);
-
-  for (const rustTarget of rustTargets) {
-    if (!reuseSecretBroker) {
-      const spawnCommand = yield* resolveSpawnCommand("cargo", [
-        "build",
-        "--locked",
-        "--release",
-        "--manifest-path",
-        manifestPath,
-        "-p",
-        "onicode-broker",
-        "-p",
-        "oni-secret",
-        "--target",
-        rustTarget,
-      ]);
-      yield* runCommand(
-        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          cwd: input.repoRoot,
-          shell: spawnCommand.shell,
-          ...(input.platform === "mac"
-            ? {
-                extendEnv: true,
-                env: { MACOSX_DEPLOYMENT_TARGET: "14.0" },
-              }
-            : {}),
-        }),
-        {
-          label: `cargo build secret broker (${rustTarget})`,
-          verbose: input.verbose,
-        },
-      );
-    }
-
-    for (const binaryName of SECRET_BROKER_BINARIES) {
-      const binaryPath = path.join(
-        input.repoRoot,
-        "native/onicode-broker/target",
-        rustTarget,
-        "release",
-        binaryName,
-      );
-      if (!(yield* fs.exists(binaryPath))) {
-        return yield* new SecretBrokerBuildOutputMissingError({
-          binaryName,
-          binaryPath,
-          rustTarget,
-          platform: input.platform,
-          arch: input.arch,
-        });
-      }
-      builtByBinary.get(binaryName)!.push(binaryPath);
-    }
-    if (reuseSecretBroker) {
-      yield* Effect.log(`[desktop-artifact] Reusing cached secret broker (${rustTarget}).`);
-    }
-  }
-
-  const destinationDirectory = path.join(input.stageResourcesDir, "secret-broker");
-  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
-  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
-
-  for (const binaryName of SECRET_BROKER_BINARIES) {
-    const slices = builtByBinary.get(binaryName)!;
-    const destinationPath = path.join(destinationDirectory, binaryName);
-    if (slices.length === 1) {
-      yield* fs.copyFile(slices[0]!, destinationPath);
-    } else {
-      yield* runCommand(
-        ChildProcess.make("lipo", ["-create", ...slices, "-output", destinationPath]),
-        {
-          label: `lipo ${binaryName} universal binary`,
-          verbose: input.verbose,
-        },
-      );
-    }
-    yield* fs.chmod(destinationPath, 0o755);
-  }
-});
-
-export const stageMacApprover = Effect.fn("stageMacApprover")(function* (input: {
-  readonly repoRoot: string;
-  readonly stageResourcesDir: string;
-  readonly platform: typeof BuildPlatform.Type;
-  readonly arch: typeof BuildArch.Type;
-  readonly version: string;
-  readonly verbose: boolean;
-}) {
-  if (input.platform !== "mac") return;
-  const path = yield* Path.Path;
-  yield* runCommand(
-    ChildProcess.make(
-      "node",
-      [
-        path.join(input.repoRoot, "scripts/build-approver-macos.ts"),
-        "--arch",
-        input.arch,
-        "--version",
-        input.version,
-        "--output",
-        path.join(input.stageResourcesDir, "approver", "Onicode Approver.app"),
-      ],
-      { cwd: input.repoRoot },
-    ),
-    { label: "build macOS Onicode Approver.app", verbose: input.verbose },
-  );
-});
-
 const MAC_ICON_COMPOSER_PROJECT = "icon.icon";
 
 const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function* (
@@ -2864,6 +2660,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     | undefined,
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
+  officeUnpack: readonly string[] = [],
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -2895,20 +2692,17 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : {
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
-            "**/node_modules/@oxc-parser/**/*.node",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
-              ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]
+              ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}", ...officeUnpack]
               : []),
           ],
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
-      ...(platform === "mac" || platform === "linux" ? SECRET_BROKER_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
-      ...(platform === "mac" ? MAC_APPROVER_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -2923,6 +2717,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac") {
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
     buildConfig.mac = {
       // electron-builder writes app-update.yml only for zip or dmg targets, and the release
       // build ships the unpacked .app that better-update notarizes and zips itself.
@@ -3204,7 +2999,6 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   readonly appVersion: string;
   readonly runtimeExternalDependencies: Record<string, string>;
   readonly fffNodeVersion: string;
-  readonly codeModeVersions: CodeModeNativeVersions;
   readonly allowBuilds: Record<string, boolean>;
   readonly patchedDependencies: Record<string, string>;
   readonly overrides: Record<string, string>;
@@ -3218,7 +3012,10 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
   yield* fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
 
-  const sidecarDependencies = resolveWindowsServerSidecarDependencies(input);
+  const sidecarDependencies = {
+    ...input.runtimeExternalDependencies,
+    ...resolveFffNativeDependencies("win", input.arch, input.fffNodeVersion),
+  };
   const sidecarPatchedDependencies = createStagePatchedDependencies(
     input.patchedDependencies,
     sidecarDependencies,
@@ -3295,11 +3092,11 @@ function collectUnpackedAsarFiles(
   return output;
 }
 
-const listPayloadFiles = Effect.fn("desktopArtifact.listPayloadFiles")(function* (root: string) {
+const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const pendingDirectories = [root];
-  const files: Array<string> = [];
+  let count = 0;
 
   while (pendingDirectories.length > 0) {
     const directory = pendingDirectories.pop();
@@ -3309,28 +3106,18 @@ const listPayloadFiles = Effect.fn("desktopArtifact.listPayloadFiles")(function*
       const entryPath = path.join(directory, name);
       const kind = yield* resolveEntryType(fs, entryPath, type);
       if (kind === "Directory") {
-        pendingDirectories.push(entryPath);
+        // Server bytecode is a fixed set of files, not the dependency sprawl the limit guards against.
+        if (path.relative(root, entryPath) !== path.join("resources", "server-compile-cache")) {
+          pendingDirectories.push(entryPath);
+        }
       } else if (kind === "File") {
-        files.push(path.relative(root, entryPath));
+        count += 1;
       }
     }
   }
 
-  return files;
+  return count;
 });
-
-// The folders, three levels deep, that hold the most files, so a payload over the limit says where.
-function largestPayloadFolders(files: ReadonlyArray<string>, limit = 8): Array<string> {
-  const counts = new Map<string, number>();
-  for (const file of files) {
-    const folder = file.split(/[\\/]/).slice(0, -1).slice(0, 3).join("/") || ".";
-    counts.set(folder, (counts.get(folder) ?? 0) + 1);
-  }
-  return [...counts]
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, limit)
-    .map(([folder, count]) => `${folder} (${String(count)})`);
-}
 
 export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   "desktopArtifact.verifyWindowsPrimaryFffNativeLoad",
@@ -3640,19 +3427,13 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
-  // A native Windows build also prepares server bytecode: a fixed set of files that speeds the
-  // first backend start, not the dependency sprawl the limit guards against.
-  const compileCache = path.join("resources", "server-compile-cache") + path.sep;
-  const files = (yield* listPayloadFiles(packagedAppDir)).filter(
-    (file) => !file.startsWith(compileCache),
-  );
-  if (files.length > fileLimit) {
+  const fileCount = yield* countPayloadFiles(packagedAppDir);
+  if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",
       packagedAppDir,
-      fileCount: files.length,
+      fileCount,
       fileLimit,
-      largestFolders: largestPayloadFolders(files),
     });
   }
 
@@ -3664,9 +3445,9 @@ export const validateWindowsPackagedPayload = Effect.fn(
   });
 
   yield* Effect.log(
-    `[desktop-artifact] Validated Windows payload (${String(files.length)} files, ${String(unpackedFiles.length)} sidecar natives).`,
+    `[desktop-artifact] Validated Windows payload (${String(fileCount)} files, ${String(unpackedFiles.length)} sidecar natives).`,
   );
-  return { packagedAppDir, fileCount: files.length, unpackedFiles } as const;
+  return { packagedAppDir, fileCount, unpackedFiles } as const;
 });
 
 export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAppMissingError>()(
@@ -4068,21 +3849,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
-  yield* stageSecretBroker({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
-  yield* stageMacApprover({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    version: appVersion,
-    verbose: options.verbose,
-  });
 
   yield* assertPlatformBuildResources(
     options.platform,
@@ -4155,7 +3921,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           desktopDependencies: resolvedDesktopRuntimeDependencies,
           arch: options.arch,
           fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
-          codeModeVersions: serverPackageJson.dependencies,
         });
   const stagePatchedDependencies = createStagePatchedDependencies(
     workspacePatchedDependencies,
@@ -4195,6 +3960,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         : undefined,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
+      options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4243,7 +4009,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       appVersion,
       runtimeExternalDependencies: resolvedServerRuntimeExternalDependencies,
       fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
-      codeModeVersions: serverPackageJson.dependencies,
       allowBuilds: workspaceAllowBuilds,
       patchedDependencies: workspacePatchedDependencies,
       overrides: resolvedOverrides,
@@ -4273,6 +4038,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const buildEnv: NodeJS.ProcessEnv = {
     ...process.env,
   };
+  // 7-Zip encodes DOS timestamps in local time, including for assets with a fixed mtime.
+  if (options.platform === "mac") buildEnv.TZ = "UTC";
   buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(rootPackageJson.packageManager);
   for (const [key, value] of Object.entries(buildEnv)) {
     if (value === "") {

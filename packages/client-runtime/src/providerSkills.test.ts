@@ -1,10 +1,8 @@
 import {
   EnvironmentId,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  type ThreadToolOverrides,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -17,11 +15,10 @@ import {
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
   isProviderWorkspaceSnapshotScanning,
-  providerSkillInstructionsPath,
+  resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
-  withoutDisabledSkills,
 } from "./providerSkills.ts";
 
 const provider = {
@@ -85,49 +82,6 @@ describe("getProviderSkillsForSlashMenu", () => {
   });
 });
 
-describe("withoutDisabledSkills", () => {
-  it("leaves out skills switched off for the environment, project or thread", () => {
-    const projectId = ProjectId.make("project-a");
-    const skills = ["deploy", "Review", "lint", "triage"].map((name) => ({
-      name,
-      path: `/skills/${name}/SKILL.md`,
-      enabled: true,
-    }));
-    const settings = {
-      disabledSkills: ["review", "lint"],
-      projectSettingsOverrides: { [projectId]: { disabledSkills: { lint: false, triage: true } } },
-    };
-    const names = (toolOverrides?: ThreadToolOverrides) =>
-      withoutDisabledSkills(skills, settings, { projectId, toolOverrides }).map(
-        (skill) => skill.name,
-      );
-    expect(names()).toEqual(["deploy", "lint"]);
-    expect(names({ skills: { triage: true, deploy: false } })).toEqual(["lint", "triage"]);
-    const untouched = withoutDisabledSkills(
-      skills,
-      { disabledSkills: [], projectSettingsOverrides: {} },
-      { projectId: null },
-    );
-    expect(untouched).toBe(skills);
-  });
-});
-
-describe("providerSkillInstructionsPath", () => {
-  it.each([
-    ["/Users/matt/.claude/skills/review/SKILL.md", "/Users/matt/.claude/skills/review/SKILL.md"],
-    [
-      "C:\\plugins\\tools\\skills\\review\\SKILL.md",
-      "C:\\plugins\\tools\\skills\\review\\SKILL.md",
-    ],
-    ["/Users/matt/plugins/tools.zip/skills/review/SKILL.md", undefined],
-    ["C:\\plugins\\Tools.ZIP\\SKILL.md", undefined],
-    ["https://example.com/skills/review/SKILL.md", undefined],
-    [undefined, undefined],
-  ])("opens %s as %s", (path, expected) => {
-    expect(providerSkillInstructionsPath({ path })).toBe(expected);
-  });
-});
-
 describe("getProviderSlashCommandsForSlashMenu", () => {
   // Claude Code reports each user-invocable skill both as a skill and as a native command.
   const skills = [
@@ -169,6 +123,29 @@ describe("workspace provider snapshots", () => {
     expect(resolveProviderSlashCommandsForCwd(provider, "/workspace/project-a")).toEqual([
       { name: "project" },
     ]);
+  });
+
+  it("links sent messages by retained name until the folder's own scan answers", () => {
+    const retained = [
+      {
+        instanceId: provider.instanceId,
+        checkedAt: "2026-01-01T00:02:00.000Z",
+        skills: [{ name: "land" }],
+      },
+    ];
+    const perFolder = { ...provider, skills: [] } satisfies ServerProvider;
+
+    // The name alone: another folder's file and description may not be this folder's.
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-b", retained)).toEqual(
+      [{ name: "land" }],
+    );
+    expect(resolveProviderSkillsForCwd(perFolder, "/workspace/project-b")).toEqual([]);
+    expect(resolveProviderMentionSkillsForCwd(perFolder, "/workspace/project-a", retained)).toBe(
+      provider.workspaceSnapshots[0]?.skills,
+    );
+    expect(resolveProviderMentionSkillsForCwd(provider, "/workspace/project-b", retained)).toBe(
+      provider.skills,
+    );
   });
 
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {

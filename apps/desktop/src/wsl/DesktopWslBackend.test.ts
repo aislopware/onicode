@@ -3,7 +3,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 
 import * as NetService from "@onicode/shared/Net";
 
@@ -31,7 +30,6 @@ function makeStubInstance(input: {
     stop: () => Effect.void,
     currentConfig: Effect.succeed(Option.none<DesktopBackendStartConfig>()),
     snapshot: Effect.succeed(input.snapshot),
-    changes: Stream.empty,
     waitForReady: (_timeout: Duration.Duration) => Effect.succeed(false),
   };
 }
@@ -66,7 +64,7 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
   getAdvertisedEndpoints: Effect.succeed([]),
-  reportTailscaleServeProblem: () => Effect.void,
+  reportTailscaleServeProblem: () => Effect.die("unexpected reportTailscaleServeProblem"),
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 
 const layerBackendConfiguration = Layer.succeed(
@@ -93,6 +91,7 @@ describe("DesktopWslBackend", () => {
     let registeredSpec: DesktopBackendPool.BackendInstanceSpec | undefined;
     let registeredWsl: DesktopBackendPool.DesktopBackendInstance | undefined;
     let startCount = 0;
+    let wslInstalled = true;
     const primary = makeStubInstance({
       id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
       label: "Windows",
@@ -106,7 +105,6 @@ describe("DesktopWslBackend", () => {
             : Option.none<DesktopBackendPool.DesktopBackendInstance>(),
         ),
       list: Effect.sync(() => (registeredWsl === undefined ? [primary] : [primary, registeredWsl])),
-      changes: Stream.empty,
       primary: Effect.succeed(primary),
       register: (spec) =>
         Effect.sync(() => {
@@ -184,6 +182,14 @@ describe("DesktopWslBackend", () => {
       yield* backend.reconcile;
       assert.equal(startCount, 3);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
+
+      wslInstalled = false;
+      yield* backend.reconcile;
+      assert.isUndefined(registeredWsl);
+      assert.equal(startCount, 3);
+      wslInstalled = true;
+      yield* backend.reconcile;
+      assert.equal(startCount, 4);
     }).pipe(
       Effect.provide(
         DesktopWslBackend.layer.pipe(
@@ -199,7 +205,13 @@ describe("DesktopWslBackend", () => {
               wslOnly: false,
             }),
           ),
-          Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+          // Launched without WSL: only the recheck can see an install, or a removal, made since.
+          Layer.provideMerge(
+            DesktopWslEnvironment.layerTest({
+              isAvailable: false,
+              recheckAvailability: () => wslInstalled,
+            }),
+          ),
         ),
       ),
     );

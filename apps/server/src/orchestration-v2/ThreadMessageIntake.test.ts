@@ -8,6 +8,8 @@ import {
   ChatAttachmentId,
   CommandId,
   EventId,
+  GuestMessageId,
+  GuestShareId,
   MessageId,
   RunId,
   RuntimeRequestId,
@@ -174,6 +176,82 @@ it.effect("retains claimed copies when dispatch failure may have been accepted",
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
+it.effect("sends a guest message with the guest's files, never ones the client names", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const threadId = ThreadId.make("thread-guest");
+    const guestFile = {
+      type: "image" as const,
+      id: ChatAttachmentId.make(createAttachmentId("thread-guest")!),
+      name: "screen.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${guestFile.id}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const guestMessageId = GuestMessageId.make("guest-message:files");
+    const captured: Array<OrchestrationV2ServerCommand> = [];
+    const guestThread = makeThread(threadId, now, {
+      guestShare: {
+        id: GuestShareId.make("share:guest-files"),
+        host: "guest.example.test",
+        createdAt: nowIso,
+        expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
+        guestName: "Guest",
+        messages: [
+          {
+            id: guestMessageId,
+            text: "",
+            status: "pending",
+            submittedAt: nowIso,
+            attachments: [guestFile],
+          },
+        ],
+      },
+    });
+
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [threadCreatedEvent("intake:guest:thread", guestThread, now)],
+      });
+      const send = dispatchCommand({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-guest-message"),
+        threadId,
+        messageId: MessageId.make("message-guest"),
+        guestMessageId,
+        text: "",
+        attachments: [{ ...guestFile, id: ChatAttachmentId.make("thread-guest-owner-file") }],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      }).pipe(Effect.flip);
+
+      yield* send;
+      expect(captured).toMatchObject([{ type: "message.dispatch", attachments: [guestFile] }]);
+
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("intake:guest:deleted"),
+            type: "thread.deleted",
+            threadId,
+            occurredAt: now,
+            payload: { ...guestThread, deletedAt: now },
+          },
+        ],
+      });
+      expect((yield* send)._tag).toBe("AttachmentClaimError");
+      expect(captured).toHaveLength(1);
+    }).pipe(Effect.provide(makeIntakeRuntime(captured)));
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
 it.effect("a queued /logout edit without provider management must keep an attachment", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -295,5 +373,117 @@ it.effect("a queued /logout edit without provider management must keep an attach
       expect(captured[1]).not.toHaveProperty("attachments");
       expect(captured[2]).not.toHaveProperty("attachments");
     }).pipe(Effect.provide(makeIntakeRuntime(captured)));
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "a retried attachment send reports the original rejection, not a request id conflict",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread-rejected-send"), now);
+      const commandId = CommandId.make("send-rejected");
+      const result = yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [threadCreatedEvent("intake:rejected-send:thread", thread, now)],
+        });
+        // The first attempt was refused by dispatch: a rejected receipt, no message and no run.
+        yield* sink.commitRejectedCommand({
+          commandId,
+          threadId: thread.id,
+          commandType: "message.dispatch",
+          rejectedAt: now,
+          error: "The original reason.",
+        });
+        const send = yield* ThreadMessageIntake.makeAttachmentSender;
+        return yield* send({
+          retryable: true,
+          projectId: thread.projectId,
+          threadId: thread.id,
+          commandId,
+          messageId: MessageId.make("message-rejected-send"),
+          text: "",
+          attachments: [],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }).pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "thread-message-intake-rejected-send" },
+            ProviderAdapterRegistry.layerFromAdapters([]),
+            { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+          ),
+        ),
+      );
+
+      expect(result._tag).not.toBe("AttachmentSendConflictError");
+      expect(result.message).toContain("The original reason.");
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("replays an accepted queued-run.edit receipt even after its pending upload expires", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread-edit-replay"), now);
+    const commandId = CommandId.make("edit-replay-pending");
+    const pendingUpload = {
+      type: "image" as const,
+      id: ChatAttachmentId.make(createPendingAttachmentId()!),
+      name: "expired.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    const { replayed, missing } = yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [threadCreatedEvent("intake:edit-replay:thread", thread, now)],
+      });
+      yield* sink.commitCommand({
+        commandId,
+        commandType: "queued-run.edit",
+        threadId: thread.id,
+        acceptedAt: now,
+        effects: [],
+        events: [
+          {
+            id: EventId.make("intake:edit-replay:event"),
+            type: "thread.metadata-updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: thread,
+          },
+        ],
+      });
+      const edit = (id: CommandId) =>
+        dispatchCommand({
+          type: "queued-run.edit",
+          commandId: id,
+          threadId: thread.id,
+          runId: RunId.make("queued-edit-replay"),
+          text: "edited",
+          attachments: [pendingUpload],
+        });
+      return {
+        replayed: yield* edit(commandId),
+        missing: yield* edit(CommandId.make("edit-missing-pending")).pipe(Effect.flip),
+      };
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "thread-message-intake-edit-replay" },
+          ProviderAdapterRegistry.layerFromAdapters([]),
+          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+        ),
+      ),
+    );
+
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.storedEvents.map((entry) => entry.event.id)).toEqual([
+      EventId.make("intake:edit-replay:event"),
+    ]);
+    expect(missing._tag).toBe("AttachmentClaimError");
   }).pipe(Effect.provide(layerIntakeTest)),
 );

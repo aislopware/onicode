@@ -91,11 +91,6 @@ export const IssueRef = Schema.Struct({
   host: Schema.optional(TrimmedNonEmptyString),
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
-  /**
-   * The workspace a standalone tracker's link named (`acme` in `linear.app/acme/issue/ENG-7`).
-   * Keys repeat across workspaces, so the server refuses the issue from any other.
-   */
-  workspace: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueRef = typeof IssueRef.Type;
 
@@ -108,17 +103,10 @@ export const IssueScopeRef = Schema.Struct({
 });
 export type IssueScopeRef = typeof IssueScopeRef.Type;
 
-/** A scope read for an issue: a standalone tracker's team key repeats across `workspace`s. */
-export const IssueTemplatesInput = Schema.Struct({
-  ...IssueScopeRef.fields,
-  workspace: IssueRef.fields.workspace,
-});
-export type IssueTemplatesInput = typeof IssueTemplatesInput.Type;
-
 export const ISSUE_CANDIDATES_QUERY_MAX_LENGTH = 320;
 
 export const IssueCandidatesInput = Schema.Struct({
-  ...IssueTemplatesInput.fields,
+  ...IssueScopeRef.fields,
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
   query: Schema.optional(
     Schema.String.check(Schema.isMaxLength(ISSUE_CANDIDATES_QUERY_MAX_LENGTH)),
@@ -149,12 +137,12 @@ export type IssueSummary = typeof IssueSummary.Type;
 
 /** One bounded read for links in the same tracker project. A missing key stays unknown. */
 export const ISSUE_SUMMARY_BATCH_LIMIT = 64;
-export const ISSUE_SUMMARY_KEY_MAX_LENGTH = 128;
 export const IssueSummariesInput = Schema.Struct({
   ...IssueScopeRef.fields,
-  keys: Schema.Array(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(ISSUE_SUMMARY_KEY_MAX_LENGTH)),
-  ).check(Schema.isMinLength(1), Schema.isMaxLength(ISSUE_SUMMARY_BATCH_LIMIT)),
+  keys: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ISSUE_SUMMARY_BATCH_LIMIT),
+  ),
 });
 export type IssueSummariesInput = typeof IssueSummariesInput.Type;
 
@@ -560,10 +548,11 @@ export class IssueOperationError extends Schema.TaggedError<IssueOperationError>
     retryAt: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
   },
-  { httpApiStatus: 502 },
+  // Not 502: Cloudflare, in front of T3 Connect, swaps an origin 502 for its own page.
+  { httpApiStatus: 503 },
 ) {
   [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(IssueOperationError)(this, { status: 502 });
+    return HttpServerResponse.schemaJson(IssueOperationError)(this, { status: 503 });
   }
 
   override get message(): string {
@@ -587,11 +576,6 @@ export const ThreadIssueKey = Schema.Struct({
   host: TrimmedNonEmptyString,
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
-  /**
-   * The workspace a standalone tracker's link named, as `IssueRef.workspace`. Absent on links
-   * made before it was kept, and from older clients; such a key matches any workspace's.
-   */
-  workspace: Schema.optional(TrimmedNonEmptyString),
 });
 export type ThreadIssueKey = typeof ThreadIssueKey.Type;
 
@@ -611,50 +595,14 @@ export const ThreadIssueLink = Schema.Struct({
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
-const issueKeyOf = (key: ThreadIssueKey) =>
-  `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
-
-/** Case-insensitive throughout: issue keys are numbers or, like Linear's `ENG-7`, any case. */
+/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
-  return `${issueKeyOf(key)}\u0000${key.workspace?.trim().toLowerCase() ?? ""}`;
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
 }
 
-/** Two workspaces' `ENG-7` differ; a key without a workspace matches either. */
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {
-  return (
-    issueKeyOf(left) === issueKeyOf(right) &&
-    (left.workspace === undefined ||
-      right.workspace === undefined ||
-      left.workspace.trim().toLowerCase() === right.workspace.trim().toLowerCase())
-  );
+  return threadIssueKeyOf(left) === threadIssueKeyOf(right);
 }
-
-/**
- * The link a thread holds for `key`. `formerWorkspace` is a key the caller's link named that the
- * issue no longer reads under: after a workspace rename, links saved before it still name it.
- */
-export function findThreadIssueLink<Link extends ThreadIssueKey>(
-  links: ReadonlyArray<Link>,
-  key: ThreadIssueKey,
-  formerWorkspace?: string,
-): Link | undefined {
-  return (
-    links.find((link) => threadIssueKeysEqual(link, key)) ??
-    (formerWorkspace === undefined
-      ? undefined
-      : links.find((link) => threadIssueKeysEqual(link, { ...key, workspace: formerWorkspace })))
-  );
-}
-
-/**
- * Which issue's linked threads to read. `url`, the issue's own, tells apart issues a key does
- * not, such as one Linear team key in two workspaces; older clients leave it out.
- */
-export const IssueLinkedThreadsInput = Schema.Struct({
-  ...ThreadIssueKey.fields,
-  url: Schema.optionalKey(TrimmedNonEmptyString),
-});
-export type IssueLinkedThreadsInput = typeof IssueLinkedThreadsInput.Type;
 
 /** The threads an issue is linked to, most recently active first. */
 export const IssueLinkedThreadsResult = Schema.Struct({
@@ -708,9 +656,7 @@ export const MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES = 250;
 
 /**
  * Which standalone tracker scopes a project's issues come from, beside its git host's own.
- * `scope` is the default for new issues; `additionalScopes` are listed, filed in and written too.
- * A binding saved without `additionalScopes`, as clients that predate them send, keeps the stored
- * ones while the tracker is unchanged; an empty list clears them.
+ * `scope` is where agents file new issues; `additionalScopes` are listed and written too.
  */
 export const IssueTrackerProjectBinding = Schema.Struct({
   tracker: IssueTrackerKind,
@@ -795,11 +741,7 @@ export const IssueTrackerBindProjectInput = Schema.Struct({
   projectId: ProjectId,
   /** Null unbinds. */
   binding: Schema.NullOr(IssueTrackerProjectBinding),
-  /**
-   * The account the project's current binding was made with; absent for a tracker's first. A
-   * request that does not name an added account's binding leaves it alone, since clients that
-   * predate accounts cannot see it.
-   */
+  /** On an unbind, the account the binding was made with; absent for a tracker's first. */
   accountId: Schema.optionalKey(IssueTrackerAccountId),
 });
 export type IssueTrackerBindProjectInput = typeof IssueTrackerBindProjectInput.Type;
@@ -816,10 +758,11 @@ export class IssueTrackerConnectionError extends Schema.TaggedError<IssueTracker
     detail: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),
   },
-  { httpApiStatus: 502 },
+  // Not 502: Cloudflare, in front of T3 Connect, swaps an origin 502 for its own page.
+  { httpApiStatus: 503 },
 ) {
   [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(IssueTrackerConnectionError)(this, { status: 502 });
+    return HttpServerResponse.schemaJson(IssueTrackerConnectionError)(this, { status: 503 });
   }
 
   override get message(): string {

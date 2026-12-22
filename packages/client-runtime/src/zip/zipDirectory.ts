@@ -1,61 +1,46 @@
-// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Plain parsing for web workers and React Native, outside an Effect runtime.
-import * as Schema from "effect/Schema";
-import { Inflate } from "fflate";
-
 import { ZipError } from "./zipError.ts";
 
-// Deflate expands at most about 1032:1, so one slice inflates to at most ~16 MiB before limits run.
-const INFLATE_SLICE_BYTES = 16 * 1024;
-// Office section parsing keeps a 128 KiB window per write, so no chunk may exceed 64 KiB.
-const CHUNK_BYTES = 64 * 1024;
-const YIELD_EVERY_BYTES = 1024 * 1024;
-
-export type ZipEntry = {
-  name: string;
-  originalName: string;
-  directory: boolean;
-  date: Date;
-  size: number;
-  read(
-    onChunk: (chunk: Uint8Array) => void,
-    options?: {
-      readonly signal?: AbortSignal | undefined;
-      readonly abortCheckIntervalMs?: number;
-    },
-  ): Promise<void>;
-};
-
-export class UnreadableZipEntryError extends Schema.TaggedError<UnreadableZipEntryError>()(
-  "UnreadableZipEntryError",
-  { message: Schema.String },
-) {}
-
-const CP437_HIGH_BYTES =
-  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
-  "áíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
-  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
-  "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
-
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-// A name without the UTF-8 flag or a Unicode path field is often UTF-8 anyway, so CP437 (the
-// ZIP spec's default) is only the fallback; replacing invalid bytes would merge distinct names.
-export function decodeLegacyName(raw: Uint8Array) {
-  try {
-    return strictUtf8.decode(raw);
-  } catch {
-    return Array.from(raw, (byte) =>
-      byte < 128 ? String.fromCharCode(byte) : CP437_HIGH_BYTES[byte - 128],
-    ).join("");
-  }
+export interface ZipDirectoryEntry {
+  readonly flags: number;
+  readonly method: number;
+  readonly dosTime: number;
+  readonly compSize: number;
+  readonly uncompSize: number;
+  readonly localHeaderOffset: number;
+  readonly hasDirBit: boolean;
 }
 
-function scanZipDirectory(input: ArrayBuffer | Uint8Array, entryLimit: number) {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+export interface ZipDirectoryInfo {
+  readonly encrypted: boolean;
+  readonly entries: readonly ZipDirectoryEntry[] | null;
+}
+
+const UNIX_FILE_TYPE_MASK = 0o170000;
+const UNIX_REGULAR_FILE = 0o100000;
+const UNIX_DIRECTORY = 0o040000;
+const DOS_DIRECTORY_BIT = 0x0010;
+const EXTRA_INFOZIP_UNICODE_PATH = 0x7075;
+const EXTRA_ZIP64 = 0x0001;
+
+function hasUnsupportedExtraField(view: DataView, start: number, end: number): boolean {
+  for (let cursor = start; cursor < end;) {
+    if (cursor + 4 > end) return true;
+    const headerId = view.getUint16(cursor, true);
+    const fieldSize = view.getUint16(cursor + 2, true);
+    if (headerId === EXTRA_INFOZIP_UNICODE_PATH || headerId === EXTRA_ZIP64) return true;
+    cursor += 4 + fieldSize;
+    if (cursor > end) return true;
+  }
+  return false;
+}
+
+export function checkZipDirectory(bytes: ArrayBuffer, entryLimit = 2048): ZipDirectoryInfo {
+  // Reject oversized directories before JSZip allocates objects for their entries.
+  const view = new DataView(bytes);
   let directoryEnd = -1;
   let directorySize = 0;
-  let directoryOffset = 0;
+  let expectedCount = 0;
+  let fastPathEligible = false;
   for (
     let offset = bytes.byteLength - 22;
     offset >= Math.max(0, bytes.byteLength - 65557);
@@ -64,19 +49,24 @@ function scanZipDirectory(input: ArrayBuffer | Uint8Array, entryLimit: number) {
     if (view.getUint32(offset, true) !== 0x06054b50) continue;
     if (offset + 22 + view.getUint16(offset + 20, true) !== bytes.byteLength)
       throw new ZipError({ code: "zip-unreadable" });
+    const diskNumber = view.getUint16(offset + 4, true);
+    const diskWithCentralDirStart = view.getUint16(offset + 6, true);
+    const recordsOnThisDisk = view.getUint16(offset + 8, true);
     let count = view.getUint16(offset + 10, true);
     directorySize = view.getUint32(offset + 12, true);
-    directoryOffset = view.getUint32(offset + 16, true);
+    let directoryOffset = view.getUint32(offset + 16, true);
     directoryEnd = offset;
+    let isZip64 = false;
     if (
       [4, 6, 8, 10].some((field) => view.getUint16(offset + field, true) === 0xffff) ||
       directorySize === 0xffffffff ||
       directoryOffset === 0xffffffff
     ) {
+      isZip64 = true;
       const locator = offset - 20;
       const record = locator - 56;
-      // Locator signatures in the comment are rejected so only one ZIP64 record can apply.
-      for (let candidate = bytes.byteLength - 4; candidate > Math.max(locator, -1); candidate--)
+      // JSZip uses the last locator, including signatures inside the archive comment.
+      for (let candidate = bytes.byteLength - 4; candidate > locator; candidate--)
         if (view.getUint32(candidate, true) === 0x07064b50)
           throw new ZipError({ code: "zip64-unsupported" });
       if (
@@ -110,180 +100,87 @@ function scanZipDirectory(input: ArrayBuffer | Uint8Array, entryLimit: number) {
     if (count > entryLimit) throw new ZipError({ code: "archive-too-many-entries" });
     if (directoryOffset > directoryEnd - directorySize)
       throw new ZipError({ code: "zip-directory-damaged" });
+    expectedCount = count;
+    fastPathEligible =
+      !isZip64 &&
+      diskNumber === 0 &&
+      diskWithCentralDirStart === 0 &&
+      recordsOnThisDisk === count &&
+      directoryOffset + directorySize === directoryEnd;
     break;
   }
   if (directoryEnd < 0 || directorySize > directoryEnd)
     throw new ZipError({ code: "zip-unreadable" });
-  const records: number[] = [];
+  let records = 0;
   let encrypted = false;
+  let entries: ZipDirectoryEntry[] | null = fastPathEligible ? [] : null;
   for (let offset = directoryEnd - directorySize; offset < directoryEnd;) {
     if (offset + 46 > directoryEnd || view.getUint32(offset, true) !== 0x02014b50)
       throw new ZipError({ code: "zip-directory-damaged" });
-    if (records.push(offset) > entryLimit) throw new ZipError({ code: "archive-too-many-entries" });
-    encrypted ||= (view.getUint16(offset + 8, true) & 1) !== 0;
+    if (++records > entryLimit) throw new ZipError({ code: "archive-too-many-entries" });
+    const flags = view.getUint16(offset + 8, true);
+    encrypted ||= (flags & 1) !== 0;
     const nameLength = view.getUint16(offset + 28, true);
     if (nameLength > 1024) throw new ZipError({ code: "archive-path-too-long" });
-    offset +=
-      46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
-    if (offset > directoryEnd) throw new ZipError({ code: "zip-directory-damaged" });
-  }
-  // Data prepended to the archive (such as a self-extractor stub) shifts every local offset.
-  return { bytes, view, records, encrypted, shift: directoryEnd - directorySize - directoryOffset };
-}
+    const extraLength = view.getUint16(offset + 30, true);
+    const commentLength = view.getUint16(offset + 32, true);
+    const nextOffset = offset + 46 + nameLength + extraLength + commentLength;
+    if (nextOffset > directoryEnd) throw new ZipError({ code: "zip-directory-damaged" });
 
-export function checkZipDirectory(input: ArrayBuffer | Uint8Array, entryLimit = 2048) {
-  return { encrypted: scanZipDirectory(input, entryLimit).encrypted };
-}
+    if (entries !== null) {
+      if (encrypted) {
+        entries = null;
+      } else {
+        const madeBy = view.getUint16(offset + 4, true) >>> 8;
+        const method = view.getUint16(offset + 10, true);
+        const dosTime = view.getUint32(offset + 12, true);
+        const compSize = view.getUint32(offset + 20, true);
+        const uncompSize = view.getUint32(offset + 24, true);
+        const diskNumberStart = view.getUint16(offset + 34, true);
+        const externalAttrs = view.getUint32(offset + 38, true);
+        const localHeaderOffset = view.getUint32(offset + 42, true);
+        const unixFileType =
+          madeBy === 3 ? (externalAttrs >>> 16) & 0xffff & UNIX_FILE_TYPE_MASK : 0;
+        const hasDosDirBit = (externalAttrs & DOS_DIRECTORY_BIT) !== 0;
+        const hasDirBit = hasDosDirBit || unixFileType === UNIX_DIRECTORY;
+        const centralEndsWithSlash =
+          nameLength > 0 && view.getUint8(offset + 46 + nameLength - 1) === 0x2f;
+        const unsupportedUnixType =
+          unixFileType !== 0 &&
+          unixFileType !== UNIX_REGULAR_FILE &&
+          unixFileType !== UNIX_DIRECTORY;
+        const extraStart = offset + 46 + nameLength;
 
-export function readZipDirectory(input: ArrayBuffer | Uint8Array, entryLimit = 2048) {
-  const { bytes, view, records, shift } = scanZipDirectory(input, entryLimit);
-  const entries = new Map<string, ZipEntry>();
-  for (const offset of records) {
-    const entry = zipEntry(bytes, view, offset, shift);
-    entries.set(entry.name, entry);
-  }
-  return entries;
-}
-
-function zipEntry(bytes: Uint8Array, view: DataView, offset: number, shift: number) {
-  const flags = view.getUint16(offset + 8, true);
-  const compression = view.getUint16(offset + 10, true);
-  const time = view.getUint32(offset + 12, true);
-  const nameLength = view.getUint16(offset + 28, true);
-  const extraStart = offset + 46 + nameLength;
-  const extraEnd = extraStart + view.getUint16(offset + 30, true);
-  const external = view.getUint32(offset + 38, true);
-  let compressedSize = view.getUint32(offset + 20, true);
-  let size = view.getUint32(offset + 24, true);
-  let local = view.getUint32(offset + 42, true);
-  if (flags & 1)
-    throw new UnreadableZipEntryError({ message: "Encrypted ZIP entries are not supported." });
-  if (compression !== 0 && compression !== 8)
-    throw new UnreadableZipEntryError({
-      message: "This ZIP archive uses an unsupported compression method.",
-    });
-  let storedName = bytes.subarray(offset + 46, extraStart);
-  let utf8Name = (flags & 0x800) !== 0;
-  for (let field = extraStart; field + 4 <= extraEnd;) {
-    const end = Math.min(field + 4 + view.getUint16(field + 2, true), extraEnd);
-    const id = view.getUint16(field, true);
-    if (id === 1) {
-      let value = field + 4;
-      const next = (current: number) => {
-        if (current !== 0xffffffff || value + 8 > end) return current;
-        value += 8;
-        return Number(view.getBigUint64(value - 8, true));
-      };
-      size = next(size);
-      compressedSize = next(compressedSize);
-      local = next(local);
-    } else if (
-      // Info-ZIP Unicode Path: the UTF-8 name, stale once its CRC no longer matches the stored name.
-      id === 0x7075 &&
-      !(flags & 0x800) &&
-      end - field >= 9 &&
-      bytes[field + 4] === 1 &&
-      view.getUint32(field + 5, true) === crc32(storedName)
-    ) {
-      storedName = bytes.subarray(field + 9, end);
-      utf8Name = true;
-    }
-    field = end;
-  }
-  const header = local + shift;
-  if (header + 30 > bytes.length || view.getUint32(header, true) !== 0x04034b50)
-    throw damagedEntry();
-  const start = header + 30 + view.getUint16(header + 26, true) + view.getUint16(header + 28, true);
-  if (start + compressedSize > bytes.length) throw damagedEntry();
-  const originalName = utf8Name
-    ? new TextDecoder().decode(storedName)
-    : decodeLegacyName(storedName);
-  const directory =
-    (external & 0x10) !== 0 ||
-    (view.getUint16(offset + 4, true) >> 8 === 3 && ((external >>> 16) & 0x4000) !== 0) ||
-    originalName.endsWith("/");
-  const name = resolvePath(originalName);
-  const data = bytes.subarray(start, start + compressedSize);
-  return {
-    name: directory && !name.endsWith("/") ? `${name}/` : name,
-    originalName,
-    directory,
-    date: new Date(
-      Date.UTC(
-        ((time >>> 25) & 0x7f) + 1980,
-        ((time >>> 21) & 0x0f) - 1,
-        (time >>> 16) & 0x1f,
-        (time >>> 11) & 0x1f,
-        (time >>> 5) & 0x3f,
-        (time & 0x1f) << 1,
-      ),
-    ),
-    size,
-    async read(
-      onChunk: (chunk: Uint8Array) => void,
-      options?: {
-        readonly signal?: AbortSignal | undefined;
-        readonly abortCheckIntervalMs?: number;
-      },
-    ) {
-      const signal = options?.signal;
-      const abortCheckIntervalMs = options?.abortCheckIntervalMs ?? 50;
-      let lastYield = signal ? Date.now() : 0;
-      let emitted = 0;
-      const emit = (chunk: Uint8Array) => {
-        signal?.throwIfAborted();
-        if ((emitted += chunk.length) > size) throw damagedEntry();
-        for (let at = 0; at < chunk.length; at += CHUNK_BYTES) {
-          signal?.throwIfAborted();
-          onChunk(chunk.subarray(at, at + CHUNK_BYTES));
-        }
-      };
-      const inflate = compression === 8 ? new Inflate(emit) : null;
-      let position = 0;
-      do {
-        signal?.throwIfAborted();
-        const slice = data.subarray(position, (position += INFLATE_SLICE_BYTES));
-        if (inflate) inflate.push(slice, position >= data.length);
-        else emit(slice);
         if (
-          position < data.length &&
-          (position % YIELD_EVERY_BYTES === 0 ||
-            (signal !== undefined && Date.now() - lastYield > abortCheckIntervalMs))
+          (method !== 0 && method !== 8) ||
+          (method === 0 && compSize !== uncompSize) ||
+          diskNumberStart !== 0 ||
+          compSize === 0xffffffff ||
+          uncompSize === 0xffffffff ||
+          localHeaderOffset === 0xffffffff ||
+          unsupportedUnixType ||
+          (hasDirBit && !centralEndsWithSlash) ||
+          hasUnsupportedExtraField(view, extraStart, extraStart + extraLength)
         ) {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-          if (signal !== undefined) {
-            lastYield = Date.now();
-            signal.throwIfAborted();
-          }
+          entries = null;
+        } else {
+          entries.push({
+            flags,
+            method,
+            dosTime,
+            compSize,
+            uncompSize,
+            localHeaderOffset,
+            hasDirBit,
+          });
         }
-      } while (position < data.length);
-      signal?.throwIfAborted();
-      if (emitted !== size) throw damagedEntry();
-    },
-  } satisfies ZipEntry;
-}
+      }
+    }
 
-function damagedEntry() {
-  return new UnreadableZipEntryError({ message: "This ZIP archive has a damaged entry." });
-}
-
-function crc32(bytes: Uint8Array) {
-  let crc = ~0;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    offset = nextOffset;
   }
-  return ~crc >>> 0;
-}
-
-// Resolves "." and ".." segments so a name cannot climb above the archive root.
-function resolvePath(path: string) {
-  const parts = path.split("/");
-  const result: string[] = [];
-  parts.forEach((part, index) => {
-    if (part === "." || (part === "" && index !== 0 && index !== parts.length - 1)) return;
-    if (part === "..") result.pop();
-    else result.push(part);
-  });
-  return result.join("/");
+  if (encrypted || records !== expectedCount) {
+    entries = null;
+  }
+  return { encrypted, entries };
 }

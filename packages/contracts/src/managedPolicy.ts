@@ -2,7 +2,6 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { SemverVersionString } from "./versionSync.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 
@@ -42,8 +41,8 @@ export const ManagedProviderLimits = Schema.Struct({
 export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
 
 /**
- * How Onicode updates itself. `auto` is the default: it checks and downloads, and installs only
- * when a user asks. `off` never checks, for machines that get Onicode through MDM.
+ * How Onicode updates itself. `auto` is the default: it checks, and installs only when a user
+ * asks. `off` never checks, for machines that get Onicode through MDM.
  */
 export const ManagedUpdatesMode = Schema.Literals(["auto", "off"]);
 export type ManagedUpdatesMode = typeof ManagedUpdatesMode.Type;
@@ -56,37 +55,16 @@ const HttpsUrl = TrimmedNonEmptyString.check(
 
 export const ManagedUpdatesPolicy = Schema.Struct({
   mode: ManagedUpdatesMode,
-  /** A generic electron-updater feed the desktop app updates from instead of Onicode's own. */
+  /** A generic electron-updater feed the desktop app updates from instead of GitHub. */
   feedUrl: Schema.optionalKey(HttpsUrl),
-  /** Minimum Onicode client version allowed to connect to this server. */
-  minClientVersion: Schema.optionalKey(SemverVersionString),
+  /** `false` makes the nightly channel unavailable. */
+  allowNightly: Schema.optionalKey(Schema.Boolean),
 });
 export type ManagedUpdatesPolicy = typeof ManagedUpdatesPolicy.Type;
 
 /** A kind of client the server may accept, mapped onto `ServerAuthPolicy`. */
-export const ManagedPolicyClient = Schema.Literals(["desktop", "local", "remote"]);
+export const ManagedPolicyClient = Schema.Literals(["desktop", "local-browser", "remote"]);
 export type ManagedPolicyClient = typeof ManagedPolicyClient.Type;
-
-export const ManagedSyncPolicy = Schema.Struct({
-  /** `false` disables cross-environment profile sync completely on this host. */
-  enabled: Schema.optionalKey(Schema.Boolean),
-  /** `false` forbids BYO Folder/S3 offline relay backends. */
-  allowRelay: Schema.optionalKey(Schema.Boolean),
-  /** `false` disables per-origin auto-accept for updating synced skills. */
-  allowSkillAutoAccept: Schema.optionalKey(Schema.Boolean),
-  /**
-   * `true` opts a managed environment into directional receiver-local execution trust
-   * (`member_exec_trust`). Default-deny on any managed profile when omitted or `false`.
-   */
-  allowMemberExecTrust: Schema.optionalKey(Schema.Boolean),
-  /** `false` disables end-to-end encrypted credential sync across machines. */
-  allowCredentials: Schema.optionalKey(Schema.Boolean),
-  /** Caps synced local/native plugin tree bundles in bytes. */
-  maxPluginBundleBytes: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 * 1024 * 1024 })),
-  ),
-});
-export type ManagedSyncPolicy = typeof ManagedSyncPolicy.Type;
 
 /**
  * Restrictions that are not settings: users cannot opt out of them anywhere. For the boolean
@@ -97,13 +75,16 @@ export const ManagedPolicyLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
   /** Clients the server accepts. Without `remote`, nothing off this machine can pair. */
   clients: Schema.optionalKey(Schema.NonEmptyArray(ManagedPolicyClient)),
+  /** `false` turns T3 Connect off and unlinks this machine. */
+  connect: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
+  /** Can only turn product analytics off, never force it on. */
+  telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   /** `false` turns the preview tunnel off: no client reaches this machine's loopback ports. */
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
-  sync: Schema.optionalKey(ManagedSyncPolicy),
   /** `false` turns links to other environments off, existing ones included; they can still be unlinked. */
   linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
@@ -115,11 +96,13 @@ export type ManagedPolicyLimits = typeof ManagedPolicyLimits.Type;
 export const ManagedPolicySummaryLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
   clients: Schema.optionalKey(Schema.NonEmptyArray(ManagedPolicyClient)),
+  /** `false` also when `clients` leaves out `remote`, since Connect is remote access. */
+  connect: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
+  telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
-  sync: Schema.optionalKey(ManagedSyncPolicy),
   linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
@@ -170,6 +153,11 @@ export type ManagedPolicySummary = typeof ManagedPolicySummary.Type;
 /** The message every surface shows when the policy stops an update. */
 export function managedUpdatesMessage(organization: string): string {
   return `${organization} manages Onicode updates.`;
+}
+
+/** The message when the policy allows only stable releases. */
+export function managedNightlyDeniedMessage(organization: string): string {
+  return `${managedUpdatesMessage(organization)} Only stable releases can be installed.`;
 }
 
 /** Whether `path` is locked itself, sits inside a locked setting, or contains one. */
@@ -225,35 +213,13 @@ export function clampManagedRuntimeMode(
   return modes.findLast((candidate) => !isRuntimeModeAbove(candidate, ceiling));
 }
 
-/**
- * Picks the broadest supported mode at or below `mode` (never escalating above it), falling back
- * to `"approval-required"` when `supported` only advertises modes broader than `mode`.
- */
-export function stepDownRuntimeMode(
-  mode: RuntimeMode,
-  supported: ReadonlyArray<RuntimeMode> | undefined,
-): RuntimeMode {
-  if (supported === undefined || supported.length === 0 || supported.includes(mode)) {
-    return mode;
-  }
-  return (
-    RuntimeMode.literals.findLast(
-      (candidate) => !isRuntimeModeAbove(candidate, mode) && supported.includes(candidate),
-    ) ?? "approval-required"
-  );
-}
-
 const CAPABILITY_LABELS = {
   remoteClients: "connecting from other devices",
+  connect: "T3 Connect",
   webhookTasks: "webhook tasks",
   browserCookieImport: "importing browser cookies",
   previewTunnel: "opening this machine's local servers on other devices",
   worktreeLayoutCommands: "project worktree layout commands",
-  profileSync: "cross-environment profile sync",
-  profileSyncRelay: "offline profile sync relays",
-  profileSyncSkillAutoAccept: "automatic updates for synced skills",
-  profileSyncMemberExecTrust: "automatic execution approval from trusted synced machines",
-  profileSyncCredentials: "encrypted credential sync",
   linkedEnvironments: "linked environments",
 } as const;
 
@@ -262,48 +228,15 @@ export function managedCapabilityDenial(
   summary: ManagedPolicySummary | undefined,
   capability: keyof typeof CAPABILITY_LABELS,
 ): string | undefined {
-  if (summary === undefined) return undefined;
-  const limits = summary.limits;
-  const remoteDisabled = limits?.clients !== undefined && !limits.clients.includes("remote");
-  // Directional member execution trust is strictly default-deny on any managed profile unless
-  // an administrator explicitly grants `limits.sync.allowMemberExecTrust: true`.
-  if (capability === "profileSyncMemberExecTrust") {
-    const allowed =
-      !remoteDisabled &&
-      limits?.sync?.enabled !== false &&
-      limits?.sync?.allowMemberExecTrust === true;
-    return allowed
-      ? undefined
-      : managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability]);
-  }
-  if (limits === undefined) return undefined;
+  const limits = summary?.limits;
+  if (summary === undefined || limits === undefined) return undefined;
   const denied =
     capability === "remoteClients"
-      ? remoteDisabled
-      : capability === "profileSync"
-        ? remoteDisabled || limits.sync?.enabled === false
-        : capability === "profileSyncRelay"
-          ? remoteDisabled || limits.sync?.enabled === false || limits.sync?.allowRelay === false
-          : capability === "profileSyncSkillAutoAccept"
-            ? remoteDisabled ||
-              limits.sync?.enabled === false ||
-              limits.sync?.allowSkillAutoAccept === false
-            : capability === "profileSyncCredentials"
-              ? remoteDisabled ||
-                limits.sync?.enabled === false ||
-                limits.sync?.allowCredentials === false
-              : limits[capability] === false;
+      ? limits.clients !== undefined && !limits.clients.includes("remote")
+      : limits[capability] === false;
   return denied
     ? managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability])
     : undefined;
-}
-
-export function managedSyncMaxPluginBundleBytes(
-  summary: ManagedPolicySummary | undefined,
-  defaultCap: number,
-): number {
-  const configured = summary?.limits?.sync?.maxPluginBundleBytes;
-  return configured === undefined ? defaultCap : Math.min(defaultCap, configured);
 }
 
 /** Whether the preview tunnel serves: the setting is on and no policy switches it off. */

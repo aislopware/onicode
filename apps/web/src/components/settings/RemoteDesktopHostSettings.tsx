@@ -8,20 +8,29 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 
-function permissionLines(capabilities: RemoteDesktopHostCapabilities | null): string[] {
-  if (capabilities === null) return ["Checking permissions…"];
+function permissionLines(
+  capabilities: RemoteDesktopHostCapabilities | null,
+  gt: ReturnType<typeof useGT>,
+): string[] {
+  if (capabilities === null) return [gt`Checking permissions…`];
   return [
     ...(capabilities.screenRecording === null
       ? []
-      : [`Screen Recording: ${capabilities.screenRecording ? "allowed" : "not allowed"}`]),
+      : [
+          capabilities.screenRecording
+            ? gt`Screen Recording: allowed`
+            : gt`Screen Recording: not allowed`,
+        ]),
     capabilities.inputControl === null
-      ? "Control: view only on this operating system"
-      : `Accessibility, for control: ${capabilities.inputControl ? "allowed" : "not allowed"}`,
+      ? gt`Control: view only on this operating system`
+      : capabilities.inputControl
+        ? gt`Accessibility, for control: allowed`
+        : gt`Accessibility, for control: not allowed`,
     ...(capabilities.clipboardRead === false
       ? [
-          "Clipboard: macOS asks before each read. To send what you copy here to viewers, allow Onicode under Privacy & Security → Paste from Other Apps.",
+          gt`Clipboard: macOS asks before each read. To send what you copy here to viewers, allow Onicode under Privacy & Security → Paste from Other Apps.`,
         ]
       : []),
   ];
@@ -70,10 +79,10 @@ export function RemoteDesktopHostSettings(props: {
     (capabilities.screenRecording === false || capabilities.inputControl === false);
 
   return (
-    <SettingsSection id="remote-desktop" title="Remote desktop">
+    <SettingsSection id="remote-desktop" title={gt`Remote desktop`}>
       <SettingsRow
         {...setting("remote-desktop-host")}
-        description="Clients that can already use this machine's terminal can see and control its screen. Keep the Onicode window open; while this is on, closing it on macOS only hides it."
+        description={gt`Clients that can already use this machine's terminal can see and control its screen. Keep the Onicode window open; while this is on, closing it on macOS only hides it.`}
         resetAction={
           enabled ? (
             <SettingResetButton
@@ -85,7 +94,7 @@ export function RemoteDesktopHostSettings(props: {
         control={
           <Switch
             checked={enabled}
-            aria-label="Share this screen"
+            aria-label={gt`Share this screen`}
             onCheckedChange={(checked) => {
               updateSettings({ remoteDesktopHostEnabled: checked });
               if (checked) void requestPermissions();
@@ -96,8 +105,8 @@ export function RemoteDesktopHostSettings(props: {
       {enabled ? (
         <>
           <SettingsRow
-            title="Permissions"
-            description={permissionLines(capabilities).map((line) => (
+            title={gt`Permissions`}
+            description={permissionLines(capabilities, gt).map((line) => (
               <span key={line} className="block">
                 {line}
               </span>
@@ -110,21 +119,21 @@ export function RemoteDesktopHostSettings(props: {
                   disabled={requesting}
                   onClick={() => void requestPermissions()}
                 >
-                  Grant access
+                  <T>Grant access</T>
                 </Button>
               ) : undefined
             }
           />
           {sessions.length === 0 ? (
-            <SettingsRow title="Viewers" description="No one is viewing this screen." />
+            <SettingsRow title={gt`Viewers`} description={gt`No one is viewing this screen.`} />
           ) : (
             sessions.map((session) => (
               <SettingsRow
                 key={session.id}
-                title={props.clientLabels.get(session.viewer) ?? "Client"}
+                title={props.clientLabels.get(session.viewer) ?? gt`Client`}
                 description={
                   capabilities?.displays.find((display) => display.id === session.displayId)
-                    ?.label ?? "Viewing this screen"
+                    ?.label ?? gt`Viewing this screen`
                 }
                 control={
                   <Button
@@ -132,7 +141,7 @@ export function RemoteDesktopHostSettings(props: {
                     variant="outline"
                     onClick={() => remoteDesktopHost()?.disconnect(session.id)}
                   >
-                    Disconnect
+                    <T>Disconnect</T>
                   </Button>
                 }
               />

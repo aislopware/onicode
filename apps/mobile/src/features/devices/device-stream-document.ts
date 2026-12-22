@@ -3,9 +3,6 @@ import { isMarked } from "@onicode/client-runtime/errors";
 import type { DevicePlatform } from "@onicode/contracts";
 import type { PlatformOSType } from "react-native";
 
-/** The global the generated device stream script defines. */
-export const DEVICE_STREAM_GLOBAL = "OniDeviceStream";
-
 export interface DeviceStreamConfiguration {
   readonly access: DeviceHubAccess;
   readonly platform: DevicePlatform;
@@ -40,7 +37,9 @@ export function deviceStreamBaseUrl(
 ) {
   if (viewerPlatform !== "android") return "file:///";
   // Android targets stream through WebCodecs, which needs a secure context, unless MJPEG is
-  // preferred: a synthetic https document blocks plain-http MJPEG images as mixed content.
+  // preferred. An MJPEG image from the environment is what iOS targets stream, and a synthetic
+  // https document blocks it as mixed content on plain-http environments even with
+  // mixedContentMode="always".
   if (devicePlatform === "android" && !preferMjpeg) return "https://localhost/";
   return `${new URL(httpBase).origin}/`;
 }

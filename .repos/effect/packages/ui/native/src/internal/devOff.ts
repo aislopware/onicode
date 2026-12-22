@@ -14,5 +14,3 @@ export const install: typeof On.install = (register) => {
 }
 
 export const unpinnedSticky: typeof On.unpinnedSticky = () => {}
-
-export const reservedEvent: typeof On.reservedEvent = () => {}

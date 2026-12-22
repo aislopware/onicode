@@ -1,5 +1,5 @@
 /** URL scheme rules shared by `Markdown` and the HTML renderers. */
-import { asciiLower, isCustomTag } from "./elements.ts"
+import { isCustomTag } from "./elements.ts"
 
 // oxlint-disable-next-line no-control-regex
 const ignored = /[\u0000-\u0020]/g
@@ -44,8 +44,9 @@ const properties: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Whether `value` is blocked for attribute `name` of `tag`, ignoring ASCII case.
- * Animation checks ignore `attributeName` because the target can change independently.
+ * Whether `value` is blocked for the normalized attribute `name` of `tag`.
+ * Animation checks do not depend on `attributeName`, which can change
+ * independently of the value.
  *
  * @internal
  */
@@ -53,15 +54,13 @@ export const blockedAttribute = (
   tag: string,
   name: string,
   value: string
-): boolean => {
-  const lower = asciiLower(name)
-  return attributes.has(lower)
+): boolean =>
+  attributes.has(name)
     ? isScript(value)
-    : lower === "values"
+    : name === "values"
     ? animation.test(tag) && value.split(";").some(isScript)
-    : (lower === "to" || lower === "from" || lower === "by") &&
+    : (name === "to" || name === "from" || name === "by") &&
       animation.test(tag) && isScript(value)
-}
 
 /**
  * Whether a URL is blocked for property `name` of a built-in `tag`.

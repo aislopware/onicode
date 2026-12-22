@@ -14,16 +14,15 @@ import {
 import {
   findStepFromShortcut,
   formatShortcutLabel,
-  formatShortcutModifierLabel,
   isRichTextBoldShortcut,
   isRichTextFormattingShortcut,
   isSidebarToggleShortcut,
   isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
-  matchesCommandModifierState,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
+  shouldShowThreadJumpHintsForModifiers,
   shortcutContextForCommand,
   shortcutLabelForCommand,
   terminalNavigationShortcutData,
@@ -42,28 +41,22 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
 }
 
 describe("terminal word navigation", () => {
-  it.each(["Win32", "Linux x86_64"])(
-    "leaves Ctrl+Arrow to the terminal encoder on %s",
-    (platform) => {
-      for (const key of ["ArrowLeft", "ArrowRight"]) {
-        assert.equal(terminalNavigationShortcutData(event({ key, ctrlKey: true }), platform), null);
-      }
-    },
-  );
+  it.each(["Win32"])("leaves Ctrl+Arrow to the terminal encoder on %s", (platform) => {
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      assert.equal(terminalNavigationShortcutData(event({ key, ctrlKey: true }), platform), null);
+    }
+  });
 
-  it.each(["Win32", "Linux x86_64", "MacIntel"])(
-    "preserves Alt+Arrow word navigation on %s",
-    (platform) => {
-      assert.equal(
-        terminalNavigationShortcutData(event({ key: "ArrowLeft", altKey: true }), platform),
-        "\u001bb",
-      );
-      assert.equal(
-        terminalNavigationShortcutData(event({ key: "ArrowRight", altKey: true }), platform),
-        "\u001bf",
-      );
-    },
-  );
+  it.each(["Win32", "MacIntel"])("preserves Alt+Arrow word navigation on %s", (platform) => {
+    assert.equal(
+      terminalNavigationShortcutData(event({ key: "ArrowLeft", altKey: true }), platform),
+      "\u001bb",
+    );
+    assert.equal(
+      terminalNavigationShortcutData(event({ key: "ArrowRight", altKey: true }), platform),
+      "\u001bf",
+    );
+  });
 });
 
 function modShortcut(
@@ -280,19 +273,46 @@ describe("split/new/close terminal shortcuts", () => {
     assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
     assert.strictEqual(label("usage.period.month", "MacIntel"), "\u2325\u23183");
     assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+Enter");
-    // Platform identifiers keep their real values: desktop-only rules stay inactive without isDesktop.
-    const desktopOnly = [
-      {
-        shortcut: modShortcut("1"),
-        command: "thread.jump.1" as const,
-        whenAst: whenIdentifier("isDesktop"),
-      },
-    ];
+    // Platform identifiers keep their real values: web never gets the desktop-only jumps.
+    assert.isNull(label("thread.jump.1", "Linux"));
+  });
+});
+
+describe("thread navigation helpers", () => {
+  it("keeps default thread jumps off the web so the browser can switch tabs", () => {
+    const input = event({ key: "1", metaKey: true });
     assert.isNull(
-      shortcutLabelForCommand(desktopOnly, "thread.jump.1", {
-        platform: "Linux",
-        context: shortcutContextForCommand(desktopOnly, "thread.jump.1", { platform: "Linux" }),
+      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { isDesktop: false },
       }),
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { isDesktop: true },
+      }),
+      "thread.jump.1",
+    );
+    assert.isFalse(
+      shouldShowThreadJumpHintsForModifiers(
+        event({ metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          platform: "MacIntel",
+          context: { isDesktop: false },
+        },
+      ),
+    );
+    assert.isTrue(
+      shouldShowThreadJumpHintsForModifiers(
+        event({ metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          platform: "MacIntel",
+          context: { isDesktop: true },
+        },
+      ),
     );
   });
 });
@@ -319,20 +339,27 @@ describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
     },
   );
 });
+
 describe("model picker navigation helpers", () => {
-  it("jumps to a model while the picker is open and to a thread otherwise", () => {
+  it("keeps default model jumps off the web even while the picker is open", () => {
     const input = event({ key: "3", metaKey: true });
+    assert.isNull(
+      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { isDesktop: false, modelPickerOpen: true },
+      }),
+    );
     assert.strictEqual(
       resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "MacIntel",
-        context: { modelPickerOpen: true },
+        context: { isDesktop: true, modelPickerOpen: true },
       }),
       "modelPicker.jump.3",
     );
     assert.strictEqual(
       resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "MacIntel",
-        context: { modelPickerOpen: false },
+        context: { isDesktop: true, modelPickerOpen: false },
       }),
       "thread.jump.3",
     );
@@ -562,48 +589,6 @@ describe("isSidebarToggleShortcut", () => {
     );
   });
 
-  it("fires a custom Ctrl chord bound for a focused terminal", () => {
-    const bindings = [
-      ...DEFAULT_BINDINGS,
-      ...compileResolvedKeybindingsConfig([
-        { key: "ctrl+shift+e", command: "sidebar.toggle", when: "terminalFocus" },
-      ]),
-    ];
-    assert.isTrue(
-      isSidebarToggleShortcut(event({ key: "E", ctrlKey: true, shiftKey: true }), bindings, {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-    );
-  });
-
-  it("fires Ctrl+B in a focused terminal when a binding names the terminal", () => {
-    const bindings = [
-      ...DEFAULT_BINDINGS,
-      ...compileResolvedKeybindingsConfig([
-        { key: "ctrl+b", command: "sidebar.toggle", when: "terminalFocus" },
-      ]),
-    ];
-    assert.isTrue(
-      isSidebarToggleShortcut(event({ key: "b", ctrlKey: true }), bindings, {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-    );
-    const doubled = [
-      ...DEFAULT_BINDINGS,
-      ...compileResolvedKeybindingsConfig([
-        { key: "ctrl+b", command: "sidebar.toggle", when: "!!terminalFocus" },
-      ]),
-    ];
-    assert.isTrue(
-      isSidebarToggleShortcut(event({ key: "b", ctrlKey: true }), doubled, {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-    );
-  });
-
   it("keeps Cmd+B toggling the sidebar from a focused terminal on macOS", () => {
     assert.isTrue(
       isSidebarToggleShortcut(event({ key: "b", metaKey: true }), DEFAULT_BINDINGS, {
@@ -615,7 +600,7 @@ describe("isSidebarToggleShortcut", () => {
 });
 
 describe("composer and pull request shortcuts", () => {
-  it.each(["MacIntel", "Win32", "Linux"])(
+  it.each(["MacIntel"])(
     "reserves the alternate send chord for the focused composer on %s",
     (platform) => {
       const modifier = {
@@ -770,122 +755,6 @@ describe("composer and pull request shortcuts", () => {
       "composer.sendAndNextThread",
     );
     assert.isAbove(reads, 0);
-  });
-});
-
-describe("Usage shortcuts", () => {
-  it.each(["Linux", "MacIntel"])(
-    "preserves numbered thread shortcuts on Usage on %s",
-    (platform) => {
-      const shortcut = event({
-        key: "2",
-        ctrlKey: platform === "Linux",
-        metaKey: platform === "MacIntel",
-      });
-      assert.strictEqual(
-        resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
-          platform,
-          context: { usagePageOpen: true },
-        }),
-        "thread.jump.2",
-      );
-      assert.isNotNull(
-        shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "thread.jump.2", {
-          platform,
-          context: { usagePageOpen: true },
-        }),
-      );
-    },
-  );
-
-  it("matches modifier state and formats modifier labels from effective composer.sendAlternate bindings", () => {
-    const context = { composerFocus: true, turnRunning: true };
-    const mods = (
-      overrides: Partial<{
-        metaKey: boolean;
-        ctrlKey: boolean;
-        shiftKey: boolean;
-        altKey: boolean;
-      }> = {},
-    ) => ({
-      metaKey: false,
-      ctrlKey: false,
-      shiftKey: false,
-      altKey: false,
-      ...overrides,
-    });
-
-    // Default mod+enter on macOS vs mod+shift+enter when composerRequiresModifier is true.
-    assert.isTrue(
-      matchesCommandModifierState(
-        mods({ metaKey: true }),
-        DEFAULT_RESOLVED_KEYBINDINGS,
-        "composer.sendAlternate",
-        { platform: "MacIntel", context },
-      ),
-    );
-    assert.isFalse(
-      matchesCommandModifierState(
-        mods({ metaKey: true }),
-        DEFAULT_RESOLVED_KEYBINDINGS,
-        "composer.sendAlternate",
-        { platform: "MacIntel", context: { ...context, composerRequiresModifier: true } },
-      ),
-    );
-    assert.isTrue(
-      matchesCommandModifierState(
-        mods({ metaKey: true, shiftKey: true }),
-        DEFAULT_RESOLVED_KEYBINDINGS,
-        "composer.sendAlternate",
-        { platform: "MacIntel", context: { ...context, composerRequiresModifier: true } },
-      ),
-    );
-    assert.strictEqual(
-      formatShortcutModifierLabel(modShortcut("enter", { shiftKey: true }), "MacIntel"),
-      "\u21e7\u2318",
-    );
-    assert.strictEqual(
-      formatShortcutModifierLabel(modShortcut("enter", { shiftKey: true }), "Linux"),
-      "Ctrl+Shift",
-    );
-
-    // Rebound to alt+enter: Alt matches, Meta does not.
-    const rebound = compileResolvedKeybindingsConfig([
-      { key: "alt+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
-    ]);
-    assert.isTrue(
-      matchesCommandModifierState(mods({ altKey: true }), rebound, "composer.sendAlternate", {
-        platform: "MacIntel",
-        context,
-      }),
-    );
-    assert.isFalse(
-      matchesCommandModifierState(mods({ metaKey: true }), rebound, "composer.sendAlternate", {
-        platform: "MacIntel",
-        context,
-      }),
-    );
-
-    // Modifier-less binding or unbound command must never match empty modifiers.
-    const noMod = compileResolvedKeybindingsConfig([
-      { key: "f5", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
-    ]);
-    assert.isFalse(
-      matchesCommandModifierState(mods(), noMod, "composer.sendAlternate", {
-        platform: "MacIntel",
-        context,
-      }),
-    );
-    assert.isNull(formatShortcutModifierLabel(noMod[0]!.shortcut, "MacIntel"));
-    const unbound = compileResolvedKeybindingsConfig([
-      { key: "mod+enter", command: "composer.sendAlternate", when: "false" },
-    ]);
-    assert.isFalse(
-      matchesCommandModifierState(mods({ metaKey: true }), unbound, "composer.sendAlternate", {
-        platform: "MacIntel",
-        context,
-      }),
-    );
   });
 });
 

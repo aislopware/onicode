@@ -74,6 +74,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       ],
       // Capture the poll pass so the test drives each due interval directly.
       scheduler: {
+        kick: () => Effect.void,
         register: (name, work) =>
           name !== "scheduled-tasks"
             ? Effect.void
@@ -82,7 +83,6 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
                   Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
                 ),
               ),
-        kick: () => Effect.void,
       },
       decorateLaunch: (real) => ({
         ...real,
@@ -112,6 +112,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           }).pipe(Effect.orDie),
       }),
     });
+
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -505,6 +506,7 @@ it.effect(
       const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
       const serviceLayer = makeScheduledTaskServiceLayer({
         scheduler: {
+          kick: () => Effect.void,
           register: (name, work) =>
             name !== "scheduled-tasks"
               ? Effect.void
@@ -513,7 +515,6 @@ it.effect(
                     Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
                   ),
                 ),
-          kick: () => Effect.void,
         },
         decorateLaunch: (real) => ({
           ...real,

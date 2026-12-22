@@ -1,11 +1,8 @@
 import {
   AuthAccessWriteScope,
-  AuthMcpClientAccess,
   AuthRevokePairingLinkInput,
   AuthSessionId,
   AuthStandardClientScopes,
-  mcpApprovalCode,
-  TrimmedNonEmptyString,
 } from "@onicode/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -18,15 +15,13 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 
 import {
+  formatConnectDeviceList,
   formatIssuedPairingCredential,
-  formatAgentCode,
-  formatIssuedAgentToken,
   formatIssuedSession,
   formatPairingCredentialList,
   formatSessionList,
 } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
-import * as ManagedLimits from "../policy/managedLimits.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import {
   authLocationFlags,
@@ -194,6 +189,107 @@ const pairingCommand = Command.make("pairing").pipe(
   Command.withSubcommands([pairingCreateCommand, pairingListCommand, pairingRevokeCommand]),
 );
 
+const connectDeviceListCommand = Command.make("list", {
+  ...authLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "List T3 Connect devices waiting for approval and those already trusted.",
+  ),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(
+      flags,
+      (environmentAuth) =>
+        Effect.gen(function* () {
+          const waiting = (yield* environmentAuth.listPairingLinks()).flatMap((link) =>
+            link.connectDeviceRequest ? [link.connectDeviceRequest] : [],
+          );
+          const trusted = yield* environmentAuth.listConnectDevices();
+          yield* Console.log(formatConnectDeviceList({ waiting, trusted }, { json: flags.json }));
+        }),
+      { quietLogs: flags.json },
+    ),
+  ),
+);
+
+const verificationCodeArgument = Argument.String("code").pipe(
+  Argument.withDescription("The code the device shows, such as `K7QM-2XFD`."),
+);
+
+const connectDeviceApproveCommand = Command.make("approve", {
+  ...authLocationFlags,
+  code: verificationCodeArgument,
+}).pipe(
+  Command.withDescription("Approve the waiting T3 Connect device that shows this code."),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(flags, (environmentAuth) =>
+      Effect.gen(function* () {
+        const [pairingLinkId, ...others] = yield* environmentAuth.connectRequestsShowingCode(
+          flags.code,
+        );
+        // Two waiting devices that share a code are ambiguous; approve neither.
+        const approved =
+          pairingLinkId !== undefined &&
+          others.length === 0 &&
+          (yield* changeAccess({
+            viaServer: (client) =>
+              client.auth
+                .approveConnectDevice({ headers: {}, payload: { pairingLinkId } })
+                .pipe(Effect.map((result) => result.approved)),
+            locally: environmentAuth.approveConnectDevice(pairingLinkId),
+          }));
+        yield* Console.log(
+          approved
+            ? `Approved ${flags.code}. The device connects on its next try.\n`
+            : `No device waiting for approval shows ${flags.code}.\n`,
+        );
+      }),
+    ),
+  ),
+);
+
+const connectDeviceRevokeCommand = Command.make("revoke", {
+  ...authLocationFlags,
+  code: verificationCodeArgument,
+}).pipe(
+  Command.withDescription("Stop trusting a T3 Connect device and end its sessions."),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(flags, (environmentAuth) =>
+      Effect.gen(function* () {
+        const [device, ...others] = yield* environmentAuth.connectDevicesShowingCode(flags.code);
+        if (device === undefined) {
+          return yield* Console.log(`No trusted device shows ${flags.code}.\n`);
+        }
+        if (others.length > 0) {
+          return yield* Console.log(
+            `More than one trusted device shows ${flags.code}; revoke it from a client.\n`,
+          );
+        }
+        const { proofKeyThumbprint } = device;
+        yield* changeAccess({
+          viaServer: (client) =>
+            client.auth
+              .revokeConnectDevice({ headers: {}, payload: { proofKeyThumbprint } })
+              .pipe(Effect.map((result) => result.revoked)),
+          locally: environmentAuth.revokeConnectDevice(proofKeyThumbprint),
+        });
+        yield* Console.log(
+          `Revoked ${flags.code}. If approval for new devices is off, it can connect again on its own.\n`,
+        );
+      }),
+    ),
+  ),
+);
+
+const connectDeviceCommand = Command.make("connect-device").pipe(
+  Command.withDescription("Approve and revoke devices that reach this host through T3 Connect."),
+  Command.withSubcommands([
+    connectDeviceListCommand,
+    connectDeviceApproveCommand,
+    connectDeviceRevokeCommand,
+  ]),
+);
+
 const sessionIssueCommand = Command.make("issue", {
   ...authLocationFlags,
   scopes: authScopesFlag(AuthStandardClientScopes),
@@ -256,7 +352,9 @@ const sessionRevokeCommand = Command.make("revoke", {
     Argument.withSchema(AuthSessionId),
   ),
 }).pipe(
-  Command.withDescription("Revoke an active session."),
+  Command.withDescription(
+    "Revoke an active session. A T3 Connect device's session takes the device's trust and other sessions with it; if approval for new devices is off, the device can connect again on its own.",
+  ),
   Command.withHandler((flags) =>
     runWithEnvironmentAuth(flags, (environmentAuth) =>
       Effect.gen(function* () {
@@ -265,7 +363,7 @@ const sessionRevokeCommand = Command.make("revoke", {
             client.auth
               .revokeClient({ headers: {}, payload: { sessionId: flags.sessionId } })
               .pipe(Effect.map((result) => result.revoked)),
-          locally: environmentAuth.revokeSession(flags.sessionId),
+          locally: environmentAuth.revokeClient(flags.sessionId),
         });
         yield* Console.log(
           revoked
@@ -282,87 +380,7 @@ const sessionCommand = Command.make("session").pipe(
   Command.withSubcommands([sessionIssueCommand, sessionListCommand, sessionRevokeCommand]),
 );
 
-const agentAccessFlag = Flag.Literals("access", AuthMcpClientAccess.literals).pipe(
-  Flag.withDescription(
-    "What the agent may do: read-only, approval-required, auto-accept-edits, auto or full-access.",
-  ),
-  Flag.withDefault("approval-required" as const),
-);
-
-const agentTokenCommand = Command.make("token", {
-  ...authLocationFlags,
-  label: Flag.String("label").pipe(
-    Flag.withSchema(TrimmedNonEmptyString),
-    Flag.withDescription("Name the agent shows under Settings → Connections."),
-  ),
-  access: agentAccessFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Issue a bearer token for an agent that sends a static Authorization header to /mcp.",
-  ),
-  Command.withHandler((flags) =>
-    runWithEnvironmentAuth(
-      flags,
-      (environmentAuth) =>
-        Effect.gen(function* () {
-          const forbiddenBy = yield* environmentAuth.outsideAgentsForbiddenBy;
-          if (forbiddenBy !== null) {
-            return yield* new ManagedLimits.ManagedPolicyRefusedError({
-              organization: forbiddenBy,
-              action: "outside agents",
-              detail: "so this server cannot issue agent tokens",
-            });
-          }
-          const issued = yield* environmentAuth.issueMcpClientSession({
-            label: flags.label,
-            access: flags.access,
-            purpose: "outside-agent",
-            client: { deviceType: "bot" },
-          });
-          yield* Console.log(formatIssuedAgentToken(issued, { json: flags.json }));
-        }),
-      { quietLogs: flags.json },
-    ),
-  ),
-);
-
-const agentCodeCommand = Command.make("code", {
-  ...authLocationFlags,
-  access: agentAccessFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription("Issue a one-time code that approves an agent's sign-in page."),
-  Command.withHandler((flags) =>
-    runWithEnvironmentAuth(
-      flags,
-      (environmentAuth) =>
-        Effect.gen(function* () {
-          const issued = yield* environmentAuth.issuePairingCredential({
-            purpose: "agent",
-            access: flags.access,
-          });
-          yield* Console.log(
-            formatAgentCode(
-              {
-                code: mcpApprovalCode(flags.access, issued.credential),
-                expiresAt: issued.expiresAt,
-              },
-              { json: flags.json },
-            ),
-          );
-        }),
-      { quietLogs: flags.json },
-    ),
-  ),
-);
-
-const agentCommand = Command.make("agent").pipe(
-  Command.withDescription("Let outside agents, such as Claude Code or ChatGPT, use /mcp."),
-  Command.withSubcommands([agentTokenCommand, agentCodeCommand]),
-);
-
 export const authCommand = Command.make("auth").pipe(
   Command.withDescription("Manage the local auth control plane for headless deployments."),
-  Command.withSubcommands([pairingCommand, sessionCommand, agentCommand]),
+  Command.withSubcommands([pairingCommand, sessionCommand, connectDeviceCommand]),
 );

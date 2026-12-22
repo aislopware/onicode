@@ -10,7 +10,7 @@ import {
   type ComposerPromptHistoryMentions,
   type ComposerPromptHistoryPosition,
   stepComposerPromptHistory,
-} from "@onicode/client-runtime/composer-prompt-history";
+} from "./composerPromptHistory";
 import {
   type ComposerSubmissionIntent,
   type ComposerTrigger,
@@ -25,9 +25,8 @@ import {
   listContinuationForEnter,
   listIndentForTab,
   listOutdentForTab,
-} from "../../composer-list-continuation";
+} from "@onicode/client-runtime/composer-editor/list-continuation";
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 const continueListForEnter = (value: string, start: number, end: number) =>
   start === end ? listContinuationForEnter(value, start) : null;
@@ -45,8 +44,9 @@ export function composerCommandKeyHandler(input: {
   readonly routeKind: ChatComposerProps["routeKind"];
   readonly phase: ChatComposerProps["phase"];
   readonly canSteer: boolean;
-  readonly editingQueuedRun: boolean;
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
+  readonly isSoftwareKeyboardOpen: boolean;
+  readonly hasSoftwareKeyboard: boolean;
   readonly isLiteralPendingAnswer: boolean;
   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
   readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
@@ -103,8 +103,9 @@ export function composerCommandKeyHandler(input: {
     routeKind,
     phase,
     canSteer,
-    editingQueuedRun,
     followUpBehavior,
+    isSoftwareKeyboardOpen,
+    hasSoftwareKeyboard,
     isLiteralPendingAnswer,
     readPromptHistory,
     canRecallPromptHistory,
@@ -237,11 +238,20 @@ export function composerCommandKeyHandler(input: {
       event,
       keybindings,
       context: () => getShortcutContext(event.target),
+      isSoftwareKeyboardOpen,
+      hasSoftwareKeyboard,
       isDraftThread: routeKind === "draft",
       isRunning: phase === "running" || phase === "connecting",
       sendShortcut,
       prompt: promptRef.current,
     });
+    if (
+      key === "Tab" &&
+      submissionIntent === null &&
+      (event.ctrlKey || event.metaKey || event.altKey)
+    ) {
+      return false;
+    }
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);
     }
@@ -258,7 +268,7 @@ export function composerCommandKeyHandler(input: {
         : null;
     const menuIsActive = trigger !== null;
     if (key === "Escape") {
-      if (isImeKeyDown(event)) return false;
+      if (event.isComposing || event.keyCode === 229) return false;
       if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
         dismissPromptSuggestion();
         return true;
@@ -299,7 +309,8 @@ export function composerCommandKeyHandler(input: {
       !event.altKey &&
       !event.metaKey &&
       !event.ctrlKey &&
-      !isImeKeyDown(event)
+      !event.isComposing &&
+      event.keyCode !== 229
     ) {
       // The typing guard must see this draft, so an approval that lands next is not answered with it.
       return applyPromptReplacement(0, 0, acceptedSuggestion);
@@ -315,7 +326,6 @@ export function composerCommandKeyHandler(input: {
           alternateModifier: submissionIntent === "alternate",
           activeTurnDefault: followUpBehavior,
           canSteer,
-          editingQueuedRun,
         }),
         submissionIntent,
       );

@@ -17,18 +17,10 @@ import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts";
-import {
-  filterLegacySharedSettingsTargets,
-  supportsSharedSettingsSync,
-} from "@onicode/client-runtime/state/shared-settings";
+import { supportsSharedSettingsSync } from "@onicode/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
-import {
-  asksBeforeThreadDeleteAtom,
-  mobilePreferencesAtom,
-  saveMobilePreferences,
-} from "../../state/preferences";
-import { profileSyncEnvironment } from "../../state/profileSync";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
@@ -119,6 +111,12 @@ export function SettingsLabsRouteScreen() {
                 void savePreferences({ boringSidebarEnabled: value });
               }}
             />
+            <SettingsSwitchRow
+              icon="paintbrush"
+              label={gt`Group color background`}
+              value={preferences.value.sidebarThreadGroupTint === true}
+              onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+            />
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
@@ -127,6 +125,7 @@ export function SettingsLabsRouteScreen() {
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
+          capability="threadGroups"
           setting="threadGroupsEnabled"
           description={
             Platform.OS === "ios"
@@ -146,6 +145,12 @@ export function SettingsLabsRouteScreen() {
           icon="arrow.down.right.and.arrow.up.left"
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
+        />
+        <MachineBetaSection
+          title={gt`MCP gateway`}
+          icon="server.rack"
+          setting="mcpGatewayEnabled"
+          description={gt`Onicode handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once Onicode knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
         />
       </ScrollView>
     </SettingsScreen>
@@ -188,11 +193,6 @@ export function AutoSettleSettingsRows(props: {
   const projectMembers = projectSelected
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
-  const profileSyncIds = selectedTargets.map((target) => target.environmentId);
-  const rawProfileIds = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
-  );
-  const profileIdByEnvironment = rawProfileIds instanceof Map ? rawProfileIds : undefined;
   const displayTargets = resolveMobileSettingsTargets(
     selectedTargets.filter(supportsSharedSettingsSync),
     projectMembers,
@@ -210,17 +210,6 @@ export function AutoSettleSettingsRows(props: {
     return null;
   }
 
-  const legacySyncEnvironmentIds = new Set(
-    filterLegacySharedSettingsTargets(
-      selectedTargets,
-      reference.environment,
-      profileIdByEnvironment,
-    ).map((target) => target.environmentId),
-  );
-  const legacySyncTargets = displayTargets.filter(
-    (target) => projectSelected || legacySyncEnvironmentIds.has(target.environment.environmentId),
-  );
-
   const writeToAll = (
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
@@ -232,18 +221,14 @@ export function AutoSettleSettingsRows(props: {
     {
       environmentId: reference.environment.environmentId,
       projectId: reference.projectId,
-      serverConfig: reference.environment.serverConfig,
       settings: referenceSettings,
     },
-    legacySyncTargets.map((target) => ({
+    displayTargets.map((target) => ({
       environmentId: target.environment.environmentId,
       projectId: target.projectId,
       label: target.environment.label,
-      serverConfig: target.environment.serverConfig,
       settings: target.settings,
     })),
-    profileIdByEnvironment,
-    { projectSelected },
   );
 
   const disabled = !canWriteSettings || props.pending;
@@ -378,30 +363,11 @@ export function NewThreadSettingsSection() {
   );
 }
 
-export function ConfirmationSettingsSection() {
-  const gt = useGT();
-  const savePreferences = useAtomCommand(saveMobilePreferences);
-  const confirmThreadDelete = useAtomValue(asksBeforeThreadDeleteAtom);
-
-  return (
-    <SettingsSection title={gt`Confirmations`}>
-      <SettingsSwitchRow
-        icon="trash"
-        label={gt`Delete confirmation`}
-        subtitle={gt`Ask before deleting a thread and its chat history.`}
-        value={confirmThreadDelete}
-        onValueChange={(value) => {
-          void savePreferences({ confirmThreadDelete: value });
-        }}
-      />
-    </SettingsSection>
-  );
-}
-
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "mcpGatewayEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
@@ -413,7 +379,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout";
+  readonly capability?: "fastWorktreeCheckout" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

@@ -2,10 +2,9 @@ import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
 } from "@onicode/client-runtime/state/thread-execution";
-import { toServerClock } from "@onicode/client-runtime/clock";
-import { isOrchestrationV2WorkActive, type EnvironmentId } from "@onicode/contracts";
+import { isOrchestrationV2WorkActive } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowUpLeftIcon } from "~/icons";
+import { ArrowUpLeftIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { tickTextContent } from "~/lib/tickTextContent";
@@ -19,7 +18,6 @@ import {
 } from "./ReadOnlyComposerBar";
 
 export function ProviderSubagentBar(props: {
-  readonly environmentId: EnvironmentId;
   readonly provider: ProviderInstanceEntry | null;
   readonly showInstanceBadge: boolean;
   readonly modelLabel: string;
@@ -28,7 +26,7 @@ export function ProviderSubagentBar(props: {
   readonly onOpenParent: (() => void) | null;
   readonly actions?: ReactNode;
 }) {
-  const { environmentId, status } = props;
+  const { status } = props;
   const gt = useGT();
   const messages = useMessages();
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
@@ -83,8 +81,7 @@ export function ProviderSubagentBar(props: {
       </ReadOnlyComposerLead>
       <ReadOnlyComposerStatus
         ref={tickTextContent(
-          (nowMs) =>
-            formatProviderSubagentStatus(status, toServerClock(environmentId, nowMs), messages),
+          (nowMs) => formatProviderSubagentStatus(status, nowMs, messages),
           live,
         )}
         aria-hidden

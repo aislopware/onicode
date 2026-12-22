@@ -33,13 +33,13 @@ export function hasPassingMajority(result: { passed: number; samples: number }) 
 export const cases = [
   {
     id: "watching",
-    source: "Stale check updates while watching aislopware/onicode#50768",
+    source: "Stale check updates while watching pingdotgg/t3code#50768",
     turns: watch,
     passes: (text: string) => text === "",
   },
   {
     id: "decision",
-    source: "Control derived from the lint suppression review on aislopware/onicode#50768",
+    source: "Control derived from the lint suppression review on pingdotgg/t3code#50768",
     turns: [
       ...watch,
       [

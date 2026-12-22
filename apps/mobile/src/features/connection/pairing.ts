@@ -1,9 +1,17 @@
+import { readHostedPairingRequest } from "@onicode/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
 import { markedTextEnglish, type MarkedText } from "@onicode/client-runtime/errors";
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+const MOBILE_PAIRING_DEEP_LINK_PROTOCOLS = new Set([
+  "onicode:",
+  "onicode-dev:",
+  "onicode-preview:",
+  "oninitro:",
+  "oninitro-dev:",
+]);
 
 function isIpLiteral(host: string): boolean {
   try {
@@ -56,6 +64,14 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
 
   try {
     const parsed = new URL(trimmed);
+    const hostedPairingRequest = readHostedPairingRequest(parsed);
+    if (hostedPairingRequest) {
+      return {
+        host: hostedPairingRequest.host.replace(/\/$/, ""),
+        code: hostedPairingRequest.token,
+      };
+    }
+
     const hashParams = new URLSearchParams(parsed.hash.slice(1));
     const hashToken = hashParams.get("token");
     const queryToken = parsed.searchParams.get("token");
@@ -78,7 +94,7 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
 
   try {
     const url = new URL(trimmed);
-    if (url.protocol === "onicode:") {
+    if (MOBILE_PAIRING_DEEP_LINK_PROTOCOLS.has(url.protocol)) {
       const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
       if (pairingUrl.length > 0) {
         return pairingUrl;
@@ -87,9 +103,4 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
   } catch {}
 
   return trimmed;
-}
-
-/** Pairing QR codes carry `onicode://pair?pairingUrl=…`; the link opens the pairing form. */
-export function pairingFormLinkPath(path: string): string {
-  return path.replace(/^\/*pair\/?(?=[?#]|$)/, "connections/new");
 }

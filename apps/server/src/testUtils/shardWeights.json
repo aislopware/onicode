@@ -241,7 +241,6 @@
   "src/observability/BrowserTraceCollector.test.ts": 0.4,
   "src/observability/DefectReporter.test.ts": 0.4,
   "src/observability/EventLoopMonitor.test.ts": 0.4,
-  "src/observability/FeatureMetrics.test.ts": 0.4,
   "src/observability/HeapAttribution.test.ts": 0.4,
   "src/observability/OtlpEndpointCheck.test.ts": 0.4,
   "src/observability/ServerSentry.test.ts": 0.4,

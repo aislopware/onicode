@@ -1,4 +1,3 @@
-import { approvalDecisionBlocked } from "@onicode/client-runtime/state/thread-requests";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
@@ -9,7 +8,7 @@ import {
 import { PROJECT_APPROVAL_LABEL } from "@onicode/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
-import { EllipsisIcon, TriangleAlertIcon } from "~/icons";
+import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -23,8 +22,6 @@ interface ComposerPendingApprovalActionsProps {
   isResponding: boolean;
   canRespond: boolean;
   disabled?: boolean;
-  /** Without `providers:manage`, approving an instructions or plugin card is blocked. */
-  canManageProviders: boolean;
   options?: ReadonlyArray<ProviderApprovalOption> | undefined;
   onRespondToApproval: (
     requestId: RuntimeRequestId,
@@ -54,7 +51,6 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   isResponding,
   canRespond,
   disabled = false,
-  canManageProviders,
   options: providerOptions,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
@@ -74,20 +70,15 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
       option.decision !== "accept" &&
       (option.scope !== "project" || canRememberApproval),
   );
-  const blocked = (decision: ProviderApprovalDecision) =>
-    approvalDecisionBlocked(requestId, decision, canManageProviders);
-  const showsBlockedReason =
-    !disabled && canRespond && options.some((option) => blocked(option.decision));
 
   return (
     <>
       {primaryOptions.map((option) => {
-        const optionDisabled = disabled || isResponding || !canRespond || blocked(option.decision);
         const buttonProps = {
-          disabled: optionDisabled,
+          disabled: disabled || isResponding || !canRespond,
           "aria-description": option.warning,
           onClick: () => {
-            if (!optionDisabled) {
+            if (!disabled && !isResponding && canRespond) {
               void onRespondToApproval(requestId, option.decision);
             }
           },
@@ -126,15 +117,14 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           </MenuTrigger>
           <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
             {moreOptions.map((option) => {
-              const optionDisabled =
-                disabled || isResponding || !canRespond || blocked(option.decision);
               const item = (
                 <MenuItem
                   key={option.decision}
-                  disabled={optionDisabled}
+                  disabled={disabled || isResponding || !canRespond}
                   aria-description={option.warning}
                   onClick={() => {
-                    if (!optionDisabled) void onRespondToApproval(requestId, option.decision);
+                    if (!disabled && !isResponding && canRespond)
+                      void onRespondToApproval(requestId, option.decision);
                   }}
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
@@ -151,11 +141,6 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             })}
           </MenuPopup>
         </Menu>
-      ) : null}
-      {showsBlockedReason ? (
-        <span className="text-xs text-muted-foreground">
-          {gt`Approving this needs permission to manage providers, which this connection lacks.`}
-        </span>
       ) : null}
     </>
   );

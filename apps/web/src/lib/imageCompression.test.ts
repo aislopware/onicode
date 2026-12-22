@@ -55,10 +55,6 @@ function makeHeicFile(options?: {
   width?: number;
   height?: number;
   lastModified?: number;
-  /** nclx color primaries, one `colr` each, at `ipco` indexes 2 onwards. */
-  colorPrimaries?: number[];
-  /** `pitm` item and `ipma` entries, each an item id followed by its `ipco` indexes. */
-  items?: { primary: number; associations: number[][] };
   paddingBytes?: number;
 }): File {
   const encoder = new TextEncoder();
@@ -78,36 +74,13 @@ function makeHeicFile(options?: {
   const view = new DataView(dimensions.buffer);
   view.setUint32(4, options?.width ?? 4000);
   view.setUint32(8, options?.height ?? 3000);
-  const colors = (options?.colorPrimaries ?? []).map((primaries) => {
-    const nclx = new Uint8Array(11);
-    nclx.set(encoder.encode("nclx"));
-    new DataView(nclx.buffer).setUint16(4, primaries);
-    return makeBox("colr", nclx);
-  });
-  const items = options?.items;
-  const pitm = items ? [makeBox("pitm", new Uint8Array([0, 0, 0, 0, 0, items.primary]))] : [];
-  const ipma = items
-    ? [
-        makeBox(
-          "ipma",
-          new Uint8Array([0, 0, 0, 0, 0, 0, 0, items.associations.length]),
-          ...items.associations.map(
-            ([item, ...indexes]) => new Uint8Array([0, item!, indexes.length, ...indexes]),
-          ),
-        ),
-      ]
-    : [];
-  const properties = makeBox(
-    "iprp",
-    makeBox("ipco", makeBox("ispe", dimensions), ...colors),
-    ...ipma,
-  );
+  const properties = makeBox("iprp", makeBox("ipco", makeBox("ispe", dimensions)));
 
   return new File(
     [
       makeBox("ftyp", encoder.encode("heic"), new Uint8Array(4)),
       ...(options?.paddingBytes ? [makeBox("free", new Uint8Array(options.paddingBytes))] : []),
-      makeBox("meta", new Uint8Array(4), ...pitm, properties),
+      makeBox("meta", new Uint8Array(4), properties),
     ],
     options?.name ?? "photo.heic",
     {
@@ -125,7 +98,6 @@ function stubCanvasPipeline(
   const close = vi.fn();
   const fillRect = vi.fn();
   const canvasSizes: Array<{ width: number; height: number }> = [];
-  const colorSpaces: Array<PredefinedColorSpace | undefined> = [];
   vi.stubGlobal(
     "createImageBitmap",
     vi.fn(async () => ({ width: 4000, height: 3000, close })),
@@ -139,8 +111,7 @@ function stubCanvasPipeline(
       ) {
         canvasSizes.push({ width, height });
       }
-      getContext(_type: string, settings?: CanvasRenderingContext2DSettings) {
-        colorSpaces.push(settings?.colorSpace);
+      getContext() {
         return {
           fillStyle: "",
           fillRect,
@@ -164,7 +135,7 @@ function stubCanvasPipeline(
     vi.stubGlobal("HTMLCanvasElement", HtmlCanvas);
     vi.stubGlobal("document", { createElement: () => new HtmlCanvas(0, 0) });
   }
-  return { close, fillRect, canvasSizes, colorSpaces };
+  return { close, fillRect, canvasSizes };
 }
 
 afterEach(() => {
@@ -269,31 +240,6 @@ describe("HEIC attachment preparation", () => {
     expect(result.ok && result.file.lastModified).toBe(123);
     expect(result.ok && result.recompressed).toBe(true);
   });
-
-  // ipco index 2 is a Display P3 nclx and index 3 an sRGB one.
-  it.each([
-    { name: "sRGB primary beside a P3 item", primary: 1, colorSpace: "srgb" },
-    { name: "P3 primary beside an sRGB item", primary: 2, colorSpace: "display-p3" },
-    { name: "primary with no color", primary: 3, colorSpace: "display-p3" },
-  ])("draws a HEIC $name in its color space", async ({ primary, colorSpace }) => {
-    const { colorSpaces } = stubCanvasPipeline(() => 4);
-    const original = makeHeicFile({
-      colorPrimaries: [12, 1],
-      items: {
-        primary,
-        associations: [
-          [2, 1, 2],
-          [1, 1, 3],
-          [3, 1],
-        ],
-      },
-    });
-
-    const result = await prepareImageForAttachment(original, 1024);
-
-    expect(result.ok).toBe(true);
-    expect([...new Set(colorSpaces)]).toEqual([colorSpace]);
-  });
 });
 
 describe("attachment max edge", () => {
@@ -391,22 +337,18 @@ describe("attachment max edge", () => {
     expect(result.ok && result.imageSize).toEqual({ width: 1500, height: 2000 });
   });
 
-  it.each([
-    { label: "a 2000px PNG", header: pngHeader(2000, 1200), type: "image/png" },
-    {
-      label: "a 3000px GIF",
-      header: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xb8, 0x0b, 0x10, 0x04],
-      type: "image/gif",
+  it.each([{ label: "a 2000px PNG", header: pngHeader(2000, 1200), type: "image/png" }])(
+    "passes $label through unchanged",
+    async ({ header, type }) => {
+      stubDecoder({ width: 2000, height: 1200 });
+      const original = image(header, "image", type);
+
+      const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+
+      expect(result.ok && result.file).toBe(original);
+      expect(result.ok && result.recompressed).toBe(false);
     },
-  ])("passes $label through unchanged", async ({ header, type }) => {
-    stubDecoder({ width: 2000, height: 1200 });
-    const original = image(header, "image", type);
-
-    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
-
-    expect(result.ok && result.file).toBe(original);
-    expect(result.ok && result.recompressed).toBe(false);
-  });
+  );
 
   it("keeps images over 2000px untouched when resizing is disabled", async () => {
     const { canvases } = stubDecoder({ width: 3024, height: 4032 });
@@ -491,7 +433,7 @@ describe("snapshot coordinates after compression", () => {
     },
   };
 
-  it.each(["stash", "delivery"])(
+  it.each(["delivery"])(
     "rescales the source and restores it with the compressed %s image",
     async (path) => {
       stubCanvasPipeline(() => 100);

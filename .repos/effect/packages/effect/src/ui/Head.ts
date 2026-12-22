@@ -44,7 +44,7 @@
  * head.title // => "Ada · People · App"
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Data from "../Data.ts"
@@ -55,7 +55,7 @@ import * as heads from "./internal/heads.ts"
 /**
  * A host-neutral head entry: a title, a title template or a reduce.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -65,7 +65,7 @@ export type Entry = Title | TitleTemplate | Reduce
  * The title: the document's, a window's or a screen's, as the host gives it
  * a meaning. The Router's navigation announcement reads it.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -77,7 +77,7 @@ export interface Title {
 /**
  * Wraps the title set by a descendant.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ export interface TitleTemplate {
  * Maps the folded head of its node: its own entries merged with its
  * children's values.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -102,7 +102,7 @@ export interface Reduce {
 /**
  * Sets the title.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -117,7 +117,7 @@ export const title = (text: string): Title => ({ _tag: "Title", text })
  * outward: the nearest ancestor's applies first. When an instance has
  * several, the last one counts.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -155,7 +155,7 @@ export const titleTemplate = (
  * head.title // => "[preview] Ada · App"
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -170,7 +170,7 @@ export const reduce = (f: (below: Head) => Head): Reduce => ({
 /**
  * The folded head of a host-neutral tree.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -190,7 +190,7 @@ export interface Head {
  * when one of the node's own title templates or `reduce` entries throws: the
  * merge then skips that entry. Without `onError` the error is rethrown.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -206,7 +206,7 @@ export interface Tree<E = Entry> {
  * and no ancestor's `reduce` set it. The slot is left unset. `paths`
  * holds every path that set it, sorted.
  *
- * @stability experimental
+ * @stability unstable
  * @category problems
  * @since 4.2.0
  */
@@ -219,7 +219,7 @@ export class Conflict extends Data.TaggedClass("HeadConflict")<{
 /**
  * Options of a merge: where it reports a `Conflict`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -231,7 +231,7 @@ export interface MergeOptions {
  * Makes the `Conflict` for a slot that the components at `paths` set to
  * different values.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -256,7 +256,7 @@ export const conflict = (
  * `TitleTemplate` are read, and the last of each counts. A template that
  * throws is reported to `onError` and skipped, or rethrown without it.
  *
- * @stability experimental
+ * @stability unstable
  * @category utils
  * @since 4.2.0
  */
@@ -294,7 +294,7 @@ export const resolveTitle = (
  * Siblings that pass different titles up leave the title unset, and are
  * reported to `onConflict` unless a `reduce` above them sets it.
  *
- * @stability experimental
+ * @stability unstable
  * @category combinators
  * @since 4.2.0
  */

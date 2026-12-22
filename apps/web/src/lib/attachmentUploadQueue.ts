@@ -1,4 +1,4 @@
-import { type M, mSource, getMessages, msg, type Msg } from "gt-react";
+import { mSource, getMessages, msg, type Msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -7,11 +7,7 @@ import {
   type EnvironmentId,
 } from "@onicode/contracts";
 import { parseScopedThreadKey } from "@onicode/client-runtime/environment";
-import {
-  errorDisplayMessage,
-  errorI18nMessage,
-  translatableError,
-} from "@onicode/client-runtime/errors";
+import { translatableError, errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { resolveAssetUrl } from "@onicode/client-runtime/state/assets";
 import {
   attachmentUploadError,
@@ -43,6 +39,7 @@ import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
+import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
@@ -192,20 +189,12 @@ function uploadBytes(input: {
 const canOperate = (environmentId: EnvironmentId) =>
   readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
-const uploadFailureReason = (reasonMessage: string | Msg) => ({
-  reason: mSource(reasonMessage),
+const uploadFailureReason = (reasonMessage: string) => ({
+  reason: reasonMessage,
   reasonMessage,
 });
 
 /** Records the failure the composer shows, then fails the upload with it. */
-/** One marked sentence stays marked so the composer shows it in the current language. */
-function uploadFailureText(error: Error, m: M): string | Msg {
-  const [sentence, ...rest] = errorI18nMessage(error) ?? [];
-  return sentence !== undefined && rest.length === 0
-    ? sentence
-    : msg`${{ reason: errorDisplayMessage(error, m) ?? error.message }}`;
-}
-
 const failUpload = (job: UploadJob, reasonMessage: string | Msg, attachmentId?: string) =>
   Effect.sync(() =>
     setUploadState(job.image.id, {
@@ -223,6 +212,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
   if (!canOperate(job.environmentId)) {
     return yield* failUpload(job, msg("This connection cannot upload attachments."));
   }
+  let file = job.image.file;
   if (job.persistedAttachmentId) {
     const verification = yield* verifyPersistedAttachmentUpload({
       registry: appAtomRegistry,
@@ -239,7 +229,10 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       stampDraftFileUpload(job, job.persistedAttachmentId);
       return job.persistedAttachmentId;
     }
-    if (verification.status === "missing" && !job.image.file && job.image.type === "file") {
+    if (verification.status === "missing" && !file && job.image.type === "file") {
+      file = yield* Effect.promise(() => readVoiceRecording(job.image));
+    }
+    if (verification.status === "missing" && !file && job.image.type === "file") {
       const draftTarget = resolveCurrentFileDraftTarget(job);
       if (
         draftTarget !== undefined &&
@@ -257,7 +250,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
         return yield* attachmentUploadError(translatableError(msg("Uploaded file expired.")));
       }
     }
-    if (verification.status === "failed" || !job.image.file) {
+    if (verification.status === "failed" || !file) {
       // Failed-state ids get deleted on retry/release; exclude persisted ids after transient verification failure.
       return yield* failUpload(
         job,
@@ -275,7 +268,9 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
           (supportedMimeType) => supportedMimeType === job.image.mimeType.toLowerCase(),
         );
   if (!mimeType) return yield* failUpload(job, msg("Unsupported image type"));
-  const file = job.image.file;
+  if (!file && job.image.type === "file") {
+    file = yield* Effect.promise(() => readVoiceRecording(job.image));
+  }
   if (!file) return yield* failUpload(job, msg("Original file is no longer available"));
   if (!canOperate(job.environmentId)) {
     return yield* failUpload(job, msg("This connection cannot upload attachments."));
@@ -347,7 +342,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
           ? msg("Not connected")
           : msg("This connection cannot upload attachments.")
         : result.error instanceof Error
-          ? uploadFailureText(result.error, m)
+          ? msg`${{ reason: errorDisplayMessage(result.error, m) ?? result.error.message }}`
           : msg("Upload failed"),
     result.attachmentId ?? undefined,
   ).pipe(
@@ -629,7 +624,11 @@ export async function refreshExpiredAttachmentUploads(input: {
       // The user may have removed or replaced the attachment while verification was in flight.
       if (readAttachmentUpload(image.id) !== upload) return;
       if (verification.status === "verified") return;
-      if (verification.status === "missing" && image.file) {
+      if (
+        verification.status === "missing" &&
+        (image.file || (image.type === "file" && (await readVoiceRecording(image)) !== null))
+      ) {
+        if (readAttachmentUpload(image.id) !== upload) return;
         clearUploadState(image.id);
         startAttachmentUpload({
           environmentId: input.environmentId,
@@ -680,6 +679,7 @@ export function getUploadedAttachments(input: {
 export function releaseDraftAttachment(
   attachment: ComposerImageAttachment | ComposerFileAttachment,
 ): void {
+  if (attachment.type === "file") forgetVoiceRecording(attachment.name);
   if (
     attachment.type === "file" &&
     attachment.uploadedAttachmentId !== undefined &&

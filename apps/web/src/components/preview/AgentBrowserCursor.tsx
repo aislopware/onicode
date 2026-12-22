@@ -1,10 +1,9 @@
 import type { DesktopPreviewPointerEvent } from "@onicode/contracts";
-import { MousePointer2Icon as MousePointer2 } from "~/icons";
+import { MousePointer2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 
 import { agentBrowserCursorOpacity, type BrowserController } from "./agentBrowserCursorLogic";
 
@@ -83,11 +82,10 @@ export function AgentCursorMark(props: {
       aria-hidden="true"
       data-agent-browser-cursor
     >
-      {phase === "click" && active ? (
+      {phase === "click" ? (
         <span
           key={sequence}
-          ref={observeVisibleAnimation}
-          className="absolute left-0.5 top-0.5 size-4 motion-safe:visible-animate-status-ping rounded-full bg-primary/25"
+          className="absolute left-0.5 top-0.5 size-4 animate-status-ping rounded-full bg-primary/25 motion-reduce:animate-none"
         />
       ) : null}
       <MousePointer2 className="relative size-5 -translate-x-0.5 -translate-y-0.5 fill-background stroke-2 text-primary drop-shadow-sm" />

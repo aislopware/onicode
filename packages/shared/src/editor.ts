@@ -8,7 +8,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "./HostProcess.ts";
 import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
-import { windowsEnvironmentValue } from "./windowsSystem.ts";
 
 type Editor = (typeof EDITORS)[number];
 
@@ -30,6 +29,7 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   idea: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
   pycharm: ["PyCharm", "PyCharm CE"],
   rider: ["Rider", "JetBrains Rider"],
+  zed: ["Zed", "Zed Preview", "Zed Nightly", "Zed Dev"],
 };
 
 // Prefix-only matches could select Insiders when resolving stable VS Code.
@@ -50,11 +50,21 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
         forceKillAfter: "1 second",
       }),
     );
-    const [stdout, exitCode] = yield* Effect.all(
-      [handle.stdout.pipe(Stream.decodeText(), Stream.runHead), handle.exitCode],
+    // Drain stdout so the probe sees a prefix split across writes, but keep only that prefix.
+    const [prefix, exitCode] = yield* Effect.all(
+      [
+        handle.stdout.pipe(
+          Stream.decodeText(),
+          Stream.runFold(
+            () => "",
+            (head, text) => (head + text).slice(0, "Zed".length),
+          ),
+        ),
+        handle.exitCode,
+      ],
       { concurrency: "unbounded" },
     );
-    return exitCode === 0 && (!isZed || Option.getOrElse(stdout, () => "").startsWith("Zed"));
+    return exitCode === 0 && (!isZed || prefix === "Zed");
   },
   Effect.scoped,
   // A slow first start after an update must not hide a working Cursor.
@@ -172,6 +182,16 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         );
       }
     }
+    if (editor.id === "zed") {
+      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+      const channel = (cli: string) => {
+        const bundle = path.basename(path.dirname(path.dirname(path.dirname(cli))));
+        return names.findIndex(
+          (name) => bundle === `${name}.app` || isVersionedBundle(bundle, name),
+        );
+      };
+      candidates.sort((a, b) => channel(a) - channel(b));
+    }
     if (home && jetbrains) {
       toolbox = {
         dir: path.join(home, "Library/Application Support/JetBrains/Toolbox/scripts"),
@@ -180,16 +200,15 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       candidates.push(path.join(toolbox.dir, command));
     }
   } else if (platform === "win32") {
-    const localAppData = windowsEnvironmentValue(env, "LOCALAPPDATA");
     const roots = [
-      ...(localAppData ? [path.join(localAppData, "Programs")] : []),
-      ...["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
-        .map((name) => windowsEnvironmentValue(env, name))
-        .filter((root): root is string => !!root),
+      ...(env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, "Programs")] : []),
+      ...[env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramW6432].filter(
+        (root): root is string => !!root,
+      ),
     ];
     if (jetbrains) {
-      if (localAppData) {
-        toolbox = { dir: path.join(localAppData, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
+      if (env.LOCALAPPDATA) {
+        toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
         candidates.push(path.join(toolbox.dir, `${command}.cmd`));
       }
       for (const directory of roots.flatMap((root) => [root, path.join(root, "JetBrains")])) {

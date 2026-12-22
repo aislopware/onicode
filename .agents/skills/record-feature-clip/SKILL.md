@@ -1,6 +1,6 @@
 ---
 name: record-feature-clip
-description: Record a short, small clip of an Onicode feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording.
+description: Record a short, small clip of a Onicode feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording; use launch-video for a polished announcement video.
 ---
 
 # Record a feature clip
@@ -11,12 +11,12 @@ the agent cursor gliding to each target and ringing each click.
 1. Stage isolated dev state with fictional projects and threads, as in
    [test-oni-app](../test-oni-app/SKILL.md). Never record `~/.onicode/userdata`, real
    repositories, names, tokens, or anything from the user's own account.
-2. Open a background tab with `oni.preview.open` (`open: false`,
+2. Open a background tab with `preview_open` (`open: false`,
    `reuseExistingTab: false`) and pass its `tabId` on every call. Size it with
-   `oni.preview.resize` to 1280x800, navigate, and wait until the screen is settled.
-3. Plan the steps before recording: each `oni.preview.act` should advance the story.
-   Call `oni.preview.startRecording`, perform the steps, then
-   `oni.preview.stopRecording`. Clicks, hovers, and drags glide the cursor while a
+   `preview_resize` to 1280x800, navigate, and wait until the screen is settled.
+3. Plan the steps before recording: each `preview_act` should advance the story.
+   Call `preview_recording_start`, perform the steps, then
+   `preview_recording_stop`. Clicks, hovers, and drags glide the cursor while a
    recording runs; thinking time between steps becomes dead air the script cuts.
 4. Run `vp run clip:whats-new <recording> --gif` (`--help` lists the flags).
    It keeps 400 ms of each pause, writes a 30 fps H.264 MP4, a WebP poster,

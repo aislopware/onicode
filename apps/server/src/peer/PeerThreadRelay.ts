@@ -1,5 +1,4 @@
 import {
-  CLIENT_VERSION_HEADER,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
@@ -29,7 +28,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as ServerVersionPolicy from "../versionPolicy.ts";
 import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -85,25 +83,16 @@ const fromLinkError = (error: PeerLinkError, label: string) =>
     reason:
       error.reason === "unknown_link" ||
       error.reason === "expired" ||
-      error.reason === "incompatible" ||
-      error.reason === "version_mismatch"
+      error.reason === "incompatible"
         ? error.reason
         : "unreachable",
     label,
     message: error.message,
-    ...(error.certificate === undefined ? {} : { certificate: error.certificate }),
     cause: error,
   });
 
 /** The linked environment's refusal, as the client that asked hears it. */
 const fromStatus = (status: number, code: string | undefined, label: string) => {
-  if (status === 426) {
-    return new PeerLinkThreadReadError({
-      reason: "version_mismatch",
-      label,
-      message: `${label} runs a different Onicode version. Update both environments to the same version.`,
-    });
-  }
   if (status === 404 && code === "thread_not_found") {
     return new PeerLinkThreadReadError({
       reason: "thread_not_found",
@@ -116,7 +105,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
     return new PeerLinkThreadReadError({
       reason: "incompatible",
       label,
-      message: `${label} runs an Onicode version that does not share its threads over a link. Update it to read its threads from here.`,
+      message: `${label} runs a Onicode version that does not share its threads over a link. Update it to read its threads from here.`,
     });
   }
   if (status === 401 || status === 403) {
@@ -125,7 +114,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
       label,
       message:
         code === "linked_environments_off"
-          ? `${label} has linked environments turned off by its organization's policy.`
+          ? `${label} has linked environments turned off. If it runs an older Onicode version, update it or turn them on in its Settings → Labs.`
           : `${label} refused the read. Its link may have been revoked there; link it again.`,
     });
   }
@@ -135,7 +124,6 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
-  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
 
   /**
    * Asks the linked environment for `route` of the thread. The response stays open until the
@@ -184,15 +172,15 @@ const make = Effect.gen(function* () {
     const resolved = yield* links
       .resolve(input.environmentId)
       .pipe(Effect.mapError((error) => fromLinkError(error, label)));
+    if (resolved.capabilities.linkThreadStream !== true) {
+      return yield* fromStatus(404, undefined, label);
+    }
     const timeout = PeerLinks.probeTimeout(resolved.url);
     const query = new URLSearchParams({ thread: input.threadId, ...params });
     const response = yield* HttpClient.withScope(httpClient)
       .execute(
         HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
-          HttpClientRequest.setHeaders({
-            authorization: `Bearer ${resolved.token}`,
-            [CLIENT_VERSION_HEADER]: versionPolicy.serverVersion,
-          }),
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),
         ),
       )
       .pipe(
@@ -259,18 +247,22 @@ const make = Effect.gen(function* () {
             }),
             Stream.decodeText,
             Stream.pipeThroughChannel(Sse.decode()),
+            // An item this version cannot read is skipped, as the owner's own client skips it.
+            // That includes an event type from a newer peer, which cannot be encoded again.
             Stream.filterMap((event) => {
               const item = decodeStreamItem(event.data);
-              if (Option.isNone(item)) return Result.failVoid;
+              if (Option.isNone(item) || item.value.kind === "unknown-event")
+                return Result.failVoid;
               if (item.value.kind !== "snapshot" || input.ifSnapshotMatches === undefined) {
                 return Result.succeed(item.value);
               }
-              // Attach the snapshot hash for followLinkedThread caching; matching snapshots are
-              // already collapsed to `{ kind: "synchronized" }` on the owner before SSE.
-              return Result.succeed({
-                ...item.value,
-                snapshotHash: linkedSnapshotHash(event.data),
-              });
+              // An older owner still sends its full snapshot. Save the client hop in that case too.
+              const snapshotHash = linkedSnapshotHash(event.data);
+              return Result.succeed(
+                snapshotHash === input.ifSnapshotMatches
+                  ? { kind: "synchronized" as const }
+                  : { ...item.value, snapshotHash },
+              );
             }),
             Stream.mapError((error) =>
               error._tag === "PeerLinkThreadReadError" ? error : unreachable(label, error),

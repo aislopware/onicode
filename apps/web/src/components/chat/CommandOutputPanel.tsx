@@ -3,7 +3,7 @@ import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@onicode/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { T, Var, useGT, useMessages } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useViewportSize } from "../../hooks/useViewportSize";
@@ -14,13 +14,16 @@ import { serverEnvironment } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
+import { isPressMove } from "~/lib/pressPointer";
 
 const FOLLOW_SLACK_PX = 8;
 
 const commandOutputStreamingAtomFamily = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => get(serverEnvironment.configValueAtom(environmentId)) != null).pipe(
-    Atom.withLabel(`web-command-output-streaming:${environmentId}`),
-  ),
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .commandOutputStreaming === true,
+  ).pipe(Atom.withLabel(`web-command-output-streaming:${environmentId}`)),
 );
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
@@ -45,7 +48,6 @@ export function CommandOutputPanel(props: {
     props.source
       ? props.source(input)
       : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
-    useMessages(),
   );
   const [height, setHeight] = useState<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -133,7 +135,7 @@ function OutputResizeHandle({
   onResize: (height: number | undefined) => void;
 }) {
   const gt = useGT();
-  const drag = useRef<{ id: number; offset: number } | null>(null);
+  const drag = useRef<{ pointerId: number; pointerType: string; offset: number } | null>(null);
   const [height, setHeight] = useState(MIN_OUTPUT_HEIGHT);
   const [minHeight, setMinHeight] = useState(MIN_OUTPUT_HEIGHT);
   const viewport = useViewportSize();
@@ -165,13 +167,18 @@ function OutputResizeHandle({
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current || !output.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { id: event.pointerId, offset: event.clientY - output.current.offsetHeight };
+        drag.current = {
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          offset: event.clientY - output.current.offsetHeight,
+        };
       }}
       onPointerMove={(event) => {
-        if (drag.current?.id === event.pointerId) resize(event.clientY - drag.current.offset);
+        if (drag.current && isPressMove(drag.current, event))
+          resize(event.clientY - drag.current.offset);
       }}
       onLostPointerCapture={(event) => {
-        if (drag.current?.id === event.pointerId) drag.current = null;
+        if (drag.current?.pointerId === event.pointerId) drag.current = null;
       }}
       onDoubleClick={() => onResize(undefined)}
       onKeyDown={(event) => {

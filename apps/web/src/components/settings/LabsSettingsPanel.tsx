@@ -1,18 +1,24 @@
-import { backgroundCompactionDescription } from "@onicode/client-runtime/contract-labels";
+import {
+  backgroundCompactionDescription,
+  managedCapabilityDenial,
+} from "@onicode/client-runtime/contract-labels";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { FlaskConicalIcon } from "lucide-react";
+import { useState } from "react";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@onicode/contracts";
-import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
 
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import {
   persistClientSettingsUpdate,
   useClientSettings,
   useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
-import { FlaskConicalIcon } from "~/icons";
+import { useAuth } from "../clerk/useAuth";
+import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -31,7 +37,8 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 /** Features still settling in. */
@@ -112,10 +119,13 @@ function LabsSettings() {
         <BoringSidebarRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
+        <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : null}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
+        <McpGatewayRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
     </SettingsPageContainer>
@@ -141,7 +151,7 @@ function BoringSidebarRow() {
       }
     >
       {settings.boringSidebarEnabled ? (
-        <div className="mt-2 mb-2 border-l-2 border-border ps-3">
+        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
         </div>
       ) : null}
@@ -219,6 +229,27 @@ function BoringSidebarMultilineRow() {
   );
 }
 
+function BroadcastModeRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("broadcast-mode")}
+      devicePreference
+      description={gt`Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.`}
+      control={
+        <Switch
+          checked={settings.broadcastMode}
+          onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
+          aria-label={searchableSetting("broadcast-mode").title}
+        />
+      }
+    />
+  );
+}
+
 function ThreadPopoutWindowsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -236,6 +267,71 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+/** Signed out of T3 Connect, the row offers to sign in instead of its switch. */
+function GuestLinksRowWithSignIn() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const { isSignedIn } = useAuth();
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  // `isSignedIn` is undefined until Clerk loads.
+  if (isSignedIn !== false) return <GuestLinksRow />;
+  return (
+    <SettingsRow
+      {...searchableSetting("guest-links")}
+      description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
+      control={
+        <Button size="sm" variant="outline" onClick={openAuthPrompt}>
+          <T>Sign in</T>
+        </Button>
+      }
+    />
+  );
+}
+
+function GuestLinksRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const messages = useMessages();
+  const scope = useOptionalSettingsScope();
+  const primaryPolicy = usePrimaryManagedPolicy();
+  // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
+  const connectDenial = firstManagedDenial(
+    scope
+      ? scope.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
+      : [primaryPolicy],
+    (policy) => managedCapabilityDenial(policy, "connect", messages),
+  );
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("guest-links")}
+      settingKeys={["guestSharingEnabled"]}
+      // Turning guest links off still works without T3 Connect.
+      managed={settings.guestSharingEnabled ? undefined : connectDenial}
+      description={
+        <T>
+          Share a thread with a guest who watches it live in a browser and sends messages you
+          approve. Needs T3 Connect: sign in and link this machine in{" "}
+          <Link to="/settings/access" className="underline underline-offset-2">
+            Sharing & access
+          </Link>
+          . Turning it off stops every guest link.
+        </T>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["guestSharingEnabled"]}
+          checked={settings.guestSharingEnabled}
+          onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
+          aria-label={gt`Guest links`}
         />
       }
     />
@@ -338,6 +434,29 @@ function BackgroundCompactionRow() {
             updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
           }
           aria-label={gt`Background compaction`}
+        />
+      }
+    />
+  );
+}
+
+function McpGatewayRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={gt`Onicode handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once Onicode knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["mcpGatewayEnabled"]}
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={gt`MCP gateway`}
         />
       }
     />

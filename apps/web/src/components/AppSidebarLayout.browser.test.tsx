@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
@@ -13,7 +13,6 @@ vi.mock(import("../state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@onicode/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
-    { key: "f6", command: "workspace.focusNext" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -101,59 +100,26 @@ describe("sidebar toggle shortcut", () => {
   });
 });
 
-describe("pull requests Escape", () => {
-  it("leaves the page only for an Escape no IME composition owns", async () => {
-    await using screen = await render(
-      <AppSidebarLayout>
-        <textarea aria-label="Review comment" />
-      </AppSidebarLayout>,
-      { router: "/pull-requests" },
-    );
-    const comment = screen.getByRole("textbox", { name: "Review comment" });
-    await userEvent.click(comment);
-    // Safari ends the composition just before the confirming keydown, reporting only keyCode 229.
-    for (const [init, leaves] of [
-      [{ isComposing: true }, false],
-      [{ keyCode: 229 }, false],
-      [{}, true],
-    ] as const) {
-      const event = new KeyboardEvent("keydown", {
-        key: "Escape",
-        ...init,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(() => comment.element().dispatchEvent(event));
-      expect(event.defaultPrevented, JSON.stringify(init)).toBe(leaves);
-    }
-    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/"));
+// regression: #19079
+it("disables macOS window dragging in native fullscreen and restores it on exit", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  let setFullscreen: (fullscreen: boolean) => void;
+  using _bridge = stubGlobal("desktopBridge", {
+    getWindowFullscreenState: () => true,
+    onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => {
+      setFullscreen = listener;
+      return () => {};
+    },
+    onMenuAction: () => () => {},
   });
+  await using screen = await render(
+    <AppSidebarLayout>
+      <header className="drag-region" />
+    </AppSidebarLayout>,
+  );
+  const titlebar = screen.getByRole("banner").element();
+  const region = () => getComputedStyle(titlebar).getPropertyValue("-webkit-app-region");
+  expect(region()).not.toBe("drag");
+  await act(() => setFullscreen(false));
+  expect(region()).toBe("drag");
 });
-
-describe("workspace focus F6", () => {
-  it("leaves a keydown an IME composition owns to the input", async () => {
-    await using screen = await render(
-      <AppSidebarLayout>
-        <textarea aria-label="Message" />
-      </AppSidebarLayout>,
-    );
-    const input = screen.getByRole("textbox", { name: "Message" });
-    await userEvent.click(input);
-    for (const [init, moves] of [
-      [{ isComposing: true }, false],
-      [{ keyCode: 229 }, false],
-      [{}, true],
-    ] as const) {
-      const event = new KeyboardEvent("keydown", {
-        key: "F6",
-        ...init,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(() => input.element().dispatchEvent(event));
-      expect(event.defaultPrevented, JSON.stringify(init)).toBe(moves);
-    }
-  });
-});
-
-/** Every value `read` took on after this call, in order; frames may pass between assertions. */

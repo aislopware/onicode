@@ -20,8 +20,6 @@
  *   the result is the catch-all `"/*"` route, with no fall-through.
  * - A trailing slash is stripped, a printed path never has one, and matching
  *   is case-sensitive.
- * - A `:name` param never matches `""`, `"."` or `".."`, and `print` throws
- *   for one, as no URL parses back to it.
  * - Redirects take part in the ranking like routes, and `parse` resolves
  *   them, so the server and the client agree.
  *
@@ -30,11 +28,8 @@
  * - A search field that decodes when its key is absent, such as
  *   `Schema.optional(Schema.String)` or a field with
  *   `Schema.withDecodingDefaultKey`, is treated as absent when its value
- *   fails to decode or contains a malformed percent-escape. Repeated keys
- *   follow the same rule when the field cannot decode an array.
- *   `resolve` names such keys in `invalid`, and the Router replaces the URL
- *   with one without them.
- * - A pair whose key has a malformed percent-escape is ignored.
+ *   fails to decode or its key is repeated. `resolve` names such keys in
+ *   `invalid`, and the Router replaces the URL with one without them.
  * - A lone value decodes into an array field, so `?tag=x` is `["x"]`.
  * - A field with a decoding default holds it when its key is absent, `make`
  *   fills it in, and `print` leaves out a param equal to it.
@@ -75,7 +70,7 @@
  * Option.getOrThrow(AppRoute.parse("/nope"))._tag // => "NotFound"
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Effect from "../Effect.ts"
@@ -83,12 +78,12 @@ import * as Option from "../Option.ts"
 import * as Schema from "../Schema.ts"
 import type * as Command from "./Command.ts"
 import { setters } from "./internal/base.ts"
-import { decodeComponent, decodeSearchComponent, encodeSearchComponent, isSafePathSegment } from "./internal/url.ts"
+import { decodeComponent, decodeSearchComponent, encodeSearchComponent } from "./internal/url.ts"
 
 /**
  * Marks a route definition.
  *
- * @stability experimental
+ * @stability unstable
  * @category type IDs
  * @since 4.2.0
  */
@@ -97,7 +92,7 @@ export const TypeId = "~effect/ui/Route" as const
 /**
  * The names of a template's `:name` params.
  *
- * @stability experimental
+ * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
@@ -110,7 +105,7 @@ export type PathParams<Path extends string> = Path extends `${string}:${infer Re
  * A route definition: a path template and the Schemas of its params and
  * search.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -128,7 +123,7 @@ export interface Route<
 /**
  * Any route definition.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -138,7 +133,7 @@ export type Any = Route<string, Schema.Struct.Fields, Schema.Struct.Fields>
  * The `params` fields of a route value: the declared ones, plus `"*"` for a
  * template ending in `*`.
  *
- * @stability experimental
+ * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
@@ -150,7 +145,7 @@ export type ParamFields<R> = R extends Route<infer Path, infer Params, infer _Se
 /**
  * The `search` fields of a route value.
  *
- * @stability experimental
+ * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
@@ -160,7 +155,7 @@ export type SearchFields<R> = R extends Route<infer _Path, infer _Params, infer 
  * A field as a route value holds it: a field with a decoding default, such
  * as `Schema.withDecodingDefaultKey`, also gets that default in `make`.
  *
- * @stability experimental
+ * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
@@ -175,7 +170,7 @@ export type MakeField<S extends Schema.Constraint> = S extends {
  * A params or search Struct, each field as `MakeField` gives it, which `make`
  * fills in, defaults included, when no field needs a value.
  *
- * @stability experimental
+ * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
@@ -189,7 +184,7 @@ export type FieldsSchema<Fields extends Schema.Struct.Fields> = {} extends Schem
 /**
  * A redirect: a template whose raw params and search map to a route value.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -217,7 +212,7 @@ export interface Redirect {
  * failed to decode fell back to it. A union without a catch-all never sets
  * it, because such URLs don't resolve.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -238,7 +233,7 @@ export interface Resolved<A> {
  * The schema members come from {@link Union.Base} and the constructors from
  * {@link Union.Constructors}.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -249,14 +244,14 @@ export type Union<Routes extends Record<string, Any>> =
 /**
  * Types that make up a {@link Union}.
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 export declare namespace Union {
   /**
    * The `Schema.TaggedStruct` of each route value, by tag.
    *
-   * @stability experimental
+   * @stability unstable
    * @category models
    * @since 4.2.0
    */
@@ -276,7 +271,7 @@ export declare namespace Union {
    * `match`, plus the parser, the printer and `subset`. `annotate`, `check`
    * and `rebuild` return a plain `Schema.TaggedUnion`.
    *
-   * @stability experimental
+   * @stability unstable
    * @category models
    * @since 4.2.0
    */
@@ -312,7 +307,7 @@ export declare namespace Union {
   /**
    * One constructor per route, keyed by tag.
    *
-   * @stability experimental
+   * @stability unstable
    * @category models
    * @since 4.2.0
    */
@@ -334,7 +329,7 @@ export declare namespace Union {
    * It fills in `params`, `search` and decoding defaults, and validates, as
    * `make` does.
    *
-   * @stability experimental
+   * @stability unstable
    * @category models
    * @since 4.2.0
    */
@@ -349,7 +344,7 @@ export declare namespace Union {
    * function or object members, plus `then`, which would make the union a
    * thenable that `await` and `Promise.resolve` call.
    *
-   * @stability experimental
+   * @stability unstable
    * @category models
    * @since 4.2.0
    */
@@ -376,7 +371,7 @@ type WithoutTag<Input> = {
 /**
  * Any route union.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -423,11 +418,6 @@ const parseTemplate = (path: string): ReadonlyArray<Segment> => {
       }
       return { _tag: "Param", name: part.slice(1) }
     }
-    if (!isSafePathSegment(part)) {
-      throw new Error(
-        `Route template "${path}": invalid static segment "${part}"`
-      )
-    }
     return { _tag: "Static", value: part }
   })
 }
@@ -455,7 +445,7 @@ type Declared<Fields extends Schema.Struct.Fields> = string extends keyof Fields
  * default, `print` leaves the param out while it holds the default, and the
  * union's `make` fills it in.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -504,7 +494,7 @@ export const make = <
  * maps to. `resolve` reports it as `redirected`, which the server answers
  * with a 301.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -525,34 +515,24 @@ export const redirect = <const Path extends string>(
 
 type RawSearch = Record<string, string | Array<string>>
 
-/**
- * Skips pairs with undecodable keys. If any value fails percent-decoding,
- * omits all values for that key from `search` and records the key in `malformed`.
- */
-const parseSearch = (input: string): {
-  readonly search: RawSearch
-  readonly malformed: ReadonlySet<string>
-} => {
+const parseSearch = (input: string): RawSearch | undefined => {
   // No prototype, so keys such as `constructor` or `__proto__` are plain search keys.
   const search: RawSearch = Object.create(null)
-  const malformed = new Set<string>()
+  if (input === "") return search
   for (const pair of input.split("&")) {
     if (pair === "") continue
     const at = pair.indexOf("=")
     const key = decodeSearchComponent(at < 0 ? pair : pair.slice(0, at))
-    if (key === undefined) continue
     const value = decodeSearchComponent(at < 0 ? "" : pair.slice(at + 1))
-    if (value === undefined) {
-      malformed.add(key)
-      continue
-    }
+    if (key === undefined || value === undefined) return undefined
     const found = Object.hasOwn(search, key) ? search[key] : undefined
-    if (found === undefined) search[key] = value
-    else if (typeof found === "string") search[key] = [found, value]
-    else found.push(value)
+    search[key] = found === undefined
+      ? value
+      : typeof found === "string"
+      ? [found, value]
+      : [...found, value]
   }
-  for (const key of malformed) delete search[key]
-  return { search, malformed }
+  return search
 }
 
 const printSearch = (search: unknown): string => {
@@ -570,14 +550,13 @@ const printSearch = (search: unknown): string => {
   return parts.length === 0 ? "" : `?${parts.join("&")}`
 }
 
-const prefixOf = (base: string): string => base.endsWith("/") ? base.slice(0, -1) : base
-
 const normaliseBase = (base: string): string => {
-  if (/^(\.|[a-z][\w+.-]*:)/i.test(base)) return ""
+  if (/^(\/?$|\.|\/\/|[a-z][\w+.-]*:)/i.test(base)) return ""
   if (base.startsWith("#")) return "#"
-  const normalised = base.startsWith("/") ? base : `/${base}`
-  return prefixOf(normalised).slice(1).split("/").every(isSafePathSegment) ? normalised : ""
+  return base.startsWith("/") ? base : `/${base}`
 }
+
+const prefixOf = (base: string): string => base.endsWith("/") ? base.slice(0, -1) : base
 
 // ---------------------------------------------------------------------------
 // Unions
@@ -592,8 +571,7 @@ interface Entry {
       readonly tag: string
       readonly decodeParams: (raw: unknown) => Option.Option<unknown>
       readonly decodeSearch: (
-        raw: RawSearch,
-        malformed: ReadonlySet<string>
+        raw: RawSearch
       ) => Option.Option<
         { readonly value: unknown; readonly invalid: ReadonlyArray<string> }
       >
@@ -615,8 +593,6 @@ const compareRank = (a: Entry, b: Entry): number => {
   return a.order - b.order
 }
 
-const isDotOrEmpty = (part: string): boolean => part === "" || part === "." || part === ".."
-
 const matchShape = (
   segments: ReadonlyArray<Segment>,
   input: ReadonlyArray<string>
@@ -625,16 +601,7 @@ const matchShape = (
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index]!
     if (segment._tag === "Rest") {
-      const rest = input.slice(index)
-      if (
-        rest.some((part) =>
-          part.startsWith("/") ||
-          part.split("/").some((sub) => sub === "." || sub === "..")
-        )
-      ) {
-        return undefined
-      }
-      params["*"] = rest.join("/")
+      params["*"] = input.slice(index).join("/")
       return params
     }
     const part = input[index]
@@ -642,7 +609,7 @@ const matchShape = (
     if (segment._tag === "Static") {
       if (part !== segment.value) return undefined
     } else {
-      if (isDotOrEmpty(part)) return undefined
+      if (part === "") return undefined
       params[segment.name] = part
     }
   }
@@ -728,14 +695,14 @@ const sameEncoded = (a: unknown, b: unknown): boolean =>
     a.every((item, index) => item === b[index]))
 
 /**
- * Decodes each declared field, retrying invalid values as absent. Returns `None`
- * if that retry fails; otherwise records invalid keys for URL cleanup.
- * Decodes absence for each URL so effectful defaults run on each resolution.
+ * Decodes the declared fields one by one: each from its raw value, or from a lone value wrapped
+ * for an array field. A value that fails, or a repeated key on a single-valued field, is treated
+ * as absent when the field is optional or defaulted, and makes the URL a 404 otherwise. Absence is
+ * decoded for each URL, since a default is an Effect.
  */
 const decodeSearch = (
   fields: ReadonlyArray<SearchField>,
-  search: RawSearch,
-  malformed: ReadonlySet<string>
+  search: RawSearch
 ): Option.Option<
   { readonly value: unknown; readonly invalid: ReadonlyArray<string> }
 > => {
@@ -747,10 +714,10 @@ const decodeSearch = (
     if (Option.isNone(decoded) && typeof raw === "string") {
       decoded = field.decode({ [field.key]: [raw] })
     }
-    // Keys with malformed values are absent from `search`; their absent decode was already attempted.
-    const failed = Option.isNone(decoded) && raw !== undefined
-    if (failed) decoded = field.decode({})
-    if (failed || malformed.has(field.key)) invalid.push(field.key)
+    if (Option.isNone(decoded) && raw !== undefined) {
+      decoded = field.decode({})
+      invalid.push(field.key)
+    }
     if (Option.isNone(decoded)) return Option.none()
     entries.push(...Object.entries(decoded.value))
   }
@@ -779,7 +746,7 @@ const build = (
   const entries: Array<Entry> = []
   const pathPrinters: Record<string, (route: any) => string> = {}
   const searchPrinters: Record<string, (route: any) => string> = {}
-  let notFound: NonNullable<Entry["route"]> | undefined
+  let notFound: string | undefined
   let order = 0
   for (const [tag, route] of Object.entries(routes)) {
     const paramFields = paramFieldsOf(route)
@@ -788,6 +755,7 @@ const build = (
       search: fieldsSchema(route.search)
     }
     const segments = parseTemplate(route.path)
+    if (route.path === "/*" && notFound === undefined) notFound = tag
     const paramsCodec = Schema.toCodecStringTree(
       Schema.Struct(paramFields)
     ) as unknown as Schema.Codec<
@@ -801,40 +769,28 @@ const build = (
       unknown
     >
     const searchFields = Object.entries(route.search).map(([key, field]) => searchFieldOf(key, field))
-    const entryRoute: NonNullable<Entry["route"]> = {
-      tag,
-      decodeParams: Schema.decodeUnknownOption(paramsCodec),
-      decodeSearch: (search, malformed) => decodeSearch(searchFields, search, malformed)
-    }
-    if (route.path === "/*" && notFound === undefined) notFound = entryRoute
     entries.push({
       segments,
       rank: rankOf(segments),
       order: order++,
-      route: entryRoute,
+      route: {
+        tag,
+        decodeParams: Schema.decodeUnknownOption(paramsCodec),
+        decodeSearch: (search) => decodeSearch(searchFields, search)
+      },
       redirect: undefined
     })
     const encodeParams = Schema.encodeUnknownSync(paramsCodec)
     const encodeSearch = Schema.encodeUnknownSync(searchCodec)
     pathPrinters[tag] = (value) => {
       const params = encodeParams(value.params ?? {}) as Record<string, string>
-      const parts: Array<string> = []
-      for (const segment of segments) {
-        if (segment._tag === "Static") {
-          parts.push(segment.value)
-        } else if (segment._tag === "Param") {
-          const part = params[segment.name]!
-          if (isDotOrEmpty(part)) {
-            throw new Error(`Route "${route.path}" can't print "${part}" as its :${segment.name} param`)
-          }
-          parts.push(encodeURIComponent(part))
-        } else {
-          for (const part of (params["*"] ?? "").split("/")) {
-            if (!isDotOrEmpty(part)) parts.push(encodeURIComponent(part))
-          }
-        }
-      }
-      const path = parts.join("/")
+      const path = segments.map((segment) =>
+        segment._tag === "Static"
+          ? segment.value
+          : segment._tag === "Param"
+          ? encodeURIComponent(params[segment.name]!)
+          : (params["*"] ?? "").split("/").map(encodeURIComponent).join("/")
+      ).filter((part, index, all) => !(part === "" && index === all.length - 1 && index > 0)).join("/")
       const base = baseRef.value
       if (base === "#") return `#/${path}`
       if (path === "") return base || "/"
@@ -890,42 +846,33 @@ const build = (
       path = path.slice(prefix.length)
     }
     if (!path.startsWith("/")) path = `/${path}`
-    let end = path.length
-    while (end > 1 && path[end - 1] === "/") end--
-    const trimmed = path.slice(0, end)
+    const trimmed = path.length > 1 && path.endsWith("/")
+      ? path.replace(/\/+$/, "") || "/"
+      : path
     const input: Array<string> = []
-    let malformedPath = false
-    let collapsed = false
+    let malformed = false
     if (trimmed !== "/") {
       for (const part of trimmed.slice(1).split("/")) {
-        if (part === "") {
-          collapsed = true
-          continue
-        }
         const decoded = decodeComponent(part)
-        if (decoded === undefined) malformedPath = true
+        if (decoded === undefined) malformed = true
         input.push(decoded ?? part)
       }
     }
-    const { malformed, search } = parseSearch(searchString)
-    const fallback = (): Option.Option<Resolved<any>> => {
-      if (notFound === undefined) return Option.none()
-      const params = notFound.decodeParams({ "*": input.join("/") })
-      if (Option.isNone(params)) return Option.none()
-      const decodedSearch = notFound.decodeSearch(search, malformed)
-      if (Option.isNone(decodedSearch)) return Option.none()
-      return Option.some({
-        route: {
-          _tag: notFound.tag,
-          params: params.value,
-          search: decodedSearch.value.value
-        },
+    const search = parseSearch(searchString)
+    const fallback = (): Option.Option<Resolved<any>> =>
+      notFound === undefined ? Option.none() : Option.some({
+        route: union.make(
+          {
+            _tag: notFound,
+            params: { "*": input.join("/") },
+            search: {}
+          } as any
+        ),
         redirected: false,
         notFound: true,
         invalid: []
       })
-    }
-    if (malformedPath) return fallback()
+    if (malformed || search === undefined) return fallback()
     for (const entry of entries) {
       const raw = matchShape(entry.segments, input)
       if (raw === undefined) continue
@@ -934,14 +881,14 @@ const build = (
         return Option.some({
           route,
           redirected: true,
-          notFound: route._tag === notFound?.tag,
+          notFound: route._tag === notFound,
           invalid: []
         })
       }
       const route = entry.route!
       const params = route.decodeParams(raw)
       if (Option.isNone(params)) continue
-      const decodedSearch = route.decodeSearch(search, malformed)
+      const decodedSearch = route.decodeSearch(search)
       if (Option.isNone(decodedSearch)) return fallback()
       return Option.some({
         route: {
@@ -949,17 +896,17 @@ const build = (
           params: params.value,
           search: decodedSearch.value.value
         },
-        redirected: collapsed || trimmed !== path || (trimmed === "/" && !atBase),
-        notFound: route === notFound,
+        redirected: trimmed !== path || (trimmed === "/" && !atBase),
+        notFound: route.tag === notFound,
         invalid: decodedSearch.value.invalid
       })
     }
-    return fallback()
+    return Option.none()
   }
 
   const result: Record<string, any> = Object.assign(union, {
     routes,
-    catchAll: notFound?.tag,
+    catchAll: notFound,
     resolve,
     parse: (url: string) => Option.map(resolve(url), (resolved) => resolved.route),
     print: (route: { readonly _tag: string }) =>
@@ -1006,10 +953,9 @@ const build = (
  *
  * A catch-all `"/*"` route, conventionally `NotFound`, ranks last; its tag is
  * exposed as `catchAll`. Under the route base, it handles unmatched URLs,
- * required search fields that fail to decode and malformed percent-escapes in
- * the path. Malformed path segments stay as written in `params["*"]`.
- * Without a catch-all, `parse` returns `Option.none()` for these URLs and
- * `catchAll` is `undefined`.
+ * required search fields that fail to decode and malformed percent-escapes.
+ * Malformed path segments stay as written in `params["*"]`. Without a catch-all,
+ * `parse` returns `Option.none()` for these URLs and `catchAll` is `undefined`.
  *
  * **Gotchas**
  *
@@ -1017,7 +963,7 @@ const build = (
  *   `name`, `Type`, ...) is a type error, and throws when the union is built
  *   if it names a member the union has at runtime.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */

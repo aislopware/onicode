@@ -1,19 +1,19 @@
-# Visual replies
+# Visual replies and MCP apps
 
-Agents can answer with a page instead of only text: a chart, table, diagram, image collage, or mockup. Ask for one ("show this as a chart", "make a collage of these screenshots") and the agent builds a self-contained HTML page, which appears in the thread above its written reply. It works with every provider, on desktop and mobile.
+Agents can render self-contained HTML visuals (charts, diagrams, tables, image collages, mockups) and interactive MCP Apps inline in a thread on web, desktop, and mobile.
 
-Pages use your current theme, including custom themes, and follow light and dark mode as you switch. Scripts run inside the page, but it is sandboxed away from Onicode and your session. Links you click in a page open in your browser. Use the expand button to open a page full screen. On desktop, use the zoom controls to see more detail.
+## Visual replies (HTML renders)
 
-Agents can place local images in a page by file path only in threads with Full access; other threads embed images as a `data:` URI. Onicode embeds them when the page is published, so the page keeps working after the original files move or are deleted. Deleting the thread deletes its pages.
+Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of these screenshots"). The rendered page appears above the agent's reply, adapts to your light/dark theme, and runs sandboxed away from your Onicode session.
 
-Before publishing, agents check their work with screenshots from a headless browser. On macOS that is an up-to-date Google Chrome, Brave or Chromium you installed, run with a separate profile, unless your organization manages that browser. Otherwise the first preview on a machine downloads a small headless Chrome once (about 120 MB) into Onicode's data folder, so that preview can take a minute. Browser tabs on a remote environment use the same browser, so whichever comes first downloads it. Some Linux hosts need [setup](remote-access.md#browser-host-setup) before it can start. Pages publish without it.
-
-Previews can load public resources such as CDN scripts, but nothing on your local network. The machine running the environment looks up each name, and previews block names that resolve to private or reserved addresses. Clash or Mihomo in fake-IP DNS mode can return these addresses, so external resources can fail there. The preview's console messages can identify affected hostnames. Inline the resource, add its host to `fake-ip-filter`, or switch that machine's proxy DNS to `redir-host`.
+- **Local images**: Embedded when published so they stay intact even if the original files move or are deleted. Only threads with Full access can reference a local image by path; other threads embed it as a `data:` URI.
+- **Preview browser**: Before publishing, agents verify their visual with Onicode's bundled headless Chromium (~120 MB one-time download, shared with [remote browser tabs](./remote-access.md#browser-host-setup)).
+- **Network restrictions**: Previews can load public CDN assets but block private/local-network IPs. If Clash/Mihomo fake-IP DNS causes CDN loads to fail, inline the resource, add the host to `fake-ip-filter`, or switch proxy DNS to `redir-host`.
 
 ## MCP apps
 
-Some MCP servers return an interactive app with their tool results, following the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) standard. Agents call your MCP servers from scripts, so when a script calls one of those tools, the app appears in the thread below the script, on desktop and mobile, with every provider. A script shows one app: when it calls several app tools, you see the last one's. The script keeps its own result, so you can still read it when an app shows nothing.
+MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) standard render interactive UIs directly below their tool calls (supported on Codex and Claude Code 2.1.301+ on up-to-date Onicode servers).
 
-Apps follow your theme. An app can call tools on its own server and post a message to the thread; Onicode asks first unless the server marks the tool as read-only, and it asks before every message. On mobile, an app also asks before opening a link, and Onicode asks before saving a file an app offers. An app stays viewable after its agent stops, but using it needs the agent of the thread that created it running, so send a message in that thread first if the app says it is unavailable. An app that navigates away from its own page is stopped. Apps run only on an environment whose Onicode server is current: on an older server, the thread shows a line asking you to update it in place of the app.
-
-An app can open full screen right after you tap or click in it. On desktop, a tap in the app within five seconds of a click or key press elsewhere in Onicode doesn't count, so tap it again after that. Use the button in its top corner, or press Escape outside the app, to return it to the thread. Anything else that needs your attention, such as an approval, also returns it to the thread. On mobile, full screen opens the app again in its own screen, so anything the app does not save itself starts over. An app can also keep the agent informed of what you did in it, such as a filter you picked; Onicode sends the latest note from each app with your next message.
+- **Safety**: Onicode asks before an MCP app runs non-read-only server tools, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
+- **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
+- **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.

@@ -1,19 +1,17 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
-  askMoreIssues,
-  createIssuePageReader,
+  applyIssueContinuations,
   groupIssues,
   holdIssuePages,
   issueFilterScopes,
   issueOrder,
-  issuePageLoading,
   issueProjectChoiceKey,
   issueProjectChoices,
+  createIssuePageRereader,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@onicode/client-runtime/issue-list";
-import { issueLinkWorkspace } from "@onicode/client-runtime/issue-links";
 import { issueTrackerDetailText } from "@onicode/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type {
@@ -24,9 +22,9 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@onicode/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -160,14 +158,15 @@ export function IssuesScreen(
     ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
   };
-  const connected = environments.filter(
+  const capable = environments.filter(
     (environment) =>
-      environment.connectionState === "connected" && configs.has(environment.environmentId),
+      configs.get(environment.environmentId)?.environment.capabilities.issues === true,
   );
-  const scopedEnvironments =
+  const connected = capable.filter((environment) => environment.connectionState === "connected");
+  const scopedCapable =
     project === null
-      ? environments
-      : environments.filter((environment) => environment.environmentId === project.environmentId);
+      ? capable
+      : capable.filter((environment) => environment.environmentId === project.environmentId);
   const scopedConnected =
     project === null
       ? connected
@@ -177,45 +176,59 @@ export function IssuesScreen(
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages, targets);
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  const listKey = JSON.stringify(targets);
+  const held = holdIssuePages(list.answers, pages, listKey);
+  const activeListKey = useRef<string | null>(null);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
+  useLayoutEffect(() => {
+    activeListKey.current = listKey;
+    return () => {
+      activeListKey.current = null;
+    };
+  }, [listKey]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
-  const readPage = async (
-    environmentId: EnvironmentId,
-    cursors: IssueListCursors,
-    signal: AbortSignal,
-  ) => {
-    const result = await loadPage({ environmentId, input: { ...listInput, cursors } }, { signal });
+  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
+    const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
     if (!AsyncResult.isFailure(result)) return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
       failure: failure instanceof Error ? failure.message : messages(msg("The next page failed.")),
     };
   };
-  const [pageReader] = useState(createIssuePageReader);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Reads the pages "Load more" asked for, and those it had reached again under a refreshed first page.
+  const [rereadPages] = useState(createIssuePageRereader);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
   useEffect(() => {
-    pageReader.sync(held, readPage, (environmentId, next) =>
+    rereadPages(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
     );
   });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Leaving the list cancels the page reads still in flight.
-  useEffect(() => pageReader.stop, [pageReader]);
-  const loadingMore = [...held.values()].some((page) => issuePageLoading(page));
-  const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loading = useRef(false);
+  const continuable = [...held].filter(
+    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
+  );
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
   const needsRetry = continuable.some(([, page]) => page.moreFailed);
-  const loadMore = (retry = false) => {
+  const loadMore = async (retry = false) => {
     // With nothing to continue, the spinner and new pages would only re-fire onEndReached forever.
-    if (loadingMore || continuable.length === 0 || (needsRetry && !retry)) return;
-    setPages((current) => {
-      const next = new Map(current);
-      for (const [environmentId, page] of holdIssuePages(list.answers, current, targets)) {
-        const asked = askMoreIssues(page, page.nextCursors);
-        if (asked !== page) next.set(environmentId, asked);
-      }
-      return next;
-    });
+    if (loading.current || continuable.length === 0 || (needsRetry && !retry)) return;
+    loading.current = true;
+    setLoadingMore(true);
+    const loaded = await Promise.all(
+      continuable.map(async ([environmentId, page]) => ({
+        environmentId,
+        page,
+        result: await readPage(environmentId, page.nextCursors),
+      })),
+    );
+    loading.current = false;
+    setLoadingMore(false);
+    if (activeListKey.current !== listKey) return;
+    setPages((current) => applyIssueContinuations(current, list.readAnswers(), listKey, loaded));
   };
 
   const scopedProjects =
@@ -236,7 +249,7 @@ export function IssuesScreen(
           environment.environmentLabel,
         ]),
       ),
-      servesIssues: (id) => configs.has(id),
+      servesIssues: (id) => configs.get(id)?.environment.capabilities.issues === true,
       selected: project,
     }),
   );
@@ -266,7 +279,6 @@ export function IssuesScreen(
   const selectDetail = useSelectWorkspaceDetail();
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
-    const workspace = issueLinkWorkspace(item.url);
     selectDetail({
       name: "Issue",
       params: {
@@ -276,7 +288,6 @@ export function IssuesScreen(
         host: item.host,
         scope: item.scope,
         issueKey: item.key,
-        ...(workspace === undefined ? {} : { workspace }),
         initialSummary: item,
       },
     });
@@ -392,7 +403,7 @@ export function IssuesScreen(
         keyExtractor={rowKey}
         estimatedItemSize={84}
         drawDistance={1_000}
-        onEndReached={() => loadMore()}
+        onEndReached={() => void loadMore()}
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
@@ -575,7 +586,7 @@ export function IssuesScreen(
               <Button
                 label={gt`Try again`}
                 accessibilityLabel={gt`Retry loading more issues`}
-                onPress={() => loadMore(true)}
+                onPress={() => void loadMore(true)}
               />
             </View>
           ) : continuable.length > 0 ? (
@@ -584,7 +595,7 @@ export function IssuesScreen(
               <Button
                 label={gt`Load more`}
                 accessibilityLabel={gt`Load more issues`}
-                onPress={() => loadMore()}
+                onPress={() => void loadMore()}
               />
             </View>
           ) : undefined
@@ -604,25 +615,29 @@ export function IssuesScreen(
                       ? query
                         ? gt`No results`
                         : gt`No matching issues`
-                      : scopedEnvironments.length > 0
+                      : scopedCapable.length > 0
                         ? gt`Environment offline`
                         : project !== null && connected.length > 0
                           ? gt`No matching issues`
-                          : environments.length > 0
+                          : capable.length > 0
                             ? gt`Environment offline`
-                            : gt`Connect an environment`
+                            : environments.length > 0
+                              ? gt`Issues unavailable`
+                              : gt`Connect an environment`
                 }
                 detail={
                   list.error ??
                   (scopedConnected.length > 0
                     ? gt`Issues from your environments' projects appear here.`
-                    : scopedEnvironments.length > 0
+                    : scopedCapable.length > 0
                       ? gt`Reconnect to load issues.`
                       : project !== null && connected.length > 0
                         ? gt`Issues from your environments' projects appear here.`
-                        : environments.length > 0
+                        : capable.length > 0
                           ? gt`Reconnect to load issues.`
-                          : gt`Add an environment in Settings to browse its issues.`)
+                          : environments.length > 0
+                            ? gt`Update the environment's Onicode server to browse issues.`
+                            : gt`Add an environment in Settings to browse its issues.`)
                 }
                 variant="plain"
               />

@@ -54,7 +54,7 @@ fragment LinearComment on Comment {
   }
 }
 
-fragment LinearIssueSummary on Issue {
+fragment LinearIssue on Issue {
   id
   identifier
   number
@@ -86,11 +86,6 @@ fragment LinearIssueSummary on Issue {
   }
 }
 
-fragment LinearIssue on Issue {
-  ...LinearIssueSummary
-  description
-}
-
 fragment LinearPageInfo on PageInfo {
   hasNextPage
   endCursor
@@ -112,17 +107,10 @@ query OniViewer {
   }
 }
 
-query OniWorkspace {
-  organization {
-    urlKey
-    previousUrlKeys
-  }
-}
-
 query OniIssues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: PaginationOrderBy!) {
   issues(first: $first, after: $after, filter: $filter, orderBy: $orderBy) {
     nodes {
-      ...LinearIssueSummary
+      ...LinearIssue
     }
     pageInfo {
       ...LinearPageInfo
@@ -139,6 +127,7 @@ query OniIssue($id: String!, $comments: Int!) {
         ...LinearLabel
       }
     }
+    description
     team {
       states(first: 100) {
         nodes {
@@ -200,20 +189,8 @@ query OniIssue($id: String!, $comments: Int!) {
   }
 }
 
-query OniIssueSummary($id: String!, $comments: Int!) {
-  issue(id: $id) {
-    ...LinearIssueSummary
-    comments(first: $comments) {
-      nodes {
-        id
-      }
-    }
-  }
-}
-
 query OniComments($id: String!, $first: Int!, $after: String) {
   issue(id: $id) {
-    url
     comments(first: $first, after: $after, orderBy: createdAt) {
       nodes {
         ...LinearComment

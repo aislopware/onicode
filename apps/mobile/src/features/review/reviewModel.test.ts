@@ -1,8 +1,5 @@
-import { type ReviewDiffPreviewSource } from "@onicode/contracts";
-import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { MessageResolver } from "../../i18n/messages";
 import {
   applyReviewDiffMetadata,
   buildReviewParsedDiff,
@@ -10,7 +7,6 @@ import {
   filterReviewParsedDiffToFolder,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
-  reviewRawPatchForFiles,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -26,37 +22,9 @@ function makeSection(id: string): ReviewSectionItem {
   };
 }
 
-function makeGitSection(kind: "working-tree" | "branch-range"): ReviewSectionItem {
-  const diff = "diff --git a/a.ts b/a.ts\n";
-  return {
-    ...makeSection(`git:${kind}`),
-    kind,
-    diff,
-    source: {
-      id: kind,
-      kind,
-      title: kind,
-      baseRef: "HEAD",
-      headRef: null,
-      diff,
-      diffHash: kind,
-      truncated: false,
-    },
-  };
-}
-
 describe("resolveReviewSelectedSectionId", () => {
   const turn = makeSection("turn:2");
-  const changes = makeGitSection("branch-range");
-
-  it("opens Uncommitted, not the empty placeholder, when the branch comparison failed", () => {
-    const failed = makeSection("git:branch-range");
-    const uncommitted = makeGitSection("working-tree");
-    expect(resolveReviewSelectedSectionId([turn, uncommitted, failed], null)).toBe(
-      "git:working-tree",
-    );
-    expect(resolveReviewSelectedSectionId([turn, failed], null)).toBe("turn:2");
-  });
+  const changes = makeSection("git:branch-range");
 
   it("shows the default while the picked section loads and returns to the pick once it does", () => {
     expect(resolveReviewSelectedSectionId([changes], "turn:2")).toBe("git:branch-range");
@@ -72,42 +40,6 @@ describe("resolveReviewSelectedSectionId", () => {
     expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
     expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
-  });
-});
-
-describe("buildReviewSectionItems", () => {
-  it("titles the server's diffs in the app's language", () => {
-    // Brackets show the title went through the app's resolver rather than coming from the server.
-    const resolve = ((message, options) => `[${mSource(message, options)}]`) as MessageResolver;
-    const source = (
-      kind: ReviewDiffPreviewSource["kind"],
-      baseRef: string | null,
-      title: string,
-    ): ReviewDiffPreviewSource => ({
-      id: kind,
-      kind,
-      title,
-      baseRef,
-      headRef: null,
-      diff: "",
-      diffHash: kind,
-      truncated: false,
-    });
-    const titles = (gitSections: ReadonlyArray<ReviewDiffPreviewSource>) =>
-      buildReviewSectionItems({
-        checkpoints: [],
-        gitSections,
-        turnDiffById: {},
-        gitSectionStates: { "working-tree": null, "branch-range": null },
-        resolve,
-      }).map((item) => item.title);
-    expect(
-      titles([
-        source("working-tree", "HEAD", "Uncommitted"),
-        source("branch-range", "origin/main", "Changes vs origin/main"),
-      ]),
-    ).toEqual(["[Uncommitted]", "[Changes vs origin/main]"]);
-    expect(titles([source("branch-range", null, "Changes")])).toEqual(["[Changes]"]);
   });
 });
 
@@ -136,59 +68,6 @@ describe("filterReviewParsedDiffToFolder", () => {
       additions: 2,
       deletions: 1,
     });
-  });
-
-  it("keeps one folder's blocks of a patch the parser could not read", () => {
-    const block = (path: string) => `diff --git a/${path} b/${path}\nunreadable\n`;
-    const raw = {
-      kind: "raw" as const,
-      text: block("README.md") + block("api/a.ts") + block("web/a.ts"),
-      reason: "Failed to parse patch. Showing raw patch.",
-      notice: null,
-    };
-    const folders = ["", "api", "web"];
-    expect(filterReviewParsedDiffToFolder(raw, "api", folders)).toEqual({
-      ...raw,
-      text: block("api/a.ts"),
-    });
-    expect(filterReviewParsedDiffToFolder(raw, "", folders)).toEqual({
-      ...raw,
-      text: block("README.md"),
-    });
-    expect(filterReviewParsedDiffToFolder(raw, "docs", [...folders, "docs"])).toEqual({
-      kind: "empty",
-    });
-    // A root file `api` is not under a repository named `api b`.
-    const spaced = { ...raw, text: block("api") + block("api b/x.ts") };
-    expect(filterReviewParsedDiffToFolder(spaced, "", ["", "api b"])).toEqual({
-      ...raw,
-      text: block("api"),
-    });
-  });
-});
-
-describe("reviewRawPatchForFiles", () => {
-  it("keeps only the shown files' blocks of the raw patch", () => {
-    const block = (from: string, to = from) =>
-      `diff --git a/${from} b/${to}\n--- a/${from}\n+++ b/${to}\n@@ -1 +1 @@\n-a\n+b\n`;
-    // Git's default core.quotePath writes non-ASCII names as quoted octal bytes.
-    const unicode = String.raw`diff --git "a/src/caf\303\251.ts" "b/src/caf\303\251.ts"` + "\n";
-    const diff = [
-      block("src/a.ts"),
-      block("src/a.test.ts"),
-      block("old.ts", "new.ts"),
-      block("my file.ts"),
-      unicode,
-    ].join("");
-    const shown = [
-      { path: "src/a.ts", previousPath: null },
-      { path: "new.ts", previousPath: "old.ts" },
-      { path: "my file.ts", previousPath: null },
-      { path: "src/café.ts", previousPath: null },
-    ];
-    expect(reviewRawPatchForFiles(diff, shown)).toBe(
-      block("src/a.ts") + block("old.ts", "new.ts") + block("my file.ts") + unicode,
-    );
   });
 });
 
@@ -231,63 +110,61 @@ describe("buildReviewParsedDiff", () => {
     );
   });
 
-  it.each([
-    [true, false],
-    [false, true],
-    [true, true],
-    [false, false],
-  ])("preserves missing-newline flags for old=%s and new=%s", (oldMissing, newMissing) => {
-    const parsed = buildReviewParsedDiff(
-      [
-        "diff --git a/a.ts b/a.ts",
-        "--- a/a.ts",
-        "+++ b/a.ts",
-        "@@ -1 +1 @@",
-        "-value",
-        ...(oldMissing ? ["\\ No newline at end of file"] : []),
-        "+value",
-        ...(newMissing ? ["\\ No newline at end of file"] : []),
-        "",
-      ].join("\n"),
-      "eof",
-    );
-    expect(parsed.kind).toBe("files");
-    if (parsed.kind !== "files") return;
-    expect(parsed.files[0]).toMatchObject({
-      noEOFCRDeletions: oldMissing,
-      noEOFCRAdditions: newMissing,
-      deletionLines: [oldMissing ? "value" : "value\n"],
-      additionLines: [newMissing ? "value" : "value\n"],
-    });
-  });
+  it.each([[true, true]])(
+    "preserves missing-newline flags for old=%s and new=%s",
+    (oldMissing, newMissing) => {
+      const parsed = buildReviewParsedDiff(
+        [
+          "diff --git a/a.ts b/a.ts",
+          "--- a/a.ts",
+          "+++ b/a.ts",
+          "@@ -1 +1 @@",
+          "-value",
+          ...(oldMissing ? ["\\ No newline at end of file"] : []),
+          "+value",
+          ...(newMissing ? ["\\ No newline at end of file"] : []),
+          "",
+        ].join("\n"),
+        "eof",
+      );
+      expect(parsed.kind).toBe("files");
+      if (parsed.kind !== "files") return;
+      expect(parsed.files[0]).toMatchObject({
+        noEOFCRDeletions: oldMissing,
+        noEOFCRAdditions: newMissing,
+        deletionLines: [oldMissing ? "value" : "value\n"],
+        additionLines: [newMissing ? "value" : "value\n"],
+      });
+    },
+  );
 
-  it.each([
-    ["a/example.ts", "a/example.ts"],
-    ["a/before.ts", "b/after.ts"],
-  ])("preserves repository paths from %s to %s", (previousPath, path) => {
-    const parsed = buildReviewParsedDiff(
-      [
-        `diff --git a/${previousPath} b/${path}`,
-        ...(previousPath === path
-          ? []
-          : ["similarity index 50%", `rename from ${previousPath}`, `rename to ${path}`]),
-        `--- a/${previousPath}`,
-        `+++ b/${path}`,
-        "@@ -1 +1 @@",
-        "-before",
-        "+after",
-      ].join("\n"),
-      "repository-paths",
-    );
-    expect(parsed.kind).toBe("files");
-    if (parsed.kind !== "files") return;
-    expect(parsed.files[0]).toMatchObject({
-      path,
-      previousPath: previousPath === path ? null : previousPath,
-      additions: 1,
-      deletions: 1,
-    });
-  });
+  it.each([["a/before.ts", "b/after.ts"]])(
+    "preserves repository paths from %s to %s",
+    (previousPath, path) => {
+      const parsed = buildReviewParsedDiff(
+        [
+          `diff --git a/${previousPath} b/${path}`,
+          ...(previousPath === path
+            ? []
+            : ["similarity index 50%", `rename from ${previousPath}`, `rename to ${path}`]),
+          `--- a/${previousPath}`,
+          `+++ b/${path}`,
+          "@@ -1 +1 @@",
+          "-before",
+          "+after",
+        ].join("\n"),
+        "repository-paths",
+      );
+      expect(parsed.kind).toBe("files");
+      if (parsed.kind !== "files") return;
+      expect(parsed.files[0]).toMatchObject({
+        path,
+        previousPath: previousPath === path ? null : previousPath,
+        additions: 1,
+        deletions: 1,
+      });
+    },
+  );
 
   it("builds renderable rows from a unified patch", () => {
     const parsed = buildReviewParsedDiff(

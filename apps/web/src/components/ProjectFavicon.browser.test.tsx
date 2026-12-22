@@ -10,7 +10,7 @@ import "../index.css";
 
 const state = vi.hoisted(() => ({
   favicon: undefined as Atom.Atom<string | null> | undefined,
-  faviconByCwd: new Map<string, Atom.Atom<string | null | undefined>>(),
+  faviconByCwd: new Map<string, Atom.Atom<string | null>>(),
   refresh: (() => {}) as () => void,
 }));
 vi.mock(import("../state/assets"), () => ({

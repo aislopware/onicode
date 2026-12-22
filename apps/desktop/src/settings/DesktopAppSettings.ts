@@ -1,6 +1,8 @@
 import {
   DesktopServerExposureModeSchema,
+  DesktopUpdateChannelSchema,
   type DesktopServerExposureMode,
+  type DesktopUpdateChannel,
 } from "@onicode/contracts";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
 import { resolveSymlinkTarget } from "@onicode/shared/symlink";
@@ -14,8 +16,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import {
@@ -23,6 +24,7 @@ import {
   normalizeLinuxPasswordStorePreference,
   type LinuxPasswordStorePreference,
 } from "../linuxSecretStorage.ts";
+import { desktopUpdateChannelOf } from "@onicode/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
 const CustomFrontend = Schema.Union([
@@ -42,6 +44,8 @@ export interface DesktopSettings {
   readonly serverExposureMode: DesktopServerExposureMode;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly updateChannel: DesktopUpdateChannel;
+  readonly updateChannelConfiguredByUser: boolean;
   readonly wslBackendEnabled: boolean;
   readonly wslDistro: string | null;
   // Requires restart because the pool chooses its primary spec at layer initialization.
@@ -83,6 +87,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   serverExposureMode: "local-only",
   tailscaleServeEnabled: false,
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
+  updateChannel: "latest",
+  updateChannelConfiguredByUser: false,
   wslBackendEnabled: false,
   wslDistro: null,
   wslOnly: false,
@@ -113,6 +119,8 @@ const DesktopSettingsDocument = Schema.Struct({
   serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
   tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
   tailscaleServePort: optionalReadableKey(Schema.Number),
+  updateChannel: optionalReadableKey(DesktopUpdateChannelSchema),
+  updateChannelConfiguredByUser: optionalReadableKey(Schema.Boolean),
   wslBackendEnabled: optionalReadableKey(Schema.Boolean),
   wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
   wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
@@ -124,15 +132,9 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 const DesktopSettingsJson = fromLenientJson(DesktopSettingsDocument);
 const decodeDesktopSettingsJson = Schema.decodeEffect(DesktopSettingsJson);
+const decodeDesktopSettingsJsonOption = Schema.decodeOption(DesktopSettingsJson);
 const encodeDesktopSettingsJson = Schema.encodeEffect(DesktopSettingsJson);
-const decodeDesktopSettingsJsonOption = Schema.decodeUnknownOption(DesktopSettingsJson);
 const decodeDesktopWindowBounds = Schema.decodeUnknownOption(DesktopWindowBoundsSchema);
-
-// A damaged file must not undo an opt-out, here or in the file written over it.
-const UNREADABLE_DESKTOP_SETTINGS: DesktopSettings = {
-  ...DEFAULT_DESKTOP_SETTINGS,
-  errorReportingEnabled: false,
-};
 
 /**
  * The error reporting consent in a settings file's text. On when the file says nothing about it;
@@ -140,8 +142,8 @@ const UNREADABLE_DESKTOP_SETTINGS: DesktopSettings = {
  */
 export function parseErrorReportingConsent(raw: string): boolean {
   return Option.match(decodeDesktopSettingsJsonOption(raw), {
-    onNone: () => UNREADABLE_DESKTOP_SETTINGS.errorReportingEnabled,
-    onSome: (document) => normalizeDesktopSettingsDocument(document).errorReportingEnabled,
+    onNone: () => false,
+    onSome: (document) => document.errorReporting !== false,
   });
 }
 const desktopWindowBoundsEquivalence = Schema.toEquivalence(DesktopWindowBoundsSchema);
@@ -179,7 +181,6 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
-    readonly changes: Stream.Stream<DesktopSettings>;
     readonly setErrorReportingEnabled: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -200,6 +201,9 @@ export class DesktopAppSettings extends Context.Service<
       readonly enabled: boolean;
       readonly port: Option.Option<number>;
     }) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setUpdateChannel: (
+      channel: DesktopUpdateChannel,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setWslBackendEnabled: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -217,6 +221,13 @@ export class DesktopAppSettings extends Context.Service<
   }
 >()("@onicode/desktop/settings/DesktopAppSettings") {}
 
+export function resolveDefaultDesktopSettings(appVersion: string): DesktopSettings {
+  return {
+    ...DEFAULT_DESKTOP_SETTINGS,
+    updateChannel: desktopUpdateChannelOf(appVersion),
+  };
+}
+
 function normalizeTailscaleServePort(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
     ? value
@@ -231,8 +242,17 @@ export function normalizeMainWindowBounds(value: unknown): DesktopWindowBounds |
   return Option.getOrNull(decodeDesktopWindowBounds(value));
 }
 
-function normalizeDesktopSettingsDocument(parsed: DesktopSettingsDocument): DesktopSettings {
+function normalizeDesktopSettingsDocument(
+  parsed: DesktopSettingsDocument,
+  appVersion: string,
+): DesktopSettings {
+  const defaultSettings = resolveDefaultDesktopSettings(appVersion);
   const mainWindowBounds = normalizeMainWindowBounds(parsed.mainWindowBounds);
+  const parsedUpdateChannel = Option.fromNullishOr(parsed.updateChannel);
+  const isLegacySettings = parsed.updateChannelConfiguredByUser === undefined;
+  const updateChannelConfiguredByUser =
+    parsed.updateChannelConfiguredByUser === true ||
+    (isLegacySettings && Option.contains(parsedUpdateChannel, "nightly"));
 
   const wslBackendEnabled =
     parsed.wslBackendEnabled === true ||
@@ -245,9 +265,13 @@ function normalizeDesktopSettingsDocument(parsed: DesktopSettingsDocument): Desk
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
-    serverExposureMode: parsed.serverExposureMode ?? DEFAULT_DESKTOP_SETTINGS.serverExposureMode,
+    serverExposureMode: parsed.serverExposureMode ?? defaultSettings.serverExposureMode,
     tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,
     tailscaleServePort: normalizeTailscaleServePort(parsed.tailscaleServePort),
+    updateChannel: updateChannelConfiguredByUser
+      ? Option.getOrElse(parsedUpdateChannel, () => defaultSettings.updateChannel)
+      : defaultSettings.updateChannel,
+    updateChannelConfiguredByUser,
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
     wslOnly: parsed.wslOnly === true,
@@ -286,6 +310,14 @@ function toDesktopSettingsDocument(
   }
   if (settings.tailscaleServePort !== defaults.tailscaleServePort) {
     document.tailscaleServePort = settings.tailscaleServePort;
+  }
+  // A chosen channel is kept even when it matches this build's default: a build on
+  // the other channel reads the same file and would otherwise fall back to its own.
+  if (settings.updateChannelConfiguredByUser || settings.updateChannel !== defaults.updateChannel) {
+    document.updateChannel = settings.updateChannel;
+  }
+  if (settings.updateChannelConfiguredByUser !== defaults.updateChannelConfiguredByUser) {
+    document.updateChannelConfiguredByUser = settings.updateChannelConfiguredByUser;
   }
   if (settings.wslBackendEnabled !== defaults.wslBackendEnabled) {
     document.wslBackendEnabled = settings.wslBackendEnabled;
@@ -345,6 +377,19 @@ function setTailscaleServe(
       };
 }
 
+function setUpdateChannel(
+  settings: DesktopSettings,
+  requestedChannel: DesktopUpdateChannel,
+): DesktopSettings {
+  return settings.updateChannel === requestedChannel
+    ? settings
+    : {
+        ...settings,
+        updateChannel: requestedChannel,
+        updateChannelConfiguredByUser: true,
+      };
+}
+
 function setWslBackendEnabled(settings: DesktopSettings, enabled: boolean): DesktopSettings {
   return settings.wslBackendEnabled === enabled
     ? settings
@@ -393,7 +438,10 @@ function applyWslWindowsFallback(settings: DesktopSettings): DesktopSettings {
 function readSettings(
   fileSystem: FileSystem.FileSystem,
   settingsPath: string,
+  appVersion: string,
 ): Effect.Effect<DesktopSettings, PlatformError.PlatformError> {
+  const defaultSettings = resolveDefaultDesktopSettings(appVersion);
+
   return fileSystem.readFileString(settingsPath).pipe(
     Effect.asSome,
     Effect.catchIf(
@@ -402,11 +450,12 @@ function readSettings(
     ),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.succeed(DEFAULT_DESKTOP_SETTINGS),
+        onNone: () => Effect.succeed(defaultSettings),
         onSome: (raw) =>
           decodeDesktopSettingsJson(raw).pipe(
-            Effect.map(normalizeDesktopSettingsDocument),
-            Effect.orElseSucceed(() => UNREADABLE_DESKTOP_SETTINGS),
+            Effect.map((parsed) => normalizeDesktopSettingsDocument(parsed, appVersion)),
+            // A damaged file must not undo an opt-out, here or in the file written over it.
+            Effect.orElseSucceed(() => ({ ...defaultSettings, errorReportingEnabled: false })),
           ),
       }),
     ),
@@ -418,6 +467,7 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
   readonly path: Path.Path;
   readonly settingsPath: string;
   readonly settings: DesktopSettings;
+  readonly defaultSettings: DesktopSettings;
   readonly suffix: string;
 }): Effect.fn.Return<void, DesktopSettingsWriteError> {
   const targetPath = yield* resolveSymlinkTarget(input.settingsPath).pipe(
@@ -435,7 +485,7 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
   const directory = input.path.dirname(targetPath);
   const tempPath = `${targetPath}.${process.pid}.${input.suffix}.tmp`;
   const encoded = yield* encodeDesktopSettingsJson(
-    toDesktopSettingsDocument(input.settings, DEFAULT_DESKTOP_SETTINGS),
+    toDesktopSettingsDocument(input.settings, input.defaultSettings),
   ).pipe(
     Effect.mapError(
       (cause) =>
@@ -486,25 +536,23 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const settingsRef = yield* SubscriptionRef.make(DEFAULT_DESKTOP_SETTINGS);
+  const settingsRef = yield* SynchronizedRef.make(environment.defaultDesktopSettings);
   // Writing over a settings file we could not read would erase the preferences it holds.
   const persistenceEnabled = yield* Ref.make(true);
 
   const updateInMemory = (update: (settings: DesktopSettings) => DesktopSettings) =>
-    SubscriptionRef.modifySome(settingsRef, (settings) => {
+    SynchronizedRef.modify(settingsRef, (settings) => {
       const nextSettings = update(settings);
-      return nextSettings === settings
-        ? ([settingsChange(settings, false), Option.none()] as const)
-        : ([settingsChange(nextSettings, true), Option.some(nextSettings)] as const);
+      return [settingsChange(nextSettings, nextSettings !== settings), nextSettings] as const;
     });
 
   const persist = (
     update: (settings: DesktopSettings) => DesktopSettings,
   ): Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError> =>
-    SubscriptionRef.modifySomeEffect(settingsRef, (settings) => {
+    SynchronizedRef.modifyEffect(settingsRef, (settings) => {
       const nextSettings = update(settings);
       if (nextSettings === settings) {
-        return Effect.succeed([settingsChange(settings, false), Option.none()] as const);
+        return Effect.succeed([settingsChange(settings, false), settings] as const);
       }
 
       return Ref.get(persistenceEnabled).pipe(
@@ -518,21 +566,25 @@ export const make = Effect.gen(function* () {
                     path,
                     settingsPath: environment.desktopSettingsPath,
                     settings: nextSettings,
+                    defaultSettings: environment.defaultDesktopSettings,
                     suffix,
                   }),
                 ),
               )
             : Effect.void,
         ),
-        Effect.as([settingsChange(nextSettings, true), Option.some(nextSettings)] as const),
+        Effect.as([settingsChange(nextSettings, true), nextSettings] as const),
       );
     });
 
   return DesktopAppSettings.of({
-    get: SubscriptionRef.get(settingsRef),
-    changes: SubscriptionRef.changes(settingsRef),
+    get: SynchronizedRef.get(settingsRef),
     load: Effect.gen(function* () {
-      const settings = yield* readSettings(fileSystem, environment.desktopSettingsPath).pipe(
+      const settings = yield* readSettings(
+        fileSystem,
+        environment.desktopSettingsPath,
+        environment.appVersion,
+      ).pipe(
         Effect.catch((cause) =>
           Effect.logWarning(
             "Could not read desktop settings; using defaults without saving changes.",
@@ -540,11 +592,14 @@ export const make = Effect.gen(function* () {
           ).pipe(
             Effect.annotateLogs({ settingsPath: environment.desktopSettingsPath }),
             Effect.andThen(Ref.set(persistenceEnabled, false)),
-            Effect.as(UNREADABLE_DESKTOP_SETTINGS),
+            Effect.as({
+              ...resolveDefaultDesktopSettings(environment.appVersion),
+              errorReportingEnabled: false,
+            }),
           ),
         ),
       );
-      return yield* SubscriptionRef.setAndGet(settingsRef, settings);
+      return yield* SynchronizedRef.setAndGet(settingsRef, settings);
     }).pipe(Effect.withSpan("desktop.settings.load")),
     setMainWindowBounds: Effect.fn("desktop.settings.setMainWindowBounds")(
       function* (bounds, isMaximized) {
@@ -568,6 +623,11 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan(input);
 
       return yield* persist((settings) => setTailscaleServe(settings, input));
+    }),
+    setUpdateChannel: Effect.fn("desktop.settings.setUpdateChannel")(function* (channel) {
+      yield* Effect.annotateCurrentSpan({ channel });
+
+      return yield* persist((settings) => setUpdateChannel(settings, channel));
     }),
     setWslBackendEnabled: Effect.fn("desktop.settings.setWslBackendEnabled")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
@@ -616,24 +676,22 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
   Layer.effect(
     DesktopAppSettings,
     Effect.gen(function* () {
-      const settingsRef = yield* SubscriptionRef.make(initialSettings);
-      const update = (
-        f: (settings: DesktopSettings) => DesktopSettings,
-      ): Effect.Effect<DesktopSettingsChange> =>
-        SubscriptionRef.modifySome(
-          settingsRef,
-          (settings): readonly [DesktopSettingsChange, Option.Option<DesktopSettings>] => {
-            const nextSettings = f(settings);
-            return nextSettings === settings
-              ? [{ settings, changed: false }, Option.none()]
-              : [{ settings: nextSettings, changed: true }, Option.some(nextSettings)];
-          },
-        );
+      const settingsRef = yield* SynchronizedRef.make(initialSettings);
+      const update = (f: (settings: DesktopSettings) => DesktopSettings) =>
+        SynchronizedRef.modify(settingsRef, (settings) => {
+          const nextSettings = f(settings);
+          return [
+            {
+              settings: nextSettings,
+              changed: nextSettings !== settings,
+            },
+            nextSettings,
+          ] as const;
+        });
 
       return DesktopAppSettings.of({
-        get: SubscriptionRef.get(settingsRef),
-        changes: SubscriptionRef.changes(settingsRef),
-        load: SubscriptionRef.get(settingsRef),
+        get: SynchronizedRef.get(settingsRef),
+        load: SynchronizedRef.get(settingsRef),
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
           function (bounds, isMaximized) {
             return update((settings) => setMainWindowBounds(settings, bounds, isMaximized));
@@ -646,6 +704,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         ),
         setTailscaleServe: Effect.fn("DesktopAppSettings.setTailscaleServe")(function (input) {
           return update((settings) => setTailscaleServe(settings, input));
+        }),
+        setUpdateChannel: Effect.fn("DesktopAppSettings.setUpdateChannel")(function (channel) {
+          return update((settings) => setUpdateChannel(settings, channel));
         }),
         setWslBackendEnabled: Effect.fn("DesktopAppSettings.setWslBackendEnabled")(
           function (enabled) {

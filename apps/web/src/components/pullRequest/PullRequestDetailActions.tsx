@@ -13,7 +13,7 @@ import {
   GitBranchIcon,
   MessageSquareIcon,
   PlayIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useMessages, msg, Select, T, useGT } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
@@ -84,7 +84,9 @@ export function ActOnEnvironmentPicker({
                 kind={environment.machine ?? "server"}
                 className="size-3.5 shrink-0"
               />
-              <span className="truncate">{environment.label}</span>
+              <span dir="auto" className="truncate">
+                {environment.label}
+              </span>
             </span>
           </MenuRadioItem>
         ))}
@@ -125,11 +127,11 @@ export function PullRequestCheckoutMenu({
               <Button
                 size="xs"
                 variant="outline"
-                aria-label={handoff?.startsWith("checkout") ? gt`Checking out…` : gt`Check out`}
+                aria-label={handoff?.startsWith("checkout") ? gt`Checking out...` : gt`Check out`}
               >
                 <GitBranchIcon aria-hidden className="size-3.5" />
                 <span className="@max-[35rem]/pr-header:hidden">
-                  {handoff?.startsWith("checkout") ? gt`Checking out…` : gt`Check out`}
+                  {handoff?.startsWith("checkout") ? gt`Checking out...` : gt`Check out`}
                 </span>
                 <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
               </Button>
@@ -202,16 +204,16 @@ export function PullRequestResolveConflictsButton({
             variant="destructive-outline"
             disabled={handoff !== null || unavailable}
             onClick={onResolve}
-            aria-label={handoff === "conflicts" ? gt`Preparing…` : gt`Resolve conflicts`}
+            aria-label={handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
           >
             <PullRequestGlyph.conflicting aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">
-              {handoff === "conflicts" ? gt`Preparing…` : gt`Resolve conflicts`}
+              {handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
             </span>
           </Button>
         </span>
       }
-      label={handoff === "conflicts" ? gt`Preparing…` : gt`Resolve conflicts`}
+      label={handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
     />
   );
 }
@@ -305,7 +307,7 @@ export function PullRequestPrimaryAction({
                   : {})}
                 aria-label={
                   pendingAction === "enable-auto-merge"
-                    ? gt`Enabling…`
+                    ? gt`Enabling...`
                     : inlineConfirm.isArmed("enable-auto-merge")
                       ? gt`Confirm auto-merge?`
                       : pendingAutoMergeLabel
@@ -323,7 +325,7 @@ export function PullRequestPrimaryAction({
                     </span>
                     <span className="col-start-1 row-start-1">
                       {pendingAction === "enable-auto-merge"
-                        ? gt`Enabling…`
+                        ? gt`Enabling...`
                         : inlineConfirm.isArmed("enable-auto-merge")
                           ? gt`Confirm auto-merge?`
                           : autoMergeButtonLabel}
@@ -336,7 +338,7 @@ export function PullRequestPrimaryAction({
           label={
             mergeBlockedReason ??
             (pendingAction === "enable-auto-merge"
-              ? gt`Enabling…`
+              ? gt`Enabling...`
               : inlineConfirm.isArmed("enable-auto-merge")
                 ? gt`Confirm auto-merge?`
                 : pendingAutoMergeLabel)
@@ -367,7 +369,7 @@ export function PullRequestPrimaryAction({
                   : {})}
                 aria-label={
                   pendingAction === "merge"
-                    ? gt`Merging…`
+                    ? gt`Merging...`
                     : inlineConfirm.isArmed("merge")
                       ? gt`Confirm merge?`
                       : selectedMergeMethodLabel
@@ -385,7 +387,7 @@ export function PullRequestPrimaryAction({
                     </span>
                     <span className="col-start-1 row-start-1">
                       {pendingAction === "merge"
-                        ? gt`Merging…`
+                        ? gt`Merging...`
                         : inlineConfirm.isArmed("merge")
                           ? gt`Confirm merge?`
                           : selectedMergeMethodLabel}
@@ -398,7 +400,7 @@ export function PullRequestPrimaryAction({
           label={
             mergeBlockedReason ??
             (pendingAction === "merge"
-              ? gt`Merging…`
+              ? gt`Merging...`
               : inlineConfirm.isArmed("merge")
                 ? gt`Confirm merge?`
                 : selectedMergeMethodLabel)
@@ -440,7 +442,7 @@ export function PullRequestApproveWorkflowsButton({
             {...inlineConfirm.props("approve-workflows", () => void perform("approve-workflows"))}
             aria-label={
               pendingAction === "approve-workflows"
-                ? gt`Approving…`
+                ? gt`Approving...`
                 : inlineConfirm.isArmed("approve-workflows")
                   ? gt`Confirm approve?`
                   : gt`Approve workflows to run`
@@ -456,7 +458,7 @@ export function PullRequestApproveWorkflowsButton({
               </span>
               <span className="col-start-1 row-start-1">
                 {pendingAction === "approve-workflows"
-                  ? gt`Approving…`
+                  ? gt`Approving...`
                   : inlineConfirm.isArmed("approve-workflows")
                     ? gt`Confirm approve?`
                     : gt`Approve workflows to run`}
@@ -467,7 +469,7 @@ export function PullRequestApproveWorkflowsButton({
       }
       label={
         pendingAction === "approve-workflows"
-          ? gt`Approving…`
+          ? gt`Approving...`
           : inlineConfirm.isArmed("approve-workflows")
             ? gt`Confirm approve?`
             : gt`Approve workflows to run`

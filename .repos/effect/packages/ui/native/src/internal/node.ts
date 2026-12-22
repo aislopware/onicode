@@ -19,17 +19,11 @@ export const rootOf = (n: NativeNode): NativeNode => {
 }
 
 /**
- * Whether the node belongs to a surface and no ancestor suppresses its
- * native children through `ViewKind.children`.
+ * Whether the node is in a surface's tree, not removed.
  *
  * @internal
  */
-export const mounted = (n: NativeNode): boolean => {
-  for (; n.parent !== undefined; n = n.parent) {
-    if (n.parent.kind.children?.(n.host) === false) return false
-  }
-  return n.kind === surface
-}
+export const mounted = (n: NativeNode): boolean => rootOf(n).kind === surface
 
 /**
  * Marks the node and the nodes around it for the next commit.
@@ -50,11 +44,3 @@ export const markDirty = (n: NativeNode | undefined) => {
  * @internal
  */
 export const isColor = /(^c|C)olor(Android)?$/
-
-// React Native 0.83 requires these `experimental_` names; 0.88 still accepts
-// them. Remove this mapping once the minimum peer version is above 0.83.
-/** @internal */
-export const experimentalProps: ReadonlyMap<string, string> = new Map(
-  ["backgroundImage", "backgroundSize", "backgroundPosition", "backgroundRepeat"]
-    .map((name) => [name, "experimental_" + name])
-)

@@ -300,7 +300,7 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
           revokeMcpCredential: true,
         },
         { type: "scheduled-tasks.cleanup" },
-        { type: "terminal.cleanup", threadDeleted: true },
+        { type: "terminal.cleanup" },
         { type: "preview.cleanup" },
         { type: "attachment.cleanup", attachmentIds: ["shared_file"] },
         { type: "thread-content.purge" },

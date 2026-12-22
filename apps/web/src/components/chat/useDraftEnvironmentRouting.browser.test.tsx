@@ -22,22 +22,19 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import { threadContextRecord } from "@onicode/shared/composerContextReferences";
-import { useLayoutEffect, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { toastManager } from "../ui/toast";
-import { useComposerSend } from "./useComposerSend";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
-import { draftFanoutSelectionsAtom } from "./draftFanoutSelections";
-import type { ChatComposerHandle } from "./ChatComposer";
+import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
   refs: [] as VcsRef[],
   refsEnvironment: "machine-b",
+  listRefs: vi.fn(),
   beforeRefs: vi.fn<() => Promise<void>>(),
   projectListeners: new Set<(projects: readonly EnvironmentProject[]) => void>(),
   getProjectFileQueryAtom:
@@ -47,12 +44,7 @@ const resources = vi.hoisted(() => ({
         root: string,
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
-  pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
-  orchestrationCalls: [] as Array<{
-    readonly environmentId: EnvironmentId;
-    readonly input: unknown;
-  }>,
   links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
 }));
 // The machines each environment links to, as the composer's send guard reads them.
@@ -68,22 +60,20 @@ vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   ) => ({
     pending: false,
     failed: false,
-    environmentId:
-      resources.pickedEnvironmentId ??
-      chooseLoadBalancedEnvironment(
-        ids.map((environmentId) => ({
-          environmentId,
-          weight: weights[environmentId] ?? 50,
-          resources: {
-            sampledAt: 100_000,
-            cpuUtilization: 0.2,
-            cpuCount: 8,
-            availableMemoryBytes: 8000,
-            totalMemoryBytes: 16000,
-          },
-        })),
-        100_000,
-      ),
+    environmentId: chooseLoadBalancedEnvironment(
+      ids.map((environmentId) => ({
+        environmentId,
+        weight: weights[environmentId] ?? 50,
+        resources: {
+          sampledAt: 100_000,
+          cpuUtilization: 0.2,
+          cpuCount: 8,
+          availableMemoryBytes: 8000,
+          totalMemoryBytes: 16000,
+        },
+      })),
+      100_000,
+    ),
     refresh: () => {},
     refreshSelection: resources.refreshSelection,
   }),
@@ -102,20 +92,6 @@ vi.mock("../../state/entities", () => ({
     ) ?? null,
 }));
 vi.mock("../../hooks/useScratchProject", () => ({ useScratchProject: () => ({}) }));
-vi.mock("../../state/use-orchestration-command", async () => {
-  const { AsyncResult: AR } = await import("effect/reactivity");
-  return {
-    useOrchestrationCommand:
-      () => async (value: { readonly environmentId: EnvironmentId; readonly input: unknown }) => {
-        resources.orchestrationCalls.push(value);
-        return AR.success(undefined);
-      },
-  };
-});
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
-  readEnvironmentScope: () => true,
-}));
 
 vi.mock(import("../../state/vcs"), async (original) => {
   const { vcsEnvironment } = await original();
@@ -123,6 +99,7 @@ vi.mock(import("../../state/vcs"), async (original) => {
   return {
     vcsEnvironment: {
       ...vcsEnvironment,
+      listRefs: resources.listRefs,
       readRefs: {
         ...vcsEnvironment.readRefs,
         run: (
@@ -191,14 +168,13 @@ function holdProjectFile() {
 
 function setup() {
   resources.refreshSelection.mockReset();
+  resources.listRefs.mockReset();
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
   resources.refsEnvironment = "machine-b";
   resources.beforeRefs.mockReset().mockResolvedValue(undefined);
   resources.projects = [];
   resources.projectListeners.clear();
-  resources.pickedEnvironmentId = null;
-  resources.orchestrationCalls = [];
   resources.links.clear();
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
@@ -244,6 +220,7 @@ function setup() {
           environmentId: id,
           label: id,
           displayUrl: null,
+          relayManaged: false,
           pinned: false,
           entry: {
             target: new PrimaryConnectionTarget({
@@ -302,7 +279,7 @@ it("moves an automatic draft off the preferred machine when it goes offline", as
 
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
-  onPrepared?: (ready: boolean | null) => void;
+  onPrepared?: (ready: boolean | "changed" | null) => void;
 }
 
 function Harness(props: HarnessProps) {
@@ -348,6 +325,74 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
     </>
   );
 }
+
+it.each([
+  { picked: null, base: "trunk", auto: false, expected: true },
+  { picked: "trunk", base: "trunk", auto: false, expected: true },
+  { picked: "chosen", base: "trunk", auto: false, expected: "changed" },
+  { picked: "chosen", base: "trunk", auto: true, expected: "changed" },
+  { picked: "chosen", base: null, auto: false, expected: true },
+  { picked: "chosen", base: null, auto: true, expected: true },
+])(
+  "checks a concurrent pick of $picked against base $base (auto: $auto)",
+  async ({ picked, base, auto, expected }) => {
+    const { a, draftId, input, store } = fanoutSetup();
+    store.setDraftThreadContext(draftId, {
+      branch: null,
+      environmentSelection: auto ? "auto" : "manual",
+    });
+    const page = Atom.make<AsyncResult.AsyncResult<{ refs: VcsRef[] }>>(AsyncResult.initial());
+    resources.listRefs.mockReturnValue(page);
+    const prepared = vi.fn();
+    const props = {
+      ...input,
+      automaticEnvironment: false,
+      draftThread: store.getDraftSession(draftId),
+    };
+    await using screen = await render(<Harness input={props} onPrepared={prepared} />);
+    await screen.getByRole("button", { name: "Send" }).click();
+    expect(prepared).not.toHaveBeenCalled();
+    if (picked) await act(async () => store.setDraftThreadContext(draftId, { branch: picked }));
+    await screen.rerender(
+      <Harness
+        input={{ ...props, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } }}
+        onPrepared={prepared}
+      />,
+    );
+    await act(async () =>
+      appAtomRegistry.set(
+        page,
+        AsyncResult.success({
+          refs: base ? [{ name: base, current: true, isDefault: true, worktreePath: null }] : [],
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(prepared).toHaveBeenCalledWith(expected));
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      branch: picked ?? base,
+      environmentId: a,
+      environmentSelection: "manual",
+    });
+    expect(resources.refreshSelection).not.toHaveBeenCalled();
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+  },
+);
+
+it("keeps a base picked before the draft rerenders", async () => {
+  const { draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, { branch: null });
+  const props = {
+    ...input,
+    automaticEnvironment: false,
+    draftThread: store.getDraftSession(draftId),
+  };
+  const prepared = vi.fn();
+  await using screen = await render(<Harness input={props} onPrepared={prepared} />);
+  await act(async () => store.setDraftThreadContext(draftId, { branch: "chosen" }));
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(prepared).toHaveBeenCalledWith(null);
+  expect(store.getDraftSession(draftId)?.branch).toBe("chosen");
+});
 
 it("refreshes a stored automatic choice before sending an unsent draft", async () => {
   const { a, b, draftId, input, store } = fanoutSetup();
@@ -415,7 +460,7 @@ it("routes to a machine that reads the other attached threads through a link", a
   const { a, b, draftId, input, store } = setup();
   resources.links.set(a, new Map([[b, "machine-b"]]));
   resources.refreshSelection.mockImplementation(async (ids) => ids[0] ?? null);
-  const onPrepared = vi.fn<(ready: boolean | null) => void>();
+  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
   const attached = {
     ...input,
     referencedThreadContexts: [
@@ -461,10 +506,8 @@ function fanoutSetup() {
 }
 
 it.each([
-  { branch: null, expected: "remote-base" },
   { branch: "source-only", expected: "remote-base" },
   { branch: "shared", expected: "shared" },
-  { branch: "origin/release", expected: "origin/release" },
 ])("sends on a usable destination worktree base from $branch", async ({ branch, expected }) => {
   const { a, b, draftId, input, store } = fanoutSetup();
   store.setDraftThreadContext(draftId, {
@@ -529,12 +572,6 @@ it("keeps the selected models when the draft switches machine by hand", async ()
 it.each([
   { name: "takes the destination default", explicit: false, remoteDefault: true, model: "luna" },
   { name: "keeps a model the user picked", explicit: true, remoteDefault: true, model: "sol" },
-  {
-    name: "keeps the last-used model without a default",
-    explicit: false,
-    remoteDefault: false,
-    model: "sol",
-  },
 ])("$name when the draft switches machine by hand", async ({ explicit, remoteDefault, model }) => {
   const { b, draftId, input, store } = fanoutSetup();
   const codex = ProviderInstanceId.make("codex");
@@ -598,297 +635,6 @@ it("keeps a workspace the user picked when the draft switches machine by hand", 
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
   await expect.element(screen.getByText(b)).toBeInTheDocument();
   expect(store.getDraftSession(draftId)?.envMode).toBe("local");
-});
-
-function ComposerSendProbe({
-  input,
-  onBeginDispatch,
-  promptRef,
-  resetCursorState,
-}: {
-  input: Parameters<typeof useDraftEnvironmentRouting>[0];
-  onBeginDispatch: () => void;
-  promptRef: { current: string };
-  resetCursorState: () => void;
-}) {
-  const draft = useComposerDraftStore((state) => state.getDraftSession(input.draftId!));
-  const environmentId = draft!.environmentId;
-  const threadId = draft!.threadId;
-  const routeThreadKey = scopedThreadKey(scopeThreadRef(environmentId, threadId));
-  const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
-  // Mirrors ChatView's committed route thread key ref so flushSync retargeting updates it synchronously.
-  useLayoutEffect(() => {
-    currentRouteThreadKeyRef.current = routeThreadKey;
-    return () => {
-      currentRouteThreadKeyRef.current = null;
-    };
-  }, [routeThreadKey]);
-
-  const routing = useDraftEnvironmentRouting({
-    ...input,
-    draftThread: draft,
-  });
-  const activeProject =
-    resources.projects.find(
-      (project) => project.environmentId === environmentId && project.id === draft!.projectId,
-    ) ?? null;
-  const modelSelection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6.1-sol");
-  const composerRef = useRef<ChatComposerHandle | null>({
-    getSendContext: () => ({
-      prompt: promptRef.current,
-      images: [],
-      files: [],
-      terminalContexts: [],
-      previewAnnotations: [],
-      reviewComments: [],
-      threadContexts: [],
-      environmentContexts: [],
-      providerAvailable: true,
-      multipleModelSelections: null,
-      selectedProvider: ProviderDriverKind.make("codex"),
-      selectedModelSelection: modelSelection,
-      selectedModel: modelSelection.model,
-      selectedProviderModels: [],
-      selectedPromptEffort: null,
-      answeringPendingUserInput: false,
-      shownPendingApprovalIds: [],
-    }),
-    hasPendingAttachments: () => false,
-    validateProviderInput: () => true,
-    resetCursorState,
-  } as unknown as ChatComposerHandle);
-  const composerImagesRef = useRef([]);
-  const composerFilesRef = useRef([]);
-  const composerTerminalContextsRef = useRef([]);
-  const feedbackUploadsInFlightRef = useRef(new Set<string>());
-  const provider = input.providersByEnvironment.get(environmentId)![0]!;
-
-  const { onSend } = useComposerSend({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    draftId: input.draftId,
-    draftThread: draft,
-    activeThread: {
-      environmentId,
-      id: threadId,
-      projectId: draft!.projectId,
-      title: "New thread",
-      modelSelection,
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-      branch: draft!.branch,
-      worktreePath: draft!.worktreePath,
-      createdAt: draft!.createdAt,
-      updatedAt: draft!.createdAt,
-      archivedAt: null,
-      deletedAt: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-      latestRun: null,
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      hasActionableProposedPlan: false,
-      hasUnseenWoke: false,
-      createdBy: "user",
-      creationSource: "web",
-    } as unknown as Parameters<typeof useComposerSend>[0]["activeThread"],
-    activeThreadKey: routeThreadKey,
-    activeThreadBranch: draft!.branch,
-    activeProject,
-    activeProjectIsScratch: false,
-    activeProjectDefaultModelSelection: modelSelection,
-    activeMessageCount: 0,
-    isServerThread: false,
-    isLocalDraftThread: true,
-    isGitRepo: true,
-    knownIsGitRepo: true,
-    phase: "ready",
-    runtimeMode: "approval-required",
-    sendEnvMode: draft!.envMode,
-    worktreeRepositories: undefined,
-    startFromOrigin: false,
-    localCheckoutBranchMismatch: null,
-    logicalProjectEnvironments: input.logicalProjectEnvironments,
-    providerInstanceEntries: [
-      {
-        instanceId: provider.instanceId,
-        driver: provider.driver,
-        provider,
-        enabled: true,
-        models: [],
-      } as unknown as Parameters<typeof useComposerSend>[0]["providerInstanceEntries"][number],
-    ],
-    composerRef,
-    composerDraftTarget: input.draftId!,
-    promptRef,
-    composerImagesRef,
-    composerFilesRef,
-    composerTerminalContextsRef,
-    feedbackUploadsInFlightRef,
-    queuedRunEdit: {
-      isEditing: false,
-      draftTarget: input.draftId!,
-      editingRunId: null,
-      cancel: () => {},
-    } as unknown as Parameters<typeof useComposerSend>[0]["queuedRunEdit"],
-    isRevertingCheckpoint: false,
-    threadDetailLoading: false,
-    activeEnvironmentUnavailable: false,
-    isSendBusy: false,
-    sendQueuesBehindSetup: false,
-    isDraftHeroState: false,
-    panelAnimationsActive: false,
-    panelAnimationDurationMs: 0,
-    keepFullHistory: false,
-    freshSessionAvailable: false,
-    freshSessionSupported: false,
-    resumeCompactionTokens: null,
-    usageLimitsKey: null,
-    usageLimitsOffered: false,
-    openUsageLimits: () => false,
-    providerSessionViews: [],
-    openProviderSessionView: () => {},
-    nativeGoals: undefined,
-    clearUsageLimitsFor: () => {},
-    needsLoadBalancing: routing.needsLoadBalancing,
-    loadBalancing: routing.loadBalancing,
-    refreshBeforeSend: routing.refreshBeforeSend,
-    readPendingEnvironmentChange: routing.readPendingEnvironmentChange,
-    pendingApprovals: [],
-    respondingRequestIds: [],
-    activePendingUserInput: null,
-    onAdvanceActivePendingUserInput: () => {},
-    onRespondToApproval: async () => undefined,
-    beginLocalDispatch: onBeginDispatch,
-    resetLocalDispatch: () => {},
-    beginWorktreeSetup: () => {},
-    captureDraftHeroComposerRect: () => {},
-    setDockedDraftHeroThreadKey: () => {},
-    setSetupQueueSendThreadKey: () => {},
-    setPreparingSendThreadKey: () => {},
-    setOptimisticUserMessages: () => {},
-    optimisticBlobPreviews: { track: () => {}, release: () => {} },
-    setFeedbackSubmissionsByThreadKey: () => {},
-    setThreadError: () => {},
-    setKeepFullHistory: () => {},
-    anchorNewTurn: () => {},
-    acknowledgeActiveThreadWoke: () => {},
-    onSideChatError: () => {},
-    sideChatDisabledReason: null,
-    handleNewThreadInActiveProject: () => {},
-    persistThreadSettingsForNextTurn: async () => AsyncResult.success(undefined),
-    linkCheckoutPullRequest: () => {},
-  });
-
-  return (
-    <>
-      <span>{environmentId}</span>
-      <button onClick={() => void onSend()}>Send with composer</button>
-    </>
-  );
-}
-
-it("sends on the retargeted machine without reporting Message not sent after load-balanced switch", async () => {
-  const { a, b, draftId, input, store } = fanoutSetup();
-  appAtomRegistry.set(
-    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(a, input.draftThread!.threadId))),
-    null,
-  );
-  store.setDraftThreadContext(draftId, {
-    envMode: "local",
-    branch: null,
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: a,
-  });
-  const promptRef = { current: "Keep this prompt" };
-  const onBeginDispatch = vi.fn<() => void>();
-  const resetCursorState = vi.fn<() => void>();
-  using toastSpy = vi.spyOn(toastManager, "add");
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <ComposerSendProbe
-        input={{
-          ...input,
-          automaticEnvironment: true,
-          draftThread: store.getDraftSession(draftId),
-        }}
-        onBeginDispatch={onBeginDispatch}
-        promptRef={promptRef}
-        resetCursorState={resetCursorState}
-      />
-    </AppAtomRegistryProvider>,
-  );
-  await expect.element(screen.getByText(a)).toBeInTheDocument();
-
-  await screen.getByRole("button", { name: "Send with composer" }).click();
-
-  await expect.element(screen.getByText(b)).toBeInTheDocument();
-  await vi.waitFor(() => expect(resources.orchestrationCalls).toHaveLength(1));
-  expect(resources.orchestrationCalls[0]?.environmentId).toBe(b);
-  expect(onBeginDispatch).toHaveBeenCalledOnce();
-  expect(promptRef.current).toBe("");
-  expect(resetCursorState).toHaveBeenCalledOnce();
-  expect(store.getComposerDraft(draftId)?.prompt ?? "").toBe("");
-  expect(
-    toastSpy.mock.calls.some(
-      (call) => (call[0] as { title?: string })?.title === "Message not sent",
-    ),
-  ).toBe(false);
-});
-
-it("reports Message not sent when the user leaves the draft while load-balanced refresh is in flight", async () => {
-  const { a, b, draftId, input, store } = fanoutSetup();
-  appAtomRegistry.set(
-    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(a, input.draftThread!.threadId))),
-    null,
-  );
-  store.setDraftThreadContext(draftId, {
-    envMode: "local",
-    branch: null,
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: a,
-  });
-  const gate = Promise.withResolvers<EnvironmentId>();
-  resources.refreshSelection.mockReturnValue(gate.promise);
-  const promptRef = { current: "Keep this prompt" };
-  const onBeginDispatch = vi.fn<() => void>();
-  const resetCursorState = vi.fn<() => void>();
-  using toastSpy = vi.spyOn(toastManager, "add");
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <ComposerSendProbe
-        input={{
-          ...input,
-          automaticEnvironment: true,
-          draftThread: store.getDraftSession(draftId),
-        }}
-        onBeginDispatch={onBeginDispatch}
-        promptRef={promptRef}
-        resetCursorState={resetCursorState}
-      />
-    </AppAtomRegistryProvider>,
-  );
-
-  await screen.getByRole("button", { name: "Send with composer" }).click();
-  await vi.waitFor(() => expect(resources.refreshSelection).toHaveBeenCalled());
-  await screen.rerender(<p>Another thread</p>);
-  await act(async () => {
-    gate.resolve(b);
-  });
-
-  await vi.waitFor(() =>
-    expect(
-      toastSpy.mock.calls.some(
-        (call) => (call[0] as { title?: string })?.title === "Message not sent",
-      ),
-    ).toBe(true),
-  );
-  expect(resources.orchestrationCalls).toHaveLength(0);
-  expect(onBeginDispatch).not.toHaveBeenCalled();
 });
 
 it("keeps a remote base the user picked when the draft switches machine by hand", async () => {
@@ -987,96 +733,6 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
   await vi.waitFor(() => expect(resources.beforeRefs).toHaveBeenCalled());
   await act(async () => {});
   expect(store.getDraftSession(draftId)).toMatchObject({
-    envMode: "worktree",
-    branch: "origin/release/next",
-  });
-});
-
-it("keeps a picked base when the user explicitly selects worktree while Auto balance reads destination defaults", async () => {
-  const { b, draftId, input, store } = fanoutSetup();
-  resources.projects = resources.projects.map((project) => ({
-    ...project,
-    defaultThreadEnvMode: project.environmentId === b ? ("local" as const) : ("worktree" as const),
-  }));
-  resources.refs = [
-    { name: "main", current: true, isDefault: true, worktreePath: null },
-    {
-      name: "origin/release/next",
-      isRemote: true,
-      current: false,
-      isDefault: false,
-      worktreePath: null,
-    },
-  ];
-  const holdRefs = Promise.withResolvers<void>();
-  resources.beforeRefs.mockImplementation(() => holdRefs.promise);
-  store.setDraftThreadContext(draftId, {
-    envMode: "worktree",
-    branch: "origin/release/next",
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: null,
-  });
-  resources.pickedEnvironmentId = b;
-  await using screen = await render(
-    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
-  );
-  await expect.element(screen.getByText(b)).toBeInTheDocument();
-  // User explicitly chooses worktree while the destination's local default and refs are still pending.
-  store.setDraftThreadContext(draftId, {
-    envMode: "worktree",
-    workspaceExplicit: true,
-  });
-  holdRefs.resolve();
-  await vi.waitFor(() => expect(resources.beforeRefs).toHaveBeenCalled());
-  await act(async () => {});
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    environmentId: b,
-    envMode: "worktree",
-    workspaceExplicit: true,
-    branch: "origin/release/next",
-  });
-});
-
-it("keeps the current machine and picked remote base when Auto balance destination lacks that ref", async () => {
-  const { a, b, draftId, input, store } = fanoutSetup();
-  resources.projects = resources.projects.map((project) => ({
-    ...project,
-    defaultThreadEnvMode: "worktree" as const,
-  }));
-  // Destination B only has `main` and does not have `origin/release/next`.
-  resources.refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];
-  store.setDraftThreadContext(draftId, {
-    envMode: "worktree",
-    branch: "origin/release/next",
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: null,
-  });
-  resources.pickedEnvironmentId = b;
-  await using _screen = await render(
-    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
-  );
-  await vi.waitFor(() => expect(resources.beforeRefs).toHaveBeenCalled());
-  await expect
-    .poll(() => store.getDraftSession(draftId))
-    .toMatchObject({
-      environmentId: a,
-      loadBalancedEnvironmentId: a,
-      envMode: "worktree",
-      branch: "origin/release/next",
-    });
-
-  // Clicking Send refreshes routing; if B still lacks `origin/release/next`, stay on A instead of falling back to `main`.
-  const onPrepared = vi.fn();
-  await using sendScreen = await render(
-    <Harness
-      input={{ ...input, draftThread: store.getDraftSession(draftId) }}
-      onPrepared={onPrepared}
-    />,
-  );
-  await sendScreen.getByRole("button", { name: "Send" }).click();
-  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    environmentId: a,
     envMode: "worktree",
     branch: "origin/release/next",
   });

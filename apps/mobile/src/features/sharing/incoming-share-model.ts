@@ -122,8 +122,6 @@ export function isOwnedShareFileUri(
 export interface IncomingShareFileReader {
   readonly readBase64: (uri: string) => Promise<string>;
   readonly removeOwnedFile: (uri: string) => Promise<void> | void;
-  /** A file this build made and no longer needs, such as a scaled image; never kept for a retry. */
-  readonly removeScratchFile?: (uri: string) => Promise<void> | void;
   readonly persistFile?: (uri: string, name: string) => Promise<string>;
   readonly readSize?: (uri: string) => Promise<number | null>;
 }
@@ -449,7 +447,6 @@ export async function buildIncomingShareDraft(input: {
 
     let persistedImageUri: string | undefined;
     let retainedImageUri: string | undefined;
-    let renderedImageUri: string | undefined;
     try {
       const sharedBase64 = await input.fileReader.readBase64(uri);
       // Use already-read bytes because native image loaders may not read the provider's file.
@@ -459,7 +456,6 @@ export async function buildIncomingShareDraft(input: {
         base64: sharedBase64,
         resize: input.resizeImages,
       });
-      renderedImageUri = fitted?.uri;
       const base64 = fitted?.base64 ?? sharedBase64;
       const decodedSize = estimateBase64ByteSize(base64);
       if (decodedSize <= 0) {
@@ -513,13 +509,6 @@ export async function buildIncomingShareDraft(input: {
           (candidate) => candidate !== retainedImageUri,
         ),
       );
-      if (renderedImageUri && renderedImageUri !== retainedImageUri) {
-        const removeScratchFile =
-          input.fileReader.removeScratchFile ?? input.fileReader.removeOwnedFile;
-        try {
-          await removeScratchFile(renderedImageUri);
-        } catch {}
-      }
     }
   }
 

@@ -7,8 +7,6 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
-import desktopPackageJson from "../../package.json" with { type: "json" };
-
 export interface ElectronAppMetadata {
   readonly appVersion: string;
   readonly appPath: string;
@@ -50,7 +48,9 @@ export class ElectronApp extends Context.Service<
     readonly systemLocale: Effect.Effect<string>;
     readonly preferredSystemLanguages: Effect.Effect<ReadonlyArray<string>>;
     readonly whenReady: Effect.Effect<void, ElectronAppWhenReadyError>;
-    readonly requestSingleInstanceLock: Effect.Effect<boolean>;
+    readonly requestSingleInstanceLock: (
+      additionalData: Record<string, unknown>,
+    ) => Effect.Effect<boolean>;
     readonly quit: Effect.Effect<void>;
     readonly exit: (code: number) => Effect.Effect<void>;
     readonly relaunch: (options: Electron.RelaunchOptions) => Effect.Effect<void>;
@@ -115,7 +115,7 @@ export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23")
 /** @public */
 export const make = ElectronApp.of({
   metadata: Effect.gen(function* () {
-    const rawAppVersion = yield* Effect.try({
+    const appVersion = yield* Effect.try({
       try: () => Electron.app.getVersion(),
       catch: (cause) =>
         new ElectronAppMetadataReadError({
@@ -123,9 +123,6 @@ export const make = ElectronApp.of({
           cause,
         }),
     });
-    // Unpackaged dev launches pass `dist-electron/main.cjs` directly, so Electron has no
-    // package.json at appPath and reports `"0.0"` or Electron's own version instead of ours.
-    const appVersion = Electron.app.isPackaged ? rawAppVersion : desktopPackageJson.version;
     const appPath = yield* Effect.try({
       try: () => Electron.app.getAppPath(),
       catch: (cause) =>
@@ -169,7 +166,11 @@ export const make = ElectronApp.of({
       catch: (cause) => new ElectronAppWhenReadyError({ isPackaged, cause }),
     });
   }),
-  requestSingleInstanceLock: Effect.sync(() => Electron.app.requestSingleInstanceLock()),
+  requestSingleInstanceLock: Effect.fn("ElectronApp.requestSingleInstanceLock")(
+    function (additionalData) {
+      return Effect.sync(() => Electron.app.requestSingleInstanceLock(additionalData));
+    },
+  ),
   quit: Effect.sync(() => {
     Electron.app.quit();
   }),

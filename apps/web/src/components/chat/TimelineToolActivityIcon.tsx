@@ -1,9 +1,10 @@
+import type { WorkEntryIconName } from "@onicode/client-runtime/work-log/entry-icon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { type ToolActivityIcon } from "@onicode/contracts";
 import { toolActivityFaviconUrl } from "@onicode/shared/favicon";
 import { getProjectFaviconCacheKey } from "@onicode/shared/projectFavicon";
 import { use, useState } from "react";
-import { OniMark } from "../OniMark";
+import { OniWordmark } from "../OniWordmark";
 import {
   BotIcon,
   BrainIcon,
@@ -22,7 +23,7 @@ import {
   Code2Icon,
   XIcon,
   ZapIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -32,29 +33,6 @@ export const failedToolIconClassName = "text-tool-error-icon/40";
 export function toolIconAcceptsTint(toolIcon: ToolActivityIcon | undefined): boolean {
   return toolIcon === undefined;
 }
-
-export type WorkEntryIconName =
-  | "bot"
-  | "brain"
-  | "browser"
-  | "check"
-  | "list-todo"
-  | "circle-alert"
-  | "computer"
-  | "code"
-  | "device"
-  | "eye"
-  | "globe"
-  | "hammer"
-  | "message-circle"
-  | "search"
-  | "square-pen"
-  | "terminal"
-  | "pull-request"
-  | "onicode"
-  | "wrench"
-  | "x"
-  | "zap";
 
 function BrowserAppIcon({ className }: { className: string }) {
   return (
@@ -246,7 +224,7 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
     case "device":
       return <SmartphoneIcon className={className} aria-hidden />;
     case "onicode":
-      return <OniMark className={cn(className, "h-3.5 w-4")} aria-hidden />;
+      return <OniWordmark className={className} aria-hidden />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;
     case "list-todo":

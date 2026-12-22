@@ -1,28 +1,21 @@
-import {
-  AuthEnvironmentMaintainScope,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  canMaintainEnvironment,
-  environmentProviderAction,
-  findEnvironmentUpdate,
-} from "./environment-maintenance";
+import { canMaintainEnvironment, findEnvironmentUpdate } from "./environment-maintenance";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("environment maintenance access", () => {
-  it("requires a connected authenticated session with environment:maintain permission", () => {
+  it("requires a connected authenticated session with operate permission", () => {
     const session = {
       authenticated: true,
       auth: {
         policy: "remote-reachable" as const,
         bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "session",
       },
-      scopes: [AuthEnvironmentMaintainScope],
+      scopes: [AuthOrchestrationOperateScope],
     };
     expect(canMaintainEnvironment(session, true)).toBe(true);
     expect(canMaintainEnvironment(session, false)).toBe(false);
@@ -34,93 +27,63 @@ describe("environment maintenance access", () => {
   });
 
   it.each([
-    { scopes: ["environment:maintain"], expected: true },
-    { scopes: ["orchestration:operate"], expected: false },
-    { scopes: ["providers:manage"], expected: false },
-    { scopes: [], expected: false },
-  ] as const)("honors exact scopes: $scopes", ({ scopes, expected }) => {
-    expect(
-      canMaintainEnvironment(
-        {
-          authenticated: true,
-          auth: {
-            policy: "remote-reachable",
-            bootstrapMethods: [],
+    { permissions: ["environment:maintain"], expected: true },
+    { permissions: ["providers:manage"], expected: false },
+  ] as const)(
+    "honors exact permissions over legacy scopes: $permissions",
+    ({ permissions, expected }) => {
+      expect(
+        canMaintainEnvironment(
+          {
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "session",
+              serverUpdateScope: "environment:maintain",
+            },
+            scopes: ["orchestration:operate"],
+            permissions,
           },
-          scopes,
-        },
-        true,
-      ),
-    ).toBe(expected);
-  });
-});
-
-describe("environment provider actions", () => {
-  const advisory = {
-    status: "behind_latest" as const,
-    currentVersion: "0.1.0",
-    latestVersion: "0.2.0",
-    updateCommand: "npm install -g @openai/codex@latest",
-    canUpdate: true,
-    checkedAt: "2026-08-23T00:00:00.000Z",
-    message: null,
-  };
-  const provider: ServerProvider = {
-    instanceId: ProviderInstanceId.make("codex"),
-    driver: ProviderDriverKind.make("codex"),
-    enabled: true,
-    installed: true,
-    version: "0.1.0",
-    status: "ready",
-    auth: { status: "authenticated" },
-    checkedAt: "2026-08-23T00:00:00.000Z",
-    models: [],
-    slashCommands: [],
-    skills: [],
-    versionAdvisory: advisory,
-  };
-  // The launcher installed without its platform package, so it cannot report a version.
-  const broken: ServerProvider = {
-    ...provider,
-    version: null,
-    status: "error",
-    message: "Codex app-server provider probe failed: Missing optional dependency @openai/codex-x.",
-    versionAdvisory: { ...advisory, status: "unknown", currentVersion: null, latestVersion: null },
-  };
-
-  it("offers an update when behind, and a reinstall for an install that cannot start", () => {
-    expect(environmentProviderAction(provider)).toBe("update");
-    expect(environmentProviderAction(broken)).toBe("reinstall");
-    expect(environmentProviderAction({ ...broken, message: "spawn codex EACCES" })).toBeNull();
-    const current = { ...provider, versionAdvisory: { ...advisory, status: "current" as const } };
-    expect(environmentProviderAction(current)).toBeNull();
-    for (const status of ["queued", "running"] as const) {
-      const updateState = {
-        status,
-        startedAt: null,
-        finishedAt: null,
-        message: null,
-        output: null,
-      };
-      expect(environmentProviderAction({ ...provider, updateState })).toBeNull();
-      expect(environmentProviderAction({ ...broken, updateState })).toBeNull();
-    }
-  });
+          true,
+        ),
+      ).toBe(expected);
+    },
+  );
 });
 
 describe("environment release checks", () => {
   const signal = new AbortController().signal;
+  const feed = (...tags: ReadonlyArray<string>) =>
+    new Response(
+      `<feed><id>tag:github.com,2008:https://github.com/aislopware/onicode/releases</id>${tags
+        .map((tag) => `<entry><id>tag:github.com,2008:Repository/1/${tag}</id></entry>`)
+        .join("")}</feed>`,
+    );
 
-  it("offers the latest release when it is newer than the host", async () => {
+  it("keeps nightly and preview hosts on their channel without using the anonymous API quota", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) =>
-        url === "https://github.com/aislopware/onicode/releases/latest"
-          ? Response.json({ tag_name: "v1.0.1" })
+        url === "https://github.com/aislopware/onicode/releases.atom"
+          ? feed(
+              "desktop-preview",
+              "v1.0.0-preview.20260924.3",
+              "v1.0.0-nightly.20260924.2",
+              "v1.0.0",
+              "v1.0.0-nightly.20260923.1",
+            )
           : new Response(null, { status: 403 }),
       ),
     );
-    expect(await findEnvironmentUpdate("1.0.0", signal)).toBe("1.0.1");
-    expect(await findEnvironmentUpdate("1.0.1", signal)).toBeNull();
+    expect(await findEnvironmentUpdate("1.0.0-nightly.20260923.1", signal)).toBe(
+      "1.0.0-nightly.20260924.2",
+    );
+    expect(await findEnvironmentUpdate("1.0.0-nightly.20260924.2", signal)).toBeNull();
+    expect(await findEnvironmentUpdate("1.0.0-preview.20260923.1", signal)).toBe(
+      "1.0.0-preview.20260924.3",
+    );
+    expect(await findEnvironmentUpdate("1.0.0-preview.20260925.1", signal)).toBeNull();
   });
 });

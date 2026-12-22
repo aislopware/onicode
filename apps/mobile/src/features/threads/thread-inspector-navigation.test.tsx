@@ -28,7 +28,11 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
-import { fileReturnToThreadAction, useOpenThreadInspector } from "./thread-inspector-navigation";
+import {
+  fileReturnToThread,
+  useOpenThreadInspector,
+  useReturnToThread,
+} from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const requireNavigation = NodeModule.createRequire(
@@ -78,14 +82,17 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
   let openInspector: ReturnType<typeof useOpenThreadInspector>;
   let openLinkedThread: ReturnType<typeof useOpenLinkedThread>;
   let openLinkedThreadRead: ReturnType<typeof useOpenLinkedThreadRead>;
+  let returnToThread: ReturnType<typeof useReturnToThread>;
   function Probe() {
     const open = useOpenThreadInspector();
     const openLinked = useOpenLinkedThread();
     const openLinkedRead = useOpenLinkedThreadRead();
+    const returnTo = useReturnToThread();
     useLayoutEffect(() => {
       openInspector = open;
       openLinkedThread = openLinked;
       openLinkedThreadRead = openLinkedRead;
+      returnToThread = returnTo;
     });
     return null;
   }
@@ -110,6 +117,9 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
     },
     openLinkedRead(...input: Parameters<typeof openLinkedThreadRead>) {
       act(() => openLinkedThreadRead(...input));
+    },
+    returnTo(thread: Parameters<typeof returnToThread>[0]) {
+      act(() => returnToThread(thread));
     },
     [Symbol.dispose]() {
       act(() => root.unmount());
@@ -138,24 +148,29 @@ it("opens a subagent from the Agents sheet without replacing the parent thread",
   });
 });
 
-it("returns from a delegate file to the original split in one action", () => {
-  using screen = setup(false);
-  const child = { ...screen.source, threadId: "child" };
-  expect(screen.open({ type: "thread", ...child })).toBe(true);
-  const split = screen.state;
-  for (const path of [["docs"], ["docs", "README.md"]]) {
-    screen.dispatch(StackActions.push("ThreadFile", { ...child, path }));
-  }
-  const { action, returnsToSplit } = fileReturnToThreadAction(screen.state, child);
-  // The text-selection guard swallows POP, so Return to chat must not be one.
-  expect(action.type).toBe("POP_TO");
-  expect(returnsToSplit).toBe(true);
-  screen.dispatch(action);
-  expect(screen.state.routes).toEqual(split.routes);
-  expect(screen.state.index).toBe(split.index);
-});
+it.each(["main chat", "parent chat", "delegate"])(
+  "returns from a file opened in the %s to the original chat in one action",
+  (origin) => {
+    using screen = setup(false);
+    const child = { ...screen.source, threadId: "child" };
+    if (origin !== "main chat") expect(screen.open({ type: "thread", ...child })).toBe(true);
+    const thread = origin === "delegate" ? child : screen.source;
+    const before = screen.state;
+    const paths = origin === "delegate" ? [["docs"], ["docs", "README.md"]] : [["README.md"]];
+    for (const path of paths) {
+      screen.dispatch(StackActions.push("ThreadFile", { ...thread, path }));
+    }
+    const { action, revealInspector } = fileReturnToThread(screen.state, thread);
+    expect(revealInspector).toBe(origin === "delegate");
+    // The text-selection guard swallows POP, so Return to chat must not be one.
+    expect(action.type).toBe("POP_TO");
+    screen.dispatch(action);
+    expect(screen.state.routes).toEqual(before.routes);
+    expect(screen.state.index).toBe(before.index);
+  },
+);
 
-it.each(["parent", "other environment", "maximized delegate"])(
+it.each(["other environment", "maximized delegate"])(
   "keeps the existing return-to-chat behavior for a file from the %s",
   (origin) => {
     using screen = setup(false);
@@ -164,32 +179,18 @@ it.each(["parent", "other environment", "maximized delegate"])(
     if (origin === "maximized delegate") {
       screen.dispatch(StackActions.push("ThreadInspectorFullscreen", child));
     }
-    const thread =
-      origin === "parent"
-        ? screen.source
-        : origin === "other environment"
-          ? { ...child, environmentId: "other" }
-          : child;
+    const thread = origin === "other environment" ? { ...child, environmentId: "other" } : child;
     const before = screen.state.routes;
     screen.dispatch(StackActions.push("ThreadFile", { ...thread, path: ["README.md"] }));
-    const { action, returnsToSplit } = fileReturnToThreadAction(screen.state, thread);
-    expect(returnsToSplit).toBe(false);
-    screen.dispatch(action);
-    if (origin === "parent") {
-      // Onicode's returnToThreadAction pops back to the nearest matching Thread rather than stacking it twice.
-      expect(screen.state.routes).toEqual(before);
-    } else {
-      expect(screen.state.routes.slice(0, -1)).toEqual(before);
-      expect(screen.state.routes.at(-1)).toMatchObject({ name: "Thread", params: thread });
-    }
+    screen.dispatch(fileReturnToThread(screen.state, thread).action);
+    expect(screen.state.routes.slice(0, -1)).toEqual(before);
+    expect(screen.state.routes.at(-1)).toMatchObject({ name: "Thread", params: thread });
   },
 );
 
 it.each([
   { inspectorSupported: true, fromAgents: false },
-  { inspectorSupported: true, fromAgents: true },
   { inspectorSupported: false, fromAgents: false },
-  { inspectorSupported: false, fromAgents: true },
 ])(
   "opens a linked environment's thread in the inspector where there is one ($inspectorSupported, from Agents $fromAgents)",
   ({ inspectorSupported, fromAgents }) => {
@@ -229,5 +230,24 @@ it.each([
       ...linked,
       title: "Fix the build",
     });
+  },
+);
+
+it.each([{ confirmFrom: "parent", routes: ["Home", "Thread"] }])(
+  "returns from a Git confirmation to the $confirmFrom thread without replacing another",
+  ({ confirmFrom, routes }) => {
+    using screen = setup(false);
+    const inspector = { type: "device", ...screen.source } as const;
+    screen.open(inspector);
+    const thread = { ...screen.source, threadId: confirmFrom };
+    if (confirmFrom !== "parent") screen.dispatch(StackActions.push("ThreadReview", thread));
+    screen.dispatch(StackActions.push("GitConfirm", thread));
+    screen.returnTo(thread);
+    expect(screen.state.routes.map((route) => route.name)).toEqual(routes);
+    expect(screen.state.routes[1]).toMatchObject({
+      key: screen.parentKey,
+      params: { ...screen.source, prompt: "retained prompt", inspector },
+    });
+    expect(screen.state.routes.at(-1)?.params).toMatchObject(thread);
   },
 );

@@ -1,14 +1,13 @@
 import type { DesktopDiscoveredSshHost } from "@onicode/contracts";
 import { resolveEntryType } from "@onicode/shared/directoryEntries";
 
-import * as HostProcess from "@onicode/shared/HostProcess";
-import { windowsEnvironmentVariable } from "@onicode/shared/windowsEnvironmentConfig";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 
 import { SshHostDiscoveryError } from "./errors.ts";
 
@@ -115,6 +114,16 @@ interface IncludePath {
   readonly type: FileSystem.File.Type;
 }
 
+// A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
+function isMissingOrUnreadable(error: PlatformError.PlatformError): boolean {
+  const { reason } = error;
+  return (
+    reason._tag === "NotFound" ||
+    reason._tag === "PermissionDenied" ||
+    (Predicate.hasProperty(reason.cause, "code") && reason.cause.code === "ELOOP")
+  );
+}
+
 const expandGlob = Effect.fnUntraced(function* (
   pattern: string,
 ): Effect.fn.Return<
@@ -137,13 +146,15 @@ const expandGlob = Effect.fnUntraced(function* (
   const matchedPaths: IncludePath[] = [];
   for (const { path: directory, type } of directories) {
     const kind = yield* resolveEntryType(fs, directory, type).pipe(
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+      Effect.catchIf(isMissingOrUnreadable, () => Effect.undefined),
     );
     if (kind !== "Directory") continue;
-    // Like OpenSSH's glob, a wildcard-matched directory we cannot read matches nothing.
+    // Like OpenSSH's glob, a directory we cannot read matches nothing.
     const entries = directoryIsGlob
       ? yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []))
-      : yield* fs.readDirectoryEntries(directory);
+      : yield* fs
+          .readDirectoryEntries(directory)
+          .pipe(Effect.catchIf(isMissingOrUnreadable, () => Effect.succeed([])));
     for (const { name, type } of entries) {
       if (name.startsWith(".") && !basePattern.startsWith(".")) continue;
       if (!matches(name)) continue;
@@ -368,12 +379,15 @@ const readKnownHosts = Effect.fnUntraced(function* (filePath: string) {
 export const discoverSshHosts = Effect.fnUntraced(
   function* (input: { readonly homeDir?: string }) {
     const path = yield* Path.Path;
-    const home = yield* Config.String("HOME").pipe(Config.option);
-    const userProfile =
-      (yield* HostProcess.Platform) === "win32"
-        ? yield* windowsEnvironmentVariable("USERPROFILE")
-        : Option.getOrUndefined(yield* Config.String("USERPROFILE").pipe(Config.option));
-    const homeDir = input?.homeDir ?? Option.getOrUndefined(home) ?? userProfile ?? "";
+    const env = yield* Config.all({
+      home: Config.String("HOME").pipe(Config.option),
+      userProfile: Config.String("USERPROFILE").pipe(Config.option),
+    });
+    const homeDir =
+      input?.homeDir ??
+      Option.getOrUndefined(env.home) ??
+      Option.getOrUndefined(env.userProfile) ??
+      "";
     if (homeDir.trim().length === 0) {
       return [];
     }

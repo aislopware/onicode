@@ -30,21 +30,19 @@ export interface StoryProviderConfig {
     readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
     readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
-  readonly sessionCapabilities?: Partial<
-    Omit<OrchestrationV2ProviderCapabilities, "turns" | "threads" | "sessions">
-  > & {
-    readonly turns?: Partial<OrchestrationV2ProviderCapabilities["turns"]>;
-    readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
-    readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
-  };
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly reportsSteerAcceptance?: boolean;
+  readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
-  readonly continuationKey?: string | (() => string);
+  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
+  /** Sessions offer background compaction; the stub never expects it to be called. */
+  readonly prepareCompaction?: true;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -90,13 +88,8 @@ export const make = (input: {
   const instanceId = ProviderInstanceId.make(input.key);
   const driver = ProviderDriverKind.make(input.config.driver ?? input.key);
   const capabilities = capabilitiesOf(input.config);
-  const sessionCapabilities =
-    input.config.sessionCapabilities === undefined
-      ? capabilities
-      : capabilitiesOf({ capabilities: input.config.sessionCapabilities });
   const providerThreadIdOf = (threadId: ThreadId) =>
     ProviderThreadId.make(`provider-thread:${instanceId}:${threadId}`);
-  let freshNativeSeq = 0;
 
   return {
     instanceId,
@@ -127,11 +120,11 @@ export const make = (input: {
         threadId: providerThread.appThreadId ?? session.threadId,
         providerThreadId: providerThread.id,
       });
+      let freshThreads = 0;
       const newProviderThread = (
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
-        forceNewNativeThread = false,
       ): OrchestrationV2ProviderThread => ({
         id: providerThreadIdOf(threadId),
         driver,
@@ -141,7 +134,7 @@ export const make = (input: {
         ownerNodeId: null,
         nativeThreadRef: {
           driver,
-          nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}${forceNewNativeThread ? `:fresh:${++freshNativeSeq}` : ""}`,
+          nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
           strength: "strong",
         },
         nativeConversationHeadRef: null,
@@ -192,14 +185,22 @@ export const make = (input: {
           status: "ready",
           cwd: session.runtimePolicy.cwd ?? "/story",
           model: session.modelSelection.model,
-          capabilities: sessionCapabilities,
+          capabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
         },
+        prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
+        reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
+          : {}),
+        ...(input.config.hasPendingBackgroundWork === undefined
+          ? {}
+          : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
+        ...(input.config.prepareCompaction === true
+          ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
         events: Stream.fromQueue(events),
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({
@@ -209,7 +210,16 @@ export const make = (input: {
           if (input.config.scriptEnsureThread) {
             yield* calls.suspend("ensureThread", { ...base, threadId });
           }
-          return newProviderThread(threadId, now, null, forceNewNativeThread === true);
+          const thread = newProviderThread(threadId, now, null);
+          return forceNewNativeThread === true && thread.nativeThreadRef !== null
+            ? {
+                ...thread,
+                nativeThreadRef: {
+                  ...thread.nativeThreadRef,
+                  nativeId: `${thread.nativeThreadRef.nativeId}:fresh-${++freshThreads}`,
+                },
+              }
+            : thread;
         }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
@@ -239,6 +249,7 @@ export const make = (input: {
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: turn.message.text,
+            attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
@@ -266,15 +277,10 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              requeuedIfUnread: steer.requeuedIfUnread === true,
               raw: steer,
             })
-            .pipe(
-              Effect.as(
-                sessionCapabilities.turns.activeSteeringConfirmsRead === true
-                  ? ({ awaitsRead: true } as const)
-                  : undefined,
-              ),
-            ),
+            .pipe(Effect.asVoid),
         interruptTurn: (interrupt) =>
           calls
             .suspend("interruptTurn", {

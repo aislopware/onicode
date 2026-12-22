@@ -1,3 +1,5 @@
+import { graphemePrefix } from "@onicode/shared/graphemes";
+
 import type {
   EventId,
   MessageId,
@@ -20,7 +22,6 @@ import type {
 } from "@onicode/contracts";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
-import { graphemeFloor } from "@onicode/shared/String";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
@@ -42,8 +43,7 @@ export function subagentThreadTitle(input: {
   if (detail === undefined) {
     return `${input.parentTitle} subagent ${input.ordinal}`;
   }
-  if (detail.length <= 72) return detail;
-  return `${detail.slice(0, graphemeFloor(detail, 69))}...`;
+  return detail.length <= 72 ? detail : `${graphemePrefix(detail, 69)}...`;
 }
 
 export function makeSubagentChildThread(input: {
@@ -59,11 +59,10 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents.
-  // Nor does a subagent take part in its parent's move, join its group, or inherit cross-driver account routing pins.
+  // Nor does a subagent take part in its parent's move, or join its group.
   const {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
-    accountRouting: _accountRouting,
     group: _group,
     ...inherited
   } = input.parentThread;
@@ -74,7 +73,6 @@ export function makeSubagentChildThread(input: {
     id: input.childThreadId,
     title: input.title,
     titleRegeneration: null,
-    generatedTitle: null,
     titleRenamed: false,
     linkedPullRequest: null,
     pullRequests: [],
@@ -102,6 +100,8 @@ export function makeSubagentChildThread(input: {
     pinnedAt: null,
     pinOrderKey: null,
     autoSettleDisabledAt: null,
+    // A guest link belongs to the thread it was made for.
+    guestShare: null,
     lastVisitedAt: null,
     deletedAt: null,
   };
@@ -217,21 +217,16 @@ export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
   "run_interrupt_result",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
-/** The items that can carry a provider's stop reason for a run. */
-export function subagentStopNoticeIds(runId: OrchestrationV2Run["id"]) {
-  // Codex ends a hook-stopped turn as completed or interrupted, depending on its version.
-  return [
-    derive.runSignalTurnItem({ runId, signal: PROVIDER_STOP_REASON_SIGNAL }),
-    derive.runSignalTurnItem({ runId, signal: "interrupt-result" }),
-  ];
-}
-
 /** The item carrying a provider's stop reason for a run, which its delegated result ends with. */
 export function subagentStopNotice(
   projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
   run: OrchestrationV2Run,
 ) {
-  const ids = subagentStopNoticeIds(run.id);
+  // Codex ends a hook-stopped turn as completed or interrupted, depending on its version.
+  const ids = [
+    derive.runSignalTurnItem({ runId: run.id, signal: PROVIDER_STOP_REASON_SIGNAL }),
+    derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-result" }),
+  ];
   return projection.turnItems.find(
     (
       item,
@@ -505,7 +500,6 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
     readonly completedAt?: DateTime.Utc;
     readonly result?: string | null;
     readonly now: DateTime.Utc;
-    readonly cleanup?: true;
     readonly emitted: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly allocateEventId: () => Effect.Effect<EventId, E>;
   }) {
@@ -521,7 +515,6 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
       ...(subagent.runId === null ? {} : { runId: subagent.runId }),
       nodeId: subagentId,
       providerInstanceId: subagent.providerInstanceId,
-      ...(input.cleanup === undefined ? {} : { cleanup: input.cleanup }),
       occurredAt: now,
     };
     const events: Array<OrchestrationV2DomainEvent> = [];
@@ -601,7 +594,6 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
   readonly status: "completed" | "failed" | "interrupted" | "cancelled";
   readonly completedAt?: DateTime.Utc;
   readonly now: DateTime.Utc;
-  readonly cleanup?: true;
   readonly emitted: ReadonlyArray<OrchestrationV2DomainEvent>;
   readonly allocateEventId: () => Effect.Effect<EventId, E>;
 }) {
@@ -612,7 +604,6 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
   const scope = {
     threadId: input.threadId,
     providerInstanceId: input.providerInstanceId,
-    ...(input.cleanup === undefined ? {} : { cleanup: input.cleanup }),
     occurredAt: now,
   };
   const events: Array<OrchestrationV2DomainEvent> = [];

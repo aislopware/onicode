@@ -9,6 +9,7 @@ import {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  sideChatContextThreadId,
   ThreadGroup,
   ThreadId,
 } from "@onicode/contracts";
@@ -95,16 +96,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             : "A subagent cannot start a side chat.",
         });
       }
-      const move = input.sourceProjection.thread.handoff;
-      if (move?.state === "pending" || move?.state === "departing") {
-        return yield* new ThreadForkPlanError({
-          sourceThreadId: input.sourceProjection.thread.id,
-          targetThreadId: input.targetThreadId,
-          cause: `This thread is moving to ${move.label}. ${
-            input.sideChat ? "Start the side chat" : "Fork it"
-          } once the move ends.`,
-        });
-      }
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,
@@ -118,31 +109,36 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
         handoff: _handoff,
+        movedSubagentBranches: _movedSubagentBranches,
+        // The source's rewind is not the fork's to wait on.
+        rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
         ...inherited
       } = input.sourceProjection.thread;
+      const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
-        // PR context follows the conversation; watching remains the source thread's responsibility.
+        // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
-          ({ watch: _watch, ...link }) => link,
+          ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>
+            link,
         ),
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
-        // The source's title job and rename stay with the source thread. A client's fork title is
-        // a placeholder for its first message; an agent's, such as an MCP fork's, is chosen.
+        // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
-        generatedTitle: null,
-        titleRenamed: input.title !== undefined && input.createdBy === "agent",
+        lastTitleRegeneration: null,
+        titleRenamed: false,
         activeProviderThreadId: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
           relationshipToParent: "fork",
-          rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
+          rootThreadId: sourceLineage.rootThreadId,
+          ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
           ...(input.sideChat ? { sideChat: true } : {}),
         },
         forkedFrom:
@@ -154,14 +150,20 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         archivedAt: null,
         settledOverride: null,
         settledAt: null,
+        unsettledAt: null,
         snoozedUntil: null,
         snoozedAt: null,
         lastSnoozeWakeAt: null,
+        limitRecovery: null,
+        rollbackFailure: null,
+        rollbackUnrestored: null,
         pinnedAt: null,
         pinOrderKey: null,
         activeOrderKey: null,
         activeOrderAt: null,
         autoSettleDisabledAt: null,
+        // A guest link belongs to the thread it was made for.
+        guestShare: null,
         lastVisitedAt: null,
         // A fork is a new thread; it does not inherit how often the source was opened.
         opens: null,

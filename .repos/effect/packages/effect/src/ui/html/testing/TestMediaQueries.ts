@@ -43,7 +43,7 @@
  * }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestMediaQueries.layer)), Effect.scoped, Effect.runPromise)
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Context from "../../../Context.ts"
@@ -54,7 +54,7 @@ import * as HtmlSubscription from "../HtmlSubscription.ts"
 /**
  * Controls the fake media query source.
  *
- * @stability experimental
+ * @stability unstable
  * @category services
  * @since 4.2.0
  */
@@ -70,7 +70,7 @@ export interface TestMediaQueries {
 /**
  * The `TestMediaQueries` service.
  *
- * @stability experimental
+ * @stability unstable
  * @category services
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ interface Entry {
  * Makes a fake source and its control, with every query initially `false`.
  * `layer` provides a new one per build.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -123,7 +123,7 @@ export const make = (): HtmlSubscription.MediaQueries & TestMediaQueries => {
  * Provides a fake `HtmlSubscription.MediaQueries` with its control,
  * `TestMediaQueries`.
  *
- * @stability experimental
+ * @stability unstable
  * @category layers
  * @since 4.2.0
  */
@@ -140,7 +140,7 @@ export const layer: Layer.Layer<TestMediaQueries> = Layer.effectContext(
  * Sets whether `query` matches through the fake, notifying listeners when the
  * value changes.
  *
- * @stability experimental
+ * @stability unstable
  * @category testing
  * @since 4.2.0
  */

@@ -1,52 +1,48 @@
-import { expect, it, vi } from "vite-plus/test";
+import { useRef, useState } from "react";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
-import "~/index.css";
-import { act, render } from "../../../test/render";
-import { ComposerCommandMenu, type ComposerCommandItem } from "./ComposerCommandMenu";
+import { render } from "../../../test/render";
+import { ComposerCommandMenu } from "./ComposerCommandMenu";
 
-const items: ComposerCommandItem[] = Array.from({ length: 12 }, (_, index) => ({
-  id: `command-${index}`,
-  type: "slash-command",
-  command: "clear",
-  label: `/command-${index}`,
-  description: "Description",
-}));
+const UNAVAILABLE = "Pull requests are not available for this project.";
 
-it("keeps the list still for a row the pointer highlights and scrolls to one the keyboard reaches", async () => {
-  const onHighlight = vi.fn();
-  const menu = (activeItemId: string | null) => (
-    <div data-scroller style={{ height: 60, overflow: "auto" }}>
-      <ComposerCommandMenu
-        listId="suggestions"
-        items={items}
-        resolvedTheme="light"
-        isLoading={false}
-        triggerKind="slash-command"
-        activeItemId={activeItemId}
-        onHighlightedItemChange={onHighlight}
-        onSelect={vi.fn()}
-      />
+function Composer() {
+  const composerFormRef = useRef<HTMLFormElement>(null);
+  const [open, setOpen] = useState(true);
+  return (
+    <div>
+      <button type="button">Conversation</button>
+      <form ref={composerFormRef}>
+        <textarea aria-label="Message" defaultValue="#" />
+      </form>
+      {open && (
+        <ComposerCommandMenu
+          listId="composer-suggestions"
+          composerFormRef={composerFormRef}
+          items={[]}
+          resolvedTheme="light"
+          isLoading={false}
+          triggerKind="pull-request"
+          emptyStateText={UNAVAILABLE}
+          activeItemId={null}
+          onHighlightedItemChange={() => {}}
+          onSelect={() => {}}
+          onDismiss={() => setOpen(false)}
+        />
+      )}
     </div>
   );
-  await using screen = await render(menu(null));
-  const scroller = screen.container.querySelector<HTMLElement>("[data-scroller]")!;
-  const row = (index: number) =>
-    scroller.querySelector<HTMLElement>(`[data-composer-item-id="command-${index}"]`)!;
-  const edge = scroller.getBoundingClientRect().bottom;
-  const cutOff = items.findIndex((_, index) => row(index).getBoundingClientRect().bottom > edge);
+}
 
-  await act(() => row(cutOff).dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
-  expect(onHighlight).toHaveBeenLastCalledWith(`command-${cutOff}`);
-  await screen.rerender(menu(`command-${cutOff}`));
-  expect(scroller.scrollTop).toBe(0);
+it("closes on a click outside the drawer and the composer, and stays open on clicks inside them", async () => {
+  await using _ = await render(<Composer />);
+  const notice = page.getByText(UNAVAILABLE);
 
-  await screen.rerender(menu(`command-${cutOff + 1}`));
-  expect(scroller.scrollTop).toBeGreaterThan(0);
+  await notice.click();
+  await page.getByRole("textbox", { name: "Message" }).click();
+  await expect.element(notice).toBeVisible();
 
-  // The keyboard coming back to the row the pointer highlighted earlier still reveals it.
-  await screen.rerender(menu("command-11"));
-  await screen.rerender(menu(`command-${cutOff}`));
-  expect(row(cutOff).getBoundingClientRect().top).toBeGreaterThanOrEqual(
-    Math.floor(scroller.getBoundingClientRect().top),
-  );
+  await page.getByRole("button", { name: "Conversation" }).click();
+  await expect.element(notice).not.toBeInTheDocument();
 });

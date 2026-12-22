@@ -1,155 +1,31 @@
+import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
+  TurnItemId,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
-import { assert, describe, it } from "vite-plus/test";
 
 import {
   contextBoundaryOrdinal,
-  conversationRuns,
-  scheduledFreshRunOrdinals,
+  providerThreadsRetiredByCompaction,
+  scheduledRunTaskId,
+  turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
-
-type Projection = Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">;
-
-it("reads turn items once however many fresh-session scheduled runs a thread has", () => {
-  const scheduledRuns = 200;
-  const clearOrdinal = 120;
-  // A steer restarted this scheduled run, so the run now names the steer as its message.
-  const steeredOrdinal = 150;
-  const runs = Array.from({ length: scheduledRuns + 1 }, (_, index) => ({
-    id: `run-${index + 1}`,
-    ordinal: index + 1,
-    status: "completed",
-    startedAt: "2026-11-19T00:00:00.000Z",
-    freshContext: true,
-    userMessageId: index + 1 === steeredOrdinal ? "steer" : `message-${index + 1}`,
-  }));
-  const items = [
-    ...runs.map((run) => ({
-      type: "user_message",
-      runId: run.id,
-      ordinal: run.ordinal * 10,
-      messageId: `message-${run.ordinal}`,
-      ...(run.ordinal === clearOrdinal ? {} : { scheduledTaskId: "task-hourly" }),
-    })),
-    {
-      type: "user_message",
-      runId: `run-${steeredOrdinal}`,
-      ordinal: steeredOrdinal * 10 + 1,
-      messageId: "steer",
-    },
-  ];
-  let itemReads = 0;
-  const turnItems = new Proxy(items, {
-    get(target, property, receiver) {
-      if (typeof property === "string" && /^\d+$/.test(property)) itemReads += 1;
-      return Reflect.get(target, property, receiver);
-    },
-  });
-  const projection = { runs, turnItems } as unknown as Projection;
-
-  assert.equal(contextBoundaryOrdinal(projection), clearOrdinal);
-  assert.isAtMost(itemReads, items.length);
-
-  itemReads = 0;
-  const scheduledOrdinals = scheduledFreshRunOrdinals(projection);
-  assert.equal(scheduledOrdinals.size, scheduledRuns);
-  assert.isFalse(scheduledOrdinals.has(clearOrdinal));
-  assert.isTrue(scheduledOrdinals.has(steeredOrdinal));
-  assert.isAtMost(itemReads, items.length);
-
-  // Most threads never start fresh, and their dispatches should not read turn items at all.
-  itemReads = 0;
-  const continuing = {
-    runs: runs.map((run) => ({ ...run, freshContext: false })),
-    turnItems,
-  } as unknown as Projection;
-  assert.equal(contextBoundaryOrdinal(continuing), 0);
-  assert.equal(scheduledFreshRunOrdinals(continuing).size, 0);
-  assert.equal(itemReads, 0);
-});
-
-it("ignores fresh runs that never reached a provider or were rolled back", () => {
-  const run = (ordinal: number, status: string, startedAt: string | null) => ({
-    ordinal,
-    status,
-    startedAt,
-    freshContext: true,
-    userMessageId: `message-${ordinal}`,
-  });
-  const boundary = (runs: ReadonlyArray<ReturnType<typeof run>>) =>
-    contextBoundaryOrdinal({ runs, turnItems: [] } as unknown as Projection);
-
-  assert.equal(boundary([run(2, "cancelled", null)]), 0);
-  assert.equal(boundary([run(2, "rolled_back", null)]), 0);
-  assert.equal(boundary([run(2, "rolled_back", "2026-11-19T00:00:00.000Z")]), 0);
-  assert.equal(boundary([run(2, "completed", "2026-11-19T00:00:00.000Z")]), 2);
-});
-
-it("keeps a scheduled fresh session's conversation to its own runs, its wakes included", () => {
-  const run = (ordinal: number, providerThreadId: string, freshContext = false) => ({
-    id: `run-${ordinal}`,
-    ordinal,
-    status: "completed",
-    startedAt: "2026-11-19T00:00:00.000Z",
-    providerThreadId,
-    userMessageId: `message-${ordinal}`,
-    ...(freshContext ? { freshContext: true } : {}),
-  });
-  const runs = [
-    run(1, "main"),
-    run(2, "main"),
-    run(3, "schedule", true),
-    run(4, "main"),
-    // A background task of the schedule's session settled and woke it.
-    run(5, "schedule"),
-    // A steer moved a later wake to another provider.
-    run(6, "schedule-moved"),
-  ];
-  const turnItems = runs.map((source) => ({
-    type: "user_message",
-    runId: source.id,
-    ordinal: source.ordinal * 10,
-    messageId: source.userMessageId,
-    ...(source.ordinal === 3 ? { scheduledTaskId: "task-hourly" } : {}),
-  }));
-  const providerThreads = [
-    { id: "main", firstRunOrdinal: 1 },
-    { id: "schedule", firstRunOrdinal: 3 },
-    { id: "schedule-moved", firstRunOrdinal: 3 },
-  ];
-  const projection = { runs, turnItems, providerThreads } as unknown as Parameters<
-    typeof conversationRuns
-  >[0];
-  const conversationAt = (ordinal: number) => {
-    const conversation = conversationRuns(
-      projection,
-      projection.runs.find((source) => source.ordinal === ordinal),
-    );
-    return [conversation.boundary, [...conversation.runIds].toSorted()];
-  };
-
-  assert.deepEqual(conversationAt(3), [3, ["run-3"]]);
-  assert.deepEqual(conversationAt(5), [3, ["run-3", "run-5"]]);
-  assert.deepEqual(conversationAt(6), [3, ["run-3", "run-5", "run-6"]]);
-  // The main conversation continues past the schedule from its own start, without its runs.
-  assert.deepEqual(conversationAt(4), [0, ["run-1", "run-2", "run-4"]]);
-  const sideChatView = conversationRuns(projection, projection.runs[3], {
-    withScheduledRuns: true,
-  });
-  assert.deepEqual([...sideChatView.runIds].toSorted(), ["run-1", "run-2", "run-3", "run-4"]);
-});
 
 const now = DateTime.makeUnsafe("2026-12-16T00:00:00.000Z");
 const instanceId = ProviderInstanceId.make("claude");
 
-function makeRun(
+function run(
   ordinal: number,
   status: OrchestrationV2Run["status"],
   freshContext?: boolean,
@@ -177,12 +53,144 @@ function makeRun(
 describe("contextBoundaryOrdinal", () => {
   it("ignores a /clear run that Edit from here rolled back", () => {
     const projection = {
-      runs: [makeRun(1, "rolled_back"), makeRun(2, "rolled_back", true), makeRun(3, "running")],
+      runs: [run(1, "rolled_back"), run(2, "rolled_back", true), run(3, "running")],
       turnItems: [],
-      providerThreads: [],
     };
 
     assert.strictEqual(contextBoundaryOrdinal(projection), 0);
-    assert.strictEqual(conversationRuns(projection, projection.runs[2]).boundary, 0);
+    assert.strictEqual(turnItemsSinceContextBoundary(projection).boundary, 0);
+  });
+});
+
+function prompt(
+  ordinal: number,
+  runId: string | null,
+  messageId: string,
+  scheduledTaskId: string,
+): OrchestrationV2TurnItem {
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    id: TurnItemId.make(`item-${ordinal}`),
+    threadId: ThreadId.make("thread-1"),
+    runId: runId === null ? null : RunId.make(runId),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "user_message",
+    messageId: MessageId.make(messageId),
+    scheduledTaskId: ScheduledTaskId.make(scheduledTaskId),
+    inputIntent: "turn_start",
+    text: "",
+    attachments: [],
+  };
+}
+
+describe("scheduledRunTaskId", () => {
+  it("prefers the run's earliest prompt over a later steering prompt and its userMessageId row", () => {
+    const steered = run(2, "running");
+    const turnItems = [
+      prompt(1, null, "message-2", "task-by-message"),
+      prompt(5, "run-2", "message-2", "task-steering"),
+      prompt(3, "run-2", "message-original", "task-original"),
+    ];
+
+    assert.strictEqual(scheduledRunTaskId(steered, turnItems), "task-original");
+    assert.strictEqual(scheduledRunTaskId(run(3, "running"), turnItems), undefined);
+    assert.strictEqual(
+      scheduledRunTaskId(run(2, "running"), [prompt(1, null, "message-2", "task-by-message")]),
+      "task-by-message",
+    );
+  });
+});
+
+const threadId = ThreadId.make("thread-1");
+const driver = ProviderDriverKind.make("claudeAgent");
+
+function providerThread(
+  id: string,
+  lastRunOrdinal: number | null,
+  nativeId: string | null,
+): OrchestrationV2ProviderThread {
+  return {
+    id: ProviderThreadId.make(id),
+    driver,
+    providerInstanceId: instanceId,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: nativeId === null ? null : { driver, nativeId, strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: lastRunOrdinal,
+    lastRunOrdinal,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function compaction(ordinal: number, providerThreadId: string): OrchestrationV2TurnItem {
+  return {
+    id: TurnItemId.make(`compaction-${ordinal}`),
+    threadId,
+    runId: RunId.make(`run-${ordinal}`),
+    nodeId: null,
+    providerThreadId: ProviderThreadId.make(providerThreadId),
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "compaction",
+    driver,
+  };
+}
+
+describe("providerThreadsRetiredByCompaction", () => {
+  it("retires imported, forked, or turn-0-rewound roots while leaving pending reservations", () => {
+    const imported = providerThread("imported", null, "native-imported");
+    const pending = providerThread("pending", null, null);
+    const active = providerThread("active", 1, "native-active");
+    const retired = providerThreadsRetiredByCompaction(
+      {
+        thread: { id: threadId } as OrchestrationV2ThreadProjection["thread"],
+        providerThreads: [imported, pending, active],
+        runs: [run(1, "completed")],
+        turnItems: [],
+      },
+      [compaction(1, "active")],
+    );
+
+    assert.deepStrictEqual([...retired], [imported.id]);
+  });
+
+  it("keeps imported or forked roots when the compaction was rolled back or in a scheduled fresh run", () => {
+    const imported = providerThread("imported", null, "native-imported");
+    const active = providerThread("active", 2, "native-active");
+    const retired = providerThreadsRetiredByCompaction(
+      {
+        thread: { id: threadId } as OrchestrationV2ThreadProjection["thread"],
+        providerThreads: [imported, active],
+        runs: [run(1, "rolled_back"), run(2, "completed", true)],
+        turnItems: [prompt(2, "run-2", "message-2", "task-build")],
+      },
+      [compaction(1, "active"), compaction(2, "active")],
+    );
+
+    assert.strictEqual(retired.size, 0);
   });
 });

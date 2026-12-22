@@ -1,5 +1,5 @@
 import { listenForImages } from "./openImage.js";
-import { installContainedScroll } from "./scrollIntoView.js";
+import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
 import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
@@ -82,10 +82,11 @@ function reportHeight() {
   let lastHeight;
   function measure() {
     const root = document.documentElement;
+    const boxHeight = root.getBoundingClientRect().height;
+    // scrollHeight is rounded, so alone it can leave the frame a fraction short. Chromium then
+    // gives trackpad swipes to the frame instead of the thread.
     const height = Math.ceil(
-      root.scrollHeight > root.clientHeight
-        ? root.scrollHeight
-        : root.getBoundingClientRect().height,
+      root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, boxHeight) : boxHeight,
     );
     if (height === lastHeight) return;
     lastHeight = height;
@@ -127,7 +128,7 @@ if (sheet) {
     true,
   );
   if (window.parent !== window) {
-    if (containScroll) installContainedScroll();
+    if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
     reportHeight();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();

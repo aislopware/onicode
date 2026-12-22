@@ -1,12 +1,12 @@
 import { RegistryContext, useAtomMount } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAudioPlayerStatus } from "expo-audio";
 import { useGT, useMessages } from "gt-react-native";
-import { use, useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { localAttachmentPreviewAtom } from "../../lib/localAttachmentPreview";
@@ -16,7 +16,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { useRefreshAssetUrlSuccess } from "../../state/assets";
-import { ThreadMediaRetainContext, useThreadMediaVisible } from "./ThreadMarkdownVideo";
+import { ThreadMediaRetainContext, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -57,7 +57,7 @@ function FileCardHeader(props: PreviewProps) {
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {props.sizeBytes !== undefined
-            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, locale, messages) }}`
+            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, messages, locale) }}`
             : gt`Audio`}
         </Text>
       </View>
@@ -387,9 +387,9 @@ function VisibleFilePreview(
 }
 
 export function ThreadInlineFilePreview(props: PreviewProps) {
-  const visible = useThreadMediaVisible();
+  const visible = useContext(ThreadMediaVisibleContext);
   const focused = useIsFocused();
-  const retainRow = use(ThreadMediaRetainContext);
+  const retainRow = useContext(ThreadMediaRetainContext);
   // Unmounting disposes the native player, so a started player stays mounted off-screen
   // (and its feed row out of recycling) until it finishes or fails. Leaving the screen
   // disposes it, so the latch resets too; the feed drops its row pin on blur itself.

@@ -1,4 +1,3 @@
-import type { Marked } from "@onicode/client-runtime/errors";
 import { createCanvasFrameSink } from "@onicode/client-runtime/device/frame";
 import type { DuoControlState } from "@onicode/client-runtime/device/duo-control";
 import {
@@ -9,14 +8,11 @@ import {
 } from "@onicode/client-runtime/device/stream";
 import type { DeviceHubAccess } from "@onicode/client-runtime/state/deviceHubAccess";
 import type { DevicePlatform, EnvironmentId } from "@onicode/contracts";
+import type { M } from "gt-react";
 import { Atom } from "effect/reactivity";
 
-import type { M } from "gt-react";
 import { refreshDeviceHubAccess } from "~/state/device";
 import { deviceStreamScreenAtom } from "./deviceStreamScreen";
-
-// Details stay marked so the view shows them in the current language.
-const keepMarked = ((message: Marked) => message) as unknown as M;
 
 export interface DeviceStreamState {
   readonly status: DeviceStreamStatus;
@@ -48,6 +44,7 @@ export interface DeviceStreamSession {
 }
 
 export interface DeviceStreamKey {
+  readonly resolve: M;
   readonly environmentId: EnvironmentId;
   readonly hostId: string;
   readonly platform: DevicePlatform;
@@ -128,8 +125,7 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
             },
           }),
       },
-      // Details stay marked so the view shows them in the current language.
-      keepMarked,
+      key.resolve,
     );
     session = {
       stream: client,

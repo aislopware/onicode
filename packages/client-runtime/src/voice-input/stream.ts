@@ -13,7 +13,7 @@ import { encodeSpeechPcm16 } from "@onicode/shared/speech";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
-/** Streams PCM chunks in arrival order while the environment acknowledges a small in-flight window. */
+/** Audio stays bounded while the environment acknowledges a small send window. */
 export function openSpeechStream(input: {
   readonly url: string;
   readonly options: SpeechTranscriptionOptions;

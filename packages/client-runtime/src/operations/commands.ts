@@ -33,7 +33,10 @@ import {
   type ThreadToolOverrides,
   type ThreadEnvMode,
   type UploadChatAttachment,
+  type GuestMessageId,
 } from "@onicode/contracts";
+import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import { visibleThreadPullRequests } from "@onicode/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
@@ -46,13 +49,12 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
+  getInitialServerConfig,
   isLostTransportCause,
   request,
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { compareQueuedRuns, getUserQueuedThreadRuns } from "../state/threadWorkflows.ts";
-import { copySorted } from "@onicode/shared/Array";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
 
 interface CommandMetadata {
@@ -243,10 +245,12 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
   readonly resendAfterSocketLoss?: boolean;
   /**
-   * Resends a send whose reply was lost on every new socket until the server answers, for a
-   * caller that cannot otherwise learn whether it landed. Stops when the connection stops trying.
+   * Without a session, waits up to 15 seconds for the next one. Only for a sender that keeps the
+   * text until `onSent` and reports no failure before.
    */
-  readonly resendUntilAnswered?: boolean;
+  readonly waitForSession?: boolean;
+  /** Called when the message leaves. Until then only this client has its text. */
+  readonly onSent?: () => void;
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
@@ -307,16 +311,6 @@ export interface ResumeThreadQueueInput extends ThreadCommandInput {
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
-}
-
-export interface MoveQueuedRunFirstInput extends ThreadCommandInput {
-  readonly runId: RunId;
-  /** The queue's first run as last seen. */
-  readonly beforeRunId: RunId;
-}
-
-export interface SendSteerNowInput extends ThreadCommandInput {
-  readonly messageId: MessageId;
 }
 
 export interface CancelQueuedRunInput extends ThreadCommandInput {
@@ -390,38 +384,52 @@ const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
 // stops a frame that kills the socket from looping.
 const MAX_LOST_TRANSPORT_RESENDS = 2;
 
+// Then the message goes back to its sender, so that a host that is gone does not keep the text.
+const UNSENT_MESSAGE_WAIT = "15 seconds";
+
 // A live socket can still carry a command the host never answers; the heartbeat
 // alone would leave the send pending forever.
 const MESSAGE_DISPATCH_TIMEOUT = "60 seconds";
+
+const nextSession = (
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+  previous: Option.Option<RpcSession>,
+) =>
+  Effect.raceFirst(
+    SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.filter(
+        (session) =>
+          Option.isSome(session) && !(Option.isSome(previous) && session.value === previous.value),
+      ),
+      Stream.runHead,
+    ),
+    SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
+      Stream.runHead,
+      Effect.as(Option.none()),
+    ),
+  );
+
+const awaitSession = Effect.fn("EnvironmentCommands.awaitSession")(function* () {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  if (Option.isNone(yield* SubscriptionRef.get(supervisor.session)))
+    yield* nextSession(supervisor, Option.none()).pipe(Effect.timeoutOption(UNSENT_MESSAGE_WAIT));
+  return yield* currentSession();
+});
 
 const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
   A,
   E,
   R,
->(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
+>(attempt: Effect.Effect<A, E, R>) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
-    if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
-    const replacement = yield* Effect.raceAllFirst([
-      SubscriptionRef.changes(supervisor.session).pipe(
-        Stream.filter(
-          (session) =>
-            Option.isSome(session) &&
-            !(Option.isSome(attemptSession) && session.value === attemptSession.value),
-        ),
-        Stream.runHead,
-      ),
-      SubscriptionRef.changes(supervisor.state).pipe(
-        Stream.filter((state) => state.phase === "available" || state.phase === "blocked"),
-        Stream.runHead,
-        Effect.as(Option.none()),
-      ),
-      // A route edit or re-pair replaces the supervisor; this one never reconnects.
-      supervisor.closed.pipe(Effect.as(Option.none())),
-    ]);
+    if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
+      return yield* exit;
+    const replacement = yield* nextSession(supervisor, attemptSession);
     if (Option.isNone(replacement)) return yield* exit;
   }
 });
@@ -430,7 +438,6 @@ export { resendAfterSocketLoss };
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
   resend: boolean,
-  maxResends?: number,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const attempt = dispatch(command).pipe(
@@ -440,6 +447,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         Effect.fail(
           new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
+            outcomeUnknown: true,
             ...translatableMessage(
               msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
             ),
@@ -447,7 +455,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         ),
     }),
   );
-  return yield* resend ? resendAfterSocketLoss(attempt, maxResends) : attempt;
+  return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
 });
 
 const getProjection = (
@@ -459,6 +467,22 @@ const getProjection = (
     acceptPrunedOffWindowMessages: true,
     ...options,
   });
+
+// A dispatch uses the mode at commit time. Replaying after a lost reply could start a
+// new run under permissions another client raised, so recovery only reads the original run.
+export const confirmSideChatTurn = Effect.fn("EnvironmentCommands.confirmSideChatTurn")(
+  function* (input: { readonly threadId: ThreadId; readonly messageId: MessageId }) {
+    const { thread, runs } = yield* getProjection(input.threadId, { fields: ["runs"] }).pipe(
+      Effect.timeout(2_000),
+    );
+    return (
+      thread.id === input.threadId &&
+      thread.archivedAt === null &&
+      thread.deletedAt === null &&
+      runs.some((run) => run.userMessageId === input.messageId)
+    );
+  },
+);
 
 const persistAttachments = Effect.fn("EnvironmentCommands.persistAttachments")(function* (
   threadId: ThreadId,
@@ -608,7 +632,13 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
 });
 
 function simpleThreadCommand(
-  type: "thread.archive" | "thread.unarchive" | "thread.settle" | "thread.pin" | "thread.unpin",
+  type:
+    | "thread.archive"
+    | "thread.unarchive"
+    | "thread.settle"
+    | "thread.pin"
+    | "thread.unpin"
+    | "thread.guest-share.close",
   input: ThreadCommandInput,
 ) {
   return allocateCommandId(input).pipe(
@@ -624,6 +654,45 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
+  });
+});
+
+export type CloseGuestShareInput = ThreadCommandInput;
+export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(function* (
+  input: CloseGuestShareInput,
+) {
+  return yield* simpleThreadCommand("thread.guest-share.close", input);
+});
+
+export interface ResolveGuestMessageInput extends ThreadCommandInput {
+  readonly guestMessageId: GuestMessageId;
+  readonly decision: "send" | "dismiss";
+  readonly creationSource?: "web" | "mobile";
+}
+/** Send runs the guest's text as a normal turn; the server supplies the text, not the client. */
+export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMessage")(function* (
+  input: ResolveGuestMessageInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  if (input.decision === "dismiss") {
+    return yield* dispatch({
+      type: "thread.guest-message.dismiss",
+      commandId,
+      threadId: input.threadId,
+      guestMessageId: input.guestMessageId,
+    });
+  }
+  return yield* dispatch({
+    type: "message.dispatch",
+    commandId,
+    threadId: input.threadId,
+    messageId: MessageId.make(commandId),
+    guestMessageId: input.guestMessageId,
+    text: "",
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
   });
 });
 
@@ -851,6 +920,7 @@ const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,
 ) {
+  if (input.waitForSession) yield* awaitSession();
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,
@@ -863,7 +933,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const resend = input.resendAfterSocketLoss ?? true;
-  const maxResends = input.resendUntilAnswered ? Infinity : undefined;
+  input.onSent?.();
   const bootstrap = input.bootstrap?.createThread;
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
@@ -924,7 +994,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
       },
     });
-    return yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
+    return yield* resend ? resendAfterSocketLoss(launch) : launch;
   }
 
   const requestedMode = input.dispatchMode ?? "auto";
@@ -961,7 +1031,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         dispatchMode: { type: "start_immediately" },
       },
       resend,
-      maxResends,
     );
   }
 
@@ -994,7 +1063,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       dispatchMode,
     },
     resend,
-    maxResends,
   );
 });
 
@@ -1033,16 +1101,62 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     }
   }
   // A run named by the caller belongs to the parent, not the rerouted child.
-  const runId =
+  let runId =
     threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
   if (runId === undefined) {
-    // A paginated projection can omit commands still running from earlier turns.
-    return yield* dispatch({
-      type: "thread.stop",
-      commandId: yield* allocateCommandId(input),
-      threadId,
-    });
+    const config = yield* getInitialServerConfig();
+    if (config.environment.capabilities.threadStop === true) {
+      // A paginated projection can omit commands still running from earlier turns.
+      return yield* dispatch({
+        type: "thread.stop",
+        commandId: yield* allocateCommandId(input),
+        threadId,
+      });
+    }
   }
+  if (runId === undefined) {
+    const projection = yield* getProjection(threadId, {
+      fields: ["runs", "providerThreads", "turnItems"],
+    });
+    runId = projection.runs.findLast(
+      (run) =>
+        run.status === "preparing" ||
+        run.status === "starting" ||
+        run.status === "running" ||
+        run.status === "waiting",
+    )?.id;
+    if (runId === undefined) {
+      const latestRun = projection.runs.at(-1);
+      if (
+        derivePendingBackgroundWork({
+          latestRun,
+          providerThreads: projection.providerThreads,
+          turnItems: projection.turnItems,
+          activeProviderThreadId: projection.thread.activeProviderThreadId,
+          runs: projection.runs,
+        }).length > 0
+      ) {
+        runId = latestRun?.id;
+      }
+    }
+    if (runId === undefined) {
+      let result = { sequence: 0 };
+      for (const link of visibleThreadPullRequests(projection.thread.pullRequests ?? [])) {
+        if (link.watch === undefined) continue;
+        result = yield* dispatch({
+          type: "thread.pull-request.watch",
+          commandId: yield* allocateCommandId(result.sequence === 0 ? input : {}),
+          threadId,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          watching: false,
+        });
+      }
+      return result;
+    }
+  }
+  if (runId === undefined) return { sequence: 0 };
   return yield* dispatch({
     type: "run.interrupt",
     commandId: yield* allocateCommandId(input),
@@ -1135,22 +1249,6 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     });
   },
 );
-
-export interface StopCodeExecInput extends ThreadCommandInput {
-  readonly execId: string;
-}
-
-/** Ends one background script from its timeline item; other scripts keep running. */
-export const stopCodeExec = Effect.fn("EnvironmentCommands.stopCodeExec")(function* (
-  input: StopCodeExecInput,
-) {
-  return yield* dispatch({
-    type: "code-exec.stop",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    execId: input.execId,
-  });
-});
 
 export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSession")(function* (
   input: StopThreadSessionInput,
@@ -1247,54 +1345,6 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
       threadId: input.threadId,
       queuedRunId: input.queuedRunId,
       targetRunId: input.targetRunId,
-    }),
-  );
-});
-
-export const moveQueuedRunFirst = Effect.fn("EnvironmentCommands.moveQueuedRunFirst")(function* (
-  input: MoveQueuedRunFirstInput,
-) {
-  const reorder = (commandId: CommandId, beforeRunId: RunId) =>
-    dispatch({
-      type: "queued-run.reorder",
-      commandId,
-      threadId: input.threadId,
-      runId: input.runId,
-      beforeRunId,
-    });
-  return yield* reorder(yield* allocateCommandId(input), input.beforeRunId).pipe(
-    // The first run can start between the tap and the command, which leaves this one first
-    // or puts a newer run first, which this one then goes before. Current servers place it first
-    // themselves; older ones refuse the started target.
-    Effect.catchTags({
-      OrchestrationV2DispatchCommandError: (error) =>
-        getProjection(input.threadId).pipe(
-          Effect.mapError(() => error),
-          Effect.flatMap((projection) => {
-            const queued = getUserQueuedThreadRuns(projection);
-            const first = copySorted(queued, compareQueuedRuns)[0];
-            if (!queued.some((run) => run.id === input.runId) || first?.id === input.runId) {
-              return Effect.void;
-            }
-            if (first === undefined || first.id === input.beforeRunId) return Effect.fail(error);
-            return allocateCommandId({}).pipe(
-              Effect.flatMap((commandId) => reorder(commandId, first.id)),
-            );
-          }),
-        ),
-    }),
-  );
-});
-
-export const sendSteerNow = Effect.fn("EnvironmentCommands.sendSteerNow")(function* (
-  input: SendSteerNowInput,
-) {
-  return yield* resendAfterSocketLoss(
-    dispatch({
-      type: "steer.send-now",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      messageId: input.messageId,
     }),
   );
 });

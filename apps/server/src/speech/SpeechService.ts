@@ -8,6 +8,7 @@ import {
   type SpeechModelUnloadTimeout,
   type SpeechTranscriptionOptions,
 } from "@onicode/contracts";
+import { makeVoiceDecoder } from "@onicode/shared/m4a";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { speechPcm16ToFloat32 } from "@onicode/shared/speech";
 import * as Cause from "effect/Cause";
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -46,11 +48,6 @@ import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
-const SPEECH_SAMPLE_RATE = 16_000;
-// Bound PCM retained for in-stream Auto->CPU replay so long sessions cannot grow memory
-// unboundedly or replay more audio than fits inside the 2-minute stream response timeout.
-export const MAX_STREAM_CPU_RECOVERY_BYTES =
-  SPEECH_SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT * 60;
 
 export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAudioError>()(
   "SpeechInvalidAudioError",
@@ -188,9 +185,9 @@ export class SpeechService extends Context.Service<
     readonly prepareModel: Effect.Effect<void, SpeechError>;
     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
-      pcmBytes: Uint8Array,
+      audioBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
-      encoding?: SpeechAudioEncoding,
+      encoding?: SpeechAudioEncoding | "m4a",
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -228,6 +225,7 @@ const make = Effect.gen(function* () {
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
   const nativeRuntime = yield* NativeSpeechRuntime;
+  const decodeVoice = yield* makeVoiceDecoder;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -724,29 +722,39 @@ const make = Effect.gen(function* () {
   });
 
   const transcribe: SpeechService["Service"]["transcribe"] = Effect.fn("SpeechService.transcribe")(
-    function* (pcmBytes, options, encoding = "float32") {
+    function* (audioBytes, options, encoding = "float32") {
       const settings = yield* readSettings("transcription");
       return yield* exclusive(
         "transcription",
         Effect.gen(function* () {
           yield* requireSupported;
+          const definition = selectedModel(settings);
+          const [modelPath, installedVadPath] = yield* Effect.all(
+            [installedModelPath(definition), store.installedPath(SILERO_VAD)],
+            { concurrency: "unbounded" },
+          );
+          // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+          const samples =
+            encoding === "m4a"
+              ? yield* decodeVoice(audioBytes, 512 * 1024 * 1024)
+              : Option.some(audioBytes);
+          if (Option.isNone(samples))
+            return yield* new SpeechInvalidAudioError({
+              byteLength: audioBytes.byteLength,
+              message: "Invalid M4A audio.",
+            });
           const pcm = yield* Effect.try({
-            try: () => decodeSpeechPcm(pcmBytes, encoding),
+            try: () => decodeSpeechPcm(samples.value, encoding === "m4a" ? "pcm16" : encoding),
             catch: (cause) => speechError("transcription", cause),
           });
           if (pcm.length === 0) return "";
           activeTranscriptions += 1;
           return yield* Effect.gen(function* () {
-            const definition = selectedModel(settings);
             const language = effectiveSpeechLanguage(definition, options.speechLanguage);
             const translateToEnglish =
               options.speechTranslateToEnglish &&
               definition.supportsTranslation &&
               language !== "en";
-            const [modelPath, installedVadPath] = yield* Effect.all(
-              [installedModelPath(definition), store.installedPath(SILERO_VAD)],
-              { concurrency: "unbounded" },
-            );
             const loaded = yield* Effect.tryPromise({
               try: (signal) =>
                 loadModel(
@@ -853,15 +861,6 @@ const make = Effect.gen(function* () {
     let closed = false;
     let started = false;
     let loaded: LoadedModel | undefined;
-    // Retain up to MAX_STREAM_CPU_RECOVERY_BYTES while Auto-placed GPU can still recover on CPU.
-    const received: Float32Array[] = [];
-    let receivedBytes = 0;
-    let replayable = false;
-    const clearReplayBuffer = () => {
-      replayable = false;
-      received.length = 0;
-      receivedBytes = 0;
-    };
     yield* Effect.acquireRelease(
       Effect.suspend(() => {
         if (closing || activeOperation) return Effect.fail(new SpeechBusyError({ operation }));
@@ -881,7 +880,6 @@ const make = Effect.gen(function* () {
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         closed = true;
-        clearReplayBuffer();
         if (!finished) {
           const dispose = Effect.promise(async () => {
             controller.abort();
@@ -924,7 +922,6 @@ const make = Effect.gen(function* () {
     // (sent with nearly every recording) are not worth a second decode.
     const finalPass = () =>
       streamModel.supportsStreaming && streamModel.supportsVocabulary && customWords.length > 0;
-    let retainedForFinalPass = finalPass();
     const finalVadPath = finalPass()
       ? yield* silenceModelPath(streamModel, options, false)
       : undefined;
@@ -950,20 +947,16 @@ const make = Effect.gen(function* () {
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
       started = true;
     };
-    replayable = canRetryOnCpu(settings.speechAcceleration, streamModel);
+    // Audio already fed is kept only for the final pass or while a CPU restart is still possible.
+    const received: Float32Array[] = [];
     let retriedOnCpu = false;
+    const shouldRetainForRetry = () =>
+      !retriedOnCpu && canRetryOnCpu(settings.speechAcceleration, streamModel);
     const recoverOnCpu = async (cause: unknown) => {
       started = false;
-      if (closed || signal.aborted || retriedOnCpu || !replayable) throw cause;
+      if (closed || signal.aborted || retriedOnCpu) throw cause;
       if (!canRetryOnCpu(settings.speechAcceleration, streamModel)) throw cause;
       retriedOnCpu = true;
-      const keepForFinalPass = finalPass() && retainedForFinalPass;
-      const replay = keepForFinalPass ? [...received] : received.splice(0);
-      if (keepForFinalPass) {
-        replayable = false;
-      } else {
-        clearReplayBuffer();
-      }
       forgetModel(streamModel);
       await streamModel.dispose();
       if (closed || signal.aborted) throw cause;
@@ -972,6 +965,7 @@ const make = Effect.gen(function* () {
       loaded = streamModel;
       await beginStream();
       let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
+      const replay = finalPass() ? [...received] : received.splice(0, received.length);
       for (const chunk of replay) {
         if (closed || signal.aborted) throw new Error("Speech stream is closed.");
         update = await streamModel.feed(chunk);
@@ -1011,15 +1005,7 @@ const make = Effect.gen(function* () {
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
-          if (replayable || retainedForFinalPass) {
-            if (receivedBytes + pcm.byteLength <= MAX_STREAM_CPU_RECOVERY_BYTES) {
-              received.push(pcm);
-              receivedBytes += pcm.byteLength;
-            } else {
-              clearReplayBuffer();
-              retainedForFinalPass = false;
-            }
-          }
+          if (finalPass() || shouldRetainForRetry()) received.push(pcm);
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {
             update = await streamModel.feed(pcm);
@@ -1060,7 +1046,7 @@ const make = Effect.gen(function* () {
           started = false;
           throw cause;
         }
-        if (text && finalPass() && retainedForFinalPass && received.length > 0) {
+        if (text && finalPass()) {
           const recording = new Float32Array(
             received.reduce((sum, chunk) => sum + chunk.length, 0),
           );
@@ -1082,7 +1068,6 @@ const make = Effect.gen(function* () {
             );
         }
         finished = true;
-        clearReplayBuffer();
         return correct(text);
       }).pipe(
         Effect.flatMap((text) =>

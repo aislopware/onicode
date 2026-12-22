@@ -14,7 +14,7 @@ export function holdBrowserTraceUploads() {
   return () => appAtomRegistry.set(syncingViews, appAtomRegistry.get(syncingViews) - 1);
 }
 
-const fallbackPolicy = { gzip: true, sampleRoutineSpans: false };
+const legacyPolicy = { gzip: false, sampleRoutineSpans: false };
 
 export const browserTraceUploadAtom = Atom.make((get) => {
   const id = get(primaryEnvironmentIdAtom);
@@ -28,5 +28,5 @@ export const browserTraceUploadAtom = Atom.make((get) => {
     Option.isNone(get(environmentShell.stateValueAtom(id)).error)
   )
     return null;
-  return config.observability.browserTraceUpload ?? fallbackPolicy;
+  return config.observability.browserTraceUpload ?? legacyPolicy;
 }).pipe(Atom.withLabel("web-browser-trace-upload"));

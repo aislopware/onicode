@@ -1,6 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { Button } from "../../../components/ui/Button";
@@ -47,7 +46,6 @@ const retainedCommitDraftAtom = Atom.make<
 export function GitCommitSheet(props: GitCommitSheetProps) {
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gt = useGT();
-  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const { selectedThread } = useThreadSelection();
   const threadWorktree = useSelectedThreadWorktree();
@@ -218,12 +216,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         </Text>
       ) : null}
       <View className="gap-2">
-        {/* The input reads its own label; this one is for sighted users. */}
-        <Text
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          className="text-sm font-oni-medium text-foreground"
-        >
+        <Text className="text-sm font-oni-medium text-foreground">
           <T>Commit message</T>
         </Text>
         <TextInput
@@ -249,8 +242,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               <Text className="text-xs text-foreground-muted">
                 <T>
                   <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
-                  <Var>{formatDiffCount(selectedInsertions, locale)}</Var> −
-                  <Var>{formatDiffCount(selectedDeletions, locale)}</Var>
+                  <Var>{formatDiffCount(selectedInsertions)}</Var> −
+                  <Var>{formatDiffCount(selectedDeletions)}</Var>
                 </T>
               </Text>
             ) : null}
@@ -352,10 +345,10 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                 </View>
                 <View className="flex-row gap-2">
                   <Text className="text-xs text-adaptive-emerald-700-300">
-                    +{formatDiffCount(file.insertions, locale)}
+                    +{formatDiffCount(file.insertions)}
                   </Text>
                   <Text className="text-xs text-adaptive-rose-700-300">
-                    −{formatDiffCount(file.deletions, locale)}
+                    −{formatDiffCount(file.deletions)}
                   </Text>
                 </View>
               </Pressable>

@@ -40,7 +40,7 @@ test(
         throw error;
       return onicode.thread(input);
     });
-    await onicode.open(thread);
+    await onicode.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Push", { exact: true }).tap();
     const confirm = screen.getByRole("button", "Push to main", { exact: true });

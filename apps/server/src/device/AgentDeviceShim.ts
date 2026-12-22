@@ -4,6 +4,7 @@ import { resolveNodeExecutable } from "@onicode/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { rawAsset } from "../rawAsset.ts";
 
 const SHIM_DIR = "device/bin";
 const TARGETS_DIR = "device/targets";
@@ -166,6 +167,8 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--wait",
 ];
 
+const launcherTemplate = rawAsset("device/agentDeviceLauncher.raw.mjs");
+
 // Help gets no bound flags (agent-device reads --config even for help); only args before `--` are flags.
 // agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
 // replace Onicode's connection; device status reads this machine's claims. It reports a sandboxed shell and a
@@ -174,93 +177,20 @@ const launcherSource = (
   node: string,
   entryPath: string,
   boundArgs: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
   allowInsecureTransport = false,
 ) =>
-  `import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { connect } from "node:net";
-const entry = ${JSON.stringify(entryPath)};
-const bound = ${JSON.stringify(boundArgs)};
-const refused = new Map([["cdp", ["--platform", "--udid", "--config", "--session"]], ["connection", ["--platform", "--udid"]]]);
-const managed = ["connect", "disconnect", "auth", "daemon"];
-const args = process.argv.slice(2);
-const end = args.indexOf("--");
-const options = end < 0 ? args : args.slice(0, end);
-const userOptions = [...options];
-const valued = new Set(${JSON.stringify(VALUE_FLAGS)});
-let name = "";
-for (let index = 0; index < args.length; index++) {
-  const arg = args[index];
-  if (arg === "--") { name = args[index + 1] ?? ""; break; }
-  if (!arg.startsWith("-")) { name = arg; break; }
-  if (!arg.includes("=") && valued.has(arg)) index++;
-  // agent-device reads --save-script's optional path only when the next word looks like one.
-  if (arg === "--save-script" && /[\\\\/]/.test(args[index + 1] ?? "") && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\\/\\//.test(args[index + 1])) index++;
-}
-const informational = args.length === 0 || ["help", "--help", "-h", "--version", "version"].includes(args[0]) || options.includes("--help") || options.includes("-h");
-if (!informational && managed.includes(name)) {
-  console.error("Onicode manages this command's connection to the device, so \`" + name + "\` is not available through it.");
-  process.exit(1);
-}
-if (!informational && name === "device") {
-  console.error("\`device status\` reads this machine's device claims, not those on the device's host, so it is not available through this command. Quote the DEVICE_IN_USE error instead.");
-  process.exit(1);
-}
-const skip = refused.get(name) ?? [];
-if (!informational) for (let index = 0; index + 1 < bound.length; index += 2) if (!skip.includes(bound[index]) && !options.some(arg => arg === bound[index] || arg.startsWith(bound[index] + "="))) options.push(bound[index], bound[index + 1]);
-const command = end < 0 ? options : [...options, ...args.slice(end)];
-const hasValue = flag => { const index = options.indexOf(flag); return options.some(arg => arg.startsWith(flag + "=") && arg.length > flag.length + 1) || (index >= 0 && !!options[index + 1] && !options[index + 1].startsWith("--")); };
-if (!informational && !skip.includes("--session") && !(hasValue("--config") && hasValue("--session"))) {
-  console.error("Call device_open first and run the agent-device command it returns.");
-  process.exit(1);
-}
-if (!existsSync(entry)) {
-  console.error(${JSON.stringify(STALE_RUNTIME)});
-  process.exit(1);
-}
-const valueOf = flag => { const inline = options.find(arg => arg.startsWith(flag + "=")); if (inline) return inline.slice(flag.length + 1); const index = options.indexOf(flag); return index >= 0 ? options[index + 1] : undefined; };
-const endpoint = () => { try { const url = new URL(valueOf("--daemon-base-url") ?? JSON.parse(readFileSync(valueOf("--config"), "utf8")).daemonBaseUrl); return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.port ? url : undefined; } catch { return undefined; } };
-const local = informational || refused.has(name) ? undefined : endpoint();
-if (local) {
-  const failure = await new Promise(resolve => {
-    const socket = connect({ host: local.hostname.replace(/^\\[|\\]$/g, ""), port: Number(local.port) });
-    socket.setTimeout(3000, () => { socket.destroy(); resolve("ETIMEDOUT"); });
-    socket.once("connect", () => { socket.destroy(); resolve(undefined); });
-    socket.once("error", error => resolve(error.code ?? "ERROR"));
-  });
-  if (failure === "EPERM" || failure === "EACCES") {
-    console.error("This shell cannot reach Onicode's device connection at " + local.host + " (connect " + failure + "): a network sandbox is blocking localhost. Run this command again with network access, outside the sandbox.");
-    process.exit(1);
-  }
-  if (failure) {
-    console.error("Onicode's device connection at " + local.host + " is not reachable from this shell (connect " + failure + "). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox.");
-    process.exit(1);
-  }
-}
-const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
-delete env.AGENT_DEVICE_DAEMON_BASE_URL;
-delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
-delete env.AGENT_DEVICE_CONFIG;
-${
-  allowInsecureTransport
-    ? `const overrideFlags = ["--daemon-base-url", "--config", "--remote-config", "--metro-proxy-base-url"];
-const hasUserOverride = userOptions.some(arg => arg.split(/\\s+/).some(token => overrideFlags.some(flag => token === flag || token.startsWith(flag + "="))));
-if (!informational && !skip.includes("--config") && !hasUserOverride) {
-  const boundConfigIndex = bound.indexOf("--config");
-  const boundConfig = boundConfigIndex >= 0 ? bound[boundConfigIndex + 1] : undefined;
-  if (boundConfig) {
-    try {
-      const configured = new URL(JSON.parse(readFileSync(boundConfig, "utf8")).daemonBaseUrl);
-      if (configured.protocol === "http:") env.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT = "1";
-    } catch {}
-  }
-}
-`
-    : ""
-}const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
-child.on("error", error => { console.error(error.message); process.exitCode = 1; });
-child.on("exit", code => { process.exitCode = code ?? 1; });
-`;
+  launcherTemplate.replace("__options__", () =>
+    JSON.stringify({
+      entry: entryPath,
+      bound: boundArgs,
+      valueFlags: VALUE_FLAGS,
+      staleRuntime: STALE_RUNTIME,
+      node,
+      platform,
+      allowInsecureTransport,
+    }),
+  );
 
 /** Writes a launcher into `dir` and returns the executable agents run. */
 const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
@@ -278,7 +208,13 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
   yield* fs.writeFileString(
     launcherPath,
-    launcherSource(node, input.entryPath, input.boundArgs, input.allowInsecureTransport === true),
+    launcherSource(
+      node,
+      input.entryPath,
+      input.boundArgs,
+      platform,
+      input.allowInsecureTransport === true,
+    ),
   );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;

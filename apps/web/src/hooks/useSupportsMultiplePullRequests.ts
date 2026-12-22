@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@onicode/contracts";
-import { useServerConfig } from "~/state/entities";
+import { useServerConfigEnvironmentIds } from "~/state/entities";
 
 export function useSupportsMultiplePullRequests(environmentId: EnvironmentId | null): boolean {
-  return useServerConfig(environmentId, (config) => config !== undefined);
+  const configuredEnvironmentIds = useServerConfigEnvironmentIds();
+  return environmentId !== null && configuredEnvironmentIds.has(environmentId);
 }

@@ -29,10 +29,8 @@ export function PullRequestCandidatePicker<T>({
   emptyLabel,
   noMatchLabel,
   errorLabel,
-  errorAction,
   truncated,
   truncatedLabel,
-  truncatedAction,
   candidateKey,
   onSelect,
   children,
@@ -52,10 +50,8 @@ export function PullRequestCandidatePicker<T>({
   emptyLabel: string;
   noMatchLabel: string;
   errorLabel: string;
-  errorAction?: ReactNode;
   truncated: boolean;
   truncatedLabel: string;
-  truncatedAction?: ReactNode;
   candidateKey: (candidate: T) => string;
   onSelect: (candidate: T) => void;
   children: (candidate: T) => ReactNode;
@@ -116,12 +112,9 @@ export function PullRequestCandidatePicker<T>({
           {isPending ? (
             <PullRequestPeopleGhost rows={4} />
           ) : error !== null ? (
-            <div className="flex items-center gap-2 p-2">
-              <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-                {errorLabel} {error}
-              </p>
-              {errorAction}
-            </div>
+            <p className="p-2 text-xs text-muted-foreground">
+              {errorLabel} {error}
+            </p>
           ) : candidates.length === 0 ? (
             <p className="p-2 text-xs text-muted-foreground">
               {query.length > 0 ? noMatchLabel : emptyLabel}
@@ -134,10 +127,7 @@ export function PullRequestCandidatePicker<T>({
             ))
           )}
           {truncated ? (
-            <div className="flex items-center gap-2 px-2 py-1.5">
-              <p className="min-w-0 flex-1 text-xs text-muted-foreground">{truncatedLabel}</p>
-              {truncatedAction}
-            </div>
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">{truncatedLabel}</p>
           ) : null}
         </ComboboxList>
       </ComboboxPopup>

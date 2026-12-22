@@ -225,21 +225,12 @@ it.each([true])(
       value: { sessions: [session], nextCursor: "page-2" },
     });
     await using screen = await renderSection({ canList, projects: [project, second] });
-    const secondOption = screen.getByRole("option", { name: "Second", exact: true });
+    await screen.getByRole("combobox").click();
     if (canList) {
-      // A pointer-opened popup sits under the cursor, whose hover can take the highlight back.
-      screen.getByRole("combobox").element().focus();
-      await userEvent.keyboard("{Enter}");
-      await expect
-        .element(screen.getByRole("option", { name: "Antigravity", exact: true }))
-        .toHaveAttribute("data-highlighted");
-      await userEvent.keyboard("{ArrowDown}");
-      await expect.element(secondOption).toHaveAttribute("data-highlighted");
-      await userEvent.keyboard("{Enter}");
-    } else {
-      await screen.getByRole("combobox").click();
-      await secondOption.click();
-    }
+      // Keys sent before the popup takes focus only move focus onto the selected option.
+      await expect.element(screen.getByRole("option", { name: "Antigravity" })).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}{Enter}");
+    } else await screen.getByRole("option", { name: "Second", exact: true }).click();
     await expect
       .element(
         screen.getByRole("combobox", {

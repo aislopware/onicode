@@ -9,13 +9,10 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { type ClaudeSettings, TextGenerationError } from "@onicode/contracts";
+import { imageMimeTypeFromBytes } from "@onicode/shared/image";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import { deepMerge } from "@onicode/shared/Struct";
 
-import {
-  boundedRedactedText,
-  MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
-} from "@onicode/provider-core/server/failure";
 import * as TextGenerationOperations from "@onicode/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -39,22 +36,16 @@ import {
 import {
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
-  withoutOnicodeEntrypoint,
 } from "../provider/Drivers/ClaudeHome.ts";
-import {
-  CLAUDE_ATTACHMENT_MAX_BYTES,
-  claudeImageBlockBytes,
-  claudeImageMediaType,
-} from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
+import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 /** `--tools` takes bare names; patterns go in the allow list. */
 const CLAUDE_INVESTIGATION_TOOLS = "Read,Grep,Glob,Bash";
-/** In dontAsk mode every call outside this list, Bash included, is refused; isolatedSettings keeps settings from adding to it. */
+/** In dontAsk mode every call outside this list, Bash included, is refused; investigationSettings keeps settings from adding to it. */
 const CLAUDE_INVESTIGATION_ALLOWED = [
   "Read",
   "Grep",
@@ -67,12 +58,12 @@ const CLAUDE_INVESTIGATION_ALLOWED = [
 const CLAUDE_INVESTIGATION_DENIED = ["Bash(git * --output*)", "Bash(git * -o *)"].join(",");
 
 /**
- * Settings for a run with `--setting-sources ""`: the user's settings file and the launch
- * argument's settings as Claude Code would merge them, keeping from `permissions` only the deny
- * rules. Allow rules, extra directories and a default mode would approve calls beyond the run's
- * own tool list.
+ * Settings for an investigation, which runs with `--setting-sources ""`: the user's settings file
+ * and the launch argument's settings as Claude Code would merge them, keeping from `permissions`
+ * only the deny rules. Allow rules, extra directories and a default mode would approve calls
+ * beyond the investigation's own list.
  */
-function isolatedSettings(
+function investigationSettings(
   userSettings: Record<string, unknown> | undefined,
   launchArgSettings: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
@@ -89,16 +80,15 @@ function isolatedSettings(
 const NO_SESSION_PERSISTENCE = "--no-session-persistence";
 // Claude Code before 2.0.63 exits with this on stderr; those runs retry without the flag.
 const NO_SESSION_PERSISTENCE_REJECTED = `error: unknown option '${NO_SESSION_PERSISTENCE}'`;
-// Only a rejection of images as such marks a model text-only, not a size, count or format limit.
+// Only a rejection of images as such marks a model text-only, not a size or count limit.
 const IMAGES_UNSUPPORTED =
   /image[^\n]*(?:not support|unsupported)|(?:not support|unsupported)[^\n]*image/i;
-const IMAGE_FORMAT_REJECTION = /format|media.?type|mime/i;
 
 const ClaudeOutputEnvelope = Schema.Struct({
   structured_output: Schema.Unknown,
 });
 const ClaudeOutputMessage = Schema.Struct({
-  type: Schema.optionalKey(Schema.String),
+  type: Schema.String,
   structured_output: Schema.optionalKey(Schema.Unknown),
 });
 const isClaudeOutputEnvelope = Schema.is(ClaudeOutputEnvelope);
@@ -117,11 +107,6 @@ const ClaudeErrorResult = Schema.Struct({
 });
 const isClaudeErrorResult = Schema.is(ClaudeErrorResult);
 const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-const decodeClaudeResultLine = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Union([Schema.Struct({ type: Schema.Literal("result") }), ClaudeErrorResult]),
-  ),
-);
 
 // Claude reports JSON errors on stdout; stderr may contain only wrapper notices.
 function claudeErrorResult(stdout: string): string | undefined {
@@ -140,21 +125,6 @@ function claudeErrorResult(stdout: string): string | undefined {
     .findLast((result) => result.length > 0);
 }
 
-// Quota, auth and other failures would fail again without the images, so only this one retries.
-const IMAGE_REJECTION = /\bimages?\b/i;
-
-function claudeFailureDetail(result: {
-  readonly stdout: string;
-  readonly stdoutText: string;
-  readonly stderr: string;
-}): string {
-  const stderrDetail = result.stderr.trim();
-  return (
-    claudeErrorResult(result.stdout.trim()) ??
-    (stderrDetail.length > 0 ? stderrDetail : result.stdoutText.trim())
-  );
-}
-
 export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(function* (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
@@ -163,8 +133,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     catalog: ClaudeModelCatalog,
     cwd: string,
   ) => Effect.Effect<ClaudeModelCatalog> = Effect.succeed,
-  /** A Console login, known only from the probe, keeps the SDK's entrypoint as turns do. */
-  usesApiCredentials: Effect.Effect<boolean> = Effect.succeed(false),
 ) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -175,7 +143,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     Effect.map((catalog) => scopeClaudeModelCatalog(catalog, claudeSettings.customModels)),
   );
   // Models that failed with images and then succeeded without them; later runs skip the image attempt.
-  // Keyed by cwd too: project settings can route the same model id to another endpoint.
   const textOnlyModels = new Set<string>();
 
   const readStreamAsString = <E>(
@@ -209,16 +176,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ),
     );
 
-  // Images Claude cannot take or that overflow the request budget stay as the prompt's metadata lines.
   const readImageBlocks = Effect.fn("readImageBlocks")(function* (
     attachments: TextGenerationOperations.Request<Schema.Top>["attachments"],
-    prompt: string,
   ) {
     const blocks: Array<{
       type: "image";
       source: { type: "base64"; media_type: string; data: string };
     }> = [];
-    let remainingBytes = CLAUDE_ATTACHMENT_MAX_BYTES - Buffer.byteLength(prompt);
     for (const attachment of attachments ?? []) {
       if (attachment.type !== "image") continue;
       const attachmentPath = resolveAttachmentPath({
@@ -226,25 +190,15 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         attachment,
       });
       if (!attachmentPath) continue;
-      // Stat first so an image that cannot fit is never read.
-      const info = yield* fileSystem.stat(attachmentPath).pipe(Effect.option);
-      if (Option.isNone(info) || claudeImageBlockBytes(Number(info.value.size)) > remainingBytes) {
-        continue;
-      }
       const bytes = yield* fileSystem
         .readFile(attachmentPath)
         .pipe(Effect.orElseSucceed(() => null));
       if (!bytes) continue;
-      const mediaType = claudeImageMediaType(bytes);
-      if (mediaType === undefined) continue;
-      const blockBytes = claudeImageBlockBytes(bytes.length);
-      if (blockBytes > remainingBytes) continue;
-      remainingBytes -= blockBytes;
       blocks.push({
         type: "image",
         source: {
           type: "base64",
-          media_type: mediaType,
+          media_type: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
           data: Buffer.from(bytes).toString("base64"),
         },
       });
@@ -265,30 +219,18 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     TextGenerationError,
     S["DecodingServices"] | Scope.Scope
   > {
-    const title = operation === "generateThreadTitle";
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
     const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
-    // A title loads no settings files, so CLAUDE.md and settings above its folder stay out.
-    const isolated = investigate !== undefined || title;
-    const workingDirectory = title
-      ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(
-          Effect.as(titleDirectory),
-          Effect.mapError((cause) =>
-            normalizeCliError("claude", operation, cause, "Failed to create title directory"),
-          ),
-        )
-      : cwd;
-    // The investigated checkout holds the change under review, not the user's files.
-    const settingsCwd = investigate?.projectCwd ?? workingDirectory;
-    const configDir = claudeEnvironment.CLAUDE_CONFIG_DIR?.trim();
-    // The CLI would resolve a relative config dir in the folder it runs in.
-    const configuredEnvironment = configDir
-      ? { ...claudeEnvironment, CLAUDE_CONFIG_DIR: path.resolve(settingsCwd, configDir) }
-      : claudeEnvironment;
-    const runEnvironment = (yield* usesApiCredentials)
-      ? withoutOnicodeEntrypoint(configuredEnvironment)
-      : configuredEnvironment;
-    const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, settingsCwd);
+    const workingDirectory =
+      operation === "generateThreadTitle"
+        ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(
+            Effect.as(titleDirectory),
+            Effect.mapError((cause) =>
+              normalizeCliError("claude", operation, cause, "Failed to create title directory"),
+            ),
+          )
+        : cwd;
+    const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, workingDirectory);
     const resolvedModelSelection = {
       ...modelSelection,
       model: resolveClaudeModelSlug(catalog, modelSelection.model),
@@ -327,6 +269,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       fastModeDescriptor?.type === "boolean" ? fastModeDescriptor.currentValue : undefined;
     const launchArgSettings = yield* readClaudeLaunchArgSettings({
       settings: claudeSettings,
+      // The investigated checkout holds the change under review, not the user's files.
       cwd: investigate?.projectCwd ?? cwd,
       fileSystem,
       path,
@@ -336,9 +279,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ),
     );
     const settings = {
-      ...(isolated
-        ? isolatedSettings(
-            yield* readClaudeUserSettings(claudeSettings, settingsCwd, runEnvironment).pipe(
+      ...(investigate
+        ? investigationSettings(
+            yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             ),
@@ -346,8 +289,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           )
         : launchArgSettings),
       disableAllHooks: true,
-      // Also leaves out the git status snapshot of a repository above the title folder.
-      ...(title ? { includeGitInstructions: false } : {}),
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
       ...(typeof ultracode === "boolean" ? { ultracode } : {}),
@@ -358,7 +299,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       "Failed to encode Claude CLI settings.",
     );
     // The user's settings can hold credentials; a file keeps them out of the process list.
-    const settingsArgument = isolated
+    const settingsArgument = investigate
       ? yield* fileSystem
           .makeTempFileScoped({ prefix: "onicode-claude-settings-", suffix: ".json" })
           .pipe(
@@ -371,10 +312,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
 
     // `claude -p` accepts images only as content blocks of a stream-json user message.
     const apiModelId = resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);
-    const textOnlyKey = `${settingsCwd}\n${apiModelId}`;
-    const imageBlocks = textOnlyModels.has(textOnlyKey)
-      ? []
-      : yield* readImageBlocks(attachments, prompt);
+    const imageBlocks = textOnlyModels.has(apiModelId) ? [] : yield* readImageBlocks(attachments);
     const imageStdin =
       imageBlocks.length > 0
         ? `${yield* encodeJsonForOperation(
@@ -418,7 +356,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 CLAUDE_INVESTIGATION_DENIED,
               ]
             : ["--tools", ""]),
-          ...(isolated ? ["--setting-sources", ""] : []),
+          ...(investigate ? ["--setting-sources", ""] : []),
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
           // managed-mcp.json already isolates servers and makes Claude reject this flag.
@@ -426,10 +364,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "--permission-mode",
           "dontAsk",
         ],
-        { env: runEnvironment },
+        { env: claudeEnvironment },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: runEnvironment,
+        env: claudeEnvironment,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {
@@ -459,16 +397,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         { concurrency: "unbounded" },
       );
 
-      // stream-json prints one message per line; keep the results and errors, as
-      // `--output-format json --verbose` would list them, without the transcript around them.
-      const lines = streamJson ? stdout.split("\n") : [];
-      const resultLines = lines.filter((line) => Option.isSome(decodeClaudeResultLine(line)));
+      // stream-json prints one message per line and ends with the result message.
       return {
-        stdout: streamJson ? (resultLines.length > 0 ? `[${resultLines.join(",")}]` : "") : stdout,
-        // Plain text, such as a wrapper's own error, is what a failed run can still report.
-        stdoutText: streamJson
-          ? lines.filter((line) => Option.isNone(decodeJsonOption(line))).join("\n")
-          : stdout,
+        stdout: streamJson ? (stdout.trim().split("\n").at(-1) ?? "") : stdout,
         stderr,
         exitCode,
       };
@@ -486,39 +417,33 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     const rawStdout = yield* runClaudeAttempt(true).pipe(
       // Text-only models (custom models behind Anthropic-compatible endpoints) reject image blocks.
       Effect.filterOrElse(
-        (result) =>
-          result.exitCode === 0 ||
-          imageStdin === undefined ||
-          !IMAGE_REJECTION.test(claudeFailureDetail(result)),
+        (result) => result.exitCode === 0 || imageStdin === undefined,
         (imageResult) =>
           runClaudeAttempt(false).pipe(
             Effect.tap((result) =>
               Effect.sync(() => {
-                const imageFailure = claudeFailureDetail(imageResult);
-                if (
-                  result.exitCode === 0 &&
-                  IMAGES_UNSUPPORTED.test(imageFailure) &&
-                  !IMAGE_FORMAT_REJECTION.test(imageFailure)
-                ) {
-                  textOnlyModels.add(textOnlyKey);
+                const imageFailure = `${imageResult.stdout}\n${imageResult.stderr}`;
+                if (result.exitCode === 0 && IMAGES_UNSUPPORTED.test(imageFailure)) {
+                  textOnlyModels.add(apiModelId);
                 }
               }),
             ),
           ),
       ),
-      Effect.flatMap((result) => {
-        if (result.exitCode === 0) return Effect.succeed(result.stdout);
-        const detail = boundedRedactedText(
-          claudeFailureDetail(result),
-          MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
-        );
+      Effect.flatMap(({ stdout, stderr, exitCode }) => {
+        if (exitCode === 0) return Effect.succeed(stdout);
+        const stderrDetail = stderr.trim();
+        const stdoutDetail = stdout.trim();
+        const detail =
+          claudeErrorResult(stdoutDetail) ??
+          (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
         return Effect.fail(
           new TextGenerationError({
             operation,
             detail:
               detail.length > 0
                 ? `Claude CLI command failed: ${detail}`
-                : `Claude CLI command failed with code ${result.exitCode}.`,
+                : `Claude CLI command failed with code ${exitCode}.`,
           }),
         );
       }),

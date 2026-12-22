@@ -58,9 +58,11 @@ import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@onicode/provider-core/server/promptSuggestion";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@onicode/shared/mcpApp";
 
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
@@ -1063,7 +1065,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
-    { serverName: "onicode", offersAlways: false },
+    { serverName: "onicode-direct", offersAlways: false },
     { serverName: "deploys", offersAlways: true },
   ])(
     "offers Always allow for $serverName tool approvals: $offersAlways",
@@ -1108,7 +1110,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const responses: unknown[] = [];
-      let toolName = "oni_background_wait";
+      let toolName = "delegate_task";
       const open = Effect.fnUntraced(function* (scenario: string) {
         yield* sessions.set({
           environmentId: EnvironmentId.make("test"),
@@ -1130,9 +1132,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   {
                     threadId,
                     turnId,
-                    serverName: "onicode",
+                    serverName: "onicode-direct",
                     mode: "form",
-                    message: `Allow the onicode MCP server to run tool "${toolName}"?`,
+                    message: `Allow the onicode-direct MCP server to run tool "${toolName}"?`,
                     _meta: {
                       codex_approval_kind: "mcp_tool_call",
                       tool_name: toolName,
@@ -1149,7 +1151,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
 
       const first = yield* open("mcp-approval-first");
-      const original = yield* first.thread.startTurn("Wait on a background task.");
+      const original = yield* first.thread.startTurn("Delegate a task.");
       const request = yield* original.awaitRequest();
       const item = first.harness.turnItems().findLast((entry) => entry.type === "approval_request");
       assert.deepEqual(
@@ -1166,27 +1168,27 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const saved = {
         projectId: first.thread.appThread.projectId,
         instanceId: CODEX_DEFAULT_INSTANCE_ID,
-        server: "onicode",
-        tool: "oni_background_wait",
+        server: "onicode-direct",
+        tool: "delegate_task",
       } as const;
       assert.deepEqual((yield* serverSettings.getSettings).codexMcpToolApprovals, [saved]);
       const second = yield* open("mcp-approval-second");
-      yield* second.thread.turn("Wait on a background task in a new thread.");
+      yield* second.thread.turn("Delegate a task in a new thread.");
       assert.isEmpty(second.harness.requests());
       assert.deepEqual(responses, [
         { action: "accept", content: {} },
         { action: "accept", content: {} },
       ]);
 
-      toolName = "oni_thread_handoff";
-      const otherTool = yield* second.thread.startTurn("Hand off a thread.");
+      toolName = "oni_thread_wait";
+      const otherTool = yield* second.thread.startTurn("Wait for a thread.");
       const waitRequest = yield* otherTool.awaitRequest();
       yield* otherTool.respond({ requestId: waitRequest.id, decision: "cancel" });
       yield* otherTool.awaitTerminal();
 
       yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [saved] });
-      toolName = "oni_background_wait";
-      const afterRevoke = yield* second.thread.startTurn("Wait on a background task again.");
+      toolName = "delegate_task";
+      const afterRevoke = yield* second.thread.startTurn("Delegate again.");
       const afterRevokeRequest = yield* afterRevoke.awaitRequest();
       yield* afterRevoke.respond({ requestId: afterRevokeRequest.id, decision: "accept" });
       yield* afterRevoke.awaitTerminal();
@@ -1199,7 +1201,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
         }),
       );
-      const unsaved = yield* readOnly.thread.startTurn("Wait with read-only settings.");
+      const unsaved = yield* readOnly.thread.startTurn("Delegate with read-only settings.");
       const unsavedRequest = yield* unsaved.awaitRequest();
       yield* unsaved.respond({ requestId: unsavedRequest.id, decision: "acceptAlways" });
       yield* unsaved.awaitTerminal();
@@ -1208,8 +1210,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         readOnly.harness
           .turnItems()
           .some(
-            (entry) =>
-              entry.type === "system_notice" && entry.message.includes("oni_background_wait"),
+            (entry) => entry.type === "system_notice" && entry.message.includes("delegate_task"),
           ),
       );
       assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
@@ -1472,18 +1473,28 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    // The orchestrator requeues this one, so it must see it as unread.
+    {
+      codex: "rejects a requeued notice",
+      recorded: false,
+      rejected: true,
+      requeuedIfUnread: true,
+      end: "completed" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
       const release = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCodexHarness({
         scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
+        promptSuggestions: Effect.succeed(true),
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Deferred.await(release).pipe(
               Effect.andThen(controller.completeTurn({ threadId, turnId, status: scenario.end })),
             ),
           onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/sample") return Effect.succeed({ text: "Run tests" });
             if (method !== "turn/steer") return fallback();
             const { threadId, expectedTurnId } = params as {
               readonly threadId: string;
@@ -1522,13 +1533,20 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         },
       });
-      const turn = yield* thread.startTurn("Work.");
+      const turn = yield* thread.startTurn("Work.", { createdBy: "agent", creationSource: "mcp" });
       yield* turn.awaitStarted();
       const steered = yield* turn
-        .steer("Use the smaller change.", { messageId: steerMessageId })
+        .steer("Use the smaller change.", {
+          messageId: steerMessageId,
+          ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
+        })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
+      if (scenario.recorded) {
+        const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+        assert.equal(suggestion.runId, turn.runId);
+      }
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({
           messageId: event.messageId,
@@ -1538,7 +1556,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         [
           { messageId: steerMessageId, status: "pending", runId: turn.runId },
           ...(scenario.rejected || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  runId: turn.runId,
+                },
+              ]
             : []),
         ],
       );
@@ -1731,130 +1755,180 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "adds session MCP servers, turns native servers off, keeps user MCP servers in the hub, and adds skill switches",
-    () =>
-      Effect.gen(function* () {
-        const scenario = "launch-mcp-servers";
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-codex-mcp"),
-          threadId: ThreadId.make(`thread-${scenario}`),
-          providerSessionId: `provider-session-${scenario}`,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-codex-token",
-          browserToolsAvailable: true,
-          computerMcpServer: {
-            command: "cua-driver",
-            args: ["mcp"],
-            env: { CUA: "1", ONICODE_THREAD_ID: "stale" },
-          },
-          tools: {
-            servers: [
-              {
-                name: "shared",
-                transport: {
-                  type: "stdio",
-                  command: "node",
-                  args: ["shared.js"],
-                  env: [
-                    { name: "SOURCE", value: "pilot", sensitive: false },
-                    { name: "ONICODE_THREAD_ID", value: "stale", sensitive: false },
-                  ],
+  it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
+    Effect.gen(function* () {
+      const scenario = "launch-mcp-servers";
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-mcp"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "shared",
+              transport: {
+                type: "stdio",
+                command: "node",
+                args: ["shared.js"],
+                env: [
+                  { name: "SOURCE", value: "pilot", sensitive: false },
+                  { name: "ONICODE_THREAD_ID", value: "stale", sensitive: false },
+                ],
+              },
+            },
+            {
+              name: "managed",
+              transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+            {
+              name: "devtools",
+              transport: {
+                type: "stdio",
+                command: "C:\\Program Files\\nodejs\\npx.cmd",
+                args: ["chrome-devtools-mcp@latest"],
+                env: [],
+              },
+            },
+            {
+              name: "switched",
+              transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+            },
+            {
+              name: "linear",
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/mcp",
+                headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
+              },
+            },
+            {
+              name: "gmail",
+              transport: {
+                type: "http",
+                url: "https://gmailmcp.googleapis.com/mcp/v1",
+                headers: [],
+                oauth: {
+                  clientId: "client-id",
+                  clientSecret: { value: "client-secret", sensitive: true },
                 },
               },
-              {
-                name: "managed",
-                transport: { type: "stdio", command: "node", args: [], env: [] },
-              },
-              {
-                name: "switched",
-                transport: { type: "http", url: "https://example.com/mcp", headers: [] },
-              },
-              {
-                name: "linear",
-                transport: {
-                  type: "http",
-                  url: "https://mcp.linear.app/mcp",
-                  headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
-                },
-              },
-              {
-                name: "gmail",
-                transport: {
-                  type: "http",
-                  url: "https://gmailmcp.googleapis.com/mcp/v1",
-                  headers: [],
-                  oauth: {
-                    clientId: "client-id",
-                    clientSecret: { value: "client-secret", sensitive: true },
-                  },
-                },
-              },
-            ],
-            disabledSkills: ["grill-me"],
-            disabledAgentMcpServers: ["absent", "dotted.name", "remote"],
-            fingerprint: "a",
-          },
-        });
-        const { controller } = yield* openCodexHarness({
-          scenario,
-          client: {
-            onRequest: (method, _params, _ctrl, fallback) =>
-              method === "config/read"
-                ? Effect.succeed({
-                    config: {
-                      mcp_servers: {
-                        envprobe: { command: "python3", env: { FOO: "bar" } },
-                        shared: { command: "node" },
-                        switched: { command: "node" },
-                        remote: { url: "https://example.com/mcp" },
-                        "dotted.name": { command: "node" },
+            },
+          ],
+          disabledSkills: ["grill-me"],
+          disabledAgentMcpServers: ["absent", "dotted.name", "remote"],
+          fingerprint: "a",
+        },
+      });
+      const { controller, harness } = yield* openCodexHarness({
+        scenario,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({
+                  config: {
+                    mcp_servers: {
+                      envprobe: { command: "python3", env: { FOO: "bar" } },
+                      playwright: {
+                        command: "npx",
+                        args: ["-y", "@playwright/mcp@latest"],
+                        startup_timeout_sec: 60,
                       },
+                      gateway: {
+                        command: "node",
+                        args: ["./gateway.mjs", "--package", "@playwright/mcp@latest"],
+                      },
+                      wrapped: { command: "npx", args: ["-p", "@playwright/mcp", "gateway"] },
+                      shared: { command: "node" },
+                      switched: { command: "node" },
+                      remote: { url: "https://example.com/mcp" },
+                      "dotted.name": { command: "node" },
                     },
-                    origins: {},
-                  })
-                : fallback(),
-          },
+                  },
+                  origins: {},
+                })
+              : fallback(),
+        },
+      });
+      const startParams = controller.requests().find((request) => request.method === "thread/start")
+        ?.params as { readonly config?: Record<string, unknown> };
+      const config = startParams?.config ?? {};
+      assert.equal(config[ONICODE_THREAD_ENV_KEY], `thread-${scenario}`);
+      // A gateway that only gets a browser server's package as an argument is another server.
+      for (const name of ["envprobe", "gateway", "wrapped"])
+        assert.equal(config[`mcp_servers.${name}.env.ONICODE_THREAD_ID`], `thread-${scenario}`);
+      assert.equal(config["mcp_servers.envprobe.env.ONICODE_MCP_SERVER"], "1");
+      // Codex finds a server's saved tools by its env, so a browser server's is the same in every
+      // thread. The start limit is what differs, or Codex could share the browser.
+      assert.notProperty(config, "mcp_servers.playwright.env.ONICODE_THREAD_ID");
+      const playwrightLimit = Number(config["mcp_servers.playwright.startup_timeout_sec"]);
+      assert.isTrue(playwrightLimit > 60 && playwrightLimit < 61);
+      const devtools = config["mcp_servers.devtools"] as {
+        readonly env: unknown;
+        readonly startup_timeout_sec: number;
+      };
+      assert.deepEqual(devtools.env, { ONICODE_MCP_SERVER: "1" });
+      assert.isTrue(devtools.startup_timeout_sec > 30 && devtools.startup_timeout_sec < 31);
+      // Threads with the same limit could share a browser. A string hash gave these two the same.
+      for (const id of [
+        "b6b85e5f-d5c3-4f34-94c3-0d77bfc71c33",
+        "9c72d4d3-9975-4615-bcaa-035b864fac69",
+      ])
+        yield* harness.ensureThread({ threadId: ThreadId.make(id) });
+      const limits = controller
+        .requests()
+        .filter((request) => request.method === "thread/start")
+        .map(({ params }) => {
+          const { config } = params as { readonly config: Record<string, unknown> };
+          return config["mcp_servers.playwright.startup_timeout_sec"];
         });
-        const startParams = controller
-          .requests()
-          .find((request) => request.method === "thread/start")?.params as {
-          readonly config?: Record<string, unknown>;
-        };
-        const config = startParams?.config ?? {};
-        assert.equal(config[ONICODE_THREAD_ENV_KEY], `thread-${scenario}`);
-        // Onicode's unified MCP hub serves user servers; config.toml servers are turned off.
-        assert.equal(config["mcp_servers.envprobe.enabled"], false);
-        assert.equal(config["mcp_servers.shared.enabled"], false);
-        assert.equal(config["mcp_servers.switched.enabled"], false);
-        assert.equal(config["mcp_servers.remote.enabled"], false);
-        assert.isUndefined(config["mcp_servers.envprobe.env.ONICODE_THREAD_ID"]);
-        assert.isUndefined(config["mcp_servers.envprobe.env.ONICODE_MCP_SERVER"]);
-        for (const name of ["shared", "managed", "switched", "linear", "gmail"]) {
-          assert.isUndefined(config[`mcp_servers.${name}`]);
-        }
-        assert.isUndefined(config.mcp_servers);
-        assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
-        assert.deepEqual(config["mcp_servers.onicode"], {
-          url: "http://127.0.0.1:43123/mcp",
-          tool_timeout_sec: 3_900,
-          http_headers: { Authorization: "Bearer secret-codex-token" },
-          tools: { run_code: { approval_mode: "approve" } },
-          omit_tools_from: ["code_mode", "deferred"],
-        });
-        assert.deepEqual(config["mcp_servers.computer"], {
-          command: "cua-driver",
-          args: ["mcp"],
-          env: {
-            CUA: "1",
-            ONICODE_THREAD_ID: `thread-${scenario}`,
-            ONICODE_MCP_SERVER: "1",
-          },
-          default_tools_approval_mode: "approve",
-        });
-        assert.isUndefined(config["mcp_servers.onicode-direct"]);
-      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+      assert.equal(new Set(limits).size, 3);
+      assert.deepEqual(config["mcp_servers.shared"], {
+        command: "node",
+        args: ["shared.js"],
+        env: { SOURCE: "pilot", ONICODE_THREAD_ID: `thread-${scenario}`, ONICODE_MCP_SERVER: "1" },
+      });
+      assert.deepEqual(config["mcp_servers.managed"], {
+        command: "node",
+        args: [],
+        env: { ONICODE_THREAD_ID: `thread-${scenario}`, ONICODE_MCP_SERVER: "1" },
+      });
+      assert.deepEqual(config["mcp_servers.switched"], {
+        url: "https://example.com/mcp",
+        http_headers: {},
+      });
+      assert.equal(config["mcp_servers.remote.enabled"], false);
+      assert.deepEqual(config["mcp_servers.linear"], {
+        url: "https://mcp.linear.app/mcp",
+        http_headers: { Authorization: "Bearer lin" },
+      });
+      assert.deepEqual(config["mcp_servers.gmail"], {
+        url: "https://gmailmcp.googleapis.com/mcp/v1",
+        http_headers: {},
+        oauth: { client_id: "client-id", client_secret: "client-secret" },
+      });
+      assert.isUndefined(config.mcp_servers);
+      assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
+      assert.deepEqual(config["mcp_servers.onicode"], {
+        url: "http://127.0.0.1:43123/mcp",
+        tool_timeout_sec: 3_900,
+        http_headers: { Authorization: "Bearer secret-codex-token" },
+        disabled_tools: ["oni_thread_wait", "delegate_task"],
+      });
+      assert.deepEqual(config["mcp_servers.onicode-direct"], {
+        url: "http://127.0.0.1:43123/mcp",
+        tool_timeout_sec: 3_900,
+        http_headers: {
+          Authorization: "Bearer secret-codex-token",
+          "oni-direct-tools": "1",
+        },
+        enabled_tools: ["oni_thread_wait", "delegate_task"],
+        omit_tools_from: ["code_mode", "deferred"],
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
@@ -2026,13 +2100,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         },
       );
-      const { turn: first } = yield* thread.turn("Add a subtract function.");
+      yield* thread.turn("Review this change.", { createdBy: "agent", creationSource: "mcp" });
+      const { turn: human } = yield* thread.turn("Add a subtract function.", {
+        creationSource: "mobile",
+      });
       const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
       assert.deepEqual(suggestion, {
         type: "prompt_suggestion.updated",
         driver: CODEX_DRIVER_KIND,
         threadId: thread.threadId,
-        runId: first.runId,
+        runId: human.runId,
         text: "add tests for subtract",
       });
 
@@ -2044,6 +2121,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.include(receipt, '"cached_input_tokens":11264');
       assert.notInclude(receipt, "add tests for subtract");
 
+      yield* thread.turn("Check CI.", { scheduledTaskId: ScheduledTaskId.make("check-ci") });
+      yield* thread.turn("/compact");
       yield* Ref.set(enabled, false);
       yield* thread.turn("Continue the task.");
       const sampleRequests = controller
@@ -2515,6 +2594,24 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               .schedule(
                 Effect.gen(function* () {
                   yield* ctrl.emitTurnStarted({ threadId, turnId: "compact-turn" });
+                  const breakdown = (totalTokens: number, inputTokens = totalTokens) => ({
+                    totalTokens,
+                    inputTokens,
+                    cachedInputTokens: 0,
+                    outputTokens: 0,
+                    reasoningOutputTokens: 0,
+                  });
+                  const reportUsage = (last: ReturnType<typeof breakdown>) =>
+                    ctrl.emitNotification("thread/tokenUsage/updated", {
+                      threadId,
+                      turnId: "compact-turn",
+                      tokenUsage: {
+                        total: breakdown(2_000_000),
+                        last,
+                        modelContextWindow: 200_000,
+                      },
+                    });
+                  yield* reportUsage(breakdown(175_000));
                   const item = { type: "contextCompaction", id: "compact-item" };
                   yield* ctrl.emitItem({
                     phase: "started",
@@ -2522,6 +2619,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                     turnId: "compact-turn",
                     item,
                   });
+                  yield* reportUsage(breakdown(19_000, 0));
                   yield* ctrl.emitItem({
                     phase: "completed",
                     threadId,
@@ -2548,6 +2646,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         items.map((item) => item.status),
         ["running", "completed"],
       );
+      assert.equal(items[1]?.beforeTokenCount, 175_000);
+      assert.equal(items[1]?.afterTokenCount, 19_000);
       assert.equal(items[0]?.id, items[1]?.id);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -2806,7 +2906,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
 
   it.effect.each([
-    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1, noAudio: false },
+    // The largest PCM16 WAV whose data URL fits Codex's 52,428,800 characters, and the next one.
+    { name: "mislabeled.wav", bytes: webp, wavSize: 39_321_582, native: 1, noAudio: false },
+    { name: "url-limit.wav", bytes: webp, wavSize: 39_321_584, native: 0, noAudio: false },
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     {
@@ -2839,8 +2941,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         const file = { ...wav, id: "other", name, sizeBytes: bytes.length };
         const wavPath = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const otherPath = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
+        // 24 kHz PCM16 decodes to its size on disk, so only the file size limits apply.
         const header = Buffer.from(
-          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "524946460000000057415645666d74201000000001000100c05d000080bb0000020010006461746100000000",
           "hex",
         );
         header.writeUInt32LE(wavSize - 8, 4);
@@ -2872,6 +2975,223 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           [wavPath, otherPath].slice(0, native),
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("checks 64-bit ISO box sizes in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const box64 = (type: string, data: string | Buffer = "", largeSize?: bigint) => {
+        const payload = Buffer.isBuffer(data) ? data : Buffer.from(data, "latin1");
+        const header = Buffer.alloc(16);
+        header.writeUInt32BE(1, 0);
+        header.write(type, 4, 4, "latin1");
+        header.writeBigUInt64BE(largeSize ?? BigInt(16 + payload.length), 8);
+        return Buffer.concat([header, payload]);
+      };
+      const check = (bytes: Buffer) =>
+        fs.writeFile(`${dir}/sample.m4a`, bytes).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", bytes.length)),
+          Effect.scoped,
+        );
+      const ftyp = Buffer.from(box("ftyp", "isom\0\0\0\0"), "latin1");
+      const audioMoov = Buffer.from(box("moov", track("soun")), "latin1");
+      const videoMoov = Buffer.from(box("moov", track("soun") + track("vide")), "latin1");
+      const hdlr64 = box64("hdlr", "\0".repeat(8) + "soun");
+      const moov64 = box64("moov", box64("trak", box64("mdia", hdlr64)));
+      assert.isTrue(yield* check(Buffer.concat([ftyp, box64("mdat", "abc"), audioMoov])));
+      assert.isTrue(yield* check(Buffer.concat([ftyp, box64("mdat"), moov64])));
+      assert.isFalse(yield* check(Buffer.concat([ftyp, box64("mdat", "abc"), videoMoov])));
+      assert.isFalse(
+        yield* check(Buffer.concat([ftyp, box64("mdat", "", 0x100000010n), audioMoov])),
+      );
+      assert.isFalse(yield* check(Buffer.concat([ftyp, box64("mdat").subarray(0, 12)])));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("accepts a trailing size-0 moov box in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      // ISO BMFF size 0: the box runs to the end of the file.
+      const box0 = (type: string, data = "") => "\0\0\0\0" + type + data;
+      const check = (data: string) =>
+        fs.writeFile(`${dir}/sample.m4a`, Buffer.from(data, "latin1")).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", data.length)),
+          Effect.scoped,
+        );
+      const head = box("ftyp", "isom\0\0\0\0") + box("mdat", "abc");
+      assert.isTrue(yield* check(head + box0("moov", track("soun"))));
+      assert.isFalse(yield* check(head + box0("moov", track("soun") + track("vide"))));
+      assert.isFalse(yield* check(head + box0("moov", box0("trak", track("soun")))));
+      assert.isFalse(
+        yield* check(
+          box("ftyp", "isom\0\0\0\0") + box0("mdat", "abc") + box("moov", track("soun")),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #60027 five 16 kHz recordings fit in 50 MiB on disk but not Codex's decoded budget
+  it.effect.each(["wav", "mp3"])("skips over-budget native audio (%s)", (format) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      const dataBytes = 288 * 16_000 * 2;
+      // 12,000 silent MPEG-1 Layer III frames at 48 kHz, 128 kbps, 1,152 samples each.
+      const frame = Buffer.alloc(384);
+      frame.writeUInt32BE(0xfffb94c0);
+      const mp3 = Buffer.alloc(12_000 * frame.length, frame);
+      const clips = Array.from({ length: 5 }, (_, index) => ({
+        type: "file" as const,
+        id: `voice-${index}`,
+        name: `voice-${index}.${format}`,
+        mimeType: format === "wav" ? "audio/wav" : "audio/mpeg",
+        sizeBytes: format === "wav" ? dataBytes + 44 : mp3.length,
+      }));
+      const header = Buffer.from(
+        "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+        "hex",
+      );
+      header.writeUInt32LE(dataBytes + 36, 4);
+      header.writeUInt32LE(dataBytes, 40);
+      for (const clip of clips) {
+        const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+        if (format === "mp3") {
+          yield* fs.writeFile(path, mp3);
+        } else {
+          yield* fs.writeFile(path, header);
+          yield* fs.truncate(path, dataBytes + 44);
+        }
+      }
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: `codex-${format}-decoded-budget`,
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: clips });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
+      assert.deepEqual(
+        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #61812 Codex limits each audio data URL to 50 MiB of base64, not of file bytes
+  it.effect("keeps a WAV whose base64 data URL exceeds 50 MiB out of native audio", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      // 20:29 of 16 kHz mono PCM16: 39,328,342 bytes, a 52,437,814-character data URL.
+      const dataBytes = 19_664_149 * 2;
+      const clip = {
+        type: "file" as const,
+        id: "voice-long",
+        name: "voice-long.wav",
+        mimeType: "audio/wav",
+        sizeBytes: dataBytes + 44,
+      };
+      const header = Buffer.from(
+        "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+        "hex",
+      );
+      header.writeUInt32LE(dataBytes + 36, 4);
+      header.writeUInt32LE(dataBytes, 40);
+      const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+      yield* fs.writeFile(path, header);
+      yield* fs.truncate(path, dataBytes + 44);
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-wav-data-url-limit",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: [clip] });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
+      assert.deepEqual(
+        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #60027 chunks before the audio data must not count toward the decoded budget
+  it.effect("sends a batch just under Codex's decoded audio budget as native audio", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      // Five clips decode to 67,108,800 bytes, 64 under the budget.
+      const dataBytes = 4_473_920 * 2;
+      const junkBytes = 512 * 1024;
+      const fmt = Buffer.from("666d74201000000001000100803e0000007d000002001000", "hex");
+      const junk = Buffer.alloc(8);
+      junk.write("JUNK", 0, "latin1");
+      junk.writeUInt32LE(junkBytes, 4);
+      const data = Buffer.from("6461746100000000", "hex");
+      data.writeUInt32LE(dataBytes, 4);
+      const riff = Buffer.from("524946460000000057415645", "hex");
+      const sizeBytes =
+        riff.length + fmt.length + junk.length + junkBytes + data.length + dataBytes;
+      riff.writeUInt32LE(sizeBytes - 8, 4);
+      const clips = Array.from({ length: 5 }, (_, index) => ({
+        type: "file" as const,
+        id: `voice-${index}`,
+        name: `voice-${index}.wav`,
+        mimeType: "audio/wav",
+        sizeBytes,
+      }));
+      const paths = clips.map((clip) =>
+        resolveAttachmentPath({ attachmentsDir, attachment: clip })!,
+      );
+      for (const path of paths) {
+        yield* fs.writeFile(path, Buffer.concat([riff, fmt, junk, Buffer.alloc(junkBytes), data]));
+        yield* fs.truncate(path, sizeBytes);
+      }
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-wav-under-decoded-budget",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: clips });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as {
+        readonly input?: ReadonlyArray<{ readonly type?: string; readonly path?: string }>;
+      };
+      assert.deepEqual(
+        (turnStart?.input ?? [])
+          .filter((item) => item.type === "localAudio")
+          .map((item) => item.path),
+        paths,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #45895 with no effort selected, Codex fell back to config.toml's effort (`none`)
@@ -3202,7 +3522,47 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       yield* unload;
       yield* unload;
       assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+      assert.isFalse(controller.requests().some((r) => r.method === "thread/list"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["archived", "active", "unrelated", "unsupported"] as const)(
+    "checks a previous session's archive before unloading a child (%s)",
+    (state) =>
+      Effect.gen(function* () {
+        const previous = yield* openCodexHarness({ scenario: "codex-previous-session" });
+        const providerThread = previous.thread.currentProviderThread();
+        const id = previous.nativeThreadId();
+        const { harness, controller } = yield* openCodexHarness({
+          scenario: "codex-restarted-session",
+          ensureThread: false,
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/list") {
+                assert.deepInclude(params, { archived: true, includedThreadIds: [id], limit: 1 });
+                if (state === "unsupported") {
+                  return Effect.fail(codexRpcError(method, -32602, "unknown parameter"));
+                }
+                return Effect.succeed({
+                  data: state === "active" ? [] : [{ id: state === "archived" ? id : "other" }],
+                });
+              }
+              if (method === "thread/archive") return Effect.succeed({});
+              return fallback();
+            },
+          },
+        });
+        const archive = harness.session.unloadThread!({ providerThread, archive: true });
+        yield* archive;
+        yield* archive;
+        assert.isTrue(harness.session.isThreadArchived!(providerThread));
+        const requests = controller.requests().map((request) => request.method);
+        assert.equal(requests.filter((method) => method === "thread/list").length, 1);
+        assert.equal(
+          requests.filter((method) => method === "thread/archive").length,
+          state === "archived" ? 0 : 1,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #56610 a rollout archived before this session opened is refused once, not per pass
@@ -3331,6 +3691,56 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       const resumed = yield* thread.resume();
       assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId());
       assert.equal(resumeAttempts, 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #60618 one thread's slow resume held every other thread's rename and turn/start
+  it.effect("sends renames made during another thread's resume once it ends", () =>
+    Effect.gen(function* () {
+      const resumeSent = yield* Deferred.make<void>();
+      const releaseResume = yield* Deferred.make<void>();
+      const renameSent = yield* Deferred.make<void>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "rename-during-slow-resume",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/resume") {
+              return Deferred.succeed(resumeSent, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseResume)),
+                Effect.andThen(fallback()),
+              );
+            }
+            if (method === "thread/name/set") {
+              return Deferred.succeed(renameSent, undefined).pipe(Effect.andThen(fallback()));
+            }
+            return fallback();
+          },
+        },
+      });
+      const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+      const renames = () =>
+        controller
+          .requests()
+          .filter((request) => request.method === "thread/name/set")
+          .map((request) => request.params);
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resuming = yield* thread.resume().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(resumeSent);
+
+      const { terminal } = yield* other.turn("work");
+      assert.equal(terminal.status, "completed");
+      yield* other.applyTitle("New title");
+      assert.deepEqual(renames(), []);
+
+      yield* Deferred.succeed(releaseResume, undefined);
+      yield* Fiber.join(resuming);
+      yield* Deferred.await(renameSent);
+      assert.deepEqual(renames(), [
+        {
+          threadId: other.currentProviderThread().nativeThreadRef?.nativeId,
+          name: "New title",
+        },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -4359,14 +4769,65 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["final", "draft-1"])(
-    "persists only the completed reply after stream retries (completed item: %s)",
-    (completedItemId) =>
+  // Codex 0.178 retries silently: no willRetry notice and no item/completed for the abandoned reply.
+  it.effect.each<{
+    readonly name: string;
+    readonly drafts: ReadonlyArray<string>;
+    readonly notice?: boolean;
+    readonly completed?: string;
+    readonly completedText?: string;
+    readonly status?: "completed" | "failed" | "interrupted";
+    readonly kept: ReadonlyArray<string>;
+  }>([
+    {
+      name: "retry notice, draft-1 completes",
+      drafts: ["Incomplete 1", "Incomplete 2"],
+      notice: true,
+      completed: "draft-1",
+      kept: ["The completed reply"],
+    },
+    {
+      name: "silent retry, final completes",
+      drafts: ["Incomplete 1", "Incomplete 2"],
+      completed: "final",
+      kept: ["The completed reply"],
+    },
+    {
+      name: "silent retries, turn failed",
+      drafts: ["Incomplete 1", "Incomplete 2"],
+      status: "failed",
+      kept: ["Incomplete 2"],
+    },
+    {
+      name: "retry streams only whitespace, turn interrupted",
+      drafts: ["Incomplete 1", "\n"],
+      status: "interrupted",
+      kept: ["Incomplete 1"],
+    },
+    {
+      name: "retry completes empty, turn interrupted",
+      drafts: ["Incomplete 1", ""],
+      completed: "draft-2",
+      completedText: "",
+      status: "interrupted",
+      kept: ["", "Incomplete 1"],
+    },
+  ])(
+    "persists only the latest reply attempt after stream retries ($name)",
+    ({
+      name,
+      drafts,
+      notice,
+      completed,
+      completedText = "The completed reply",
+      status = "completed",
+      kept,
+    }) =>
       Effect.gen(function* () {
         const draftStarted = yield* Deferred.make<void>();
         const releaseRetry = yield* Deferred.make<void>();
         const { harness, thread } = yield* openCodexHarness({
-          scenario: `retried-final-${completedItemId}`,
+          scenario: `retried-final-${name.replaceAll(/\W+/g, "-")}`,
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
@@ -4382,7 +4843,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     memoryCitation: null,
                   },
                 });
-                for (const [index, id] of ["draft-1", "draft-2"].entries()) {
+                for (const [index, delta] of drafts.entries()) {
+                  const id = `draft-${index + 1}`;
                   yield* controller.emitItem({
                     phase: "started",
                     threadId,
@@ -4395,38 +4857,64 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                       memoryCitation: null,
                     },
                   });
-                  yield* controller.emitNotification("item/agentMessage/delta", {
-                    threadId,
-                    turnId,
-                    itemId: id,
-                    delta: `Incomplete ${index + 1}`,
-                  });
+                  if (delta !== "") {
+                    yield* controller.emitNotification("item/agentMessage/delta", {
+                      threadId,
+                      turnId,
+                      itemId: id,
+                      delta,
+                    });
+                  }
                   if (index === 0) {
                     yield* Deferred.succeed(draftStarted, undefined);
                     yield* Deferred.await(releaseRetry);
                   }
-                  yield* controller.emitError({
+                  if (notice) {
+                    yield* controller.emitError({
+                      threadId,
+                      turnId,
+                      willRetry: true,
+                      message: "Reconnecting... waiting for network",
+                      additionalDetails: "Upstream rate limit exceeded",
+                      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+                    });
+                  }
+                }
+                if (completed !== undefined) {
+                  yield* controller.emitItem({
+                    phase: "completed",
                     threadId,
                     turnId,
-                    willRetry: true,
-                    message: "Reconnecting... waiting for network",
-                    additionalDetails: "Upstream rate limit exceeded",
-                    codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+                    item: {
+                      type: "agentMessage",
+                      id: completed,
+                      text: completedText,
+                      phase: "final_answer",
+                      memoryCitation: null,
+                    },
                   });
                 }
-                yield* controller.emitItem({
-                  phase: "completed",
+                yield* controller.completeTurn({
                   threadId,
                   turnId,
-                  item: {
-                    type: "agentMessage",
-                    id: completedItemId,
-                    text: "The completed reply",
-                    phase: "final_answer",
-                    memoryCitation: null,
-                  },
+                  status,
+                  // Codex 0.178 lists only the completed reply in turn.items.
+                  items:
+                    completed === undefined
+                      ? []
+                      : [
+                          {
+                            type: "agentMessage",
+                            id: completed,
+                            text: completedText,
+                            phase: "final_answer",
+                            memoryCitation: null,
+                          },
+                        ],
+                  ...(status === "failed" && {
+                    error: { message: "stream disconnected before completion" },
+                  }),
                 });
-                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
           },
         });
@@ -4444,7 +4932,24 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         yield* turn.awaitTerminal();
         assert.deepEqual(
           assistantMessages(harness).map((e) => e.message.text),
-          ["Checking the sources", "The completed reply"],
+          ["Checking the sources", ...kept],
+        );
+        // A streamed draft shows through its turn item, so a superseded one must end withdrawn.
+        const superseded = drafts.flatMap((text, index) =>
+          text !== "" && !kept.includes(text) && completed !== `draft-${index + 1}`
+            ? [`draft-${index + 1}`]
+            : [],
+        );
+        assert.deepEqual(
+          harness
+            .turnItems()
+            .flatMap((item) =>
+              item.type === "assistant_message" &&
+              superseded.includes(item.nativeItemRef?.nativeId ?? "")
+                ? [[item.nativeItemRef?.nativeId, item.status, item.text]]
+                : [],
+            ),
+          superseded.map((id) => [id, "cancelled", ""]),
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -5324,16 +5829,29 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("resumes an unloaded native thread and retries an MCP request", () =>
+  const MCP_APP_RESOURCE = "ui://weather/dashboard";
+  const MCP_APP_HTML = "<!doctype html><html><body><p>Weather</p><script>1</script></body></html>";
+  const mcpResourceResult = {
+    contents: [
+      {
+        uri: MCP_APP_RESOURCE,
+        mimeType: "text/html;profile=mcp-app",
+        text: MCP_APP_HTML,
+        _meta: { ui: { csp: { connectDomains: ["https://api.weather.test"] } } },
+      },
+    ],
+  };
+
+  it.effect("resumes an unloaded native thread and retries an MCP resource read", () =>
     Effect.gen(function* () {
-      let statusCalls = 0;
+      let readCalls = 0;
       const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "mcp-resource-thread-recovery",
+        scenario: "mcp-resource-recovery",
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
-            if (method === "mcpServerStatus/list") {
-              statusCalls += 1;
-              if (statusCalls === 1) {
+            if (method === "mcpServer/resource/read") {
+              readCalls += 1;
+              if (readCalls === 1) {
                 return Effect.fail(
                   codexRpcError(
                     method,
@@ -5342,61 +5860,116 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                   ),
                 );
               }
-              return Effect.succeed({
-                data: [
-                  {
-                    name: "weather",
-                    runtimeStatus: "connected",
-                    authStatus: "oAuth",
-                    tools: {},
-                    resources: [],
-                    resourceTemplates: [],
-                  },
-                ],
-              });
+              return Effect.succeed(mcpResourceResult);
             }
             if (method === "thread/read") {
               return Effect.succeed({
                 thread: {
                   id: (params as { readonly threadId: string }).threadId,
-                  status: { type: "notLoaded" },
-                  cwd: "/workspace/project",
+                  cwd: "/weather-project",
                 },
-              });
-            }
-            if (
-              method === "config/read" &&
-              Predicate.hasProperty(params, "cwd") &&
-              params.cwd === "/workspace/project"
-            ) {
-              return Effect.succeed({
-                config: { mcp_servers: { projtool: { command: "node" } } },
-                origins: {},
               });
             }
             return fallback();
           },
         },
       });
-      const result = yield* harness.session.mcpSignIn!.start({
+      const result = yield* harness.session.mcpApps!.readResource({
         providerThread: thread.currentProviderThread(),
         server: "weather",
+        uri: MCP_APP_RESOURCE,
       });
-      assert.deepEqual(result, { authorizationUrl: null });
+      assert.deepEqual(result, mcpResourceResult);
       const resumeReq = controller.requests().find((r) => r.method === "thread/resume");
-      assert.isDefined(resumeReq);
       assert.ok(!Predicate.hasProperty(resumeReq?.params, "cwd"));
       assert.ok(!Predicate.hasProperty(resumeReq?.params, "model"));
       const lastConfigRead = controller.requests().findLast((r) => r.method === "config/read");
-      assert.deepEqual(lastConfigRead?.params, {
-        cwd: "/workspace/project",
-        includeLayers: false,
+      assert.deepEqual(lastConfigRead?.params, { cwd: "/weather-project", includeLayers: false });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("captures an MCP app's resource and holds the turn open until it lands", () =>
+    Effect.gen(function* () {
+      const allowCapture = yield* Deferred.make<void>();
+      const { harness, thread, serverConfig, hasPendingBackgroundWork } = yield* openCodexHarness({
+        scenario: "codex-mcp-app-capture",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const base = {
+                type: "mcpToolCall",
+                id: "mcp-weather-call",
+                server: "weather",
+                tool: "get_weather",
+                arguments: { city: "Oslo" },
+                mcpAppResourceUri: MCP_APP_RESOURCE,
+              };
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: { ...base, status: "inProgress" },
+              });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  ...base,
+                  status: "completed",
+                  result: {
+                    content: [{ type: "text", text: "Sunny" }],
+                    structuredContent: { temp: 21 },
+                  },
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "mcpServer/resource/read"
+              ? Deferred.await(allowCapture).pipe(Effect.as(mcpResourceResult))
+              : fallback(),
+        },
       });
-      assert.propertyVal(
-        Predicate.hasProperty(resumeReq?.params, "config") ? resumeReq.params.config : undefined,
-        "mcp_servers.projtool.env.ONICODE_THREAD_ID",
-        thread.threadId,
+      yield* thread.turn("Show the weather in Oslo.");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Deferred.succeed(allowCapture, undefined);
+      const completedEvent = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
       );
+      const completed = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) =>
+          e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed"
+            ? [e.turnItem]
+            : [],
+        );
+      assert.lengthOf(completed, 1);
+      const output =
+        completedEvent.turnItem.type === "dynamic_tool"
+          ? (completedEvent.turnItem.output as Record<string, unknown>)
+          : {};
+      const reference = readMcpAppReference(output[MCP_APP_OUTPUT_KEY]);
+      assert.deepEqual(
+        { ...reference, attachmentId: undefined },
+        {
+          attachmentId: undefined,
+          server: "weather",
+          tool: "get_weather",
+          resourceUri: MCP_APP_RESOURCE,
+          csp: { connectDomains: ["https://api.weather.test"] },
+        },
+      );
+      const stored = yield* (yield* FileSystem.FileSystem).readFileString(
+        resolveAttachmentPathById({
+          attachmentsDir: serverConfig.attachmentsDir,
+          attachmentId: reference!.attachmentId,
+        })!,
+      );
+      assert.include(stored, "connect-src https://api.weather.test");
+      assert.isBelow(stored.indexOf("Content-Security-Policy"), stored.indexOf("<script>"));
+      assert.isFalse(yield* hasPendingBackgroundWork);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -6939,6 +7512,52 @@ describe("CodexAdapter native goals", () => {
         assert.equal(providerGoals(harness).at(-1), "paused");
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "shows the current goal without clearing or replacing it on /goal edit with extra text",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "goal-edit-with-text",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/get") {
+                const p = params as { readonly threadId: string };
+                return Effect.succeed({ goal: codexGoal(p.threadId, "active", 42) });
+              }
+              if (method === "thread/goal/clear") {
+                return Effect.succeed({ cleared: true });
+              }
+              if (method === "thread/goal/set") {
+                const p = params as {
+                  readonly threadId: string;
+                  readonly objective?: string;
+                  readonly status?: string;
+                };
+                return Effect.succeed({
+                  goal: {
+                    ...codexGoal(p.threadId, p.status ?? "active", 0),
+                    objective: p.objective ?? objective,
+                  },
+                });
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("/goal edit Add a regression test");
+        const methods = controller.requests().map((r) => r.method);
+        assert.include(methods, "thread/goal/get");
+        assert.notInclude(methods, "thread/goal/clear");
+        assert.notInclude(methods, "thread/goal/set");
+        assert.notInclude(methods, "turn/start");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.objective,
+          objective,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 

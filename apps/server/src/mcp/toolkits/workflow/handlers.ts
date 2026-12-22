@@ -1,8 +1,7 @@
-import { managedCapabilityDenial, OrchestratorMcpFailure } from "@onicode/contracts";
+import { OrchestratorMcpFailure } from "@onicode/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
-import * as ServerSettings from "../../../serverSettings.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -57,18 +56,11 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
         return yield* workflows.get(runId).pipe(Effect.mapError(refused));
       }),
     ),
-    McpToolAccess.writesOwnerWork("start or change workflow runs", (input) =>
+    McpToolAccess.writesOwnerWork("start or change workflow runs, or read hook paths", (input) =>
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
+        // A hook's path holds its secret, and posting to it starts a run.
         if (input.action === "hooks") {
-          const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
-          const policyDenial = managedCapabilityDenial(managedPolicy, "webhookTasks");
-          if (policyDenial !== undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: policyDenial,
-            });
-          }
           return { hooks: yield* workflows.hooks.pipe(Effect.mapError(refused)) };
         }
         if (input.action === "start") {

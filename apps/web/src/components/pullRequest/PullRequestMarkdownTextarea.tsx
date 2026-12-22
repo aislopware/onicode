@@ -16,7 +16,7 @@ import {
   type PullRequestComposerTrigger,
 } from "@onicode/shared/pullRequestComposerTrigger";
 import { msg, useMessages } from "gt-react";
-import { CircleCheckIcon, CircleDotIcon } from "~/icons";
+import { CircleCheckIcon, CircleDotIcon } from "lucide-react";
 import { useId, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
 
@@ -29,7 +29,6 @@ import { Popover, PopoverPopup } from "../ui/popover";
 import { Textarea, type TextareaProps } from "../ui/textarea";
 import { PULL_REQUEST_STATE_PRESENTATION } from "./pullRequestIcons";
 import { PullRequestActorAvatar, resolvePullRequestState } from "./pullRequestPresentation";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 /** The repository whose users `@` completes and whose issues and change requests `#` does. */
 export interface PullRequestCompletionScope {
@@ -93,7 +92,7 @@ function useCompletions(
   return {
     completions,
     isPending: hosted.isPending || sentKey !== key,
-    failed: hosted.failed,
+    failed: hosted.error !== null,
   };
 }
 
@@ -130,7 +129,9 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
         <PullRequestActorAvatar actor={actor} className="size-5" />
         <span className="truncate font-medium">{actor.login}</span>
         {actor.name && actor.name !== actor.login ? (
-          <span className="min-w-0 truncate text-muted-foreground">{actor.name}</span>
+          <span dir="auto" className="min-w-0 truncate text-muted-foreground">
+            {actor.name}
+          </span>
         ) : null}
       </>
     );
@@ -150,13 +151,13 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
 const EMPTY_STATE = {
   mention: {
     label: msg("Mention a user"),
-    pending: msg("Searching users…"),
+    pending: msg("Searching users..."),
     failed: msg("Couldn't search users on the host"),
     none: msg("No matching users"),
   },
   reference: {
     label: msg("Reference an issue or change request"),
-    pending: msg("Searching…"),
+    pending: msg("Searching..."),
     failed: msg("Couldn't search the host"),
     none: msg("No matching issues or change requests"),
   },
@@ -219,6 +220,7 @@ export function PullRequestMarkdownTextarea({
     flushSync(() => onValueChange(next.text));
     element.setSelectionRange(next.cursor, next.cursor);
     setCaret(next.cursor);
+    if (next.stillTriggers) setDismissedAt(trigger.rangeStart);
   };
 
   return (
@@ -254,7 +256,8 @@ export function PullRequestMarkdownTextarea({
           onBlur?.(event);
         }}
         onKeyDown={(event) => {
-          if (open && !isImeKeyDown(event.nativeEvent)) {
+          // Some IMEs confirm a composition with an Enter that reports keyCode 229 but not isComposing.
+          if (open && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
             const handled = (() => {
               if (event.key === "Escape") {
                 setDismissedAt(trigger.rangeStart);

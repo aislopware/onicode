@@ -3,7 +3,6 @@ import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environ
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import {
   connectLinkedEnvironment,
-  linkedPairingOutcome,
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
 } from "@onicode/client-runtime/linked-thread";
@@ -17,11 +16,11 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { connectPairing, connectTailnet, reachesEnvironment } from "../connection/onboarding";
+import { connectPairing, reachesEnvironment } from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { useEnvironment } from "./environments";
+import { useEnvironmentConnected, useEnvironmentLabel } from "./environments";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
@@ -47,8 +46,8 @@ export function useLinkedThreadOpener(
 } | null {
   const navigate = useNavigate();
   const viaEnvironmentId = panelRef.environmentId;
-  const own = useEnvironment(thread?.environmentId ?? null);
-  const connected = own?.connection.phase === "connected";
+  const ownLabel = useEnvironmentLabel(thread?.environmentId ?? null);
+  const connected = useEnvironmentConnected(thread?.environmentId ?? null);
   const links = useLinkedEnvironments(
     thread === undefined || connected ? null : viaEnvironmentId,
     thread?.environmentId,
@@ -57,7 +56,7 @@ export function useLinkedThreadOpener(
   const resolved = resolveLinkedThreadOpen({
     environmentId: thread.environmentId,
     viaEnvironmentId,
-    own: own === null ? undefined : { connected },
+    own: ownLabel === null ? undefined : { connected },
     linked: links.has(thread.environmentId),
   });
   const mode = resolved === "direct" ? "direct" : "linked";
@@ -71,7 +70,7 @@ export function useLinkedThreadOpener(
             viaEnvironmentId,
             environmentId: thread.environmentId,
             threadId: thread.threadId,
-            label: own?.label ?? thread.label,
+            label: ownLabel ?? thread.label,
             title,
           },
           intent,
@@ -202,7 +201,6 @@ export function useConnectLinkedEnvironment(
   const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairing, quiet);
-  const tailnetSignIn = useAtomCommand(connectTailnet, quiet);
   const [state, setState] = useAtom(
     linkedEnvironmentConnectAtom(
       `${panelRef === null ? "main" : scopedThreadKey(panelRef)}:${surface.id}`,
@@ -251,13 +249,6 @@ export function useConnectLinkedEnvironment(
         const result = await pair({
           host,
           pairingCode,
-          expectedEnvironmentId: surface.environmentId,
-        });
-        return linkedPairingOutcome(result);
-      },
-      signIn: async (host) => {
-        const result = await tailnetSignIn({
-          httpBaseUrl: host,
           expectedEnvironmentId: surface.environmentId,
         });
         return result._tag === "Success";

@@ -3,11 +3,10 @@ import {
   DesktopAppActivationPlatform,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { FolderPlusIcon } from "~/icons";
+import { FolderPlusIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useState, type DragEvent, type ReactNode } from "react";
 
-import { queueDesktopAppActivation } from "../../desktopAppActivation";
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
 import { randomUUID } from "../../lib/utils";
 import { resolveLocalFilePath } from "../chat/folderDrop";
@@ -50,7 +49,8 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
       );
       return;
     }
-    const reportNotConnected = () =>
+    const platform = bridge.getClientPlatform();
+    if (!openLocalWorkspace.ready || !isActivationPlatform(platform)) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -58,40 +58,30 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
           description: gt`Try again when it connects.`,
         }),
       );
-    const platform = bridge.getClientPlatform();
-    if (openLocalWorkspace.state !== "ready" || !isActivationPlatform(platform)) {
-      reportNotConnected();
       return;
     }
-    // The whole drop takes one turn among opens, so its last folder is the one left open.
-    await queueDesktopAppActivation(async () => {
-      for (const folder of folders) {
-        const workspaceRoot = resolveLocalFilePath(folder, bridge.getPathForFile);
-        const response =
-          workspaceRoot === null
-            ? undefined
-            : await openLocalWorkspace.open({
-                version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
-                requestId: randomUUID(),
-                type: "open-workspace",
-                workspaceRoot,
-                platform,
-              });
-        if (response?.ok) continue;
-        // It went away during the batch; the rest would fail the same way.
-        if (response?.code === "environment-unavailable") {
-          reportNotConnected();
-          return;
-        }
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not add "${{ name: folder.name }}"`,
-            description: response?.message ?? gt`Onicode could not read the folder's path.`,
-          }),
-        );
-      }
-    });
+    // One at a time, so the last folder is the one left open.
+    for (const folder of folders) {
+      const workspaceRoot = resolveLocalFilePath(folder, bridge.getPathForFile);
+      const response =
+        workspaceRoot === null
+          ? null
+          : await openLocalWorkspace.open({
+              version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
+              requestId: randomUUID(),
+              type: "open-workspace",
+              workspaceRoot,
+              platform,
+            });
+      if (response?.ok) continue;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not add "${{ name: folder.name }}"`,
+          description: response?.message ?? gt`Onicode could not read the folder's path.`,
+        }),
+      );
+    }
   };
 
   const onDragOver = (event: DragEvent) => {

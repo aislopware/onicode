@@ -15,6 +15,7 @@ import {
 } from "@onicode/contracts";
 import * as AcpRegistryRuntimeCoordinator from "@onicode/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -53,12 +54,6 @@ export class AcpRegistrySessions extends Context.Service<
       },
       AcpRegistryOperationError
     >;
-    /** The thread that already runs each native session, for the sessions that have one. */
-    readonly findOwners: (input: {
-      readonly driver: ProviderDriverKind;
-      readonly instanceId: ProviderInstanceId;
-      readonly sessionIds: ReadonlyArray<string>;
-    }) => Effect.Effect<ReadonlyMap<string, ThreadId>, AcpRegistryOperationError>;
     readonly findOwner: (input: {
       readonly driver: ProviderDriverKind;
       readonly instanceId: ProviderInstanceId;
@@ -71,7 +66,7 @@ export class AcpRegistrySessions extends Context.Service<
       input: AcpRegistryDeleteSessionInput,
     ) => Effect.Effect<AcpRegistryDeleteSessionResult, AcpRegistryOperationError>;
     /**
-     * Binds a native ACP session to an Onicode thread and copies its history in. Importing a
+     * Binds a native ACP session to a Onicode thread and copies its history in. Importing a
      * session whose thread still lacks its history repairs that thread instead.
      */
     readonly importSession: (
@@ -92,26 +87,29 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const sql = yield* SqlClient.SqlClient;
 
-  // One query per listed page: the native ID lives in JSON, so each lookup scans the instance's rows.
-  const findOwners = Effect.fn("AcpRegistrySessions.findOwners")(function* (input: {
+  const findOwner = Effect.fn("AcpRegistrySessions.findOwner")(function* (input: {
     readonly driver: ProviderDriverKind;
     readonly instanceId: ProviderInstanceId;
-    readonly sessionIds: ReadonlyArray<string>;
+    readonly sessionId: string;
   }) {
-    const owners = new Map<string, ThreadId>();
-    if (input.sessionIds.length === 0) return owners;
-    const rows = yield* sql<{ readonly native_id: string; readonly thread_id: string }>`
-      SELECT
-        json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') AS native_id,
-        provider.thread_id
+    const rows = yield* sql<{ readonly thread_id: string }>`
+      SELECT provider.thread_id
       FROM orchestration_v2_projection_provider_threads AS provider
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
       WHERE provider.driver = ${input.driver}
         AND provider.provider_instance_id = ${input.instanceId}
-        AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') IN ${sql.in(input.sessionIds)}
+        -- Must match Migration 164's index expression or SQLite scans every provider thread.
+        AND (
+          CASE
+            WHEN json_valid(provider.payload_json)
+              THEN json_extract(provider.payload_json, '$.nativeThreadRef.nativeId')
+          END
+        ) = ${input.sessionId}
         AND thread.deleted_at IS NULL
       ORDER BY thread.updated_at DESC
+      LIMIT 1
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.mapError(
         (cause) =>
           new AcpRegistryOperationError({
@@ -121,19 +119,8 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    for (const row of rows) {
-      if (!owners.has(row.native_id)) owners.set(row.native_id, ThreadId.make(row.thread_id));
-    }
-    return owners;
+    return rows[0] ? ThreadId.make(rows[0].thread_id) : null;
   });
-  const findOwner = (input: {
-    readonly driver: ProviderDriverKind;
-    readonly instanceId: ProviderInstanceId;
-    readonly sessionId: string;
-  }) =>
-    findOwners({ ...input, sessionIds: [input.sessionId] }).pipe(
-      Effect.map((owners) => owners.get(input.sessionId) ?? null),
-    );
 
   const project = Effect.fn("AcpRegistrySessions.project")(function* (projectId: ProjectId) {
     const found = yield* projectService.getById(projectId).pipe(
@@ -279,7 +266,7 @@ const make = Effect.gen(function* () {
       if (racedOwner !== null) return { threadId: racedOwner, imported: false } as const;
       return yield* new AcpRegistryOperationError({
         reason: "session_import_failed",
-        message: "Could not create an Onicode thread for the ACP session.",
+        message: "Could not create a Onicode thread for the ACP session.",
         cause: launched.failure,
       });
     }
@@ -318,11 +305,6 @@ const make = Effect.gen(function* () {
       cwd: targetProject.workspaceRoot,
       ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
     });
-    const owners = yield* findOwners({
-      driver: instance.driverKind,
-      instanceId: input.instanceId,
-      sessionIds: listed.sessions.map((session) => session.sessionId),
-    });
     const sessions = yield* Effect.forEach(
       listed.sessions,
       (session) => {
@@ -331,27 +313,31 @@ const make = Effect.gen(function* () {
           instanceId: input.instanceId,
           sessionId: session.sessionId,
         };
-        const threadId = owners.get(session.sessionId) ?? importedThreadId(idInput);
-        return threadManagement.getThreadShell(threadId).pipe(
-          Effect.map((thread) => ({
-            ...session,
-            importedThreadId: thread === null ? null : threadId,
-            ...(thread !== null &&
-            AgentSessionImporter.isNativeHistoryPending({
-              historyOrigin: thread.historyOrigin,
-              hasRun: thread.latestRunId !== null,
-            })
-              ? { nativeHistoryPending: true }
-              : {}),
-          })),
-          Effect.mapError(
-            (cause) =>
-              new AcpRegistryOperationError({
-                reason: "session_import_failed",
-                message: "Could not inspect existing imported ACP sessions.",
-                cause,
-              }),
-          ),
+        return findOwner(idInput).pipe(
+          Effect.flatMap((owner) => {
+            const threadId = owner ?? importedThreadId(idInput);
+            return threadManagement.getThreadShell(threadId).pipe(
+              Effect.map((thread) => ({
+                ...session,
+                importedThreadId: thread === null ? null : threadId,
+                ...(thread !== null &&
+                AgentSessionImporter.isNativeHistoryPending({
+                  historyOrigin: thread.historyOrigin,
+                  hasRun: thread.latestRunId !== null,
+                })
+                  ? { nativeHistoryPending: true }
+                  : {}),
+              })),
+              Effect.mapError(
+                (cause) =>
+                  new AcpRegistryOperationError({
+                    reason: "session_import_failed",
+                    message: "Could not inspect existing imported ACP sessions.",
+                    cause,
+                  }),
+              ),
+            );
+          }),
         );
       },
       { concurrency: 16 },
@@ -403,7 +389,6 @@ const make = Effect.gen(function* () {
   return AcpRegistrySessions.of({
     project,
     sessionManager,
-    findOwners,
     findOwner,
     listSessions,
     deleteSession,

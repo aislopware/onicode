@@ -215,7 +215,7 @@ test(
       await sidePane.getByText(SIDE_TOKEN, { exact: true }).waitFor({ timeout: 30_000 });
 
       await browser.locator("[data-side-chat-pane] [data-chat-provider-model-picker]").tap();
-      await screen.getByPlaceholder("Search models").fill("Target Model");
+      await screen.getByPlaceholder("Search models...").fill("Target Model");
       await screen.getByRole("option", /Target Model/).tap();
 
       const sideComposer = sidePane.getByRole("textbox");

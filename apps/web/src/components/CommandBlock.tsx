@@ -1,5 +1,5 @@
 import { msg, useGT } from "gt-react";
-import { CheckIcon, CopyIcon } from "~/icons";
+import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
@@ -27,19 +27,19 @@ export function CommandBlock({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-3 rounded-lg border border-border font-mono",
+        "flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 font-mono",
         prominent ? "px-4 py-3.5 text-base" : "px-3 py-2.5 text-sm",
         className,
       )}
     >
-      <span className="min-w-0 truncate">
+      <span className="min-w-0 truncate" dir="ltr">
         <span className="mr-2 text-muted-foreground">$</span>
         {command}
       </span>
       <Button
         size="icon-xs"
         variant="ghost"
-        aria-label={gt`Copy command`}
+        aria-label={isCopied ? gt`Copied` : gt`Copy command`}
         onClick={() => copyToClipboard(command, undefined)}
       >
         {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}

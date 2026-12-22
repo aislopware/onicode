@@ -1,24 +1,16 @@
-import { useAtomValue } from "@effect/atom-react";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
-import { hasMachineOverrideForServerKeys } from "@onicode/client-runtime/state/profileSyncHealth";
-import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import {
-  AuthSettingsWriteScope,
-  codexMcpToolApprovalKey,
-  SERVER_SETTINGS_SYNC,
-  serverSettingsKeysForPatch,
-  type EnvironmentId,
-  type ProfileId,
-} from "@onicode/contracts";
+import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@onicode/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
   type AgentBrowserUseTarget,
   type AgentComputerPermissionMode,
+  type AgentFeedbackMode,
+  type EnvironmentId,
+  isManagedSettingPath,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -27,6 +19,8 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
 } from "@onicode/contracts";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,16 +32,16 @@ import {
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
+import { ComputerProviderRows } from "./components/ComputerProviderRows";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
-import { ComputerProviderRows } from "./components/ComputerProviderRows";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { useSettingsWriter } from "./useSettingsWriter";
 import {
   managedSettingReason,
@@ -60,13 +54,8 @@ import {
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
-  profileSyncEnvironment,
-  profileSyncMachineOverridesListAtom,
-} from "../../state/profileSync";
-import {
   ONICODE_TOOLS_TITLE,
   alwaysAllowedCount,
-  environmentProfileIdOf,
   projectToolApprovals,
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
@@ -154,45 +143,50 @@ const WORKSPACE_CHOICES: ReadonlyArray<{
 
 const BROWSER_USE_TARGET_CHOICES: ReadonlyArray<{
   readonly target: AgentBrowserUseTarget;
-  readonly label: string;
-  readonly description: string;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
 }> = [
   {
     target: "panel",
-    label: "Browser panel",
-    description:
+    label: msg("Browser panel"),
+    description: msg(
       "Agents drive their tab in the Browser panel, where you watch and can take over. It needs agent browser access.",
+    ),
   },
   {
     target: "isolated",
-    label: "Its own Chrome",
-    description:
+    label: msg("Its own Chrome"),
+    description: msg(
       "Agents get a separate Chrome with its own logins, beside the Browser panel. It needs Chrome or another Chromium browser on the machine that runs the server.",
+    ),
   },
   {
     target: "personal",
-    label: "Your browser",
-    description:
+    label: msg("Your browser"),
+    description: msg(
       "Agents work in your own browser, signed in as you, in a window of their own. obu attaches to a browser that allows remote debugging, and otherwise runs your browser on a copy of your profile.",
+    ),
   },
 ];
 
 const COMPUTER_PERMISSION_CHOICES: ReadonlyArray<{
   readonly mode: AgentComputerPermissionMode;
-  readonly label: string;
-  readonly description: string;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
 }> = [
   {
     mode: "standard",
-    label: "Standard driver approvals",
-    description:
+    label: msg("Standard driver approvals"),
+    description: msg(
       "The driver refuses to act on system security prompts and asks before it attaches to a signed-in browser profile.",
+    ),
   },
   {
     mode: "unrestricted",
-    label: "Unrestricted",
-    description:
+    label: msg("Unrestricted"),
+    description: msg(
       "The driver runs every action without its own checks, including its guard against instructions hidden in what an app shows.",
+    ),
   },
 ];
 
@@ -221,136 +215,21 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "snoozeLimitedThreads",
 ]);
 
-function splitProfileSharedPatch(patch: ServerSettingsPatch): {
-  readonly sharedPatch: ServerSettingsPatch;
-  readonly localPatch: ServerSettingsPatch;
-} {
-  const shared: Record<string, unknown> = {};
-  const local: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    const mappedKeys = Array.from(
-      serverSettingsKeysForPatch({ [key]: value } as ServerSettingsPatch),
-    );
-    const effectiveKeys = mappedKeys.length > 0 ? mappedKeys : [key as keyof ServerSettings];
-    const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
-      "workflowsEnabled",
-      "disabledAgentMcpServers",
-      "fastWorktreeCheckout",
-      "storageCleanup",
-    ]);
-    if (
-      effectiveKeys.every(
-        (targetKey) =>
-          Object.hasOwn(SERVER_SETTINGS_SYNC, targetKey) &&
-          SERVER_SETTINGS_SYNC[targetKey] === "shared" &&
-          !NEWLY_SHARED_SERVER_KEYS.has(targetKey),
-      )
-    ) {
-      shared[key] = value;
-    } else {
-      local[key] = value;
-    }
-  }
-  return {
-    sharedPatch: shared as ServerSettingsPatch,
-    localPatch: local as ServerSettingsPatch,
-  };
-}
-
-function deduplicateSharedProfileTargets(
-  targets: readonly ScopedMobileSettingsTarget[],
-  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
-  options?: {
-    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
-    readonly sharedServerKeys?: ReadonlyArray<string>;
-  },
-): readonly ScopedMobileSettingsTarget[] {
-  const writableIds = options?.writableEnvironmentIds;
-  const overridesByEnv = options?.machineOverridesByEnvironment;
-  const sharedKeys = options?.sharedServerKeys ?? [];
-  const score = (target: ScopedMobileSettingsTarget) => {
-    const envId = target.environment.environmentId;
-    const writablePenalty = writableIds === undefined || writableIds.has(envId) ? 0 : 2;
-    const overrides = overridesByEnv?.get(envId);
-    const overridePenalty =
-      overrides !== undefined && hasMachineOverrideForServerKeys(overrides, sharedKeys) ? 1 : 0;
-    return writablePenalty + overridePenalty;
-  };
-  const ordered = [...targets].sort((left, right) => score(left) - score(right));
-  const seenProfiles = new Set<ProfileId>();
-  return ordered.filter((target) => {
-    const profileId = environmentProfileIdOf(target.environment, profileIdByEnvironment);
-    if (profileId === null) return true;
-    if (seenProfiles.has(profileId)) return false;
-    seenProfiles.add(profileId);
-    return true;
-  });
-}
-
 function planServerSettingsWrites(
   targets: readonly ScopedMobileSettingsTarget[],
   projectSelected: boolean,
   patch: ServerSettingsPatch,
-  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
-  options?: {
-    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
-  },
 ) {
   const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
   const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
   const othersPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
   ) as ServerSettingsPatch;
-  if (projectSelected) {
-    return [
-      ...planMobileScopedSettingsPatch(capable, true, patch),
-      ...(Object.keys(othersPatch).length > 0
-        ? planMobileScopedSettingsPatch(others, true, othersPatch)
-        : []),
-    ];
-  }
-  const writeFor = (
-    group: readonly ScopedMobileSettingsTarget[],
-    groupPatch: ServerSettingsPatch,
-  ) => {
-    const { sharedPatch, localPatch } = splitProfileSharedPatch(groupPatch);
-    const hasShared = Object.keys(sharedPatch).length > 0;
-    const hasLocal = Object.keys(localPatch).length > 0;
-    if (!hasShared) return planMobileScopedSettingsPatch(group, false, localPatch);
-    const sharedServerKeys = Array.from(serverSettingsKeysForPatch(sharedPatch));
-    const sharedRecipients = new Set(
-      deduplicateSharedProfileTargets(group, profileIdByEnvironment, {
-        ...(options?.writableEnvironmentIds !== undefined
-          ? { writableEnvironmentIds: options.writableEnvironmentIds }
-          : {}),
-        ...(options?.machineOverridesByEnvironment !== undefined
-          ? { machineOverridesByEnvironment: options.machineOverridesByEnvironment }
-          : {}),
-        sharedServerKeys,
-      }).map((target) => target.environment.environmentId),
-    );
-    const writes: Array<{
-      readonly environmentId: EnvironmentId;
-      readonly patch: ServerSettingsPatch;
-    }> = [];
-    for (const target of group) {
-      const receivesShared = sharedRecipients.has(target.environment.environmentId);
-      if (receivesShared && hasLocal) {
-        writes.push({ environmentId: target.environment.environmentId, patch: groupPatch });
-      } else if (receivesShared) {
-        writes.push({ environmentId: target.environment.environmentId, patch: sharedPatch });
-      } else if (hasLocal) {
-        writes.push({ environmentId: target.environment.environmentId, patch: localPatch });
-      }
-    }
-    return writes;
-  };
   return [
-    ...writeFor(capable, patch),
-    ...(Object.keys(othersPatch).length > 0 ? writeFor(others, othersPatch) : []),
+    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
+    ...(Object.keys(othersPatch).length > 0
+      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
+      : []),
   ];
 }
 
@@ -376,7 +255,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const projectSelected = selectedProjectKey !== null;
@@ -384,27 +264,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  const profileSyncIds = selectedTargets.map((target) => target.environmentId);
-  const rawProfileIds = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
-  );
-  const profileIdByEnvironment = rawProfileIds instanceof Map ? rawProfileIds : undefined;
-  const machineOverrideResults = useAtomValue(
-    profileSyncMachineOverridesListAtom(environmentIdsKey(profileSyncIds)),
-  );
-  const machineOverridesByEnvironment = (() => {
-    const map = new Map<EnvironmentId, ReadonlySet<string>>();
-    for (let index = 0; index < profileSyncIds.length; index += 1) {
-      const envId = profileSyncIds[index]!;
-      const result = machineOverrideResults[index];
-      const overrides =
-        result !== undefined ? AsyncResult.getOrElse(result, () => null)?.overrides : undefined;
-      if (overrides !== undefined && overrides.length > 0) {
-        map.set(envId, new Set(overrides.map((record) => `${record.ns}/${record.key}`)));
-      }
-    }
-    return map;
-  })();
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -447,16 +306,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planServerSettingsWrites(
-      targets,
-      projectSelected,
-      patch,
-      profileIdByEnvironment,
-      {
-        writableEnvironmentIds: writableEnvironments,
-        machineOverridesByEnvironment,
-      },
-    );
+    const writes = planServerSettingsWrites(targets, projectSelected, patch);
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
@@ -524,9 +374,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       >
         {!hasConnectedSelection || reference === null ? (
           <Text className="px-2 text-base text-foreground-muted">
-            {projectSelected
-              ? gt`Select a project with a checkout on a connected environment.`
-              : gt`Use the filter above to select a connected environment.`}
+            {scopeConfigPending
+              ? gt`Loading…`
+              : projectSelected
+                ? gt`Select a project with a checkout on a connected environment.`
+                : gt`Use the filter above to select a connected environment.`}
           </Text>
         ) : (
           <>
@@ -614,6 +466,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection>
+                    <SettingsSwitchRow
+                      icon="text.bubble"
+                      label={gt`Suggest next prompt`}
+                      subtitle={managedSubtitle(
+                        "promptSuggestionsEnabled",
+                        gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`,
+                      )}
+                      value={uniform("promptSuggestionsEnabled")}
+                      disabled={disabledFor("promptSuggestionsEnabled")}
+                      onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
+                    />
+                  </SettingsSection>
+                )}
                 <SettingsSection title={gt`Preview browser`}>
                   <SettingsSwitchRow
                     icon="globe"
@@ -628,10 +495,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                   <SettingsSwitchRow
                     icon="safari"
-                    label="Agents browse with obu"
+                    label={gt`Agents browse with obu`}
                     subtitle={managedSubtitle(
                       "enableAgentBrowserUse",
-                      "Agents read and act on pages with obu, a browser driver built for agents. Applies when the agent session next starts.",
+                      gt`Agents read and act on pages with obu, a browser driver built for agents. Applies when the agent session next starts.`,
                     )}
                     value={uniform("enableAgentBrowserUse")}
                     disabled={disabledFor("enableAgentBrowserUse")}
@@ -642,8 +509,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     : BROWSER_USE_TARGET_CHOICES.map((choice) => (
                         <SettingsChoiceRow
                           key={choice.target}
-                          label={choice.label}
-                          description={choice.description}
+                          label={m(choice.label)}
+                          description={m(choice.description)}
                           selected={uniform("agentBrowserUseTarget") === choice.target}
                           separated
                           disabled={disabledFor("agentBrowserUseTarget")}
@@ -651,13 +518,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         />
                       ))}
                 </SettingsSection>
-                <SettingsSection title="Computer">
+                <SettingsSection title={gt`Computer`}>
                   <SettingsSwitchRow
                     icon="desktopcomputer"
-                    label="Agent computer access"
+                    label={gt`Agent computer access`}
                     subtitle={managedSubtitle(
                       "enableAgentComputerAccess",
-                      "Allow agents to see and control desktop apps on the machine that runs them.",
+                      gt`Allow agents to see and control desktop apps on the machine that runs them.`,
                     )}
                     value={uniform("enableAgentComputerAccess")}
                     disabled={disabledFor("enableAgentComputerAccess")}
@@ -668,8 +535,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     : COMPUTER_PERMISSION_CHOICES.map((choice) => (
                         <SettingsChoiceRow
                           key={choice.mode}
-                          label={choice.label}
-                          description={choice.description}
+                          label={m(choice.label)}
+                          description={m(choice.description)}
                           selected={uniform("agentComputerPermissionMode") === choice.mode}
                           separated
                           disabled={disabledFor("agentComputerPermissionMode")}
@@ -893,7 +760,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "maintenance" ? (
               <>
-                {!projectSelected ? <DatabaseStorageNotice targets={selectedTargets} /> : null}
+                {!projectSelected ? (
+                  <DatabaseStorageNotice
+                    targets={selectedTargets.filter(
+                      (target) =>
+                        target.serverConfig.environment.capabilities.databaseStorage === true,
+                    )}
+                  />
+                ) : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>
                     {selectedTargets.map((target) => (
@@ -954,12 +828,103 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected ? (
+                  <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
+                ) : null}
               </>
             ) : null}
           </>
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
+  readonly mode: AgentFeedbackMode;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  {
+    mode: "off",
+    label: msg("Off"),
+    description: msg("Agents send no feedback to the Onicode team."),
+  },
+  {
+    mode: "on-request",
+    label: msg("When I ask"),
+    description: msg("When you ask, you see a short report and send it if you approve."),
+  },
+  {
+    mode: "auto",
+    label: msg("Automatic"),
+    description: msg("Agents also report Onicode problems they hit on their own."),
+  },
+];
+
+/** One choice list per connected machine that offers it, since each machine's own setting decides. */
+function AgentFeedbackSection({
+  targets,
+  writable,
+}: {
+  readonly targets: readonly SettingsTarget[];
+  readonly writable: ReadonlySet<EnvironmentId>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const supported = targets.filter(
+    (environment) => environment.serverConfig.environment.capabilities.agentFeedback === true,
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "agentFeedback update",
+    reportFailure: true,
+  });
+  if (supported.length === 0) return null;
+  return (
+    <View className="gap-3">
+      {supported.map((environment) => {
+        const policy = environment.serverConfig.managedPolicy;
+        const managed = isManagedSettingPath(policy, "agentFeedback");
+        const mode = environment.serverConfig.settings.agentFeedback.mode;
+        return (
+          <SettingsSection
+            key={environment.environmentId}
+            title={
+              targets.length === 1
+                ? gt`Agent feedback`
+                : gt`Agent feedback · ${{ label: environment.label }}`
+            }
+            {...(managed
+              ? { footer: gt`Managed by ${{ organization: policy?.organization }}.` }
+              : {})}
+          >
+            {AGENT_FEEDBACK_CHOICES.map((choice, index) => (
+              <SettingsChoiceRow
+                key={choice.mode}
+                label={m(choice.label)}
+                description={m(choice.description)}
+                selected={mode === choice.mode}
+                separated={index > 0}
+                disabled={managed || !writable.has(environment.environmentId)}
+                onPress={() =>
+                  void updateSettings({
+                    environmentId: environment.environmentId,
+                    input: { patch: { agentFeedback: { mode: choice.mode } } },
+                  })
+                }
+              />
+            ))}
+          </SettingsSection>
+        );
+      })}
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          Reports go to the Onicode team. A report you ask for is shown to you first in a card, with
+          an outline of recent turns. Turn on Include the conversation there to add the messages of
+          the turns the report is about.
+        </T>
+      </Text>
+    </View>
   );
 }
 

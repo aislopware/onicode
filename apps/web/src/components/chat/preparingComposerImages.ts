@@ -9,7 +9,6 @@ import {
   composerTargetKey,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
-  type DraftThreadState,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -154,25 +153,6 @@ export function removePreparingComposerImages(
   return removed;
 }
 
-/** Where a draft's thread would start; a held send captured the old place, so a move cancels it. */
-function draftPlaceChanged(
-  previous: DraftThreadState | null,
-  next: DraftThreadState | null,
-): boolean {
-  if (previous === next) return false;
-  if (!previous || !next) return true;
-  return (
-    previous.environmentId !== next.environmentId ||
-    previous.projectId !== next.projectId ||
-    previous.envMode !== next.envMode ||
-    previous.startFromOrigin !== next.startFromOrigin ||
-    previous.worktreePath !== next.worktreePath ||
-    previous.worktreeRepositories !== next.worktreeRepositories ||
-    // A local draft's branch follows the checkout; only a new worktree's base is a choice.
-    (next.envMode === "worktree" && previous.branch !== next.branch)
-  );
-}
-
 // Bumped on cancel so a send held for the cancelled images is dropped rather than released.
 const cancelGenerations = new Map<string, number>();
 
@@ -276,7 +256,6 @@ export function holdComposerSend(
   if (heldSends.has(targetKey)) return Promise.resolve({ status: "cancelled" });
   return new Promise((resolve) => {
     let draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-    let draftThread = useComposerDraftStore.getState().getDraftThread(draftTarget);
     const settle = (result: HeldComposerSendResult) => {
       if (heldSends.get(targetKey) !== settle) return;
       heldSends.delete(targetKey);
@@ -297,17 +276,13 @@ export function holdComposerSend(
     });
     const stopWatchingDraft = useComposerDraftStore.subscribe((state) => {
       const next = state.getComposerDraft(draftTarget);
-      const nextThread = state.getDraftThread(draftTarget);
       if (
         !preparedImagesJoiningDraft &&
-        (composerDraftContentChanged(draft, next) ||
-          draftPlaceChanged(draftThread, nextThread) ||
-          composerSendSettingsChanged(draft, next))
+        (composerDraftContentChanged(draft, next) || composerSendSettingsChanged(draft, next))
       ) {
         settle({ status: "cancelled" });
       }
       draft = next;
-      draftThread = nextThread;
     });
     useHeldSendStore.setState((state) => ({
       targetKeys: { ...state.targetKeys, [targetKey]: true },
@@ -326,53 +301,11 @@ export function cancelPreparingComposerImages(targetKey: string): void {
   });
 }
 
-type PendingSubmit = {
-  readonly targetKey: string;
-  readonly cancelGeneration: number;
-  readonly revision: string;
-  readonly readyAttachmentIds: Set<string>;
-  readonly attachmentIds: ReadonlySet<string>;
-  readonly submit: () => void;
-  readonly sendAway: (() => void) | undefined;
-};
-
-/** Runs `send` once the target's images land, unless they are cancelled first. */
-function sendOncePrepared(targetKey: string, cancelGeneration: number, send: () => void) {
-  const cancelled = () => cancelGeneration !== (cancelGenerations.get(targetKey) ?? 0);
-  if (cancelled()) return;
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    stopWatching();
-    // Let joinPreparedImagesToDraft finish inserting compressed images in this tick first.
-    queueMicrotask(() => {
-      if (!cancelled()) send();
-    });
-  };
-  const stopWatching = usePreparingComposerImageStore.subscribe((state) => {
-    if (!state.byTargetKey[targetKey]) release();
-  });
-  if (countPreparingComposerImages(targetKey) === 0) release();
-}
-
 /**
- * For a press whose composer may leave before it sends: the returned function sends once the
- * target's images finish preparing, unless one was cancelled after the press.
- */
-export function sendAfterPreparingImages(targetKey: string): (send: () => void) => void {
-  const cancelGeneration = cancelGenerations.get(targetKey) ?? 0;
-  return (send) => sendOncePrepared(targetKey, cancelGeneration, send);
-}
-
-function sendAwayAfterPreparing({ targetKey, cancelGeneration, sendAway }: PendingSubmit) {
-  if (sendAway) sendOncePrepared(targetKey, cancelGeneration, sendAway);
-}
-
-/**
- * Holds a send while images compress and runs it once they finish; returns false if none are.
- * Leaving the target or unmounting hands off to `sendAway`; otherwise changing `revision`,
- * adding an attachment, or removing a ready one drops the hold.
+ * Holds a send made while the target still has images compressing, and runs it once they finish,
+ * so the turn includes them. Returns false when nothing is compressing and the caller should send.
+ * The held send drops when `revision` (the content it would carry) changes, or when an attachment
+ * is added or a ready one removed; `attachmentIds` are the draft's own attachments.
  */
 export function useSubmitAfterPreparingImages(
   targetKey: string,
@@ -381,18 +314,21 @@ export function useSubmitAfterPreparingImages(
   attachmentIds: ReadonlyArray<string>,
 ) {
   const preparing = usePreparingComposerImages(targetKey);
-  const pendingRef = useRef<PendingSubmit | null>(null);
+  const pendingRef = useRef<{
+    readonly targetKey: string;
+    readonly cancelGeneration: number;
+    readonly revision: string;
+    readonly readyAttachmentIds: Set<string>;
+    readonly attachmentIds: ReadonlySet<string>;
+    readonly submit: () => void;
+  } | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- sends only after the render where the compressed images joined the draft
   useEffect(() => {
     const pending = pendingRef.current;
     if (!pending) return;
-    if (pending.targetKey !== targetKey) {
-      pendingRef.current = null;
-      sendAwayAfterPreparing(pending);
-      return;
-    }
     const current = new Set([...attachmentIds, ...preparing.map((image) => image.id)]);
     if (
+      pending.targetKey !== targetKey ||
       pending.revision !== revision ||
       pending.cancelGeneration !== (cancelGenerations.get(targetKey) ?? 0) ||
       [...current].some((id) => !pending.attachmentIds.has(id)) ||
@@ -408,16 +344,7 @@ export function useSubmitAfterPreparingImages(
     // After the composer's later effects have synced its draft refs to this render.
     queueMicrotask(pending.submit);
   }, [preparing, targetKey, blocked, revision, attachmentIds]);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- hands a held submit on at unmount
-  useEffect(
-    () => () => {
-      const pending = pendingRef.current;
-      pendingRef.current = null;
-      if (pending) sendAwayAfterPreparing(pending);
-    },
-    [],
-  );
-  return useStableCallback((submit: () => void, sendAway?: () => void) => {
+  return useStableCallback((submit: () => void) => {
     const preparingNow = getPreparingComposerImages(targetKey);
     if (preparingNow.length === 0) return false;
     pendingRef.current = {
@@ -427,7 +354,6 @@ export function useSubmitAfterPreparingImages(
       readyAttachmentIds: new Set(attachmentIds),
       attachmentIds: new Set([...attachmentIds, ...preparingNow.map((image) => image.id)]),
       submit,
-      sendAway,
     };
     return true;
   });

@@ -86,7 +86,7 @@ export const FarmDeviceHostConfig = Schema.Struct({
    * Optional bearer token, kept in the secret store. Leave empty when the hub
    * authenticates over Tailscale WhoIs or when the server's farm CLI config provides the token.
    */
-  token: SettingsSecretValue.pipe(
+  token: TrimmedString.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("")),
     Schema.annotateKey({ settingsSecret: true }),
   ),
@@ -145,7 +145,7 @@ export const DeviceFarmIdentityInput = Schema.Struct({
   hubUrl: Schema.optional(TrimmedString),
   /** A saved Device Farm host whose stored token is checked when no new token is given. */
   hostId: Schema.optional(DeviceHostId),
-  token: Schema.optional(SettingsSecretValue),
+  token: Schema.optional(TrimmedString),
 });
 export type DeviceFarmIdentityInput = typeof DeviceFarmIdentityInput.Type;
 
@@ -661,6 +661,7 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "invalid_payload",
       "settings_failed",
       "hub_rejected",
+      "package_manager_missing",
     ]),
     exitCode: Schema.optional(Schema.Number),
     // A flag, not a reason: older clients reject reasons they do not know and still read command_failed.
@@ -677,6 +678,8 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       invalid_payload: "The device request could not be encoded.",
       settings_failed: "Could not read or save device settings.",
       hub_rejected: "The device hub could not complete the request.",
+      package_manager_missing:
+        "Device support needs npm, which is not on the Onicode server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Onicode, then retry.",
     }[this.reason];
     return `Device ${this.operation} failed: ${explanation}`;
   }

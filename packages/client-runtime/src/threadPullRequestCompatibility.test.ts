@@ -14,7 +14,7 @@ const input = {
   reference,
   linked: true,
 };
-const capabilities = {} satisfies ExecutionEnvironmentCapabilities;
+const capabilities = { repositoryIdentity: true } satisfies ExecutionEnvironmentCapabilities;
 
 describe("thread pull request capability negotiation", () => {
   it("plans link and unlink commands", () => {

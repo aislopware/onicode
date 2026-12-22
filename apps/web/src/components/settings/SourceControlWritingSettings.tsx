@@ -28,7 +28,7 @@ import {
   resolveAppModelSelectionState,
   selectsPlanAgent,
 } from "../../modelSelection";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -79,7 +79,7 @@ export function SourceControlWritingSettingsSection() {
   const { environment, connectedEnvironments, targets, target } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const serverProviders =
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
@@ -169,10 +169,6 @@ export function SourceControlWritingSettingsSection() {
     activeSelection.model,
   );
   const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
-  const canTurnOnMixedWriterModel =
-    canEnableDedicatedModel &&
-    writerModelDisabledReason(defaultModelSelection.instanceId, defaultModelSelection.model) ===
-      null;
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
@@ -277,7 +273,6 @@ export function SourceControlWritingSettingsSection() {
             {editingAllInstructions ? (
               <>
                 <Textarea
-                  dir="auto"
                   value={allInstructions ?? ""}
                   onChange={(event) => setAllInstructions(event.target.value)}
                   rows={4}
@@ -318,7 +313,6 @@ export function SourceControlWritingSettingsSection() {
         ) : style.mode === "custom" ? (
           <div className="mt-3 max-w-2xl pb-3.5">
             <Textarea
-              dir="auto"
               key={style.customInstructions}
               ref={customInstructionsRef}
               defaultValue={style.customInstructions}
@@ -484,7 +478,6 @@ export function SourceControlWritingSettingsSection() {
           >
             <div className="mt-3 max-w-2xl pb-3.5">
               <Textarea
-                dir="auto"
                 key={`${scopeKey}:${mixedReviewGuideInstructions}:${settings.reviewGuideInstructions}`}
                 aria-label={gt`Review guide instructions`}
                 onChange={() => {
@@ -560,14 +553,6 @@ export function SourceControlWritingSettingsSection() {
           settingKeys={["sourceControlWriterModelSelection"]}
           {...setting("source-control-writer-model")}
           description={gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`}
-          resetAction={
-            hasServerTargets && (mixedWriterModel || usesDedicatedModel) ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset ${{ title: setting("source-control-writer-model").title }} to default`}
-                onClick={() => updateSettings({ sourceControlWriterModelSelection: null })}
-              />
-            ) : null
-          }
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
@@ -648,12 +633,8 @@ export function SourceControlWritingSettingsSection() {
                 <Switch
                   mixed={mixedWriterModel}
                   checked={mixedWriterModel ? false : usesDedicatedModel}
-                  disabled={!mixedWriterModel && !usesDedicatedModel && !canEnableDedicatedModel}
+                  disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
-                    if (mixedWriterModel && !canTurnOnMixedWriterModel) {
-                      updateSettings({ sourceControlWriterModelSelection: null });
-                      return;
-                    }
                     if (checked) {
                       const reason = writerModelDisabledReason(
                         defaultModelSelection.instanceId,

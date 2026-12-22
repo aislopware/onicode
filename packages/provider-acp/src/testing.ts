@@ -537,23 +537,8 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       ),
     initialize: () =>
       options.onInitialize ? options.onInitialize() : Effect.succeed(initializeResult),
-    start: () => {
-      const canResume = initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
-      const canLoad = initializeResult.agentCapabilities?.loadSession === true;
-      return trackActivatedSession(
-        options.onStart
-          ? options.onStart(controller)
-          : attachment.resumeSessionId !== undefined && (canResume || canLoad)
-            ? canResume && (options.onResumeSession !== undefined || !canLoad)
-              ? options.onResumeSession !== undefined
-                ? options.onResumeSession(attachment.resumeSessionId, undefined, controller)
-                : makeStartResult(attachment.resumeSessionId)
-              : options.onLoadSession !== undefined
-                ? options.onLoadSession(attachment.resumeSessionId, undefined, controller)
-                : makeStartResult(attachment.resumeSessionId)
-            : makeStartResult(),
-      );
-    },
+    start: () =>
+      trackActivatedSession(options.onStart ? options.onStart(controller) : makeStartResult()),
     getEvents: () => Stream.fromQueue(eventsQueue),
     drainEvents: Deferred.make<void>().pipe(
       Effect.flatMap((acknowledge) =>

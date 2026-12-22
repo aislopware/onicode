@@ -1044,7 +1044,6 @@ export const make = Effect.gen(function* () {
         ...settledMerge(pull),
         reviewers: Json.toReviewers(listed, input.host),
         checks: checkList,
-        ...(checks !== null && checks.next !== null && { checksTruncated: true }),
         ...(checksState === null ? {} : { checksState }),
         mergeability:
           status.merge.conflicts === "conflicting"
@@ -1111,7 +1110,9 @@ export const make = Effect.gen(function* () {
       },
     ),
     getViewerPermissions: (input) =>
-      readPull("getViewerPermissions", input).pipe(Effect.map(Json.toViewerPermissions)),
+      readPull("getViewerPermissions", input).pipe(
+        Effect.map((pull) => ({ ...Json.toViewerPermissions(pull), headSha: pull.headOid })),
+      ),
     getDiff: Effect.fn("GitCafePullRequestProvider.getDiff")(function* (input) {
       const page = yield* readDiffPage("getDiff", input, DIFF_FILES_BATCH);
       const details = yield* readDiffFiles(input, page.revision, detailablePaths(page.items));

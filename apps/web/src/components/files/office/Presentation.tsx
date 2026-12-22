@@ -1,7 +1,7 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { useMessages, msg, T, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon } from "~/icons";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   FileSurfaceAction,
   FileSurfaceLoading,

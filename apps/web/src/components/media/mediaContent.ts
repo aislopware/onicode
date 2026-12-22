@@ -2,7 +2,6 @@ import { type M, getMessages, msg } from "gt-react";
 
 import { translatableError } from "@onicode/client-runtime/errors";
 import { base64Bytes } from "~/lib/base64";
-import { readImageColorSpace } from "~/lib/imageCanvas";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
 
@@ -136,8 +135,7 @@ export async function readMediaPng(src: string): Promise<Blob> {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    // A default sRGB canvas clips wide-gamut colors; the PNG keeps the source's space and profile.
-    const context = canvas.getContext("2d", { colorSpace: await readImageColorSpace(blob) });
+    const context = canvas.getContext("2d");
     if (!context) throw new Error(m(msg("Image copying is unavailable in this browser.")));
     context.drawImage(image, 0, 0);
     return await new Promise<Blob>((resolve, reject) => {

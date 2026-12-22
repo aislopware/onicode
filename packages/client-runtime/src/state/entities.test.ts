@@ -3,7 +3,6 @@ import {
   MessageId,
   NodeId,
   ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
@@ -16,7 +15,6 @@ import {
   formatWorkingDurationLabel,
   presentThreadShell,
   resolveThreadWorkingStartedAt,
-  threadCanMarkUnread,
   workingDurationShownMs,
 } from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -29,13 +27,7 @@ const environmentId = EnvironmentId.make("environment-v2");
 describe("V2 client presentation", () => {
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
-    // Every 250 ms for 3 minutes, then around each later minute boundary and mid-minute.
-    const samples: Array<number> = [];
-    for (let ms = -1_000; ms <= 3 * 60 * 1_000; ms += 250) samples.push(ms);
-    for (let minute = 4; minute <= 120; minute++) {
-      for (const offset of [-250, 0, 250, 30_000]) samples.push(minute * 60 * 1_000 + offset);
-    }
-    for (const ms of samples) {
+    for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
       const shown = workingDurationShownMs(ms);
       expect(formatWorkingDurationLabel(shown)).toBe(formatWorkingDurationLabel(ms));
       const labelChanged = formatWorkingDurationLabel(ms) !== formatWorkingDurationLabel(ms - 250);
@@ -68,7 +60,6 @@ describe("V2 client presentation", () => {
   it.each([
     { kinds: ["command"], expected: "completed" },
     { kinds: ["command", "subagent"], expected: "idle" },
-    { kinds: ["background_task"], expected: "idle" },
   ] as const)("presents a completed shell with $kinds as $expected", ({ kinds, expected }) => {
     const pendingBackgroundTasks = kinds.map((kind, index) => ({
       taskId: `bg-${index}`,
@@ -408,31 +399,5 @@ describe("V2 client presentation", () => {
       },
     ]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([]);
-  });
-
-  it("offers mark unread only for a run that finished on its own with nothing running", () => {
-    const run = {
-      status: "completed" as const,
-      completedAt: "2026-03-09T10:05:00.000Z",
-    };
-    const runtime = {
-      status: "completed" as const,
-      activeRunId: null,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      providerName: "Codex",
-      lastError: null,
-      updatedAt: "2026-03-09T10:05:00.000Z",
-    };
-    const threads = [
-      { id: "done", latestRun: run, runtime },
-      { id: "running", latestRun: run, runtime: { ...runtime, status: "running" as const } },
-      { id: "never-completed", latestRun: { ...run, completedAt: null }, runtime: null },
-      { id: "no-run", latestRun: null, runtime: null },
-      { id: "stopped", latestRun: { ...run, status: "interrupted" as const }, runtime },
-      { id: "cancelled", latestRun: { ...run, status: "cancelled" as const }, runtime },
-    ];
-    expect(
-      threads.filter((thread) => threadCanMarkUnread(thread)).map((thread) => thread.id),
-    ).toEqual(["done"]);
   });
 });

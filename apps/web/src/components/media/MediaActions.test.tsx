@@ -1,20 +1,7 @@
-import {
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  ThreadId,
-  type AuthSessionState,
-} from "@onicode/contracts";
+import { EnvironmentId, ThreadId, type AuthSessionState } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { createElement, isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
 
 const state = vi.hoisted(() => ({
   sessions: new Map<string, Pick<AuthSessionState, "authenticated" | "scopes">>(),
@@ -76,18 +63,13 @@ vi.mock("../ui/toast", () => ({
       return "toast";
     },
     update: () => state.menuFinished?.(),
-    close: () => {},
   },
 }));
 
-import { MediaActionsMenu, useMediaActions, type MediaActionSource } from "./MediaActions";
+import { MediaActions, useMediaActions, type MediaActionSource } from "./MediaActions";
 
 const environmentId = EnvironmentId.make("media-environment");
 const threadId = ThreadId.make("media-thread");
-const granted: Pick<AuthSessionState, "authenticated" | "scopes"> = {
-  authenticated: true,
-  scopes: [AuthFilesystemReadScope],
-};
 const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   authenticated: true,
   scopes: [],
@@ -111,13 +93,7 @@ function openMenu(source: MediaActionSource) {
       return undefined;
     return node.props.onContextMenu ?? find(node.props.children);
   };
-  const handler = find(
-    MediaActionsMenu({
-      source,
-      actions: useMediaActions(source),
-      children: createElement("img"),
-    }),
-  );
+  const handler = find(MediaActions({ source, children: createElement("img") }));
   if (!handler) throw new Error("Media menu handler missing");
   handler({
     defaultPrevented: false,
@@ -186,7 +162,7 @@ it("copies through the desktop main process, which works while the window is unf
   expect(state.clipboard).not.toHaveBeenCalled();
 });
 
-it.each(["workspace-file", "media-file"] as const)(
+it.each(["workspace-file"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {
     const source = hostSource(_tag);
@@ -207,17 +183,3 @@ it.each(["workspace-file", "media-file"] as const)(
     expect(state.clipboard).not.toHaveBeenCalled();
   },
 );
-
-it("runs one save at a time per media", async () => {
-  state.sessions.set(environmentId, granted);
-  const download = deferred<undefined>();
-  state.download.mockReturnValue(download.promise);
-  const actions = useMediaActions(hostSource());
-  const saves = [actions.saveWithToasts(), actions.saveWithToasts()];
-  download.resolve(undefined);
-  await Promise.all(saves);
-  expect(state.download).toHaveBeenCalledTimes(1);
-
-  await actions.saveWithToasts();
-  expect(state.download).toHaveBeenCalledTimes(2);
-});

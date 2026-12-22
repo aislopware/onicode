@@ -28,7 +28,7 @@ function resolveAcpPermissionPath(path: string, cwd: string | null): string | un
   return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
 }
 
-export function acpPathIsWithinRoot(path: string, root: string): boolean {
+function acpPathIsWithinRoot(path: string, root: string): boolean {
   const relative = NodePath.relative(root, path);
   return (
     relative === "" ||
@@ -39,10 +39,9 @@ export function acpPathIsWithinRoot(path: string, root: string): boolean {
 }
 
 // Canonicalize existing ancestors for symlink-aware checks of new paths; fail closed on errors.
-// A relative path is read from `cwd` when given.
-export function acpCanonicalPathForContainment(path: string, cwd?: string): string | undefined {
+function acpCanonicalPathForContainment(path: string): string | undefined {
   // realpath must resolve symlinks before ..; lexical normalization can hide traversal.
-  let candidate = cwd === undefined || NodePath.isAbsolute(path) ? path : NodePath.join(cwd, path);
+  let candidate = path;
   const missingSuffix: Array<string> = [];
 
   while (true) {
@@ -219,10 +218,9 @@ function acpMutationStaysInWorkspace(
   changedPaths: AcpChangedPaths,
 ): boolean {
   if (changedPaths === "unknown" || changedPaths.length === 0) return false;
-  // A relative cwd would resolve against the server's own working directory.
   const cwd =
-    typeof runtimePolicy.cwd === "string" && NodePath.isAbsolute(runtimePolicy.cwd)
-      ? runtimePolicy.cwd
+    typeof runtimePolicy.cwd === "string" && runtimePolicy.cwd.trim().length > 0
+      ? (resolveAcpPermissionPath(runtimePolicy.cwd, process.cwd()) ?? null)
       : null;
   const roots: Array<string> = [];
   if (cwd !== null) {

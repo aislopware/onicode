@@ -1,4 +1,10 @@
-import type { AuthClientMetadata, AuthClientSession, AuthPairingLink } from "@onicode/contracts";
+import type {
+  AuthClientMetadata,
+  AuthClientSession,
+  AuthConnectDevice,
+  AuthConnectDeviceRequest,
+  AuthPairingLink,
+} from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { IssuedBearerSession, IssuedPairingLink } from "./auth/EnvironmentAuth.ts";
@@ -14,6 +20,7 @@ function formatClientMetadata(metadata: AuthClientMetadata): string {
     metadata.label,
     metadata.deviceType !== "unknown" ? metadata.deviceType : undefined,
     metadata.os,
+    metadata.browser,
     metadata.ipAddress,
   ]);
   return details.length > 0 ? details.join(" | ") : "unlabeled client";
@@ -76,7 +83,7 @@ export function formatPairingCredentialList(
       credentials.map((credential) => ({
         id: credential.id,
         ...(credential.label ? { label: credential.label } : {}),
-        scopes: credential.scopes,
+        scopes: credential.permissions ?? credential.scopes,
         createdAt: toIsoString(credential.createdAt),
         expiresAt: toIsoString(credential.expiresAt),
       })),
@@ -94,7 +101,7 @@ export function formatPairingCredentialList(
       .map((credential) =>
         [
           `${credential.id}${credential.label ? ` (${credential.label})` : ""}`,
-          `  scopes: ${credential.scopes.join(" ")}`,
+          `  scopes: ${(credential.permissions ?? credential.scopes).join(" ")}`,
           `  created: ${toIsoString(credential.createdAt)}`,
           `  expires: ${toIsoString(credential.expiresAt)}`,
         ].join(newline),
@@ -119,6 +126,7 @@ export function formatIssuedSession(
       {
         sessionId: session.sessionId,
         token: session.token,
+        method: session.method,
         scopes: session.scopes,
         subject: session.subject,
         client: session.client,
@@ -151,6 +159,7 @@ export function formatSessionList(
     return `${JSON.stringify(
       sessions.map((session) => ({
         sessionId: session.sessionId,
+        method: session.method,
         scopes: session.scopes,
         subject: session.subject,
         client: session.client,
@@ -174,6 +183,7 @@ export function formatSessionList(
         [
           `${session.sessionId}${session.connected ? " connected" : ""}`,
           `  scopes: ${session.scopes.join(" ")}`,
+          `  method: ${session.method}`,
           `  subject: ${session.subject}`,
           `  client: ${formatClientMetadata(session.client)}`,
           `  issued: ${toIsoString(session.issuedAt)}`,
@@ -187,36 +197,44 @@ export function formatSessionList(
   );
 }
 
-export function formatIssuedAgentToken(
-  issued: { readonly token: string; readonly expiresAt: DateTime.DateTime },
-  options?: { readonly json?: boolean },
+export function formatConnectDeviceList(
+  devices: {
+    readonly waiting: ReadonlyArray<AuthConnectDeviceRequest>;
+    readonly trusted: ReadonlyArray<AuthConnectDevice>;
+  },
+  options?: {
+    readonly json?: boolean;
+  },
 ): string {
-  const expiresAt = toIsoString(issued.expiresAt);
   if (options?.json) {
-    return `${JSON.stringify({ token: issued.token, expiresAt }, null, 2)}${newline}`;
+    return `${JSON.stringify(
+      {
+        waiting: devices.waiting,
+        trusted: devices.trusted.map((device) => ({
+          ...device,
+          approvedAt: toIsoString(device.approvedAt),
+        })),
+      },
+      null,
+      2,
+    )}${newline}`;
   }
+  const describe = (client: AuthClientMetadata | undefined) =>
+    client ? formatClientMetadata(client) : "unlabeled client";
   return (
     [
-      issued.token,
+      devices.waiting.length === 0
+        ? "No devices are waiting for approval."
+        : "Waiting for approval:",
+      ...devices.waiting.map(
+        (request) => `  ${request.verificationCode}  ${describe(request.client)}`,
+      ),
       "",
-      `Send it to /mcp as "Authorization: Bearer <token>". It expires at ${expiresAt}.`,
-    ].join(newline) + newline
-  );
-}
-
-export function formatAgentCode(
-  issued: { readonly code: string; readonly expiresAt: DateTime.DateTime },
-  options?: { readonly json?: boolean },
-): string {
-  const expiresAt = toIsoString(issued.expiresAt);
-  if (options?.json) {
-    return `${JSON.stringify({ code: issued.code, expiresAt }, null, 2)}${newline}`;
-  }
-  return (
-    [
-      issued.code,
-      "",
-      `Enter it on the agent's sign-in page. It works once and expires at ${expiresAt}.`,
+      devices.trusted.length === 0 ? "No trusted T3 Connect devices." : "Trusted:",
+      ...devices.trusted.map(
+        (device) =>
+          `  ${device.verificationCode}  ${describe(device.client)}  since ${toIsoString(device.approvedAt)}`,
+      ),
     ].join(newline) + newline
   );
 }

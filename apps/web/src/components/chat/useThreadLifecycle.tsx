@@ -1,4 +1,5 @@
 import { type M, msg, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { errorDisplayMessage, thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { EnvironmentServerConfig } from "@onicode/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
@@ -41,8 +42,8 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
-import { type SetStateAction, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { type SetStateAction, useRef, useState } from "react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -50,7 +51,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
-import { AlarmClockIcon } from "~/icons";
+import { AlarmClockIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -63,12 +64,15 @@ import { composerDraftHasUserContent, useComposerDraftStore } from "../../compos
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
-import { useChildThreadInputs, readThreadShell } from "../../state/entities";
+import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
+import { environmentShell } from "../../state/shell";
 import {
   SettledThreadStatusLine,
   SnoozedThreadStatusLine,
   ThreadStatusLine,
 } from "./ThreadStatusLine";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -89,6 +93,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@onicode/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
+const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
 function actionErrorMessage(error: unknown, m: M): string {
   return errorDisplayMessage(error, m) ?? chatActionErrorMessage(error, m);
@@ -196,8 +201,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   } = input;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const navigate = useNavigate();
   const view = useOwnerWindow();
+  const router = useRouter();
   const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -484,6 +491,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
   };
   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
+  const openRelatedThreadGenerationRef = useRef(0);
   // A task delegated to a linked environment opens there; the default is this thread's own.
   // `intent` comes from the rows that open a subagent, and says the thread is one.
   const onOpenRelatedThread = async (
@@ -491,11 +499,29 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     threadEnvironmentId: EnvironmentId = environmentId,
     intent?: SideThreadOpenIntent,
   ) => {
+    const generation = ++openRelatedThreadGenerationRef.current;
     const threadRef = scopeThreadRef(threadEnvironmentId, threadId);
-    // The shell leaves idle subagent children out, so absence is not deletion: the route decides
-    // from the thread's own detail, and only an explicitly deleted row is blocked here.
+    const isEnvironmentLive = () =>
+      appAtomRegistry.get(environmentShell.stateValueAtom(threadEnvironmentId)).status === "live";
+    // The shell can leave idle subagent children out, so absence is not deletion there: the
+    // route decides from the thread's own detail.
+    const shellOmitsChildren =
+      appAtomRegistry.get(serverEnvironment.configValueAtom(threadEnvironmentId))
+        ?.shellThreadFamilies === true;
+    // A just-launched child can reach this timeline before its shell syncs.
+    if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(threadRef) === null) {
+      const location = router.latestLocation;
+      await waitForThreadShell(threadRef, RELATED_THREAD_SHELL_WAIT_MS);
+      if (
+        generation !== openRelatedThreadGenerationRef.current ||
+        currentRouteThreadKeyRef.current !== routeThreadKey ||
+        router.latestLocation !== location
+      ) {
+        return;
+      }
+    }
     const shell = readThreadShell(threadRef);
-    if (shell !== null && shell.deletedAt != null) {
+    if (shell === null ? !shellOmitsChildren && isEnvironmentLive() : shell.deletedAt != null) {
       toastManager.add({
         type: "info",
         title: messages(msg("This thread is no longer available")),
@@ -609,6 +635,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             driver: threadDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
+            locale,
           },
           messages,
         )
@@ -623,8 +650,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const runStopNow =
     activeThread && runStop !== null
       ? runStopNowItem({
-          environmentId,
           resolve: messages,
+          locale,
           threadId: activeThread.id,
           stop: runStop,
           canForceStop: forceStop.canForceStop,
@@ -639,6 +666,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           threadId: activeThread.id,
           tasks: activeBackgroundTasks,
           turnItems,
+          locale,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.
           stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
           stopping: isStoppingBackgroundWork,

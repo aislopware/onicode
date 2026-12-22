@@ -22,9 +22,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@tanstack/oracles": "catalog:",
     "@types/node": "catalog:",
-    "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }
 }

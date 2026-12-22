@@ -1,5 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use } from "react";
+import { use, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -8,9 +8,10 @@ import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-
 import type { AppBarSearch } from "./AppBar.types";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useNativeColumnEstimatedTop } from "../../native/column-bar";
-import { IOS_NAV_BAR_HEIGHT } from "../../native/native-glass";
-import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
+import { isDuoDevice } from "../../lib/device-type";
+import { useScreenOptionsWriter } from "../../native/StackHeader";
+import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 /**
@@ -21,15 +22,12 @@ import { useToolbarLayout } from "./useToolbarLayout";
 export function useBarInset(): number {
   const headerHeight = use(HeaderHeightContext);
   const columnMetrics = useNativeColumnLayoutMetrics();
-  const estimatedTop = useNativeColumnEstimatedTop();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
   if (Platform.OS === "android") {
     return toolbar.paddingTop + toolbar.height + toolbar.paddingBottom;
   }
-  return (
-    headerHeight ?? columnMetrics?.safeArea.top ?? estimatedTop ?? insets.top + IOS_NAV_BAR_HEIGHT
-  );
+  return headerHeight ?? columnMetrics?.safeArea.top ?? insets.top + IOS_NAV_BAR_HEIGHT;
 }
 
 /**
@@ -41,6 +39,17 @@ export function useBarOverlap(): number {
   return Platform.OS === "android" ? 0 : barInset;
 }
 
+export function usePreventHeaderMinimization() {
+  const setOptions = useScreenOptionsWriter();
+  const duo = isDuoDevice(useDeviceType());
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- keep the native bar expanded until the scrolling overlay unmounts
+  useLayoutEffect(() => {
+    if (!duo || !setOptions) return;
+    setOptions({ headerMinimizationDisabled: true });
+    return () => setOptions({ headerMinimizationDisabled: false });
+  }, [duo, setOptions]);
+}
+
 /**
  * The content's top safe area under the AppBar: the height of the iOS bar its column lays content
  * under, glass or solid, and zero on Android, where the bar sits in flow. For manual scroll
@@ -49,8 +58,7 @@ export function useBarOverlap(): number {
 export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
-  const estimatedTop = useNativeColumnEstimatedTop();
-  return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? estimatedTop ?? insets.top) : 0;
+  return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
 }
 
 /** The content's bottom safe area on iOS, which a list with manual insets must add itself. */

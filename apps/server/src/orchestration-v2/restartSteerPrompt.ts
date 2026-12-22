@@ -3,9 +3,12 @@ import {
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
 } from "@onicode/contracts";
+import type { ProviderAdapterSessionRuntime } from "@onicode/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@onicode/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
@@ -15,21 +18,16 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
-    readonly supportsReceipts: boolean;
-    readonly isNativeCommand: (message: {
-      readonly role: string;
-      readonly text: string;
-      readonly attachments?: ReadonlyArray<unknown> | undefined;
-    }) => boolean;
+    readonly session: ProviderAdapterSessionRuntime;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     // Read after the interrupt settles so late receipts from the previous turn are visible.
     const carriedSteers =
       attempt.reason === "steering_restart" &&
-      input.supportsReceipts &&
+      input.session.supportsRestartSteerReceipts?.() === true &&
       !input.manualResume &&
-      !input.isNativeCommand(providerMessage) &&
+      !isSlashCommandMessage(providerMessage) &&
       !isProviderCommand(providerMessage) &&
       input.attempts.some(
         (previous) =>
@@ -48,13 +46,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
-              !input.isNativeCommand({
-                role: "user",
-                text: item.text,
-                attachments: item.attachments,
-              }) &&
+              !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [item]
+                ? [withMessageReferences(item, input.session, false)]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)

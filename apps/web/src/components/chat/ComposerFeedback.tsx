@@ -3,7 +3,7 @@ import {
   type CodexFeedbackSubmission,
 } from "@onicode/client-runtime/state/threads";
 import { mSource, msg } from "gt-react";
-import { MessageSquareIcon } from "~/icons";
+import { MessageSquareIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import type { MessageResolver } from "../../i18n/messages";

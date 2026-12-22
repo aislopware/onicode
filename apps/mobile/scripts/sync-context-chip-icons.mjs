@@ -36,12 +36,12 @@ const lucideIcons = [
   "bot",
   "circle-dashed",
   "film",
-  "folder",
   "git-merge",
   "git-pull-request-arrow",
   "git-pull-request-closed",
   "git-pull-request-draft",
   "image",
+  "lock",
   "message-circle",
   "messages-square",
   "mouse-pointer-click",
@@ -51,9 +51,9 @@ const lucideIcons = [
 
 async function lucideSvg(name) {
   const module = await import(
-    NodeURL.pathToFileURL(NodePath.join(lucideIconsDirectory, `${name}.mjs`)).href
+    NodeURL.pathToFileURL(NodePath.join(lucideIconsDirectory, `${name}.js`)).href
   );
-  const body = module.__iconData.node
+  const body = module.__iconNode
     .map(([tag, { key: _key, ...attributes }]) => {
       const attributeText = Object.entries(attributes)
         .map(([attribute, value]) => `${attribute}="${value}"`)

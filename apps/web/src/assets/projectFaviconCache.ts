@@ -18,16 +18,7 @@ function forget(db: IDBDatabase) {
 }
 
 function openDatabase() {
-  if (database) return database;
-  let settled = false;
-  const pending = new Promise<IDBDatabase>((resolve, reject) => {
-    const fail = (error: unknown) => {
-      if (settled) return;
-      settled = true;
-      // A newer open may already have replaced this one.
-      if (database === pending) database = undefined;
-      reject(error);
-    };
+  return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     request.addEventListener("upgradeneeded", () => {
       for (const name of request.result.objectStoreNames) {
@@ -38,28 +29,25 @@ function openDatabase() {
       }
     });
     request.addEventListener("success", () => {
-      const opened = request.result;
-      // A blocked open rejected already; its late connection would hold the upgrade.
-      if (settled) {
-        opened.close();
-        return;
-      }
-      settled = true;
-      connection = opened;
-      opened.addEventListener("close", () => forget(opened));
-      // Another window upgrading or deleting the cache waits on this connection.
-      opened.addEventListener("versionchange", () => {
-        forget(opened);
-        opened.close();
+      const db = request.result;
+      db.addEventListener("close", () => forget(db));
+      // Another tab upgrading or deleting the cache waits on this connection.
+      db.addEventListener("versionchange", () => {
+        forget(db);
+        db.close();
       });
-      resolve(opened);
+      connection = db;
+      database = Promise.resolve(db);
+      resolve(db);
     });
-    // A failed open is not kept, so a later read tries again.
-    request.addEventListener("error", () => fail(request.error));
-    request.addEventListener("blocked", () => fail(new Error("Project icon cache is blocked.")));
-  });
-  database = pending;
-  return pending;
+    request.addEventListener("error", () => {
+      database = undefined;
+      reject(request.error);
+    });
+    // A blocked open stays pending until other tabs close their connections, and a new open
+    // would queue behind it. Fail fast meanwhile; its eventual success replaces the rejection.
+    request.addEventListener("blocked", () => reject(new Error("Project icon cache is blocked.")));
+  }));
 }
 
 function completed(transaction: IDBTransaction) {

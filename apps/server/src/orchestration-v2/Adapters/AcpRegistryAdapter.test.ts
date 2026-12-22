@@ -517,6 +517,7 @@ describe("AcpRegistryAdapter", () => {
     }) {
       const configurations: Array<AcpRegistryLiveConfiguration | undefined> = [];
       let controller: FakeAcpRuntimeController | undefined;
+      let modelChanges: ReadonlyArray<unknown> = [];
       yield* Effect.gen(function* () {
         const reg = yield* openRegistryHarness({
           settings: {
@@ -562,6 +563,9 @@ describe("AcpRegistryAdapter", () => {
           configurations.push(reg.latestPublished());
           current = target;
         }
+        modelChanges = reg.harness
+          .eventsOf("thread_model_selection.updated")
+          .flatMap((e) => (e.modelChange === undefined ? [] : [e.modelChange]));
       }).pipe(
         Effect.match({
           onFailure: (error) => {
@@ -575,7 +579,7 @@ describe("AcpRegistryAdapter", () => {
         }),
         Effect.scoped,
       );
-      return { configurations, controller: controller! };
+      return { configurations, controller: controller!, modelChanges };
     });
 
     it.effect.each([
@@ -806,7 +810,7 @@ describe("AcpRegistryAdapter", () => {
     it.effect("keeps unadvertised default and auto selections agent-controlled", () =>
       Effect.gen(function* () {
         let turn = 0;
-        const { configurations, controller } = yield* openPicks({
+        const { configurations, controller, modelChanges } = yield* openPicks({
           runtime: {
             models: {
               currentModelId: "hermes",
@@ -835,6 +839,7 @@ describe("AcpRegistryAdapter", () => {
           configurations.map((c) => c?.currentModelId),
           ["hermes", "hermes", "hermes", "other", "other", "other", "other", "other"],
         );
+        assert.deepEqual(modelChanges, []);
       }).pipe(Effect.provide(layerTest)),
     );
   });
@@ -1011,15 +1016,18 @@ describe("AcpRegistryAdapter", () => {
         return { initial, loadActivation };
       });
 
-      const http = (authorization: string) => [
+      const http = (authorization: string, exposure: string) => [
         {
           type: "http",
           name: "onicode",
           url: endpoint,
-          headers: [{ name: "Authorization", value: authorization }],
+          headers: [
+            { name: "Authorization", value: authorization },
+            { name: "oni-tool-exposure", value: exposure },
+          ],
         },
       ];
-      const stdio = (authorization: string) => [
+      const stdio = (authorization: string, proxy: boolean) => [
         {
           name: "onicode",
           command: selfInvocation.command,
@@ -1028,18 +1036,22 @@ describe("AcpRegistryAdapter", () => {
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
             { name: "ONICODE_ACP_MCP_ENDPOINT", value: endpoint },
             { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: authorization },
+            ...(proxy ? [{ name: "ONICODE_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
           ],
         },
       ];
 
       const copilot = yield* inspectTransport({ agentId: "github-copilot-cli" });
-      assert.deepEqual(copilot.initial.httpMcpServers, http("Bearer opened-token"));
+      assert.deepEqual(copilot.initial.httpMcpServers, http("Bearer opened-token", "deferred"));
       assert.deepEqual(copilot.initial.acpMcpServers, [
         { type: "acp", name: "onicode", serverId: "onicode" },
       ]);
-      assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token"));
-      assert.deepEqual(copilot.loadActivation?.httpMcpServers, http("Bearer rotated-token"));
-      assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token"));
+      assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token", false));
+      assert.deepEqual(
+        copilot.loadActivation?.httpMcpServers,
+        http("Bearer rotated-token", "deferred"),
+      );
+      assert.deepEqual(copilot.loadActivation?.mcpServers, stdio("Bearer rotated-token", false));
       assert.equal(
         copilot.initial.processEnvironment?.ONICODE_THREAD_ID,
         "thread-acp-registry-mcp-transport",
@@ -1052,22 +1064,22 @@ describe("AcpRegistryAdapter", () => {
 
       const gemini = yield* inspectTransport({ agentId: "gemini" });
       assert.deepEqual(gemini.initial.httpMcpServers, []);
-      assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token"));
+      assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token", true));
 
       const agy = yield* inspectTransport({
         source: "local",
         commandPath: "agy",
         commandArgs: ["acp"],
       });
-      assert.deepEqual(agy.initial.mcpServers, stdio("Bearer opened-token"));
+      assert.deepEqual(agy.initial.mcpServers, stdio("Bearer opened-token", true));
 
       const cmdc = yield* inspectTransport({
         source: "local",
         commandPath: "C:\\tools\\cmdc.exe",
         commandArgs: ["acp"],
       });
-      assert.deepEqual(cmdc.initial.httpMcpServers, http("Bearer opened-token"));
-      assert.deepEqual(cmdc.initial.mcpServers, stdio("Bearer opened-token"));
+      assert.deepEqual(cmdc.initial.httpMcpServers, http("Bearer opened-token", "deferred-proxy"));
+      assert.deepEqual(cmdc.initial.mcpServers, stdio("Bearer opened-token", true));
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1090,6 +1102,7 @@ describe("AcpRegistryAdapter", () => {
                       interactionMode: "default",
                       hasOniMcp: false,
                       hasDeviceTools: false,
+                      hasBrowserTools: false,
                     },
                   })
                 : "test prompt",
@@ -1134,7 +1147,7 @@ describe("AcpRegistryAdapter", () => {
             }),
           },
         });
-        for (const n of [1, 2]) {
+        for (const _turnOrdinal of [1, 2]) {
           const { turn } = yield* reg.thread.turn("test prompt");
           const msgs = reg.harness
             .eventsOf("message.updated")
@@ -1143,7 +1156,7 @@ describe("AcpRegistryAdapter", () => {
           const items = reg.harness.turnItems(turn).filter((i) => i.type === "user_message");
           assert.deepEqual(
             new Set(msgs.map((m) => m.text)),
-            new Set([textOf(n), "Continue the review."]),
+            new Set(["test prompt", "Continue the review."]),
           );
           assert.equal(new Set(msgs.map((m) => m.id)).size, 3);
           assert.equal(items.length, 3);
@@ -2546,4 +2559,175 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
     );
   });
+
+  it.effect(
+    "records per-turn PromptResponse.usage for any local ACP agent without an allowlist",
+    () =>
+      Effect.gen(function* () {
+        let promptOrdinal = 0;
+        const responses = [
+          {
+            ...END_TURN,
+            usage: {
+              inputTokens: 1_200,
+              outputTokens: 80,
+              totalTokens: 1_280,
+              cachedReadTokens: 1_000,
+              cachedWriteTokens: 50,
+              thoughtTokens: 20,
+            },
+          },
+          END_TURN,
+        ];
+        const reg = yield* openRegistryHarness({
+          settings: {
+            source: "local",
+            commandPath: "custom-acp-agent",
+            commandArgs: ["--acp"],
+          },
+          continuationEnabled: false,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentInfo: { name: "custom-acp-agent", version: "1.0.0" },
+              agentCapabilities: {},
+            }),
+            onPrompt: () => {
+              const response = responses[promptOrdinal++];
+              return response === undefined
+                ? Effect.die("Unexpected prompt")
+                : Effect.succeed(response);
+            },
+          },
+        });
+        const turnUsage = Effect.fn("turnUsage")(function* (text: string) {
+          const { turn } = yield* reg.thread.turn(text);
+          const id = yield* turn.providerTurnId;
+          return (
+            reg.harness
+              .eventsOf("provider_turn.updated")
+              .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+              ?.providerTurn.turnTokenUsage ?? null
+          );
+        });
+
+        assert.deepEqual(yield* turnUsage("turn with usage"), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 1_200,
+          outputTokens: 80,
+          cachedInputTokens: 1_000,
+          cacheCreationTokens: 50,
+          reasoningTokens: 20,
+        });
+        assert.deepEqual(yield* turnUsage("turn without usage"), {
+          usageScope: "main_agent",
+          usageStatus: "unavailable",
+          hasSubagents: false,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "records ACP v2 state_update idle usage once regardless of prompt-response ordering",
+    () =>
+      Effect.gen(function* () {
+        const firstUsage = {
+          inputTokens: 900,
+          outputTokens: 60,
+          totalTokens: 960,
+          cachedReadTokens: 700,
+          cachedWriteTokens: 40,
+          thoughtTokens: 15,
+        };
+        const secondUsage = {
+          inputTokens: 500,
+          outputTokens: 30,
+          totalTokens: 530,
+        };
+        let promptOrdinal = 0;
+        const secondPromptReturned = yield* Deferred.make<void>();
+        const reg = yield* openRegistryHarness({
+          settings: {
+            source: "local",
+            commandPath: "custom-acp-v2-agent",
+            commandArgs: ["--acp"],
+          },
+          runtime: {
+            initializeResult: CLAUDE_V2_INIT,
+            onPrompt: (_p, _o, ctrl) => {
+              const ordinal = ++promptOrdinal;
+              if (ordinal === 1) {
+                // Idle notification arrives before onPrompt resolves (and carries matching usage).
+                return emit(
+                  ctrl,
+                  ...claudeAccept(1),
+                  u.chunk("first reply"),
+                  u.idle("end_turn", { usage: firstUsage }),
+                ).pipe(Effect.as({ ...END_TURN, usage: firstUsage }));
+              }
+              if (ordinal === 2) {
+                // onPrompt resolves with usage before the matching idle notification settles the turn.
+                return emit(ctrl, ...claudeAccept(2), u.chunk("second reply")).pipe(
+                  Effect.andThen(Deferred.succeed(secondPromptReturned, undefined)),
+                  Effect.as({ ...END_TURN, usage: secondUsage }),
+                );
+              }
+              return emit(
+                ctrl,
+                ...claudeAccept(3),
+                u.chunk("third reply"),
+                u.idle("end_turn"),
+              ).pipe(Effect.as(END_TURN));
+            },
+          },
+        });
+
+        const readTurnUsage = (id: string | undefined) =>
+          reg.harness
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage ?? null;
+
+        const first = yield* reg.thread.turn("v2 idle before prompt return");
+        assert.deepEqual(readTurnUsage(yield* first.turn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 900,
+          outputTokens: 60,
+          cachedInputTokens: 700,
+          cacheCreationTokens: 40,
+          reasoningTokens: 15,
+        });
+
+        const secondTurn = yield* reg.thread.startTurn("v2 prompt return before idle", {
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+        });
+        yield* Deferred.await(secondPromptReturned);
+        // Yield so followPrompt's Effect.tap runs before the idle notification arrives.
+        yield* Effect.yieldNow;
+        yield* emit(reg.controller(), u.idle("end_turn", { usage: secondUsage }));
+        assert.equal((yield* secondTurn.awaitTerminal()).status, "completed");
+        assert.deepEqual(readTurnUsage(yield* secondTurn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 500,
+          outputTokens: 30,
+        });
+
+        const third = yield* reg.thread.turn("v2 idle without usage", {
+          runOrdinal: 3,
+          providerTurnOrdinal: 3,
+        });
+        assert.deepEqual(readTurnUsage(yield* third.turn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "unavailable",
+          hasSubagents: false,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
 });

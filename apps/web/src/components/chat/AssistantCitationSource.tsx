@@ -1,13 +1,11 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import type { AssistantCitation, MessageId, ScopedThreadRef } from "@onicode/contracts";
-import { msg, type M, useMessages } from "gt-react";
-import { use, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { type M, useMessages, msg } from "gt-react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
-  resolveAssistantCitation,
-  revealAssistantCitationFolds,
+  resolveAssistantCitationRange,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
-import { MarkdownFindContext } from "./markdownFindContext";
 import { toastManager } from "../ui/toast";
 import { observeResize } from "~/lib/observeResize";
 
@@ -69,7 +67,7 @@ export function observeAssistantCitationCommentSource({
       !source.contains(range.startContainer) ||
       !source.contains(range.endContainer)
     ) {
-      const repaired = resolveAssistantCitation(source, citation)?.range;
+      const repaired = resolveAssistantCitationRange(source, citation);
       if (!repaired) {
         unavailable();
         return false;
@@ -180,11 +178,7 @@ function observeAssistantCitationSource(
     const state = list.getState();
     const index = state.indexByKey(itemKey);
     if (index === undefined || !(state.sizeAtIndex(index) > 0)) return;
-    const resolved = resolveAssistantCitation(root, request.citation);
-    const range = resolved?.range ?? null;
-    // Opening the fold resizes the root, which schedules the next pass. Once the quote is in
-    // view, a fold the user closes stays closed.
-    if (resolved && !activation.scrolled && revealAssistantCitationFolds(resolved.folds)) return;
+    const range = resolveAssistantCitationRange(root, request.citation);
     const rect = (range ?? root).getBoundingClientRect();
     if (rect.height <= 0 || scrollNode.clientHeight <= 0) {
       clear();
@@ -378,8 +372,6 @@ export function AssistantCitationSource({
 }) {
   const m = useMessages();
   const rootRef = useRef<HTMLDivElement>(null);
-  const cited = request?.citation.messageId === messageId;
-  const searching = use(MarkdownFindContext);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
   useEffect(() => {
     const root = rootRef.current;
@@ -397,7 +389,7 @@ export function AssistantCitationSource({
       data-assistant-citation-environment={threadRef?.environmentId}
       data-assistant-citation-thread={threadRef?.threadId}
     >
-      <MarkdownFindContext value={searching || cited}>{children}</MarkdownFindContext>
+      {children}
     </div>
   );
 }

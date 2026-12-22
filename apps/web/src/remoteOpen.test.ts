@@ -1,6 +1,6 @@
 import {
-  BearerConnectionTarget,
   PrimaryConnectionTarget,
+  RelayConnectionTarget,
   SshConnectionProfile,
   SshConnectionTarget,
 } from "@onicode/client-runtime/connection";
@@ -8,7 +8,7 @@ import { buildRemoteOpenUrl, EnvironmentId } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveRemoteOpenState } from "./remoteOpen";
+import { remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -38,35 +38,38 @@ const TAILSCALE_TARGETS = [
 ] as const;
 
 describe("resolveRemoteOpenState", () => {
-  it("keeps exec behavior for the primary even on a NAT URL", () => {
-    // wsl-only binds the desktop-owned primary to its WSL2 NAT address.
+  it("keeps exec behavior for a loopback primary target", () => {
     expect(
       resolveRemoteOpenState({
-        target: primaryTarget("http://172.29.112.1:14369"),
+        target: primaryTarget("http://127.0.0.1:8000"),
         routes: [],
+        isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
         hostEnvironmentId: null,
       }),
     ).toEqual({ mode: "local-exec" });
   });
 
-  it("keeps exec behavior for the environment that owns the desktop's Onicode home", () => {
-    // With Local environment off, a background service on this machine can own the
-    // desktop's home and still be reached through a paired connection.
+  it("uses deep links for a primary target reached over the network", () => {
     expect(
       resolveRemoteOpenState({
-        target: new BearerConnectionTarget({ environmentId, label: "sol", connectionId: "paired" }),
+        target: primaryTarget("https://sol.tail1234.ts.net"),
         routes: [],
+        isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
-        hostEnvironmentId: environmentId,
+        hostEnvironmentId: null,
       }),
-    ).toEqual({ mode: "local-exec" });
+    ).toEqual({
+      mode: "remote-links",
+      host: { kind: "tailscale", host: "sol.tail1234.ts.net" },
+    });
   });
 
-  it("leaves a bare SSH alias for the editor to resolve through SSH config", () => {
+  it("leaves a bare desktop SSH alias for the editor to resolve through SSH config", () => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
       routes: [sshRoute({ alias: "sol", username: null })],
+      isDesktopRenderer: true,
       remoteOpenTargets: [
         { kind: "tailscale", host: "sol.tail1234.ts.net", username: "server-user" },
       ],
@@ -90,13 +93,11 @@ describe("resolveRemoteOpenState", () => {
   it.each([
     { alias: "server", username: "admin-user" },
     { alias: "admin-user@server", username: null },
-    { alias: "old-user@server", username: "admin-user" },
-    { alias: "admin-user@server", username: "" },
-    { alias: "admin-user@server", username: "  " },
   ])("keeps one login username in editor links for $alias (username: '$username')", (sshTarget) => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "server", connectionId: "ssh-1" }),
       routes: [sshRoute(sshTarget)],
+      isDesktopRenderer: true,
       remoteOpenTargets: TAILSCALE_TARGETS,
       hostEnvironmentId: null,
     });
@@ -115,43 +116,31 @@ describe("resolveRemoteOpenState", () => {
     );
   });
 
-  it("uses the advertised login username in editor links over a paired address", () => {
-    const state = resolveRemoteOpenState({
-      target: new BearerConnectionTarget({
-        environmentId,
-        label: "server",
-        connectionId: "paired",
-      }),
-      routes: [],
-      remoteOpenTargets: [
-        { kind: "tailscale", host: "server.tail1234.ts.net", username: "admin-user" },
-      ],
-      hostEnvironmentId: null,
-    });
-    expect(state.mode).toBe("remote-links");
-    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
-    expect(
-      buildRemoteOpenUrl({ editor: "cursor", ...state.host, absolutePath: "/work/project" }),
-    ).toBe(
-      "cursor://vscode-remote/ssh-remote+admin-user%40server.tail1234.ts.net/work/project?windowId=_blank",
-    );
-  });
-
   it("reports unavailable when a remote environment advertises no hosts", () => {
     for (const remoteOpenTargets of [[], undefined] as const) {
       expect(
         resolveRemoteOpenState({
-          target: new BearerConnectionTarget({
-            environmentId,
-            label: "sol",
-            connectionId: "paired",
-          }),
+          target: new RelayConnectionTarget({ environmentId, label: "sol" }),
           routes: [],
+          isDesktopRenderer: false,
           remoteOpenTargets,
           hostEnvironmentId: null,
         }),
       ).toEqual({ mode: "remote-unavailable" });
     }
+  });
+});
+
+describe("remoteFallbackEditors", () => {
+  it("keeps the VS Code fallback for remote links on a Mac", () => {
+    expect(
+      remoteFallbackEditors({
+        userAgent:
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+        platform: "MacIntel",
+        maxTouchPoints: 0,
+      }),
+    ).toEqual(["vscode"]);
   });
 });
 

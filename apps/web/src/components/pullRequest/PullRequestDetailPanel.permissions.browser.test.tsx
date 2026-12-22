@@ -13,7 +13,6 @@ import {
 } from "@onicode/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import appCss from "~/index.css?inline";
 import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -97,8 +96,7 @@ import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useGuideRunStore } from "./guide/guideRunStore";
-import { PullRequestDetailPanel, resetSummaryCondensedForTests } from "./PullRequestDetailPanel";
-import { resetSummaryViewsForTests } from "./PullRequestSummaryTab";
+import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -172,6 +170,8 @@ const panel = (
       terminalOpen: false,
       previewFocus: false,
       previewOpen: false,
+      isWeb: true,
+      isDesktop: false,
     })}
     {...(attach ? { composerDraftTarget: draftId } : {})}
     {...(revealUrl === undefined ? {} : { revealUrl })}
@@ -192,16 +192,7 @@ function setup() {
     AsyncResult.initial(false),
   );
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
-  resetSummaryCondensedForTests();
-  resetSummaryViewsForTests();
   useGuideRunStore.setState(useGuideRunStore.getInitialState());
-}
-
-function appStyles() {
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  return { [Symbol.dispose]: () => style.remove() };
 }
 
 it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
@@ -274,41 +265,6 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   );
 });
 
-it("comes back condensed at the Summary position it left while the description loads", async () => {
-  setup();
-  const body = Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n");
-  shown.detail = { ...detail, body };
-  using _style = appStyles();
-  const view = () => <div className="flex h-[600px] flex-col">{panel()}</div>;
-  const summary = () => document.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
-  // The header's first swap row is its expanded crumbs, inert while the header is condensed.
-  const condensed = () =>
-    document.querySelector("[data-workspace-scroll-swap]")!.hasAttribute("inert");
-  let left = 0;
-  {
-    await using screen = await render(view());
-    await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
-    await act(() => {
-      summary().scrollTop = 800;
-    });
-    await vi.waitFor(() => expect(condensed()).toBe(true));
-    await act(async () => summary().dispatchEvent(new Event("scroll")));
-    left = summary().scrollTop;
-  }
-  // Switching right-panel tabs remounts the panel before the description is back.
-  shown.detail = { ...detail, body: "Line 0" };
-  await using screen = await render(view());
-  await expect.element(screen.getByText("Line 0")).toBeInTheDocument();
-  expect(condensed()).toBe(true);
-  // The restore clamps near the top while the content is short, and that still reports a scroll.
-  await act(async () => summary().dispatchEvent(new Event("scroll")));
-  expect(condensed()).toBe(true);
-  shown.detail = { ...detail, body };
-  await screen.rerender(view());
-  await vi.waitFor(() => expect(summary().scrollTop).toBe(left));
-  expect(condensed()).toBe(true);
-});
-
 it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
   setup();
   const checkoutDraftId = DraftId.make("detail-dismiss-draft");
@@ -335,14 +291,14 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
   const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
   await userEvent.click(resolve);
-  const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout…" });
+  const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
   await expect.element(toast).toBeVisible();
   await vi.waitFor(() => {
     expect(prepareThread).toHaveBeenCalledTimes(1);
   });
   const waitingSend = readPendingWorkspaceDefault(checkoutDraftId);
   expect(waitingSend).not.toBeNull();
-  await userEvent.click(toast.getByText("Preparing the pull request checkout…"));
+  await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
   await expect.element(toast).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(toast).not.toBeInTheDocument();

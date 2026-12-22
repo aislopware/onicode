@@ -8,7 +8,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   applyThemeColorPreview,
@@ -32,7 +32,6 @@ import {
   type ThemeDefinition,
 } from "../../themePalette";
 import { useViewportSize } from "../../hooks/useViewportSize";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -299,7 +298,6 @@ function getManagedEditorColors(
   );
 }
 
-const THEME_CSS_PREVIEW_DELAY_MS = 250;
 const PANEL_MARGIN = 8;
 const PANEL_MIN_WIDTH = 280;
 const PANEL_MIN_HEIGHT = 220;
@@ -375,7 +373,6 @@ export function ThemeEditorPanel({
   >({ light: false, dark: false });
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [css, setCss] = useState("");
-  const [previewCss, setPreviewCss] = useState("");
   const [cssOpen, setCssOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
@@ -429,7 +426,6 @@ export function ThemeEditorPanel({
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
       setCss(sourceTheme?.css ?? "");
-      setPreviewCss(sourceTheme?.css ?? "");
       setCssOpen(Boolean(sourceTheme?.css));
       setSelectedRole(null);
       setUsageCount(null);
@@ -493,16 +489,9 @@ export function ThemeEditorPanel({
       colorsByAppearance[activeAppearance],
       activeAppearance,
       previewSyntax,
-      previewCss,
+      cssForSave,
     );
-  }, [activeAppearance, colorsByAppearance, previewCss, open, previewSyntax]);
-
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- debounce timer: replacing the sheet restyles the whole app, so the CSS preview waits for a typing pause
-  useEffect(() => {
-    if (cssForSave === previewCss) return;
-    const timer = window.setTimeout(() => setPreviewCss(cssForSave), THEME_CSS_PREVIEW_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [cssForSave, previewCss]);
+  }, [activeAppearance, colorsByAppearance, cssForSave, open, previewSyntax]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- restores the document theme when the editor closes or unmounts
   useEffect(() => {
@@ -739,7 +728,7 @@ export function ThemeEditorPanel({
       shouldDisarmAfterClick = false;
     };
     const cancelInspection = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isImeKeyDown(event)) return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       // Esc leaves inspection only; Settings must not see it and close too.
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -854,23 +843,28 @@ export function ThemeEditorPanel({
         }
         mergedAppearance = editedModes[0] ?? null;
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: mergeTarget.id,
-            name: mergeTarget.label,
-            appearance: mergeTarget.appearance,
-            colors: mergeTarget.colors,
-            variants: {
-              ...mergeTarget.variants,
-              ...Object.fromEntries(editedModes.map((mode) => [mode, colorsForSave[mode]])),
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: mergeTarget.id,
+              name: mergeTarget.label,
+              appearance: mergeTarget.appearance,
+              colors: mergeTarget.colors,
+              variants: {
+                ...mergeTarget.variants,
+                ...Object.fromEntries(editedModes.map((mode) => [mode, colorsForSave[mode]])),
+              },
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: {
+                ...mergeTarget.syntax,
+                ...Object.fromEntries(
+                  editedModes.map((mode) => [mode, editingTheme.syntax?.[mode]]),
+                ),
+              },
             },
-            ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: {
-              ...mergeTarget.syntax,
-              ...Object.fromEntries(editedModes.map((mode) => [mode, editingTheme.syntax?.[mode]])),
-            },
-          }),
+            messages,
+          ),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
         retiredTheme = editingTheme;
@@ -879,19 +873,22 @@ export function ThemeEditorPanel({
         const baseAppearance = editingTheme.appearance;
         const variantAppearance = baseAppearance === "light" ? "dark" : "light";
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: editingTheme.id,
-            name,
-            appearance: baseAppearance,
-            colors: colorsForSave[baseAppearance],
-            ...(getThemeModes(editingTheme).length > 1
-              ? { variants: { [variantAppearance]: colorsForSave[variantAppearance] } }
-              : {}),
-            ...(isAdvanced ? {} : { managed: true }),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: editingTheme.syntax,
-          }),
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: editingTheme.id,
+              name,
+              appearance: baseAppearance,
+              colors: colorsForSave[baseAppearance],
+              ...(getThemeModes(editingTheme).length > 1
+                ? { variants: { [variantAppearance]: colorsForSave[variantAppearance] } }
+                : {}),
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: editingTheme.syntax,
+            },
+            messages,
+          ),
           ...(editingTheme.collection ? { collection: editingTheme.collection } : {}),
         });
       } else if (mergeTarget) {
@@ -903,33 +900,39 @@ export function ThemeEditorPanel({
         }
         mergedAppearance = activeAppearance;
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: mergeTarget.id,
-            name: mergeTarget.label,
-            appearance: mergeTarget.appearance,
-            colors: mergeTarget.colors,
-            variants: {
-              ...mergeTarget.variants,
-              [activeAppearance]: colorsForSave[activeAppearance],
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: mergeTarget.id,
+              name: mergeTarget.label,
+              appearance: mergeTarget.appearance,
+              colors: mergeTarget.colors,
+              variants: {
+                ...mergeTarget.variants,
+                [activeAppearance]: colorsForSave[activeAppearance],
+              },
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: { ...mergeTarget.syntax, ...seedSyntax },
             },
-            ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: { ...mergeTarget.syntax, ...seedSyntax },
-          }),
+            messages,
+          ),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
       } else {
         savedTheme = installCustomTheme(
-          parseThemeFile({
-            version: THEME_FILE_VERSION,
-            name,
-            appearance: activeAppearance,
-            colors: colorsForSave[activeAppearance],
-            ...(isAdvanced ? {} : { managed: true }),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: seedSyntax,
-          }),
+          parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              name,
+              appearance: activeAppearance,
+              colors: colorsForSave[activeAppearance],
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: seedSyntax,
+            },
+            messages,
+          ),
         );
       }
       if (
@@ -971,7 +974,6 @@ export function ThemeEditorPanel({
       <Input
         autoFocus
         size="sm"
-        dir="auto"
         onChange={(event) => {
           setName(event.currentTarget.value);
           setError(null);
@@ -1040,7 +1042,7 @@ export function ThemeEditorPanel({
             onKeyDown={(event) => {
               if (event.key !== "Escape" || !roleQuery) return;
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-              if (isImeKeyDown(event.nativeEvent)) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               event.preventDefault();
               event.stopPropagation();
               setRoleQuery("");
@@ -1229,7 +1231,7 @@ export function ThemeEditorPanel({
         if (!event.currentTarget.contains(event.target as Node)) return;
         // Base UI's document listener can dismiss on a bare IME Escape (keyCode 229).
         event.stopPropagation();
-        if (event.repeat || isImeKeyDown(event.nativeEvent)) return;
+        if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
         onOpenChange(false);
       }}
       ref={panelRef}
@@ -1243,7 +1245,7 @@ export function ThemeEditorPanel({
       }}
     >
       <div
-        className="flex cursor-grab touch-none select-none items-center gap-1 border-b border-border px-3 py-2 active:cursor-grabbing"
+        className="flex cursor-grab touch-none select-none items-center gap-1 border-b border-border/70 px-3 py-2 active:cursor-grabbing"
         onPointerCancel={endDrag}
         onPointerDown={handleDragPointerDown}
         onPointerMove={handleDragPointerMove}
@@ -1346,8 +1348,8 @@ export function ThemeEditorPanel({
                 <>
                   <p className="text-xs text-muted-foreground">
                     <T>
-                      Saved with this theme and included when you export it. Desktop only. Rules
-                      that load remote files are ignored.
+                      Saved with this theme and included when you export it. Web and desktop only.
+                      Rules that load remote files are ignored.
                     </T>
                   </p>
                   <ThemeCssEditor value={css} onChange={setCss} />
@@ -1355,7 +1357,7 @@ export function ThemeEditorPanel({
               ) : null}
             </div>
           </div>
-          <div className="flex items-center justify-end gap-2 border-t border-border px-3 py-2">
+          <div className="flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2">
             <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
               <T>Cancel</T>
             </Button>
@@ -1381,7 +1383,7 @@ export function ThemeEditorPanel({
           </div>
           <div
             aria-hidden
-            className="absolute bottom-0 right-0 z-10 flex size-5 cursor-se-resize touch-none select-none items-end justify-end p-1 text-muted-foreground"
+            className="absolute bottom-0 right-0 z-10 flex size-5 cursor-se-resize touch-none select-none items-end justify-end p-1 text-muted-foreground/70"
             onPointerCancel={endResize}
             onPointerDown={handleResizePointerDown}
             onPointerMove={handleResizePointerMove}

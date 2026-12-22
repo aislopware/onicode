@@ -11,7 +11,6 @@ import type {
   PullRequestListState,
   SourceControlProviderKind,
 } from "@onicode/contracts";
-import { boundedPullRequestHostSearch } from "@onicode/shared/pullRequestComposerTrigger";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -24,19 +23,15 @@ import {
   SearchIcon,
   TagIcon,
   UserRoundIcon,
-} from "~/icons";
+} from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import type { Unresolved } from "~/i18n/messages";
 import { type ElementType, useState } from "react";
 
+import { textDirection } from "~/textDirection";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import {
-  NO_PROJECT_ICON_FALLBACKS,
-  useProjectIconFallbacksByKey,
-} from "~/hooks/useProjectIconFallbacks";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Button } from "../ui/button";
 
@@ -56,7 +51,6 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   pullRequestAuthorChoices,
   selectedPullRequestAuthor,
@@ -71,14 +65,14 @@ import {
 import { resolveFilterOptions } from "./pullRequestListOptions";
 import { PullRequestActorAvatar } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { Unresolved } from "~/i18n/messages";
 
 export interface PullRequestFilterOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
   readonly Icon: ElementType<{ className?: string }>;
   readonly project?: ProjectFaviconProject;
-  readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconProject>;
   readonly unavailable?: string | undefined;
 }
 
@@ -88,11 +82,7 @@ export function PullRequestFilterOptionIcon<Value extends string>({
   option: PullRequestFilterOption<Value>;
 }) {
   return option.project ? (
-    <ProjectFavicon
-      project={option.project}
-      fallbackProjects={option.projectIconFallbacks ?? NO_PROJECT_ICON_FALLBACKS}
-      className="size-3.5"
-    />
+    <ProjectFavicon project={option.project} className="size-3.5" />
   ) : (
     <option.Icon aria-hidden className="size-3.5" />
   );
@@ -153,7 +143,7 @@ export function PullRequestSearchInput({
           }
         }}
         onKeyDown={(event) => {
-          const composing = isImeKeyDown(event.nativeEvent);
+          const composing = event.nativeEvent.isComposing || event.keyCode === 229;
           if (event.key === "Enter" && !composing) submit(event.currentTarget.value);
           if (event.key !== "Escape" || event.defaultPrevented) return;
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -315,7 +305,7 @@ function useHostedFilterOptions(
   kind: PullRequestFilterOptionsInput["kind"],
   query: string,
 ) {
-  const typed = boundedPullRequestHostSearch(query.trim());
+  const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, OPTION_SEARCH_DEBOUNCE_MS);
   const hosted = usePullRequestFilterOptions(
     scope.map(({ environmentId, input }) => ({
@@ -324,7 +314,7 @@ function useHostedFilterOptions(
     })),
   );
   // Until the search catches up with the typing, the host's answers are for older text.
-  return sent === typed ? hosted : { labels: [], authors: [], failed: false, isPending: true };
+  return sent === typed ? hosted : { labels: [], authors: [], error: null, isPending: true };
 }
 
 function PullRequestAuthorChoices({
@@ -379,7 +369,13 @@ function PullRequestAuthorChoices({
                 <span className="min-w-0 flex-1 truncate">{option.actor.login}</span>
                 {option.mergedCount > 0 ? (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {gt`${plural({ count: option.mergedCount }, { one: part`${{ count: option.mergedCount }} merge loaded`, other: part`${{ count: option.mergedCount }} merges loaded` })}`}
+                    {gt`${plural(
+                      { count: option.mergedCount },
+                      {
+                        one: part`${{ count: option.mergedCount }} merge loaded`,
+                        other: part`${{ count: option.mergedCount }} merges loaded`,
+                      },
+                    )}`}
                   </span>
                 ) : null}
               </span>
@@ -387,7 +383,9 @@ function PullRequestAuthorChoices({
           ))}
           {visible.length === 0 && !hosted.isPending ? (
             <MenuItem disabled>
-              {!hosted.failed ? gt`No authors found` : gt`Couldn't search authors on the host`}
+              {hosted.error === null
+                ? gt`No authors found`
+                : gt`Couldn't search authors on the host`}
             </MenuItem>
           ) : null}
         </MenuRadioGroup>
@@ -472,7 +470,7 @@ function PullRequestLabelChoices({
       <MenuPrimitive.List>
         {visible.length === 0 && !hosted.isPending ? (
           <MenuItem disabled>
-            {!hosted.failed ? gt`No labels found` : gt`Couldn't search labels on the host`}
+            {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
           </MenuItem>
         ) : null}
         {visible.map((option) => {
@@ -496,7 +494,9 @@ function PullRequestLabelChoices({
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate">{option.name}</span>
+                <span className="min-w-0 flex-1 truncate" dir={textDirection(option.name)}>
+                  {option.name}
+                </span>
                 {option.count > 0 ? (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                     {option.count}
@@ -534,7 +534,13 @@ function PullRequestLabelFilter({
           <span className="text-xs text-muted-foreground">
             {value.length === 0
               ? gt({ context: "no label filter" })`Any`
-              : gt`${plural({ count: value.length }, { one: part`${{ count: value.length }} selected`, other: part`${{ count: value.length }} selected` })}`}
+              : gt`${plural(
+                  { count: value.length },
+                  {
+                    one: part`${{ count: value.length }} selected`,
+                    other: part`${{ count: value.length }} selected`,
+                  },
+                )}`}
           </span>
         </MenuSubTrigger>
         <MenuSubPopup>
@@ -601,7 +607,6 @@ export function PullRequestFiltersMenu({
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const iconFallbacksByKey = useProjectIconFallbacksByKey();
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
   const showsServerFilter = serverOptions.length > 2;
   const filterCount = [
@@ -643,9 +648,6 @@ export function PullRequestFiltersMenu({
         label: project.title,
         Icon: FolderGit2Icon,
         project,
-        projectIconFallbacks:
-          iconFallbacksByKey.get(`${project.environmentId}:${project.id}`) ??
-          NO_PROJECT_ICON_FALLBACKS,
         ...(unavailable.has(pullRequestProjectKey(project))
           ? { unavailable: unavailable.get(pullRequestProjectKey(project)) }
           : {}),

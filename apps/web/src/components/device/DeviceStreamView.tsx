@@ -1,6 +1,7 @@
 import type { DevicePlatform, EnvironmentId } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -8,7 +9,6 @@ import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@onicode/client-runtime/device/shape-profile";
-import { resolveMarkedString } from "@onicode/client-runtime/errors";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
@@ -26,6 +26,7 @@ import {
 } from "./deviceStreamSession";
 import type { DeviceHardwareButton, DeviceScreenSize } from "@onicode/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
+import { isPressMove } from "~/lib/pressPointer";
 
 const NO_SESSION_ATOM = Atom.make<DeviceStreamSession | null>(null).pipe(
   Atom.withLabel("device-stream:none"),
@@ -35,7 +36,6 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
   Atom.withLabel("device-ax-elements:none"),
 );
 const CONTROLS_RAIL_WIDTH = 56;
-const FLAT_VIEW_MARGIN = 12;
 
 function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
@@ -106,7 +106,6 @@ export function DeviceStreamView(props: {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
   const gt = useGT();
-  const messages = useMessages();
   // The Duo's fold and stand controls exist only in 3D view, so it still opens there.
   const [presentation, setPresentation] = useState<"phone" | "flat">(isDuo ? "phone" : "flat");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
@@ -120,11 +119,13 @@ export function DeviceStreamView(props: {
     cancelPhoneInputRef.current = cancel;
   };
   const access = useDeviceHubAccess(props.environmentId, props.hostId);
+  const resolve = useStableCallback(useMessages());
   const ownViewId = useId();
   const viewId = props.viewId ?? ownViewId;
   const session = useAtomValue(
     access && props.visible
       ? deviceStreamSessionAtom({
+          resolve,
           environmentId: props.environmentId,
           hostId: props.hostId,
           platform: props.platform,
@@ -189,43 +190,24 @@ export function DeviceStreamView(props: {
     update();
     return observeResize(element, update);
   };
-  const flatMargin = props.allowPhoneView ? FLAT_VIEW_MARGIN : 0;
-  const frame = fitDeviceFrame(
-    aspect,
-    host.width - 2 * flatMargin,
-    host.height - 2 * flatMargin,
-    controlsInset,
-  );
-  const profile = resolveDeviceShape({
-    platform: props.platform,
-    name: props.deviceName ?? "",
-    portraitAspect: Math.min(aspect, 1 / aspect),
-  });
-  // Android frames carry black corner wedges that the mini player's radius also covers.
-  const flatRadius =
-    Math.min(frame.width, frame.height) *
-    (props.platform === "android" ? 0.14 : profile.screenRadius);
-  const flatClass = flatMargin > 0 && "overflow-hidden ring-1 ring-border";
+  const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
 
   const rotation = screenRotation(props.platform, screen);
 
   const sideways = rotation === 90 || rotation === -90;
-  const mediaStyle: React.CSSProperties = {
-    ...(flatMargin > 0 ? { borderRadius: flatRadius } : {}),
-    ...(sideways
-      ? {
-          width: frame.height,
-          height: frame.width,
-          left: (frame.width - frame.height) / 2,
-          top: (frame.height - frame.width) / 2,
-          transform: `rotate(${rotation}deg)`,
-        }
-      : {
-          width: frame.width,
-          height: frame.height,
-          ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}),
-        }),
-  };
+  const mediaStyle: React.CSSProperties = sideways
+    ? {
+        width: frame.height,
+        height: frame.width,
+        left: (frame.width - frame.height) / 2,
+        top: (frame.height - frame.width) / 2,
+        transform: `rotate(${rotation}deg)`,
+      }
+    : {
+        width: frame.width,
+        height: frame.height,
+        ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}),
+      };
 
   const axResult = useAtomValue(
     props.axOverlay && access && props.visible
@@ -234,7 +216,12 @@ export function DeviceStreamView(props: {
   );
   const axElements = AsyncResult.getOrElse(axResult, () => NO_AX_ELEMENTS);
 
-  const activePointer = useRef<{ id: number; x: number; y: number } | null>(null);
+  const activePointer = useRef<{
+    pointerId: number;
+    pointerType: string;
+    x: number;
+    y: number;
+  } | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- clears pointer ownership when its device input connection disconnects or is replaced
   useEffect(() => {
     if (!client || !inputState.connected) return;
@@ -251,7 +238,7 @@ export function DeviceStreamView(props: {
 
   const endPointer = (event: React.PointerEvent<HTMLElement>) => {
     const pointer = activePointer.current;
-    if (pointer?.id !== event.pointerId) return;
+    if (pointer?.pointerId !== event.pointerId) return;
     activePointer.current = null;
     const { x, y } = event.type === "lostpointercapture" ? pointer : normalizedPoint(event);
     client?.sendTouch("end", x, y);
@@ -276,6 +263,11 @@ export function DeviceStreamView(props: {
     }
     resetViewRef.current?.();
   };
+  const profile = resolveDeviceShape({
+    platform: props.platform,
+    name: props.deviceName ?? "",
+    portraitAspect: Math.min(aspect, 1 / aspect),
+  });
 
   return (
     <div
@@ -385,13 +377,19 @@ export function DeviceStreamView(props: {
             event.currentTarget.setPointerCapture(event.pointerId);
             (event.currentTarget.parentElement as HTMLElement | null)?.focus();
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = {
+              pointerId: event.pointerId,
+              pointerType: event.pointerType,
+              x,
+              y,
+            };
             client?.sendTouch("begin", x, y);
           }}
           onPointerMove={(event) => {
-            if (activePointer.current?.id !== event.pointerId) return;
+            const pointer = activePointer.current;
+            if (!pointer || !isPressMove(pointer, event)) return;
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = { ...pointer, x, y };
             client?.sendTouch("move", x, y);
           }}
           onPointerUp={endPointer}
@@ -400,7 +398,7 @@ export function DeviceStreamView(props: {
         >
           <div
             ref={mountCanvas}
-            className={cn("absolute top-0 left-0", flatClass, mjpegUrl && "hidden")}
+            className={cn("absolute top-0 left-0", mjpegUrl && "hidden")}
             style={mediaStyle}
           />
           {props.visible && access && mjpegUrl ? (
@@ -409,7 +407,7 @@ export function DeviceStreamView(props: {
               ref={attachMjpegImage}
               alt=""
               draggable={false}
-              className={cn("absolute top-0 left-0 object-contain", flatClass)}
+              className="absolute top-0 left-0 object-contain"
               style={mediaStyle}
             />
           ) : null}
@@ -467,7 +465,7 @@ export function DeviceStreamView(props: {
           />
         ) : null}
         {props.allowPhoneView && !props.renderControls && status === "streaming" ? (
-          <div className="absolute top-3 left-3 flex gap-1 rounded-lg bg-popover p-1 shadow-raised">
+          <div className="absolute top-3 left-3 flex gap-1 rounded-lg border border-border/50 bg-background/90 p-1 shadow-sm">
             <Button
               variant={showPhone ? "secondary" : "ghost"}
               size="xs"
@@ -494,7 +492,7 @@ export function DeviceStreamView(props: {
               {inputState.unavailable
                 ? gt`View-only stream`
                 : inputState.detail
-                  ? gt`Input disconnected (${{ detail: resolveMarkedString(inputState.detail, messages) }}), reconnecting…`
+                  ? gt`Input disconnected (${{ detail: inputState.detail }}), reconnecting…`
                   : gt`Input disconnected, reconnecting…`}
             </span>
           </div>
@@ -513,13 +511,7 @@ export function DeviceStreamView(props: {
               name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
-              message={
-                status === "error"
-                  ? detail === undefined
-                    ? gt`Stream failed.`
-                    : resolveMarkedString(detail, messages)
-                  : gt`Connecting video…`
-              }
+              message={status === "error" ? (detail ?? gt`Stream failed.`) : gt`Connecting video…`}
               error={status === "error"}
             >
               {status === "error" ? (

@@ -38,14 +38,14 @@ import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTa
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
 import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
-import { workspaceTabOf, workspaceUsesColumns } from "./workspace/workspace-tabs-state";
+import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
+import { threadSelectionDeferral } from "./deferred-navigation";
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
-import { nativeColumnBar } from "../../native/column-bar";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWorkspaceLayout";
@@ -124,9 +124,6 @@ function ColumnScreen(props: {
     descriptor.options,
   );
   const [presented, setPresented] = useState(false);
-  // A tab UIKit prewarms off screen fires appearance events too. Every tab shares the routes and
-  // the collapsed-split state, so only this column's own `presented` follows them.
-  const prewarming = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const primaryColumn = props.primary
     ? {
         presented,
@@ -141,31 +138,23 @@ function ColumnScreen(props: {
       screenKey={props.screenKey ?? key}
       activityMode={props.attached === false ? "detached" : "attached"}
       animatesPush={props.animatesPush}
-      onDismiss={() => {
-        props.onDismiss(key, false);
-      }}
-      onNativeDismiss={() => {
-        props.onDismiss(key, true);
-      }}
+      onDismiss={() => props.onDismiss(key, false)}
+      onNativeDismiss={() => props.onDismiss(key, true)}
       onWillAppear={() => {
-        if (prewarming) return;
         props.onAppearance("willAppear", key);
         props.navigation.emit({ type: "transitionStart", target: key, data: { closing: false } });
       }}
       onDidAppear={() => {
         setPresented(true);
-        if (prewarming) return;
         props.onAppearance("didAppear", key);
         props.navigation.emit({ type: "transitionEnd", target: key, data: { closing: false } });
       }}
       onWillDisappear={() => {
         setPresented(false);
-        if (prewarming) return;
         props.onAppearance("willDisappear", key);
         props.navigation.emit({ type: "transitionStart", target: key, data: { closing: true } });
       }}
       onDidDisappear={() => {
-        if (prewarming) return;
         props.onAppearance("didDisappear", key);
         props.navigation.emit({ type: "transitionEnd", target: key, data: { closing: true } });
       }}
@@ -179,7 +168,6 @@ function ColumnScreen(props: {
               column={props.primary ? "primary" : "detail"}
             />
             <ColumnContent
-              bar={nativeColumnBar(options, false)}
               primary={sidebar}
               column={props.primary ? "primary" : undefined}
               insetHorizontally={
@@ -233,7 +221,7 @@ function WorkspaceColumns(
   const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
     layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
-  // Column screens must remain mounted while UIKit animates a detached route away.
+  // Split screens must remain mounted while UIKit animates a detached route away.
   const [screens, setScreens] = useState({
     routes: props.detail,
     descriptors: props.descriptors,
@@ -271,7 +259,8 @@ function WorkspaceColumns(
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
   const compose = useWorkspaceCompose();
-  // Pages a hidden tab opens as it's shown belong to the tab, so they appear in place.
+  // Animating a detail change during prewarm can leave the columns at their pre-rotation size.
+  // The page a tab opens with should also appear in place on first selection.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
   if (shownPages.headerOnly !== headerOnly)
@@ -359,7 +348,7 @@ function WorkspaceColumns(
         const tab = workspace.some((route) => route.name === "Settings")
           ? "settings"
           : NAVIGATION_TAB_ORDER.find((candidate) => workspaceTabs?.isTabActive(candidate));
-        openWorkspaceTab(tab ?? "threads", { columns: true });
+        openWorkspaceTab(tab ?? "threads", { columns: true, keepPages: true });
       }}
       preferredDisplayMode={
         sidebarByOrientation
@@ -439,7 +428,7 @@ function WorkspaceColumns(
                 screenKey={screenKey}
                 descriptor={descriptor}
                 attached={props.detail.some((current) => current.key === route.key)}
-                animatesPush={!shownPages.keys.has(route.key)}
+                animatesPush={!headerOnly && !shownPages.keys.has(route.key)}
                 onDismiss={handleNativeDismiss}
                 onAppearance={followAppearance}
                 navigation={props.navigation}
@@ -484,6 +473,16 @@ function WorkspaceColumns(
       />
     </Split.Host>
   );
+}
+
+/**
+ * Native Back takes a card off UIKit's stack when the pop starts. A selection that mounts before
+ * the pop ends makes react-native-screens drop Home in that card's place, leaving the selection
+ * with no Back, so thread selection waits until UIKit finishes or cancels the pop.
+ */
+function followNativeCardPop(key: string | null) {
+  setNativelyPoppingWorkspaceRoute(key);
+  threadSelectionDeferral.hold(key !== null);
 }
 
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {
@@ -558,7 +557,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
             <V5CardStackView
               {...props}
               onRootVisibilityChange={setPrimaryVisible}
-              onNativePopChange={setNativelyPoppingWorkspaceRoute}
+              onNativePopChange={followNativeCardPop}
               descriptors={slotDescriptors}
               state={{
                 ...props.state,
@@ -599,7 +598,6 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
                   <PaneContext value={null}>
                     <V5CardStackView
                       {...props}
-                      presentation={descriptor.options.presentation}
                       state={{
                         ...props.state,
                         routes: group,
@@ -651,17 +649,15 @@ function WorkspaceStackNavigator({
     UNSTABLE_router,
   });
   if (!nativeWorkspaceColumnsReady) return null;
-  const workspaceRoutes = state.routes
-    .slice(0, state.index + 1)
-    .filter((route) => !isPresentedRoute(descriptors[route.key]?.options));
-  const settingsOpen = settingsOpenIn(workspaceRoutes);
+  const settingsOpen = settingsOpenIn(
+    state.routes.slice(0, state.index + 1).filter((route) => {
+      return !isPresentedRoute(descriptors[route.key]?.options);
+    }),
+  );
   return (
     <NativeWorkspaceModeContext value={usesNativeWorkspaceColumns}>
-      <WorkspaceTabsProvider
-        settingsOpen={settingsOpen}
-        initialTab={workspaceTabOf(workspaceRoutes.find((route) => route.name !== "Home")?.name)}
-      >
-        <NavigationContent>
+      <NavigationContent>
+        <WorkspaceTabsProvider settingsOpen={settingsOpen}>
           <WorkspaceStackView
             nativeColumns={usesNativeWorkspaceColumns}
             {...rest}
@@ -670,8 +666,8 @@ function WorkspaceStackNavigator({
             descriptors={descriptors}
             navigation={navigation}
           />
-        </NavigationContent>
-      </WorkspaceTabsProvider>
+        </WorkspaceTabsProvider>
+      </NavigationContent>
     </NativeWorkspaceModeContext>
   );
 }

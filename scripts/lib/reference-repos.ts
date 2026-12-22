@@ -18,4 +18,13 @@ export const referenceRepos: ReadonlyArray<ReferenceRepo> = [
     packageVersionPath: ["catalog", "effect"],
     versionTagPrefix: "effect@",
   },
+  {
+    id: "alchemy",
+    prefix: ".repos/alchemy",
+    repository: "https://github.com/alchemy-run/alchemy.git",
+    latestRef: "main",
+    versionSourcePath: "pnpm-workspace.yaml",
+    packageVersionPath: ["catalog", "alchemy"],
+    versionTagPrefix: "v",
+  },
 ];

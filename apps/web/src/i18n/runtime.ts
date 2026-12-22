@@ -11,7 +11,6 @@ let started = false;
 
 async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>): Promise<void> {
   let next = selection.formattingLocale;
-  let activeLocale = selection.catalogLocale;
   try {
     await setLocale(selection.catalogLocale);
   } catch (error) {
@@ -20,12 +19,10 @@ async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>)
     // A failed switch keeps the working catalog. On startup a stale cookie isn't a loaded catalog.
     if (started) return;
     await setLocale(DEFAULT_LOCALE);
-    activeLocale = DEFAULT_LOCALE;
     next = undefined;
   }
   if (requested !== selection) return;
   started = true;
-  if (typeof document !== "undefined") document.documentElement.lang = activeLocale;
   applyFormatting(next);
 }
 
@@ -54,7 +51,6 @@ function applyLanguageSetting(): void {
 export function startI18n(): void {
   // GT notifies the provider before setLocale resolves; the same catalog can also change region without notifying.
   onLocaleChange((locale) => {
-    if (typeof document !== "undefined") document.documentElement.lang = locale;
     if (requested?.catalogLocale === locale) applyFormatting(requested.formattingLocale);
   });
   subscribeClientSettings(applyLanguageSetting);
@@ -80,13 +76,4 @@ export function subscribeI18n(listener: () => void): () => void {
 
 export function getFormattingLocale(): string | undefined {
   return formattingLocale;
-}
-
-/** Back to English with the browser's formatting, as at startup. */
-export function __resetI18nForTests(): void {
-  requested = undefined;
-  formattingLocale = undefined;
-  started = false;
-  pending = Promise.resolve();
-  for (const listener of listeners) listener();
 }

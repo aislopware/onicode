@@ -8,14 +8,15 @@ import { expect, vi } from "vite-plus/test";
 import {
   AuthSessionId,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   CloudSpeechError,
+  EnvironmentInternalError,
   SpeechSynthesisError,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   type SpeechSynthesisCatalog,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  TextGenerationError,
   SPEECH_SYNTHESIS_MAX_TEXT,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
@@ -24,10 +25,13 @@ import {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -36,6 +40,8 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -54,6 +60,7 @@ import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);
+const decodeInternalError = Schema.decodeUnknownEffect(EnvironmentInternalError);
 
 const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
   Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
@@ -61,6 +68,7 @@ const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
       Effect.provideService(EnvironmentAuthenticatedPrincipal, {
         sessionId: decodeSessionId("voice-test"),
         subject: "test",
+        method: "bearer-access-token",
         scopes,
       }),
     ),
@@ -179,21 +187,9 @@ const makeVoiceRoutes = (options: {
   readonly local?: Partial<LocalSpeechSynthesis.LocalSpeechSynthesis["Service"]>;
   readonly streams?: Partial<SpeechSynthesisStreams.SpeechSynthesisStreams["Service"]>;
   readonly speech?: Partial<SpeechService.SpeechService["Service"]>;
-  readonly textGeneration?: Partial<TextGeneration.TextGeneration["Service"]>;
+  readonly speechLayer?: Layer.Layer<SpeechService.SpeechService>;
 }) => {
   const cloudLayer = makeCloudSpeech(options.cloud);
-  const textGenerationLayer =
-    options.textGeneration === undefined
-      ? baseDependencies
-      : Layer.mergeAll(
-          baseDependencies,
-          Layer.effect(
-            TextGeneration.TextGeneration,
-            Effect.map(TextGeneration.TextGeneration, (real) =>
-              TextGeneration.TextGeneration.of({ ...real, ...options.textGeneration }),
-            ),
-          ).pipe(Layer.provide(baseDependencies)),
-        );
   return HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
     Layer.provide(speechHttpApiLayer),
     Layer.provide(
@@ -206,9 +202,9 @@ const makeVoiceRoutes = (options: {
     Layer.provide(cloudLayer),
     Layer.provide(makeLocalSpeechSynthesis(options.local)),
     Layer.provide(makeSpeechSynthesisStreams(options.streams)),
-    Layer.provide(makeSpeechService(options.speech)),
+    Layer.provide(options.speechLayer ?? makeSpeechService(options.speech)),
     Layer.provide(options.auth),
-    Layer.provide(textGenerationLayer),
+    Layer.provide(baseDependencies),
   );
 };
 
@@ -416,8 +412,8 @@ effectIt.effect(
                   Redacted.isRedacted(key) &&
                   Redacted.value(key) === "fixture";
               }),
-            transcribe: (provider, _pcm, _options, model) => {
-              transcribe(provider, model);
+            transcribe: (provider, bytes, _options, model, encoding) => {
+              transcribe(provider, model, encoding, bytes);
               return Effect.fail(
                 new CloudSpeechError({
                   provider,
@@ -477,16 +473,24 @@ effectIt.effect(
       const warmKeys = yield* call("keys?warm=openrouter");
       expect(warmKeys.status).toBe(200);
       expect(configured).toHaveBeenLastCalledWith("openrouter");
-      const setKey = (key: unknown) =>
+      const setReference = (key: unknown) =>
         call("xai/key", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ key }),
         });
-      // Legacy secret reference objects are rejected by the schema; only literal API keys are accepted.
-      expect((yield* setKey(reference)).status).toBe(400);
-      expect((yield* setKey(reference.reference)).status).toBe(400);
+      // A reference needs the scope that saving it through settings would.
+      const refused = yield* setReference(reference);
+      expect(refused.status).toBe(403);
+      expect(yield* Effect.promise(() => refused.json())).toMatchObject({
+        requiredPermission: AuthProvidersManageScope,
+      });
       expect(save).toHaveBeenCalledTimes(1);
+      scopes.add(AuthProvidersManageScope);
+      expect((yield* setReference(reference)).status).toBe(204);
+      expect(save).toHaveBeenLastCalledWith("xai", reference);
+      expect((yield* setReference(reference.reference)).status).toBe(400);
+      expect(save).toHaveBeenCalledTimes(2);
       const failed = yield* call("openai/transcribe", {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
@@ -498,7 +502,27 @@ effectIt.effect(
         provider: "openai",
         reason: "rejected-key",
       });
-      expect(transcribe).toHaveBeenLastCalledWith("openai", undefined);
+      expect(transcribe).toHaveBeenLastCalledWith(
+        "openai",
+        undefined,
+        "float32",
+        new Uint8Array(4),
+      );
+      const recording = new TextEncoder().encode("....ftypM4A ...");
+      const compressed = encodeSpeechPcmRequest(recording, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      const header = new DataView(compressed.buffer);
+      header.setUint32(0, header.getUint32(0, true) + 0x4000_0000, true);
+      const sendRecording = () =>
+        call("openai/transcribe", {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: compressed,
+        });
+      expect((yield* sendRecording()).status).toBe(422);
+      expect(transcribe).toHaveBeenLastCalledWith("openai", undefined, "m4a", recording);
+      compressed.fill(0, -recording.length);
+      expect((yield* sendRecording()).status).toBe(400);
+      expect(transcribe).toHaveBeenCalledTimes(2);
       const catalog = yield* call("openrouter/models");
       expect(yield* Effect.promise(() => catalog.json())).toEqual({
         models: [{ id: "acme/transcribe-1", name: "Acme Transcribe" }],
@@ -514,7 +538,12 @@ effectIt.effect(
       expect((yield* call("openrouter/transcribe?model=acme%2Ftranscribe-1", audio)).status).toBe(
         422,
       );
-      expect(transcribe).toHaveBeenLastCalledWith("openrouter", "acme/transcribe-1");
+      expect(transcribe).toHaveBeenLastCalledWith(
+        "openrouter",
+        "acme/transcribe-1",
+        "float32",
+        new Uint8Array(4),
+      );
       // Naming a path on the environment needs filesystem access, not only settings access.
       const linkSynthesisModel = yield* Effect.promise(() =>
         handler(
@@ -572,119 +601,134 @@ effectIt.effect.each([
     reason: "invalid_audio",
   },
   {
-    error: new SpeechService.SpeechUnsupportedPlatformError({
-      platform: "win32",
-      architecture: "arm64",
-    }),
-    reason: "speech_unavailable",
-  },
-  {
-    malformedOptions: true,
-    error: new SpeechService.SpeechInvalidAudioError({ byteLength: 3, message: "invalid PCM" }),
-    reason: "invalid_audio",
-  },
-  {
-    oversized: true,
-    error: new SpeechService.SpeechInvalidAudioError({ byteLength: 3, message: "invalid PCM" }),
-    reason: "invalid_audio",
-  },
-  {
     error: new SpeechService.SpeechBusyError({ operation: "transcription" }),
     reason: "speech_busy",
   },
-])(
-  "returns a typed client error for $reason instead of HTTP 500",
-  ({ error, reason, ...options }) =>
+])("returns a typed client error for $reason instead of HTTP 500", ({ error, reason }) =>
+  Effect.gen(function* () {
+    // Only authentication and the native service are replaced; exercise the actual HTTP handlers and codecs.
+    const transcribe = vi.fn(() => Effect.fail(error));
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      makeVoiceRoutes({
+        auth: principal(AuthOrchestrationOperateScope),
+        speech: { transcribe },
+      }).pipe(Layer.provide(HttpServer.layerServices), Layer.provide(NodeServices.layer)),
+      { disableLogger: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(dispose));
+    const request = new Request("http://localhost/api/voice/transcribe", {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: encodeSpeechPcmRequest(new Uint8Array(3), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+    });
+    const context = yield* Layer.build(NodeServices.layer);
+    const response = yield* Effect.promise(() => handler(request, context));
+    expect(transcribe).toHaveBeenCalledWith(
+      new Uint8Array(3),
+      DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      "float32",
+    );
+    expect(response.status).toBe(400);
+    expect(yield* Effect.promise(() => response.json())).toMatchObject({
+      code: "invalid_request",
+      reason,
+    });
+  }),
+);
+
+effectIt.effect(
+  "surfaces safe download failure detail on /api/voice/models/download and omits raw defects",
+  () =>
     Effect.gen(function* () {
-      // Only authentication and the native service are replaced; exercise the actual HTTP handlers and codecs.
-      const transcribe = vi.fn(() => Effect.fail(error));
+      const tlsCause = new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request: HttpClientRequest.get("https://huggingface.co/secret-org/model?token=secret"),
+          cause: new TypeError("fetch failed", {
+            cause: Object.assign(new Error("self signed certificate in certificate chain"), {
+              code: "SELF_SIGNED_CERT_IN_CHAIN",
+            }),
+          }),
+        }),
+      });
+      let nextFailure: "tls" | "defect" = "tls";
+      const speechLayer = SpeechService.layer.pipe(
+        Layer.provide(
+          Layer.succeed(
+            SpeechModelStore.SpeechModelStore,
+            SpeechModelStore.SpeechModelStore.of({
+              isReady: () => Effect.succeed(false),
+              installedPath: () => Effect.undefined,
+              download: () =>
+                nextFailure === "tls"
+                  ? Effect.fail(tlsCause)
+                  : Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "FileSystem",
+                        method: "writeFile",
+                        cause: new Error("raw /secret/path defect"),
+                      }),
+                    ),
+              link: () => Effect.succeed([]),
+              linkedFrom: () => Effect.undefined,
+              remove: () => Effect.void,
+            }),
+          ),
+        ),
+        Layer.provide(
+          Layer.succeed(
+            SpeechCleanupTagger.SpeechCleanupTagger,
+            SpeechCleanupTagger.SpeechCleanupTagger.of({
+              clean: () => Effect.undefined,
+              release: Effect.void,
+            }),
+          ),
+        ),
+        Layer.provide(serverSettingsLayer),
+        Layer.provide(NodeServices.layer),
+        Layer.orDie,
+      );
       const { handler, dispose } = HttpRouter.toWebHandler(
         makeVoiceRoutes({
-          auth: principal(AuthOrchestrationOperateScope),
-          speech: { transcribe },
+          auth: principal(AuthSettingsWriteScope),
+          speechLayer,
         }).pipe(Layer.provide(HttpServer.layerServices), Layer.provide(NodeServices.layer)),
         { disableLogger: true },
       );
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const request = new Request("http://localhost/api/voice/transcribe", {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream" },
-        body:
-          "malformedOptions" in options
-            ? new Uint8Array([255, 255, 255, 255])
-            : encodeSpeechPcmRequest(new Uint8Array(3), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
-      });
-      const decode = vi.spyOn(request, "arrayBuffer");
-      if ("oversized" in options)
-        request.headers.set("content-length", String(1024 * 1024 * 1024 + 1));
       const context = yield* Layer.build(NodeServices.layer);
-      const response = yield* Effect.promise(() => handler(request, context));
-      if ("oversized" in options) expect(decode).not.toHaveBeenCalled();
-      if ("malformedOptions" in options || "oversized" in options) {
-        expect(transcribe).not.toHaveBeenCalled();
-      } else {
-        expect(transcribe).toHaveBeenCalledWith(
-          new Uint8Array(3),
-          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-          "float32",
-        );
-      }
-      expect(response.status).toBe(400);
-      expect(yield* Effect.promise(() => response.json())).toMatchObject({
-        code: "invalid_request",
-        reason,
-      });
-    }),
-);
-
-effectIt.effect(
-  "tells the client why transcript cleanup failed, without secrets or raw output",
-  () =>
-    Effect.gen(function* () {
-      const reason = "OpenCode returned invalid structured output.";
-      const secret = "sk-test0123456789abcdefghij";
-      // CLI output: banner and echoed prompt first, the error last.
-      const detail = `${"stderr line\n".repeat(2_000)}Authorization: Bearer ${secret}\n${reason}`;
-      const { handler, dispose } = HttpRouter.toWebHandler(
-        makeVoiceRoutes({
-          auth: principal(AuthOrchestrationOperateScope),
-          textGeneration: {
-            generateTranscriptionPostProcessing: () =>
-              Effect.fail(
-                new TextGenerationError({
-                  operation: "generateTranscriptionPostProcessing",
-                  detail,
-                }),
-              ),
-          },
-        }).pipe(
-          // Cleanup makes a real temporary directory; the HTTP services only carry a no-op filesystem.
-          Layer.provide(NodeServices.layer),
-          Layer.provide(HttpServer.layerServices),
-        ),
-        { disableLogger: true },
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const response = yield* Effect.promise(() =>
-        handler(
-          new Request("http://localhost/api/voice/post-process", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              options: {
-                speechCustomWords: [],
-                speechPostProcessingPrompt: { mode: "default", customInstructions: "" },
-              },
-              transcript: "um so hello world",
-              draft: { text: "", selection: { start: 0, end: 0 } },
+      const post = () =>
+        Effect.promise(() =>
+          handler(
+            new Request("http://localhost/api/voice/models/download", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ modelId: "handy-computer/parakeet-unified-en-0.6b-gguf" }),
             }),
-          }),
-        ),
+            context,
+          ),
+        );
+
+      const tlsResponse = yield* post();
+      expect(tlsResponse.status).toBe(500);
+      const tlsDecoded = yield* decodeInternalError(
+        yield* Effect.promise(() => tlsResponse.json()),
       );
-      expect(response.ok).toBe(false);
-      const body = yield* Effect.promise(() => response.text());
-      expect(body).toContain(reason);
-      expect(body).not.toContain(secret);
-      expect(body.length).toBeLessThan(1_000);
+      expect(tlsDecoded.detail).toContain("SELF_SIGNED_CERT_IN_CHAIN");
+      expect(tlsDecoded.detail).toContain("NODE_USE_SYSTEM_CA=1");
+      expect(tlsDecoded.detail).toContain("NODE_EXTRA_CA_CERTS");
+      expect(tlsDecoded.detail).not.toContain("token=secret");
+      expect(tlsDecoded.message).toBe(tlsDecoded.detail);
+
+      nextFailure = "defect";
+      const rawResponse = yield* post();
+      expect(rawResponse.status).toBe(500);
+      const rawDecoded = yield* decodeInternalError(
+        yield* Effect.promise(() => rawResponse.json()),
+      );
+      expect(rawDecoded.detail).toBeUndefined();
+      expect(rawDecoded.message).toBe(
+        "The environment failed to answer this request (internal_error).",
+      );
     }),
 );

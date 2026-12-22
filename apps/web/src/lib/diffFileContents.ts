@@ -14,7 +14,7 @@ import type {
   ReviewDiffPreviewSourceKind,
 } from "@onicode/contracts";
 
-import { resolveFileDiffPath } from "./diffRendering";
+import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
 
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
@@ -22,7 +22,6 @@ interface GitDiffFileContentsSource {
   readonly sourceKind: ReviewDiffPreviewSourceKind;
   readonly baseRef: string | null;
   readonly headRef: string | null;
-  readonly mergeBase?: string | undefined;
   readonly cacheKey: string;
 }
 
@@ -60,7 +59,9 @@ function sameLine(patchLine: string | undefined, fileLine: string | undefined): 
   return (
     patchLine !== undefined &&
     fileLine !== undefined &&
-    (patchLine === fileLine || patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, ""))
+    (patchLine === fileLine ||
+      patchLine.replace(GIT_IGNORED_WHITESPACE, "") ===
+        fileLine.replace(GIT_IGNORED_WHITESPACE, ""))
   );
 }
 
@@ -166,7 +167,6 @@ export function createGitDiffFileContentsLoader<E>(
         changeType,
         baseRef: source.baseRef,
         headRef: source.headRef,
-        ...(source.mergeBase === undefined ? {} : { mergeBase: source.mergeBase }),
         oldPath,
         newPath,
       },

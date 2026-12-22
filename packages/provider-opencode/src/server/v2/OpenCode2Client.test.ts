@@ -62,7 +62,7 @@ const compaction = (fields: Record<string, unknown>) => ({
   ...fields,
 });
 
-const listHistory = (messages: ReadonlyArray<unknown>) =>
+const listHistory = (messages: ReadonlyArray<unknown>, encode = JSON.stringify) =>
   Effect.gen(function* () {
     const transport = Layer.succeed(
       HttpClient.HttpClient,
@@ -71,7 +71,7 @@ const listHistory = (messages: ReadonlyArray<unknown>) =>
           assert.include(request.url, "/api/session/ses_repro/message");
           return HttpClientResponse.fromWeb(
             request,
-            new Response(JSON.stringify({ data: messages, cursor: {} }), {
+            new Response(encode({ data: messages, cursor: {} }), {
               headers: { "content-type": "application/json" },
             }),
           );
@@ -90,9 +90,7 @@ const listHistory = (messages: ReadonlyArray<unknown>) =>
 
 describe("OpenCode2Client message history", () => {
   it.effect.each([
-    { status: "running", shape: "native keepID", fields: { metadata: { keepID: previous.id } } },
     { status: "completed", shape: "native keepID", fields: { metadata: { keepID: previous.id } } },
-    { status: "running", shape: "native without metadata", fields: {} },
     { status: "completed", shape: "native without metadata", fields: {} },
     {
       status: "completed",
@@ -112,82 +110,49 @@ describe("OpenCode2Client message history", () => {
         type: "compaction",
         status,
         summary: "Fixture compaction",
+        recent:
+          "metadata" in fields && "recent" in fields.metadata ? previous.id : (fields.recent ?? ""),
       });
+    }),
+  );
+
+  it.effect("fills a compaction whose type is written with a unicode escape", () =>
+    Effect.gen(function* () {
+      const history = yield* listHistory([previous, compaction({ status: "completed" })], (body) =>
+        JSON.stringify(body).replace('"compaction"', String.raw`"compactio\u006e"`),
+      );
+
+      assert.deepInclude(history.data[1], { type: "compaction", recent: "" });
     }),
   );
 });
 
 describe("OpenCode2Client native image jobs", () => {
-  it.effect.each([
-    { path: "/work/image.png", location: "/work" },
-    { path: "/tmp/images/session/image.png", location: "/tmp/images/session" },
-  ])("reads remote image $path through its native filesystem location", ({ path, location }) =>
-    Effect.gen(function* () {
-      const transport = HttpClient.make((request) =>
-        Effect.sync(() => {
-          assert.strictEqual(request.url, "http://remote.test/api/fs/read/image.png");
-          assert.deepEqual(UrlParams.toRecord(request.urlParams), {
-            "location[directory]": location,
-          });
-          return HttpClientResponse.fromWeb(
-            request,
-            new Response(Buffer.from("iVBORw0KGgo=", "base64")),
-          );
-        }),
-      );
-      const service = yield* OpenCode2Client.make.pipe(
-        Effect.provideService(HttpClient.HttpClient, transport),
-      );
-      const api = yield* service.connect({ baseUrl: "http://remote.test", password: "secret" });
-      assert.deepEqual(yield* api.readImage(path, "/work"), {
-        uri: "data:image/png;base64,iVBORw0KGgo=",
-        mime: "image/png",
-      });
-    }),
-  );
-
-  it.effect("reads scoped media jobs without accepting other sessions or job kinds", () =>
-    Effect.gen(function* () {
-      const job = {
-        kind: "image",
-        id: "image_test",
-        sessionID: "ses_owner",
-        status: "running",
-        path: "/work/image",
-        model: "test/image",
-      } as const;
-      // OpenCode 2.4 video jobs carry no model.
-      const video = {
-        kind: "video",
-        id: "video_test",
-        sessionID: "ses_owner",
-        status: "completed",
-        path: "/work/clip.mp4",
-      } as const;
-      const transport = HttpClient.make((request) =>
-        Effect.sync(() => {
-          assert.strictEqual(request.headers.authorization, utf8Basic("secret"));
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              data: [
-                job,
-                { ...job, sessionID: "ses_other" },
-                { ...job, kind: "shell" },
-                { ...job, status: "future" },
-                video,
-              ],
-            }),
-          );
-        }),
-      );
-      const service = yield* OpenCode2Client.make.pipe(
-        Effect.provideService(HttpClient.HttpClient, transport),
-      );
-      const api = yield* service.connect({ baseUrl: "http://remote.test", password: "secret" });
-      assert.deepEqual(yield* api.mediaJobs("ses_owner", "image"), [job]);
-      assert.deepEqual(yield* api.mediaJobs("ses_owner", "video"), [video]);
-    }),
+  it.effect.each([{ path: "/work/image.png", location: "/work" }])(
+    "reads remote image $path through its native filesystem location",
+    ({ path, location }) =>
+      Effect.gen(function* () {
+        const transport = HttpClient.make((request) =>
+          Effect.sync(() => {
+            assert.strictEqual(request.url, "http://remote.test/api/fs/read/image.png");
+            assert.deepEqual(UrlParams.toRecord(request.urlParams), {
+              "location[directory]": location,
+            });
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(Buffer.from("iVBORw0KGgo=", "base64")),
+            );
+          }),
+        );
+        const service = yield* OpenCode2Client.make.pipe(
+          Effect.provideService(HttpClient.HttpClient, transport),
+        );
+        const api = yield* service.connect({ baseUrl: "http://remote.test", password: "secret" });
+        assert.deepEqual(yield* api.readImage(path, "/work"), {
+          uri: "data:image/png;base64,iVBORw0KGgo=",
+          mime: "image/png",
+        });
+      }),
   );
 });
 

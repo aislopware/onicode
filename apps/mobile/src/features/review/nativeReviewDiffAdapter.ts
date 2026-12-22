@@ -1,5 +1,6 @@
+import { wordDiffCannotStayWithinCoverage } from "@onicode/client-runtime/word-diff-coverage";
 import { cutLineNoteStart } from "@onicode/shared/diffCutLines";
-import { diffChangeMarker, findDiffExcerpt } from "@onicode/shared/diffExcerpt";
+import { diffChangeMarker, findDiffExcerptInRows } from "@onicode/shared/diffExcerpt";
 import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 import { isFileReviewSectionId } from "@onicode/shared/reviewCommentFormat";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
@@ -8,7 +9,7 @@ import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
-import { type MobileThemeVariables } from "../../lib/mobileTheme";
+import { type MobileThemeId, type MobileThemeVariables } from "../../lib/mobileTheme";
 import { getMobileTerminalTheme, type TerminalAppearanceScheme } from "../terminal/terminalTheme";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs";
 import {
@@ -109,40 +110,6 @@ function opaqueNativeHexColor(color: string, background: string): string {
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function computeNativeReviewGutterWidth(
-  style: {
-    readonly gutterWidth: number;
-    readonly lineNumberFontSize: number;
-    readonly codePadding: number;
-  },
-  lineNumberDigits: number,
-): number {
-  // Monospace digits run about 0.62em; widen the gutter so 5+ digit line numbers aren't clipped.
-  const digitsWidth = Math.ceil(lineNumberDigits * style.lineNumberFontSize * 0.62);
-  return Math.max(style.gutterWidth, digitsWidth + style.codePadding + 2);
-}
-
-export function withDynamicReviewDiffGutterWidth<
-  T extends {
-    readonly gutterWidth: number;
-    readonly lineNumberFontSize: number;
-    readonly codePadding: number;
-  },
->(style: T, rows: ReadonlyArray<Pick<NativeReviewDiffRow, "oldLineNumber" | "newLineNumber">>): T {
-  let maxLineNumber = 0;
-  for (const row of rows) {
-    if (row.newLineNumber != null && row.newLineNumber > maxLineNumber) {
-      maxLineNumber = row.newLineNumber;
-    }
-    if (row.oldLineNumber != null && row.oldLineNumber > maxLineNumber) {
-      maxLineNumber = row.oldLineNumber;
-    }
-  }
-  const lineNumberDigits = maxLineNumber > 0 ? String(maxLineNumber).length : 0;
-  const gutterWidth = computeNativeReviewGutterWidth(style, lineNumberDigits);
-  return gutterWidth === style.gutterWidth ? style : { ...style, gutterWidth };
-}
-
 export function createNativeReviewDiffStyle(
   codeSurface: ResolvedMobileCodeSurface,
   wordWrap: boolean,
@@ -222,6 +189,8 @@ interface PreparedNativeReviewFileRows {
   /** One diff marker per source line, to match a note's excerpt against. */
   readonly changeMarkers: string;
   readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
+  /** The whole file, so comment matches are shared with draft relocation. */
+  readonly sourceRows: ReviewRenderableFile["rows"];
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -260,9 +229,10 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
 
 export function createNativeReviewDiffTheme(
   scheme: TerminalAppearanceScheme,
+  themeId: MobileThemeId,
   appTheme: MobileThemeVariables,
 ): NativeReviewDiffTheme {
-  const terminalTheme = getMobileTerminalTheme(scheme);
+  const terminalTheme = getMobileTerminalTheme(themeId, scheme);
   const [, terminalRed] = terminalTheme.palette;
   // Swift and Android disagree on alpha-byte order; flatten to shared opaque #RRGGBB.
   const screen = opaqueNativeHexColor(
@@ -447,6 +417,15 @@ function addNativeWordDiffRanges(
     if (!deletedRow?.content || !addedRow?.content) continue;
 
     comparisonCount += 1;
+    if (
+      wordDiffCannotStayWithinCoverage(
+        deletedRow.content,
+        addedRow.content,
+        NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE,
+      )
+    ) {
+      continue;
+    }
     const ranges = computeWordAltDiffRanges({
       deletionLine: deletedRow.content,
       additionLine: addedRow.content,
@@ -551,6 +530,7 @@ function prepareFileRows(
     filePath: file.path,
     changeMarkers: lineRows.map((line) => diffChangeMarker(line.change)).join(""),
     lines: lineRows,
+    sourceRows: file.rows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -577,7 +557,13 @@ function insertFileComments(
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
     // A refresh can move the quoted lines; follow them before trusting the stored indices.
-    const found = findDiffExcerpt(file.lines, comment.diff, comment.startIndex) ?? comment;
+    const found =
+      findDiffExcerptInRows(
+        file.sourceRows,
+        comment.diff,
+        comment.startIndex,
+        comment.endIndex - comment.startIndex + 1,
+      ).found ?? comment;
     if (found.startIndex >= file.lines.length) continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);
     if (endIndex < 0) continue;

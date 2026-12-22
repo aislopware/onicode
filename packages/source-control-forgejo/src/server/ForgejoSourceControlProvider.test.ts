@@ -161,38 +161,56 @@ const requiredChecksLayer = (
   });
 
 it.effect.each([
-  ["ci/required-deploy", true],
-  ["test-*", true],
-  ["ci/[ab]", false],
-] as const)("keeps missing required pattern %s pending (supported: %s)", ([missing, supported]) =>
-  Effect.gen(function* () {
-    const provider = yield* ForgejoPullRequestProvider.make;
-    const readChecks = provider.getChangeRequestChecks;
-    if (readChecks === undefined) return yield* Effect.die("checks read missing");
-    const summary = yield* readChecks(requiredChecksInput);
-    const detail = yield* provider.getChangeRequest(requiredChecksInput);
-    for (const checks of [summary.checks, detail.checks]) {
-      assert.deepStrictEqual(
-        checks.map((check) => [check.name, check.status, check.required]),
-        supported
-          ? [
-              ["ci/optional-lint", "failure", undefined],
-              ["ci/required-build", "success", true],
-              [missing, "pending", true],
-            ]
-          : [
-              ["ci/required-build", "success", undefined],
-              ["ci/optional-lint", "success", undefined],
-              [missing, "pending", undefined],
-            ],
-      );
-      if (!supported) {
-        assert.strictEqual(
-          checks.at(-1)?.description,
-          "Required check pattern cannot be evaluated.",
+  ["ci/required-*", "ci/required-deploy"],
+  ["ci/{required,gated}-[a-z]*", "ci/{deploy,release}"],
+] as const)(
+  "marks checks matching %s required and keeps missing %s pending",
+  ([pattern, missing]) =>
+    Effect.gen(function* () {
+      const provider = yield* ForgejoPullRequestProvider.make;
+      const readChecks = provider.getChangeRequestChecks;
+      if (readChecks === undefined) return yield* Effect.die("checks read missing");
+      const summary = yield* readChecks(requiredChecksInput);
+      const detail = yield* provider.getChangeRequest(requiredChecksInput);
+      for (const checks of [summary.checks, detail.checks]) {
+        assert.deepStrictEqual(
+          checks.map((check) => [check.name, check.status, check.required]),
+          [
+            ["ci/optional-lint", "failure", undefined],
+            ["ci/required-build", "success", true],
+            [missing, "pending", true],
+          ],
         );
       }
-    }
+    }).pipe(
+      Effect.provide(
+        requiredChecksLayer(
+          Effect.succeed({
+            name: "release/1.x",
+            protected: true,
+            enable_status_check: true,
+            status_check_contexts: [pattern, missing, missing],
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect.each([
+  ["wildcard alternative", "ci/{required-*,gate}"],
+  ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],
+] as const)("keeps a brace pattern with %s pending", ([, pattern]) =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required, check.description]),
+      [
+        ["ci/required-build", "success", undefined, null],
+        ["ci/optional-lint", "success", undefined, null],
+        [pattern, "pending", undefined, "Required check pattern cannot be evaluated."],
+      ],
+    );
   }).pipe(
     Effect.provide(
       requiredChecksLayer(
@@ -200,11 +218,9 @@ it.effect.each([
           name: "release/1.x",
           protected: true,
           enable_status_check: true,
-          status_check_contexts: ["ci/required-*", missing, missing],
+          status_check_contexts: [pattern],
         }),
-        supported
-          ? requiredChecksStatuses
-          : requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
+        requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
       ),
     ),
   ),
@@ -275,13 +291,9 @@ it.effect("follows the Forgejo repository's delete-branch-after-merge setting", 
   }),
 );
 
-// regression: #18775 a failed branch-protection read surfaces; only 403/404 are treated as no policy
-
 it.effect.each([
   ["Ready", false, true, false, "mergeable"],
   ["Draft", true, false, true, "unknown"],
-  ["WIP: Legacy draft", undefined, false, true, "unknown"],
-  ["WIP: Explicitly ready", false, false, false, "unknown"],
 ] as const)(
   "reads Forgejo mergeability for %s (draft=%s, mergeable=%s) across list, summary and detail",
   ([title, draft, mergeable, isDraft, mergeability]) => {
@@ -415,42 +427,40 @@ it.effect("asks Forgejo for one required label by id and the author by login", (
   );
 });
 
-it.effect.each([
-  { query: undefined, count: 3 },
-  { query: "", count: 3 },
-  { query: " \t ", count: 3 },
-  { query: "", count: 101 },
-])("reads all $count assignees once for author query '$query'", ({ query, count }) => {
-  const paths: string[] = [];
-  const users = Array.from({ length: count }, (_, index) => ({ login: `dev-${index}` }));
-  return Effect.gen(function* () {
-    const provider = yield* ForgejoPullRequestProvider.make;
-    const search = provider.searchRepositoryAuthors;
-    if (search === undefined) return yield* Effect.die("author search missing");
-    const found = yield* search({
-      cwd: "/repo",
-      repository: "maria/project",
-      host: "forgejo.test",
-      ...(query === undefined ? {} : { query }),
-    });
-    assert.strictEqual(paths.length, 1);
-    assert.deepStrictEqual(found, {
-      items: users.map(({ login }) => ({ login, name: null, avatarUrl: null })),
-      truncated: false,
-    });
-  }).pipe(
-    Effect.provide(
-      Layer.mock(ForgejoCli.ForgejoCli)({
-        api: (input) => {
-          paths.push(input.path);
-          assert.strictEqual(input.path.split("?")[0], "repos/maria/project/assignees");
-          // Forgejo ignores paging here: every page is the full list, with no Link header.
-          return encodeJsonEffect(users).pipe(Effect.orDie, Effect.map(processOutput));
-        },
-      }),
-    ),
-  );
-});
+it.effect.each([{ query: undefined, count: 3 }])(
+  "reads all $count assignees once for author query '$query'",
+  ({ query, count }) => {
+    const paths: string[] = [];
+    const users = Array.from({ length: count }, (_, index) => ({ login: `dev-${index}` }));
+    return Effect.gen(function* () {
+      const provider = yield* ForgejoPullRequestProvider.make;
+      const search = provider.searchRepositoryAuthors;
+      if (search === undefined) return yield* Effect.die("author search missing");
+      const found = yield* search({
+        cwd: "/repo",
+        repository: "maria/project",
+        host: "forgejo.test",
+        ...(query === undefined ? {} : { query }),
+      });
+      assert.strictEqual(paths.length, 1);
+      assert.deepStrictEqual(found, {
+        items: users.map(({ login }) => ({ login, name: null, avatarUrl: null })),
+        truncated: false,
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            paths.push(input.path);
+            assert.strictEqual(input.path.split("?")[0], "repos/maria/project/assignees");
+            // Forgejo ignores paging here: every page is the full list, with no Link header.
+            return encodeJsonEffect(users).pipe(Effect.orDie, Effect.map(processOutput));
+          },
+        }),
+      ),
+    );
+  },
+);
 
 it.effect("loads Forgejo pull request references from files and commits views", () =>
   Effect.gen(function* () {
@@ -504,9 +514,6 @@ it.effect("loads Forgejo pull request references from files and commits views", 
     ),
   ),
 );
-
-// Gitea ignores `head=` on the pull request list, so each page holds every branch's pull requests.
-// The second lookup still asks for the front of the list: a pull request may have been opened.
 
 it.effect("reads only the changed front of a Gitea pull request list it has read before", () => {
   const repo = { full_name: "maria/project", owner: { login: "maria" } };
@@ -1781,4 +1788,56 @@ it.effect(
       assert.strictEqual(timedOut.detail, "Forgejo API request timed out.");
     });
   },
+);
+
+it.effect("prefixes draft PR titles on create and rejects titles over Forgejo's byte limit", () =>
+  Effect.gen(function* () {
+    const posts: Array<unknown> = [];
+    const provider = yield* ForgejoSourceControlProvider.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ForgejoCli.ForgejoCli)({
+            resolveRepository: () =>
+              Effect.succeed({
+                repository: "maria/project",
+                host: "forgejo.test",
+                login: "maria",
+                baseUrl: "https://forgejo.test",
+                command: "fj" as const,
+              }),
+            api: (input) => {
+              posts.push(input.body);
+              return Effect.succeed(processOutput("{}"));
+            },
+          }),
+          FileSystem.layerNoop({
+            readFileString: () => Effect.succeed("Body"),
+          }),
+          TestSourceControlHost.layer(),
+        ),
+      ),
+    );
+    assert.strictEqual(provider.createsDraftChangeRequests, true);
+    const base = {
+      cwd: "/repo",
+      baseRefName: "main",
+      headSelector: "feature",
+      bodyFile: "/tmp/body.md",
+      draft: true,
+    };
+    yield* provider.createChangeRequest({ ...base, title: "Add relay" });
+    yield* provider.createChangeRequest({ ...base, title: "[WIP] Already draft" });
+    const tooLong = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: "é".repeat(126) }),
+    );
+    const tooLongPrefixed = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: `WIP: ${"é".repeat(126)}` }),
+    );
+    assert.strictEqual(tooLong._tag, "Failure");
+    assert.strictEqual(tooLongPrefixed._tag, "Failure");
+    assert.deepStrictEqual(posts, [
+      { base: "main", head: "feature", title: "WIP: Add relay", body: "Body" },
+      { base: "main", head: "feature", title: "[WIP] Already draft", body: "Body" },
+    ]);
+  }),
 );

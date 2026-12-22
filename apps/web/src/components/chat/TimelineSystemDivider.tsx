@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { IconComponent } from "~/icons";
+import type { LucideIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -10,7 +10,7 @@ export function TimelineSystemDivider(props: {
   readonly detail?: ReactNode | null;
   readonly centerDetail?: boolean;
   readonly tone?: "neutral" | "danger";
-  readonly icon?: IconComponent;
+  readonly icon?: LucideIcon;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
 }) {

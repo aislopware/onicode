@@ -5,31 +5,28 @@ import {
   hostPressureCulprit,
   hostPressureRanking,
 } from "@onicode/contracts";
-import { useGT, useMessages } from "gt-react";
-import { TriangleAlertIcon } from "~/icons";
+import { useGT } from "gt-react";
+import { TriangleAlertIcon } from "lucide-react";
 
-import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { environmentPresentations, hostPressuresAtom } from "../../state/presentation";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { hostPressureAgentUsage } from "./SidebarHostPressureWarning";
 
 /** Selects primitives and the server's own agent object, so only culprit rows re-render. */
 function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: ThreadId) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
-  const agent = useAtomValue(hostPressuresAtom, (pressures) =>
+  const agent = useAtomValue(environmentHostPressureAtom, (pressures) =>
     hostPressureCulprit(pressures.get(environmentId), threadId),
   );
-  const rankedBy = useAtomValue(hostPressuresAtom, (pressures) => {
+  const rankedBy = useAtomValue(environmentHostPressureAtom, (pressures) => {
     const pressure = pressures.get(environmentId);
     return pressure === undefined ? "memory" : hostPressureRanking(pressure);
   });
   const connected = useAtomValue(
-    environmentPresentations.connectionPhaseAtom(environmentId),
-    (phase) => phase === "connected",
+    environmentPresentations.presentationsAtom,
+    (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
   );
   if (agent === null || !connected) return null;
-  const usage = hostPressureAgentUsage(gt, agent, rankedBy, locale, messages);
+  const usage = hostPressureAgentUsage(gt, agent, rankedBy);
   return rankedBy === "memory"
     ? gt`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`
     : gt`Using ${{ usage }} while this machine is overloaded. Stopping it helps the rest.`;

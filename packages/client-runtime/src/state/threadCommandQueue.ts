@@ -34,7 +34,6 @@ import {
   applyQueuedTriages,
   type CANCELLED_ON_DEVICE,
   makeThreadTriageOutbox,
-  type ThreadSnapshotSource,
 } from "./threadTriageOutbox.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
@@ -50,13 +49,6 @@ export interface PendingThreadUpdate {
   readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
   /** The command's sequence, once the server accepted it. */
   readonly sequence: number | undefined;
-  readonly trackPending?: boolean | undefined;
-  readonly kind?: string | undefined;
-}
-
-export interface OptimisticThreadUpdateOptions {
-  readonly trackPending?: boolean;
-  readonly kind?: string;
 }
 
 const EMPTY_PENDING: ReadonlyArray<PendingThreadUpdate> = [];
@@ -92,9 +84,7 @@ export function pendingThreadIds(
 ): ReadonlySet<ThreadId> {
   if (snapshot === null) return new Set();
   return new Set(
-    pending
-      .filter((update) => update.trackPending !== false && isShown(update, snapshot))
-      .map((update) => update.threadId),
+    pending.filter((update) => isShown(update, snapshot)).map((update) => update.threadId),
   );
 }
 
@@ -120,7 +110,6 @@ export class ThreadCommandQueue extends Context.Service<
       thread: ScopedThreadRef,
       update: ThreadShellUpdate,
       effect: Effect.Effect<A, E, R>,
-      options?: OptimisticThreadUpdateOptions,
     ) => Effect.Effect<A, E, R>;
     /**
      * Sends a settle or snooze, or keeps it on the device while the environment is unreachable;
@@ -130,9 +119,7 @@ export class ThreadCommandQueue extends Context.Service<
       thread: ScopedThreadRef,
       action: PendingThreadTriage["action"],
       send: Effect.Effect<A, E, R>,
-      sourceSnapshot?: OrchestrationV2ShellSnapshot | null,
     ) => Effect.Effect<A | { readonly sequence: number }, E | ThreadTriageOutboxStorageError, R>;
-    readonly registerSnapshotSource: (source: ThreadSnapshotSource | undefined) => void;
     /** Undoes a settle or snooze; one still on the device is dropped without asking the server. */
     readonly cancelQueued: <A extends { readonly sequence: number }, E, R>(
       thread: ScopedThreadRef,
@@ -196,21 +183,12 @@ const make = Effect.gen(function* () {
     A extends { readonly sequence: number },
     E,
     R,
-  >(
-    thread: ScopedThreadRef,
-    update: ThreadShellUpdate,
-    effect: Effect.Effect<A, E, R>,
-    options?: OptimisticThreadUpdateOptions,
-  ) {
+  >(thread: ScopedThreadRef, update: ThreadShellUpdate, effect: Effect.Effect<A, E, R>) {
     const now = yield* DateTime.now;
-    const trackPending = options?.trackPending ?? true;
-    const kind = options?.kind;
     const shown: PendingThreadUpdate = {
       threadId: thread.threadId,
       apply: (row) => update(row, now, false),
       sequence: undefined,
-      trackPending,
-      kind,
     };
     const remove = (entry: PendingThreadUpdate) =>
       updatePending(thread.environmentId, (pending) => pending.filter((item) => item !== entry));
@@ -248,8 +226,6 @@ const make = Effect.gen(function* () {
         threadId: thread.threadId,
         apply: (row) => update(row, now, true),
         sequence,
-        trackPending,
-        kind,
       };
       yield* updatePending(thread.environmentId, (pending) =>
         pending.map((item) => (item === shown ? accepted : item)),
@@ -285,11 +261,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  let currentSnapshotSource: ThreadSnapshotSource | undefined;
   const outbox = yield* makeThreadTriageOutbox({
     shells,
     runInLane: serial,
-    snapshotSource: () => currentSnapshotSource,
     send: ({ environmentId, threadId, commandId, action }) => {
       const thread = { environmentId, threadId };
       const [update, operation] =
@@ -325,9 +299,6 @@ const make = Effect.gen(function* () {
     serial,
     optimistic,
     queueWhenOffline: outbox.queueWhenOffline,
-    registerSnapshotSource: (source) => {
-      currentSnapshotSource = source;
-    },
     cancelQueued: outbox.cancelQueued,
     queued: outbox.queued,
     pending,

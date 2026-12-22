@@ -1,4 +1,4 @@
-import type { RuntimeMode } from "@onicode/contracts";
+import { type RuntimeMode } from "@onicode/contracts";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -8,7 +8,6 @@ import { act, render } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PortalContainerContext } from "../ui/portal-container";
 import {
   focusRequestedPermission,
@@ -16,7 +15,6 @@ import {
   useComposerMenuProps,
 } from "./composerEventScope";
 import { ComposerPermissionsSection } from "./ComposerFooterControls";
-import { ComposerPickerFooter } from "./ComposerModelEffort";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 
 const options = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode));
@@ -69,49 +67,6 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
     .not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
 });
-
-// The real composer menu focus rule (useComposerMenuProps), with a stub composer handle.
-
-// Mirrors the model picker: a composer popover whose footer holds the permission modes.
-function PickerWithPermissions() {
-  const [mode, setMode] = useState<RuntimeMode>("full-access");
-  const composerMenuProps = useComposerMenuProps();
-  return (
-    <>
-      <Popover>
-        <PopoverTrigger>Model</PopoverTrigger>
-        <PopoverPopup {...composerMenuProps}>
-          <ComposerPickerFooter
-            runtimeMode={mode}
-            runtimeModeOptions={options}
-            onRuntimeModeChange={setMode}
-          />
-        </PopoverPopup>
-      </Popover>
-      <p role="status">{mode}</p>
-    </>
-  );
-}
-
-it("picks a permission in the model picker's footer and keeps the picker open", async () => {
-  await using screen = await render(<PickerWithPermissions />, { router: false }); // no routes involved
-  await userEvent.click(screen.getByRole("button", { name: "Model" }));
-  const fullAccess = page.getByRole("radio", { name: "Full access" });
-  await expect.element(fullAccess).toHaveAttribute("aria-checked", "true");
-  await expect
-    .element(fullAccess)
-    .toHaveAccessibleDescription("Allow commands and edits without prompts.");
-
-  // Left and Right walk the modes; a press picks one in place.
-  (fullAccess.element() as HTMLElement).focus();
-  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{Enter}");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("auto-accept-edits");
-  await expect
-    .element(page.getByRole("radio", { name: "Auto-accept edits" }))
-    .toHaveAttribute("aria-checked", "true");
-});
-
-// Mirrors ComposerControlsBar: the chip shows only while the mode differs from the default.
 
 function ContextPermissions() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");

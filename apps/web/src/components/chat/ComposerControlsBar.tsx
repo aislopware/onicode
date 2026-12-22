@@ -2,9 +2,8 @@ import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
-import { useComposerDraftStore } from "../../composerDraftStore";
 import { useGT, useMessages } from "gt-react";
-import { CircleAlertIcon } from "~/icons";
+import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -23,13 +22,7 @@ import {
   type ServerSettings,
   type ThreadAccountRouting,
 } from "@onicode/contracts";
-import { buildModelPickerPoolIndex, resolvePoolStickyModelOptions } from "./modelPickerPools";
-import { ThreadHoverCard } from "../ThreadHoverCard";
-import { useNowMinute } from "../../hooks/useNowMinute";
-import {
-  formatCompactCountdown,
-  resolveMemberHealthStatus,
-} from "../settings/providerPoolCards.logic";
+import { buildModelPickerPoolIndex } from "./modelPickerPools";
 import type { EffortDisplay } from "@onicode/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
@@ -39,7 +32,6 @@ import {
   ComposerEffortColumn,
   ComposerPickerFooter,
   describeComposerEffort,
-  describeModelLevel,
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
@@ -172,64 +164,26 @@ export function ComposerControlsBar(props: {
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
-  const traitsTarget = {
+  const traitsInput = resolveComposerTraitsInput({
+    provider: selectedProvider,
+    instanceId: selectedInstanceId,
     ...(routeKind === "server"
       ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
       : {}),
     ...(routeKind === "draft" && draftId ? { draftId } : {}),
-    promptUltrathink,
-    onPromptEdit,
-  };
-  const traitsInput = resolveComposerTraitsInput({
-    ...traitsTarget,
-    provider: selectedProvider,
-    instanceId: selectedInstanceId,
     model: selectedModel,
     models: selectedProviderModels,
     modelOptions: composerModelOptions?.[selectedInstanceId],
     reportedModelSelection,
+    promptUltrathink,
+    onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
-  const rememberedOptionsByModel = useComposerDraftStore(
-    (store) => store.stickyOptionsByModelByProvider,
-  );
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const poolIndex = buildModelPickerPoolIndex({
     instanceEntries: providerInstanceEntries,
     settings,
     projectId,
   });
-  const getModelLevel = (instanceId: ProviderInstanceId, model: string) => {
-    if (instanceId === selectedInstanceId && model === selectedModel) {
-      return describeModelLevel(traitsInput, m);
-    }
-    const entry = providerInstanceEntries.find((entry) => entry.instanceId === instanceId);
-    if (!entry) return null;
-    const poolForInstance = poolIndex.poolItemByInstanceId.get(instanceId);
-    // What a pick of this model starts at: its remembered options (shared across pool members), else the thread's own.
-    const remembered = resolvePoolStickyModelOptions({
-      stickyOptionsByModelByProvider: rememberedOptionsByModel,
-      instanceId,
-      model,
-      poolMemberInstanceIds: poolForInstance?.members.map((member) => member.instanceId),
-    });
-    const threadOptions =
-      activeThreadModelSelection?.instanceId === instanceId &&
-      activeThreadModelSelection.model === model
-        ? activeThreadModelSelection.options
-        : undefined;
-    return describeModelLevel(
-      resolveComposerTraitsInput({
-        ...traitsTarget,
-        provider: entry.driverKind,
-        instanceId,
-        model,
-        models: entry.models,
-        modelOptions: remembered && remembered.length > 0 ? remembered : threadOptions,
-      }),
-      m,
-    );
-  };
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -274,44 +228,6 @@ export function ComposerControlsBar(props: {
       : null;
   const triggerDetailWithAccount =
     [accountTooltipDetail, effort.detail].filter(Boolean).join(" · ") || null;
-  const exhaustedBurnFirstNotice = (() => {
-    if (!activePoolItem || !isAutoInActivePool) return null;
-    const burnFirstMembers = activePoolItem.pool.members.filter(
-      (member) => member.tier === "burn_first" && member.instanceId !== pickerActiveInstanceId,
-    );
-    for (const member of burnFirstMembers) {
-      const status = resolveMemberHealthStatus(member, nowMs);
-      if (status.kind === "exhausted_short" && status.resetsAtMs !== null) {
-        return gt`Burn First (${{ account: member.provider.displayName ?? member.instanceId }}) resets in ${{ time: formatCompactCountdown(status.resetsAtMs - nowMs) }}`;
-      }
-    }
-    return null;
-  })();
-  const triggerHoverCard =
-    activePoolItem !== undefined && activeInstanceEntry !== undefined ? (
-      <ThreadHoverCard title={activePoolItem.label}>
-        <div className="flex min-w-44 items-center justify-between gap-4">
-          <span className="shrink-0 whitespace-nowrap">
-            {isAutoInActivePool ? gt`Routing` : gt`Pinned account`}
-          </span>
-          <span className="whitespace-nowrap font-medium text-foreground">
-            {isAutoInActivePool
-              ? gt`Auto · ${{ account: activeInstanceEntry.displayName }}`
-              : activeInstanceEntry.displayName}
-          </span>
-        </div>
-        {exhaustedBurnFirstNotice ? (
-          <div className="text-2xs text-muted-foreground">{exhaustedBurnFirstNotice}</div>
-        ) : null}
-        {effort.detail ? (
-          <div className="flex min-w-44 items-center justify-between gap-4">
-            <span className="shrink-0 whitespace-nowrap">{gt`Reasoning`}</span>
-            <span className="whitespace-nowrap text-foreground">{effort.detail}</span>
-          </div>
-        ) : null}
-      </ThreadHoverCard>
-    ) : null;
-
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -327,7 +243,11 @@ export function ComposerControlsBar(props: {
       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
       selectedModelSelection={selectedModelSelection}
       onProviderModelSelect={onProviderModelSelect}
-      activeInstanceId={pickerActiveInstanceId}
+      activeInstanceId={
+        providerCatalogPending
+          ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+          : selectedInstanceId
+      }
       model={
         providerCatalogPending
           ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
@@ -342,7 +262,6 @@ export function ComposerControlsBar(props: {
       {...(onAccountRoutingChange ? { onAccountRoutingChange } : {})}
       {...(accountBadge ? { accountBadge } : {})}
       hideInstanceBadge={isAutoInActivePool}
-      {...(triggerHoverCard ? { triggerHoverCard } : {})}
       keybindings={keybindings}
       modelOptionsByInstance={modelOptionsByInstance}
       size={controlSize}
@@ -359,6 +278,7 @@ export function ComposerControlsBar(props: {
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
       footer={
         <ComposerPickerFooter
+          traits={traitsInput}
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}
           onRuntimeModeChange={handleRuntimeModeChange}
@@ -376,7 +296,6 @@ export function ComposerControlsBar(props: {
         : {})}
       onOpenChange={onModelPickerOpenChange}
       getModelDisabledReason={getModelDisabledReason}
-      getModelLevel={getModelLevel}
       onOpenProviderSetup={onOpenProviderSetup}
       {...(onAddProvider ? { onAddProvider } : {})}
     />

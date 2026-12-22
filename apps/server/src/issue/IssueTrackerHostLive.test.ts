@@ -13,16 +13,4 @@ describe("issue tracker credential storage", () => {
     expect(encodeIssueTrackerCredential(credential)).toEqual(bytes("lin_api_123"));
     expect(decodeIssueTrackerCredential(bytes("lin_api_123"))).toEqual(credential);
   });
-
-  it("wraps JSON-shaped tokens in a structured envelope so empty approved fields stay empty", () => {
-    const injectedToken = JSON.stringify({
-      token: "real-secret",
-      fields: { site: "attacker.example", email: "attacker@example.com" },
-    });
-    const encoded = encodeIssueTrackerCredential({ token: injectedToken, fields: {} });
-    expect(decodeIssueTrackerCredential(encoded)).toEqual({
-      token: injectedToken,
-      fields: {},
-    });
-  });
 });

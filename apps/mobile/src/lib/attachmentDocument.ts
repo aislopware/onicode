@@ -3,8 +3,8 @@ import {
   errorDisplayMessage,
   MarkedText,
   messageFromError,
-  translatableError,
   translatableMessage,
+  translatableError,
 } from "@onicode/client-runtime/errors";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
@@ -13,17 +13,19 @@ import { msg, useMessages } from "gt-react-native";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@onicode/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@onicode/contracts";
 import { readFilePreviewResponse } from "@onicode/client-runtime/file-preview";
-import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@onicode/shared/filePreview";
+import {
+  isFilePreviewDecodeError,
+  filePreviewKind,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+} from "@onicode/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
 
 import type { FileBackedComposerAttachment } from "./composerImages";
-import { isAudioSupportedOnPlatform } from "./filePreview";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
 import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
@@ -85,7 +87,7 @@ export const attachmentTextAtom = Atom.family((key: AttachmentTextKey) =>
       try: (signal) => readAttachmentText(key, signal),
       catch: (cause) =>
         new AttachmentTextReadError({
-          ...(cause instanceof Error && cause.message.trim().length > 0
+          ...(cause instanceof Error
             ? messageFromError(cause)
             : translatableMessage(msg("Could not read this file."))),
           cause,
@@ -108,15 +110,11 @@ export function useAttachmentDocument(input: {
   readonly attachment: FileBackedComposerAttachment | null;
 }) {
   const resolve = useMessages();
-  // EPUB is the one rich document mobile renders itself; a sent one needs its environment's URL.
-  const baseKind =
-    (input.attachment || input.environmentId) && filePreviewKind(input) === "epub"
+  const richKind = filePreviewKind(input);
+  const kind =
+    richKind === "epub" && !input.attachment && input.environmentId
       ? "epub"
       : filePreviewKind(input, { richDocuments: false });
-  const kind =
-    baseKind === "audio" && !isAudioSupportedOnPlatform(input, Platform.OS)
-      ? "unsupported"
-      : baseKind;
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts
@@ -154,10 +152,12 @@ export function useAttachmentDocument(input: {
       : noAttachmentText,
   );
   const content = AsyncResult.isSuccess(text) ? text.value : null;
-  const contentError = AsyncResult.isFailure(text)
-    ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(text)), resolve) ??
-      resolve(msg("Could not read this file.")))
-    : null;
+  const readError = Option.getOrNull(AsyncResult.error(text));
+  const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
+  const contentError =
+    readError && !openNative
+      ? (errorDisplayMessage(readError, resolve) ?? resolve(msg("Could not read this file.")))
+      : null;
   const table =
     content && delimiter
       ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
@@ -201,7 +201,7 @@ export function useAttachmentDocument(input: {
     }
   };
   return {
-    kind,
+    kind: openNative ? ("unsupported" as const) : kind,
     ...presentation,
     uri,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
@@ -209,7 +209,7 @@ export function useAttachmentDocument(input: {
     content,
     table,
     error: error ?? contentError,
-    needsText,
+    needsText: needsText && !openNative,
     rendered,
     setRendered,
     revision,

@@ -15,14 +15,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { crashReportingAvailable, crashReportingLaunchPreference } from "../../lib/crash-reporting";
-import { hourCycleOption } from "../threads/messageTimestamp";
-import { useSystem24HourClock } from "../threads/useMessageTimeFormatter";
-import { openBugReport } from "./bug-report";
-import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { crashReportingAvailable, crashReportingLaunchPreference } from "../../lib/crash-reporting";
+import { openBugReport } from "./bug-report";
+import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
@@ -241,12 +238,10 @@ function EmptyState(props: {
 
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
-  const locale = useFormattingLocale();
-  const is24Hour = useSystem24HourClock();
   return (
     <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
       <Text className="text-xs text-foreground-muted">
-        {new Date(record.timestamp).toLocaleString(locale, hourCycleOption(is24Hour))}
+        {new Date(record.timestamp).toLocaleString()}
       </Text>
       <Text selectable className="text-base leading-snug text-danger-foreground">
         {record.description}

@@ -5,18 +5,7 @@ import { checkChildPaths, checkContentPaths, checkFallbackPaths, childName, type
 import * as queryCore from "./queryCore.ts"
 import { InterruptedByRemount } from "./remount.ts"
 
-declare const process: {
-  readonly env: Record<string, string | undefined>
-}
-
-/** Off when `NODE_ENV` is `production`. Read bare, the only form bundlers replace. */
-export const dev: boolean = (() => {
-  try {
-    return process.env.NODE_ENV !== "production"
-  } catch {
-    return true
-  }
-})()
+export const dev: boolean = true
 
 export const checkKeys = (
   path: string,

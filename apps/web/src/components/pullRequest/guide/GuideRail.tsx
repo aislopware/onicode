@@ -1,11 +1,11 @@
 import type { PullRequestReviewGuideStop } from "@onicode/contracts";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { CheckIcon } from "~/icons";
+import { CheckIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../../ui/badge";
-import { stopSubline, stopText } from "@onicode/client-runtime/review-guide-tour";
+import { stopSubline } from "@onicode/client-runtime/review-guide-tour";
 
 export function GuideRail({
   stops,
@@ -27,7 +27,7 @@ export function GuideRail({
         active={position === index}
         onClick={() => onSelect(index)}
         lead={<StopBullet number={index + 1} seen={seen.has(index)} />}
-        title={stopText(stop, messages).title}
+        title={stop.title}
         detail={
           <>
             {stop.attention !== null ? (
@@ -82,7 +82,7 @@ function RailRow({
         "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         active
           ? "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
-          : "hover:bg-accent/60",
+          : "hover:bg-accent/50",
       )}
     >
       {lead}

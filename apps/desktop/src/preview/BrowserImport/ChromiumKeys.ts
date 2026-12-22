@@ -3,7 +3,6 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { windowsPowerShellPath } from "@onicode/shared/windowsSystem";
 
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
@@ -63,10 +62,8 @@ const readKeychainSecret = Effect.fn("ChromiumKeys.readKeychainSecret")(function
   const secret = yield* Effect.tryPromise({
     try: () => new Keyring.AsyncEntry(service, account).getPassword(),
     catch: (cause) => {
-      const error = cause as { code?: unknown; message?: unknown } | undefined;
-      const missing =
-        error?.code === "NoEntry" ||
-        /no (matching )?entry|not found/i.test(String(error?.message ?? ""));
+      const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
+      const missing = /no (matching )?entry|not found/i.test(message);
       return new ChromiumKeyError({
         reason: missing ? "keychainItemMissing" : "needsKeychainApproval",
         cause,
@@ -168,7 +165,10 @@ export const unwrapWindowsDpapiKey = Effect.fn("ChromiumKeys.unwrapWindowsDpapiK
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const powershell = windowsPowerShellPath(environment);
+      const windowsRoot = environment.SystemRoot ?? environment.WINDIR;
+      const powershell = windowsRoot
+        ? `${windowsRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+        : "powershell.exe";
       const handle = yield* spawner
         .spawn(
           ChildProcess.make(

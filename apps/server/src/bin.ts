@@ -1,9 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The service launcher starts before the CLI runtime.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
@@ -78,65 +75,10 @@ if (
   const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
-  } else if (process.argv[2] === "secret") {
-    // Fast-path: forward `onicode secret ...` directly to the Rust `oni-secret` shim without loading the Effect CLI.
-    const isExecutableFile = (candidate: string): boolean => {
-      try {
-        if (!NodeFS.statSync(candidate).isFile()) return false;
-        NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    const resolveSecretShim = (): string => {
-      const fromEnv = process.env.ONICODE_SECRET_SHIM?.trim();
-      if (fromEnv && isExecutableFile(fromEnv)) return fromEnv;
-      // oxlint-disable-next-line onicode/no-global-process-runtime -- Fast-path runs before the Effect CLI runtime.
-      const platformKey = `${process.platform}-${process.arch}`;
-      const execDir = NodePath.dirname(process.execPath);
-      const moduleDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
-      const candidates = [
-        NodePath.join(execDir, "secret-broker", platformKey, "oni-secret"),
-        NodePath.join(execDir, "secret-broker", "oni-secret"),
-        NodePath.resolve(execDir, "../Resources/secret-broker/oni-secret"),
-        NodePath.resolve(execDir, "resources/secret-broker/oni-secret"),
-        NodePath.resolve(moduleDir, "secret-broker", platformKey, "oni-secret"),
-        NodePath.resolve(moduleDir, "secret-broker", "oni-secret"),
-        NodePath.resolve(moduleDir, "../secret-broker", "oni-secret"),
-        NodePath.resolve(moduleDir, "../../../native/onicode-broker/target/release/oni-secret"),
-        NodePath.resolve(moduleDir, "../../../native/onicode-broker/target/debug/oni-secret"),
-      ];
-      for (const candidate of candidates) {
-        if (isExecutableFile(candidate)) return candidate;
-      }
-      return "oni-secret";
-    };
-    const shim = resolveSecretShim();
-    const result = NodeChildProcess.spawnSync(shim, process.argv.slice(3), {
-      stdio: "inherit",
-    });
-    if (result.error) {
-      process.stderr.write(`onicode secret: failed to run ${shim}: ${result.error.message}\n`);
-      process.exitCode = 127;
-    } else if (result.status !== null) {
-      process.exitCode = result.status;
-    } else if (result.signal !== null) {
-      const sigNum = NodeOS.constants.signals[result.signal];
-      process.exitCode = typeof sigNum === "number" ? 128 + sigNum : 1;
-    } else {
-      process.exitCode = 1;
-    }
-  } else if (process.argv[2] === "acp-mcp-bridge") {
-    // ACP agents keep one per session for hours; the CLI graph would multiply its memory.
-    const { enableCliCompileCache } = await import("./cliCompileCache.ts");
-    enableCliCompileCache();
-    const { runAcpMcpBridgeCli } = await import("./mcp/acpMcpBridgeFast.ts");
-    await runAcpMcpBridgeCli();
   } else if (process.argv[2] === "__process-launcher") {
-    // Single executables host the launcher here; other builds start process-launcher.mjs directly.
-    const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
-    runProcessLauncher();
+    // Single executables host the launcher here; other builds run it with `node -e`.
+    const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
+    run();
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

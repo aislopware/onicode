@@ -1,10 +1,5 @@
 import * as Schema from "effect/Schema";
-import {
-  NonBlankString,
-  NonNegativeInt,
-  PositiveInt,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
+import { NonBlankString, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const FILESYSTEM_BROWSE_PATH_MAX_LENGTH = 4096;
 export const FILESYSTEM_METADATA_PATH_MAX_LENGTH = 4096;
@@ -38,10 +33,9 @@ export const FilesystemBrowseInput = Schema.Struct({
 });
 export type FilesystemBrowseInput = typeof FilesystemBrowseInput.Type;
 
-// Real paths: a folder may end in a space, and trimming would name its neighbour.
 export const FilesystemBrowseEntry = Schema.Struct({
-  name: NonBlankString,
-  fullPath: NonBlankString,
+  name: Schema.NonEmptyString,
+  fullPath: Schema.NonEmptyString,
 });
 export type FilesystemBrowseEntry = typeof FilesystemBrowseEntry.Type;
 
@@ -50,23 +44,6 @@ export const FilesystemBrowseResult = Schema.Struct({
   entries: Schema.Array(FilesystemBrowseEntry),
 });
 export type FilesystemBrowseResult = typeof FilesystemBrowseResult.Type;
-
-const FILESYSTEM_FIND_DIRECTORIES_MAX_LIMIT = 50;
-
-// Searches the host's zoxide database, ranked by fzf when installed.
-export const FilesystemFindDirectoriesInput = Schema.Struct({
-  query: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-  limit: Schema.optional(
-    PositiveInt.check(Schema.isLessThanOrEqualTo(FILESYSTEM_FIND_DIRECTORIES_MAX_LIMIT)),
-  ),
-});
-export type FilesystemFindDirectoriesInput = typeof FilesystemFindDirectoriesInput.Type;
-
-// Empty when zoxide is missing or nothing matches.
-export const FilesystemFindDirectoriesResult = Schema.Struct({
-  entries: Schema.Array(FilesystemBrowseEntry),
-});
-export type FilesystemFindDirectoriesResult = typeof FilesystemFindDirectoriesResult.Type;
 
 export const FilesystemBrowseFailure = Schema.Literals([
   "windows_path_unsupported",

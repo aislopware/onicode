@@ -1,11 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { NativeSyntheticEvent } from "react-native";
 
-import {
-  createNativeReviewDiffTheme,
-  withDynamicReviewDiffGutterWidth,
-  type NativeReviewDiffData,
-} from "./nativeReviewDiffAdapter";
+import { createNativeReviewDiffTheme, type NativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting";
@@ -41,7 +37,10 @@ export function useNativeReviewDiffBridge(input: {
     () => new Set(),
   );
 
-  const theme = useMemo(() => createNativeReviewDiffTheme(scheme, appTheme), [appTheme, scheme]);
+  const theme = useMemo(
+    () => createNativeReviewDiffTheme(scheme, themeId, appTheme),
+    [appTheme, scheme, themeId],
+  );
   const collapsedFileIdsSet = useMemo(() => new Set(collapsedFileIds), [collapsedFileIds]);
   const rowsJson = useMemo(() => JSON.stringify(data.rows), [data.rows]);
   const collapsedFileIdsJson = useMemo(() => JSON.stringify(collapsedFileIds), [collapsedFileIds]);
@@ -52,10 +51,7 @@ export function useNativeReviewDiffBridge(input: {
     [collapsedCommentIds],
   );
   const themeJson = useMemo(() => JSON.stringify(theme), [theme]);
-  const styleJson = useMemo(
-    () => JSON.stringify(withDynamicReviewDiffGutterWidth(nativeReviewDiffStyle, data.rows)),
-    [data.rows, nativeReviewDiffStyle],
-  );
+  const styleJson = JSON.stringify(nativeReviewDiffStyle);
   const tokensResetKey = useMemo(
     () =>
       `${buildNativeReviewTokensResetKey({

@@ -9,7 +9,10 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
   useAtomValue: () => state.providers,
 }));
-vi.mock("../../state/server", () => ({ primaryServerProvidersAtom: {} }));
+vi.mock("../../state/server", () => ({
+  primaryServerProvidersAtom: {},
+  primaryServerProvidersIgnoringCheckedAtAtom: {},
+}));
 
 const checkedAt = "2026-10-19T03:00:00.000Z";
 
@@ -53,12 +56,12 @@ describe("SidebarProviderUpdatePill exit", () => {
 
     setup([provider("succeeded")]);
     await screen.rerender(<SidebarProviderUpdatePill />);
-    await advance(200);
+    await advance(180);
     expect(screen.container.textContent).toContain("Claude updated: v2.1.303");
     expect(screen.container.querySelector('[role="status"]')).toBeNull();
 
     await advance(3_000);
-    await advance(200);
+    await advance(180);
     expect(screen.container.textContent).toBe("");
   });
 });

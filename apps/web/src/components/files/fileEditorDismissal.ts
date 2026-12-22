@@ -1,5 +1,3 @@
-import { isImeKeyDown } from "../../lib/imeKeyDown";
-
 interface FileEditorDismissalOptions {
   root: HTMLElement;
   editor: {
@@ -61,7 +59,7 @@ export function installFileEditorDismissal({
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || isBlocked() || !isFileEditorFocused(root)) return;
     event.stopImmediatePropagation();
-    if (isImeKeyDown(event)) return;
+    if (event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     dismissFileEditorInteraction({ root, editor, onDismiss });
   };

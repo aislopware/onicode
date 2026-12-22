@@ -24,8 +24,6 @@ import {
   DesktopPreviewCreateTabInputSchema,
   DesktopPreviewTabInputSchema,
   DesktopPreviewTunnelAccessResolutionInputSchema,
-  DesktopPreviewAuthRequestSchema,
-  DesktopPreviewAuthResolutionInputSchema,
   DesktopPortForwardInputSchema,
   DesktopPortForwardSchema,
   DesktopSharesLoopbackInputSchema,
@@ -35,7 +33,6 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewForwardedShortcut,
-  KeyboardLayoutLetters,
   MAX_KEYBINDINGS_COUNT,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -46,7 +43,6 @@ import * as NodeURL from "node:url";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as BrowserImport from "../../preview/BrowserImport/BrowserImport.ts";
-import type * as BrowserSession from "../../preview/BrowserSession.ts";
 import * as LoopbackTunnel from "../../preview/LoopbackTunnel.ts";
 import * as PreviewManager from "../../preview/Manager.ts";
 import { normalizeCaptureFailure } from "../../preview/captureErrors.ts";
@@ -61,44 +57,33 @@ export const installPreviewEventForwarding = Effect.fn(
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const manager = yield* PreviewManager.PreviewManager;
   yield* manager.subscribeStateChanges((tabId, state) =>
-    electronWindow.sendMain(IpcChannels.PREVIEW_STATE_CHANGE_CHANNEL, tabId, state),
+    electronWindow.sendAll(IpcChannels.PREVIEW_STATE_CHANGE_CHANNEL, tabId, state),
   );
   yield* manager.subscribeRecordingInputs((event) =>
-    electronWindow.sendMain(IpcChannels.PREVIEW_RECORDING_INPUT_CHANNEL, event),
+    electronWindow.sendAll(IpcChannels.PREVIEW_RECORDING_INPUT_CHANNEL, event),
   );
   yield* manager.subscribePointerEvents((event) =>
-    electronWindow.sendMain(IpcChannels.PREVIEW_POINTER_EVENT_CHANNEL, event),
+    electronWindow.sendAll(IpcChannels.PREVIEW_POINTER_EVENT_CHANNEL, event),
   );
   yield* manager.subscribeOpenLinks((event) =>
-    electronWindow.sendMain(IpcChannels.PREVIEW_OPEN_LINK_CHANNEL, event),
+    electronWindow.sendAll(IpcChannels.PREVIEW_OPEN_LINK_CHANNEL, event),
   );
   yield* manager.subscribeFindResults((event) =>
-    electronWindow.sendMain(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, event),
-  );
-  yield* manager.subscribeAuthRequests((requests) =>
-    electronWindow.sendMain(IpcChannels.PREVIEW_AUTH_REQUESTS_CHANNEL, requests),
+    electronWindow.sendAll(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, event),
   );
   const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
   yield* tunnel.subscribeForwards((forwards) =>
-    electronWindow.sendMain(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, forwards),
+    electronWindow.sendAll(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, forwards),
   );
 });
 
 const setForwardedShortcuts = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL,
-  payload: Schema.Struct({
-    shortcuts: Schema.Array(PreviewForwardedShortcut).check(
-      Schema.isMaxLength(MAX_KEYBINDINGS_COUNT),
-    ),
-    keyboardLayout: Schema.optional(KeyboardLayoutLetters),
-  }),
+  payload: Schema.Array(PreviewForwardedShortcut).check(Schema.isMaxLength(MAX_KEYBINDINGS_COUNT)),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.preview.setForwardedShortcuts")(function* ({
-    shortcuts,
-    keyboardLayout,
-  }) {
+  handler: Effect.fn("desktop.ipc.preview.setForwardedShortcuts")(function* (shortcuts) {
     const manager = yield* PreviewManager.PreviewManager;
-    yield* manager.setForwardedShortcuts(shortcuts, keyboardLayout);
+    yield* manager.setForwardedShortcuts(shortcuts);
   }),
 });
 
@@ -340,21 +325,11 @@ const clearCache = DesktopIpc.makeIpcMethod({
 export function resolvePartitionScope(
   environmentId: string,
   profileId: string | undefined,
-  tunnelled = false,
 ): {
   readonly scope: string;
   readonly persistent: boolean;
-  readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
+  readonly namespace?: "profile";
 } {
-  // A page this machine served on localhost shares an origin with one the tunnel brings from the
-  // environment, so their cookies, storage and service workers never share a partition.
-  if (tunnelled) {
-    return {
-      scope: JSON.stringify([environmentId, profileId ?? DEFAULT_BROWSER_PROFILE_ID]),
-      persistent: profileId !== INCOGNITO_BROWSER_PROFILE_ID,
-      namespace: "tunnel",
-    };
-  }
   if (profileId === undefined || profileId === DEFAULT_BROWSER_PROFILE_ID) {
     return { scope: environmentId, persistent: true };
   }
@@ -366,25 +341,17 @@ export function resolvePartitionScope(
   };
 }
 
-/** Omitting a profile clears every partition; a named profile clears only its own partitions. */
+/** Omitting a profile clears every partition; a named profile clears only its own partition. */
 const resolveClearPartitions = Effect.fn("desktop.ipc.preview.resolveClearPartitions")(function* (
   manager: PreviewManager.PreviewManager["Service"],
   environmentId: string,
   profileId: string | undefined,
 ) {
   if (profileId === undefined) return undefined;
-  return yield* Effect.forEach([false, true], (tunnelled) =>
-    Effect.gen(function* () {
-      const { scope, persistent, namespace } = resolvePartitionScope(
-        environmentId,
-        profileId,
-        tunnelled,
-      );
-      // getBrowserSession registers the partition; deriving its name alone leaves unopened profiles uncleared.
-      yield* manager.getBrowserSession(scope, persistent, namespace);
-      return yield* manager.getBrowserPartition(scope, persistent, namespace);
-    }),
-  );
+  const { scope, persistent, namespace } = resolvePartitionScope(environmentId, profileId);
+  // getBrowserSession registers the partition; deriving its name alone leaves unopened profiles uncleared.
+  yield* manager.getBrowserSession(scope, persistent, namespace);
+  return [yield* manager.getBrowserPartition(scope, persistent, namespace)];
 });
 
 const getPreviewConfig = DesktopIpc.makeIpcMethod({
@@ -399,16 +366,11 @@ const getPreviewConfig = DesktopIpc.makeIpcMethod({
     const manager = yield* PreviewManager.PreviewManager;
     const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    const tunnelled = tunnelLoopback === true;
-    const { scope, persistent, namespace } = resolvePartitionScope(
-      environmentId,
-      profileId,
-      tunnelled,
-    );
+    const { scope, persistent, namespace } = resolvePartitionScope(environmentId, profileId);
     // Session creation installs UA and permission handlers before a guest can attach.
     const session = yield* manager.getBrowserSession(scope, persistent, namespace);
     // Routed before the renderer learns the partition, so no guest loads loopback directly.
-    if (tunnelled) yield* tunnel.route({ environmentId, session });
+    yield* tunnel.route({ environmentId, session, tunnelled: tunnelLoopback === true });
     return {
       partition: yield* manager.getBrowserPartition(scope, persistent, namespace),
       webPreferences: PREVIEW_WEBVIEW_PREFERENCES,
@@ -424,26 +386,6 @@ const resolveTunnelAccess = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.resolveTunnelAccess")(function* (input) {
     const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
     yield* tunnel.resolveAccess(input);
-  }),
-});
-
-const listAuthRequests = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.PREVIEW_AUTH_LIST_CHANNEL,
-  payload: Schema.Void,
-  result: Schema.Array(DesktopPreviewAuthRequestSchema),
-  handler: Effect.fn("desktop.ipc.preview.listAuthRequests")(function* () {
-    const manager = yield* PreviewManager.PreviewManager;
-    return yield* manager.listAuthRequests;
-  }),
-});
-
-const resolveAuthRequest = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.PREVIEW_AUTH_RESOLVE_CHANNEL,
-  payload: DesktopPreviewAuthResolutionInputSchema,
-  result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.preview.resolveAuthRequest")(function* (input) {
-    const manager = yield* PreviewManager.PreviewManager;
-    yield* manager.resolveAuthRequest(input.requestId, input.credentials);
   }),
 });
 
@@ -503,14 +445,12 @@ export const importBrowserCookies = DesktopIpc.makeIpcMethod({
   result: BrowserImportResult,
   handler: Effect.fn("desktop.ipc.preview.importBrowserCookies")(function* ({
     environmentId,
-    tunnelLoopback,
     ...importInput
   }) {
     const browserImport = yield* BrowserImport.BrowserImport;
     const { scope, persistent, namespace } = resolvePartitionScope(
       environmentId,
       importInput.targetProfileId,
-      tunnelLoopback === true,
     );
     return yield* browserImport.importCookies({
       input: importInput,
@@ -643,8 +583,6 @@ export const methods = [
   clearCache,
   getPreviewConfig,
   resolveTunnelAccess,
-  listAuthRequests,
-  resolveAuthRequest,
   forwardPort,
   stopPortForward,
   listPortForwards,

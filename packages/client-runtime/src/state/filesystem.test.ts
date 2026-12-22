@@ -9,6 +9,8 @@ import {
   resolveFilesystemReadAccess,
 } from "./filesystem.ts";
 
+const SPLIT_SCOPES_SERVER = { serverUpdateScope: "environment:maintain" } as const;
+
 describe("filesystem read access", () => {
   it.each([true])(
     "preserves a cached file grant offline with catalog ready=%s",
@@ -31,8 +33,8 @@ describe("filesystem read access", () => {
   );
 
   it.each([
-    { authenticated: true, scopes: [AuthOrchestrationReadScope] },
-    { authenticated: false, scopes: [AuthFilesystemReadScope] },
+    { authenticated: true, scopes: [AuthOrchestrationReadScope], auth: SPLIT_SCOPES_SERVER },
+    { authenticated: false, scopes: [AuthFilesystemReadScope], auth: SPLIT_SCOPES_SERVER },
   ] as const)("does not infer file access from an ungranted session", (session) => {
     expect(
       resolveFilesystemReadAccess({
@@ -43,13 +45,23 @@ describe("filesystem read access", () => {
       }),
     ).toEqual({ canReadFiles: false, isPending: false, error: null });
   });
+
+  it("falls back to the orchestration grant on a server that predates filesystem:read", () => {
+    expect(
+      resolveFilesystemReadAccess({
+        isCatalogReady: true,
+        connection: { phase: "connected", error: null },
+        session: { authenticated: true, scopes: [AuthOrchestrationReadScope], auth: {} },
+        sessionError: null,
+      }),
+    ).toEqual({ canReadFiles: true, isPending: false, error: null });
+  });
 });
 
 describe("filesystem browse model", () => {
   it("derives the browse target and navigation state", () => {
     expect(getFilesystemBrowsePath("~/projects/onicode")).toEqual({
       isBrowsing: true,
-      namesDirectory: false,
       directoryPath: "~/projects/",
       filterQuery: "onicode",
       parentPath: "~/",
@@ -57,15 +69,11 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowsePath("D:", "Win32")).toEqual({
       isBrowsing: true,
-      namesDirectory: true,
       directoryPath: "D:\\",
       filterQuery: "",
       parentPath: null,
       canBrowseUp: false,
     });
-    expect(getFilesystemBrowsePath("d:", "Win32").namesDirectory).toBe(true);
-    expect(getFilesystemBrowsePath("~/projects/").namesDirectory).toBe(true);
-    expect(getFilesystemBrowsePath("D:", "MacIntel").namesDirectory).toBe(false);
     expect(getFilesystemBrowsePath("C:\\Users\\test", "MacIntel").isBrowsing).toBe(false);
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
   });
@@ -97,7 +105,7 @@ describe("filesystem browse model", () => {
     expect(getFilesystemBrowseTabCompletion([], "x")).toBeNull();
     // The list also shows substring and fuzzy matches; Tab completes only the typed name.
     expect(
-      getFilesystemBrowseTabCompletion([entry("onicode"), entry("my-onicode")], "oni"),
+      getFilesystemBrowseTabCompletion([entry("onicode"), entry("my-onicode")], "onicode"),
     ).toEqual({
       name: "onicode",
       isComplete: true,
@@ -108,7 +116,7 @@ describe("filesystem browse model", () => {
         "op",
       ),
     ).toEqual({ name: "Open", isComplete: false });
-    expect(getFilesystemBrowseTabCompletion([entry("onicode")], "ocd")).toBeNull();
+    expect(getFilesystemBrowseTabCompletion([entry("onicode")], "tcd")).toBeNull();
     // A decomposed and a composed name share their composed prefix.
     expect(
       getFilesystemBrowseTabCompletion([entry("e\u0301clair"), entry("\u00e9cole")], "\u00e9"),

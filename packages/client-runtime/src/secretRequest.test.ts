@@ -1,13 +1,23 @@
-import { SecretRequestError } from "@onicode/contracts";
-import { mSource, type M } from "gt-i18n";
+import {
+  SecretProviderId,
+  SecretProviderKind,
+  SecretRequestError,
+  ThreadId,
+  TurnItemId,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectPastedSecret,
+  detectPastedSecrets,
+  pastedSecretsInEdit,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
+  secretRequestPrivacyNote,
   secretRequestReasonParts,
+  configuredSecretSources,
 } from "./secretRequest.ts";
 
 describe("secretRequestDisplay", () => {
@@ -26,6 +36,7 @@ describe("secretRequestAnswerInput", () => {
   const single = { id: "item", threadId: "thread", label: "Token" } as const;
   const login = {
     ...single,
+    delivery: "file",
     fields: [
       { name: "email", label: "Email", secret: false },
       { name: "password", label: "Password" },
@@ -68,6 +79,13 @@ describe("secretRequestAnswerInput", () => {
   });
 });
 
+describe("secretRequestPrivacyNote", () => {
+  it("does not promise to hide a value that the agent's commands can read", () => {
+    expect(secretRequestPrivacyNote({})).toBe("Stored securely, never shown to the agent");
+    expect(secretRequestPrivacyNote({ delivery: "file" })).not.toContain("never shown");
+  });
+});
+
 describe("secretRequestLink", () => {
   it.each([
     [
@@ -75,48 +93,8 @@ describe("secretRequestLink", () => {
       "https://a.dev/x?s=1",
     ],
     ["Open [https://a.dev/x?s=1](https://a.dev/x?s=1) and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://[2001:db8::1]:8443/setup to continue.", "https://[2001:db8::1]:8443/setup"],
-    [
-      "Visit https://example.org/setup?scope[]=repo to continue.",
-      "https://example.org/setup?scope[]=repo",
-    ],
-    ["Sign in at https://a.dev/login[1].", "https://a.dev/login"],
-    ["Sign in at **https://a.dev/login**[1][2]", "https://a.dev/login"],
-    ["Sign in at https://a.dev/x?s=1[1].", "https://a.dev/x?s=1"],
-    [
-      "Sign in at https://app.example.com/oauth?scope[read]",
-      "https://app.example.com/oauth?scope[read]",
-    ],
-    ["Open https://a.dev/x?ids[1] to continue.", "https://a.dev/x?ids[1]"],
-    ["Open https://a.dev/x?a=1&filter[status].", "https://a.dev/x?a=1&filter[status]"],
-    ["Open https://[2001:db8::1] to continue.", "https://[2001:db8::1]/"],
-    ["Open https://a.dev/x?filter[a[b]]=1 to continue.", "https://a.dev/x?filter[a[b]]=1"],
-    [
-      "Open [https://a.dev/x?scope[]=repo](https://a.dev/x?scope[]=repo) and sign in.",
-      "https://a.dev/x?scope[]=repo",
-    ],
-    ["Sign in [here](https://a.dev/login?state=abc(def)).", "https://a.dev/login?state=abc(def)"],
-    ["Sign in at https://a.dev/login?state=abc(def).", "https://a.dev/login?state=abc(def)"],
-    ["(Sign in at https://a.dev/login.)", "https://a.dev/login"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://a.dev/x?state=u7o_ and sign in.", "https://a.dev/x?state=u7o_"],
-    ["**Sign in at https://a.dev/device**", "https://a.dev/device"],
-    ["_Open https://a.dev/device_.", "https://a.dev/device"],
-    ["_https://a.dev/x?state=u7o_&client_id=cli_", "https://a.dev/x?state=u7o_&client_id=cli"],
-    ["Use client_id acme at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Sign in_ at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Required_: Open https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["(**https://a.dev/login**)", "https://a.dev/login"],
-    ["Open ***https://a.dev/device***", "https://a.dev/device"],
-    ["Open **_https://a.dev/device_**", "https://a.dev/device"],
-    [
-      "Open [https://a.dev/x?s=u7o_](https://a.dev/x?s=u7o_) and sign in.",
-      "https://a.dev/x?s=u7o_",
-    ],
-    ["Open `https://a.dev/x?s=1.` and sign in.", "https://a.dev/x?s=1."],
-    ["Open https://a.dev/x?s=1, then if needed https://a.dev/x?s=1 again.", "https://a.dev/x?s=1"],
     ["Open https://a.dev or https://b.dev.", undefined],
-    ["Open https://a.dev (also written https://a.dev/).", "https://a.dev/"],
     ["Open [https://a.dev](https://b.dev).", undefined],
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
@@ -197,35 +175,6 @@ describe("secretRequestReasonParts", () => {
       link: null,
       after: "",
     });
-    const citations = "[1]".repeat(4000);
-    expect(
-      secretRequestReasonParts({
-        url: "https://a.dev/keys",
-        reason: `Open https://a.dev/keys${citations}`,
-      }),
-    ).toEqual({
-      before: "Open ",
-      link: { href: "https://a.dev/keys", host: "a.dev" },
-      after: citations,
-    });
-    expect(
-      secretRequestReasonParts({
-        reason: "Open https://a.dev/keys?a=1&ids[1][2] and copy it.",
-      }),
-    ).toEqual({
-      before: "Open ",
-      link: { href: "https://a.dev/keys?a=1&ids[1][2]", host: "a.dev" },
-      after: " and copy it.",
-    });
-    expect(
-      secretRequestReasonParts({
-        reason: "Open https://a.dev/keys?a=1[1][2] and copy it.",
-      }),
-    ).toEqual({
-      before: "Open ",
-      link: { href: "https://a.dev/keys?a=1", host: "a.dev" },
-      after: "[1][2] and copy it.",
-    });
   });
 });
 
@@ -239,11 +188,155 @@ describe("secretRequestFailureMessage", () => {
     );
     expect(secretRequestFailureMessage(undefined)).toBe("Could not answer the request. Try again.");
   });
+});
 
-  it("shows an answer's failure in the active language", () => {
-    const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
+describe("configuredSecretSources", () => {
+  const onePassword = SecretProviderId.make("1password");
+  const providers = {
+    [onePassword]: {
+      kind: SecretProviderKind.make("one_password"),
+      label: "1Password",
+      config: { account: "my" },
+    },
+    [SecretProviderId.make("later")]: {
+      kind: SecretProviderKind.make("from_a_newer_build"),
+      label: "Later",
+      config: {},
+    },
+  };
+
+  it("answers with a reference only in the provider's syntax", () => {
+    const [source] = configuredSecretSources(providers);
+    if (source === undefined) throw new Error("expected a source");
+    const item = {
+      id: TurnItemId.make("item-1"),
+      threadId: ThreadId.make("thread-1"),
+      label: "Deploy token",
+    };
     expect(
-      secretRequestFailureMessage(new SecretRequestError({ reason: "agent_stopped" }), resolve),
-    ).toBe("[fr] The agent that asked has stopped, so this secret can't be used.");
+      secretRequestAnswerInput(item, {
+        type: "reference",
+        source,
+        reference: " op://vault/item/field ",
+      })?.answer,
+    ).toEqual({
+      type: "reference",
+      reference: { provider: onePassword, reference: "op://vault/item/field" },
+    });
+    expect(
+      secretRequestAnswerInput(item, { type: "reference", source, reference: "vault/item" }),
+    ).toBeNull();
+    // A reference answers one value, never a card with fields.
+    const fields = [{ name: "password", label: "Password" }];
+    expect(
+      secretRequestAnswerInput(
+        { ...item, fields },
+        { type: "reference", source, reference: "op://vault/item/field" },
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("detectPastedSecret", () => {
+  const hex = (length: number) => "0123456789abcdef".repeat(8).slice(0, length);
+  const base62 = (length: number) => "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
+  const aiza = `AIza${base62(35)}`;
+
+  it("names a known key shape", () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    expect(detectPastedSecret(`${key}\n`)).toEqual({
+      value: key,
+      name: "OPENROUTER_API_KEY",
+    });
+    expect(detectPastedSecret(`ghp_${base62(36)}`)?.name).toBe("GITHUB_TOKEN");
+    expect(detectPastedSecret(`sk-ant-api03-${base62(93)}AA`)?.name).toBe("ANTHROPIC_API_KEY");
+    expect(detectPastedSecret(`sk-proj-${base62(74)}OniBlbkFJ${base62(74)}`)?.name).toBe(
+      "OPENAI_API_KEY",
+    );
+    expect(detectPastedSecret(`hf_${"aBCdefGH".repeat(5).slice(0, 34)}`)?.name).toBe("HF_TOKEN");
+    expect(detectPastedSecret(aiza)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("keeps the name of a single NAME=value line", () => {
+    const key = `gsk_${base62(52)}`;
+    expect(detectPastedSecret(`MY_GROQ="${key}"`)).toMatchObject({ value: key, name: "MY_GROQ" });
+    expect(detectPastedSecret(`GOOGLE_API_KEY=${aiza}`)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("keeps duplicate keys in order and removes only detected lines from a mixed paste", () => {
+    const key = `ghp_${base62(36)}`;
+    const assignment = `export GITHUB_TOKEN = "${key}" # primary`;
+    const second = `ghp_9${base62(35)}`;
+    const publicLine = `VITE_KEY=${aiza}`;
+    expect(
+      detectPastedSecrets(`# config\r\n${assignment}\r\n${publicLine}\r\n${second}\r\nPORT=3000`),
+    ).toEqual({
+      secrets: [
+        { name: "GITHUB_TOKEN", value: key, text: assignment },
+        { name: "GITHUB_TOKEN", value: second, text: second },
+      ],
+      text: `# config\r\n${publicLine}\r\nPORT=3000`,
+    });
+  });
+
+  it("leaves a NAME=value line alone when a build tool publishes that name", () => {
+    for (const name of [
+      "NEXT_PUBLIC_FIREBASE_API_KEY",
+      "VITE_GOOGLE_MAPS_KEY",
+      "EXPO_PUBLIC_KEY",
+    ]) {
+      expect(detectPastedSecret(`${name}=${aiza}`), name).toBeNull();
+    }
+  });
+
+  it("leaves prose, hashes, ids, links, code and unknown shapes alone", () => {
+    for (const text of [
+      "a7f3c9e1b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2",
+      "3f2b8c1e-9d4a-4b7e-8f6c-2a1d0e9b7c5f",
+      "https://openrouter.ai/keys",
+      "Here is my key: sk-or-v1-" + hex(64),
+      `sk-or-v1-${hex(64)} sk-or-v1-${hex(64)}`,
+      "const key = process.env.OPENROUTER_API_KEY;",
+      "sk-proj-this-is-the-name-of-a-very-long-project-slug",
+      "sk-proj-My-Project-2024-backend-service-deployment-config",
+      `sk-ant-api03-${"My-Readable-Project-Name-2024-".repeat(4).slice(0, 93)}AA`,
+      "sk_test_RunIntegrationSuiteV2Final",
+      "hf_DownloadPretrainedWeightsV2Local12",
+      `ghp_${"a".repeat(36)}`,
+      `API_KEY=${hex(40)}`,
+      base62(48),
+    ]) {
+      expect(detectPastedSecret(text), text).toBeNull();
+    }
+  });
+});
+
+describe("pastedSecretsInEdit", () => {
+  const key = `ghp_${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 36)}`;
+
+  it("finds a key one edit inserted mid-message, with its range in the new text", () => {
+    const next = `Use ${key} now`;
+    expect(pastedSecretsInEdit("Use  now", next)).toMatchObject({
+      start: 4,
+      end: 4 + key.length,
+      text: "",
+      secrets: [{ name: "GITHUB_TOKEN", value: key }],
+    });
+  });
+
+  it("finds a key pasted over a selection or next to a word sharing its first letter", () => {
+    expect(pastedSecretsInEdit(`x ${"s".repeat(32)} y`, `x ${key} y`)?.start).toBe(2);
+    // The shared "g" makes the insert ambiguous; the whole key is still found and "git" kept.
+    expect(pastedSecretsInEdit("Use git", `Use ${key}\ngit`)).toMatchObject({
+      start: 4,
+      text: "git",
+      secrets: [{ value: key }],
+    });
+  });
+
+  it("ignores typing, deletions and pastes without a recognized key", () => {
+    expect(pastedSecretsInEdit(key.slice(0, -1), key)).toBeNull();
+    expect(pastedSecretsInEdit(`${key} more`, key)).toBeNull();
+    expect(pastedSecretsInEdit("", "a pasted sentence that is long but plain")).toBeNull();
   });
 });

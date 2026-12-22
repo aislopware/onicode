@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
+import { SecretProviderId, SourceControlProviderKind } from "@onicode/contracts";
 import { assert, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -561,6 +561,49 @@ it.effect(
   },
 );
 
+it.effect("targets a confirmed Bitbucket development branch literally named null", () => {
+  const { layer } = makeLayer({
+    response: (request) =>
+      Response.json(
+        request.url.endsWith("/branching-model")
+          ? {
+              development: {
+                branch: { name: "null" },
+                name: "null",
+                use_mainbranch: false,
+                is_valid: true,
+              },
+            }
+          : { ...repositoryJson, mainbranch: { name: "main" } },
+      ),
+  });
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
+
+    assert.strictEqual(defaultBranch, "null");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("ignores a legacy null development name without a concrete branch", () => {
+  const { layer } = makeLayer({
+    response: (request) =>
+      Response.json(
+        request.url.endsWith("/branching-model")
+          ? { development: { name: "null", use_mainbranch: false } }
+          : { ...repositoryJson, mainbranch: { name: "main" } },
+      ),
+  });
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
+
+    assert.strictEqual(defaultBranch, "main");
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("creates pull requests using the official REST payload shape", () => {
   const { execute, layer } = makeLayer({
     response: () => Response.json(bitbucketPullRequest),
@@ -650,6 +693,24 @@ it.effect("prefers credentials saved in settings over the environment, without a
     });
     yield* bitbucket.probeAuth;
     assert.strictEqual(lastAuthorization(), basic("user@example.com", "token"));
+
+    // A reference left in place by getWithSecrets is one its secret provider could not read.
+    const requests = execute.mock.calls.length;
+    yield* settings.update({
+      sourceControlHosts: {
+        bitbucket: {
+          accessToken: { provider: SecretProviderId.make("vault"), reference: "bb#token" },
+        },
+      },
+    });
+    const auth = yield* bitbucket.probeAuth;
+    assert.strictEqual(auth.status, "unauthenticated");
+    assert.include(Option.getOrThrow(auth.detail), '"vault"');
+    const error = yield* Effect.flip(
+      bitbucket.listPullRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
+    );
+    assert.strictEqual(error._tag, "SettingsSecretUnresolvedError");
+    assert.strictEqual(execute.mock.calls.length, requests);
   }).pipe(Effect.provide(layer));
 });
 
@@ -672,26 +733,6 @@ it.effect("never puts a saved token that is unsafe for an HTTP header on the wir
       execute.mock.calls.at(-1)?.[0].headers.authorization,
       `Basic ${btoa("user@example.com:token")}`,
     );
-
-    // A retired secret reference blocks ambient ONICODE_BITBUCKET_* fallback until a literal token is saved.
-    yield* settings.update({
-      sourceControlHosts: { bitbucket: { accessToken: "", credentialRetired: true } },
-    });
-    const callsBefore = execute.mock.calls.length;
-    const retiredAuth = yield* bitbucket.probeAuth;
-    assert.strictEqual(retiredAuth.status, "unauthenticated");
-    assert.include(
-      Option.getOrElse(retiredAuth.detail, () => ""),
-      "retired secret provider",
-    );
-    assert.strictEqual(execute.mock.calls.length, callsBefore);
-
-    // Saving a literal token restores authentication immediately.
-    yield* settings.update({
-      sourceControlHosts: { bitbucket: { accessToken: "fresh-token", credentialRetired: true } },
-    });
-    yield* bitbucket.probeAuth;
-    assert.strictEqual(execute.mock.calls.at(-1)?.[0].headers.authorization, "Bearer fresh-token");
   }).pipe(Effect.provide(layer));
 });
 

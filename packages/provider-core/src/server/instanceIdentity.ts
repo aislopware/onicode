@@ -9,7 +9,7 @@ export const withInstanceIdentity =
     readonly driverKind: ProviderDriverKind;
     readonly displayName: string | undefined;
     readonly accentColor: string | undefined;
-    readonly continuationGroupKey: string | undefined;
+    readonly continuationGroupKey: string;
   }) =>
   (snapshot: ServerProviderDraft): ServerProvider => ({
     ...snapshot,
@@ -17,7 +17,5 @@ export const withInstanceIdentity =
     driver: input.driverKind,
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
-    ...(input.continuationGroupKey
-      ? { continuation: { groupKey: input.continuationGroupKey } }
-      : {}),
+    continuation: { groupKey: input.continuationGroupKey },
   });

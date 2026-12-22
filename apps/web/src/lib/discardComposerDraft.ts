@@ -1,4 +1,3 @@
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
 
@@ -13,7 +12,6 @@ import {
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@onicode/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
-import { closeUnreachableDraftThreadTerminals } from "./composerDraftUploads";
 
 /** Drops a draft's content now, with no undo; staged uploads were already started, so release them. */
 export function discardComposerDraftContent(target: ComposerThreadTarget): void {
@@ -55,9 +53,6 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   }
 
   const releaseDiscardedDraft = () => {
-    if (discardsSession && session && session.promotedTo == null) {
-      closeUnreachableDraftThreadTerminals([session]);
-    }
     if (!draft) return;
     releaseDraftAttachments([...draft.images, ...draft.files]);
     // Draft-session removal already revoked these previews.
@@ -75,10 +70,10 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
     undo: async () => {
       const current = useComposerDraftStore.getState().draftsByThreadKey[key];
       if (current && composerDraftHasUserContent(current)) {
-        releaseDiscardedDraft();
-        return AsyncResult.failure(
-          Cause.fail(new Error((await getMessages())(msg("The draft has new content.")))),
-        );
+        return {
+          _tag: "Refused" as const,
+          message: (await getMessages())(msg("The draft has new content.")),
+        };
       }
       useComposerDraftStore.setState((state) => {
         const logicalProjectDraftThreadKeyByLogicalProjectKey = {

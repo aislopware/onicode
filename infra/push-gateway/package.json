@@ -12,8 +12,8 @@
   "dependencies": {
     "@noble/curves": "2.5.0",
     "@onicode/contracts": "workspace:*",
-    "@peculiar/asn1-android": "3.1.0",
-    "@peculiar/asn1-schema": "3.1.0",
+    "@peculiar/asn1-android": "3.1.1",
+    "@peculiar/asn1-schema": "3.1.1",
     "@peculiar/x509": "3.1.0",
     "cborg": "7.0.1",
     "effect": "catalog:",

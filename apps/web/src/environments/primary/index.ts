@@ -1,6 +1,11 @@
 export {
+  peekPairingTokenFromUrl,
+  PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,
   resolveInitialServerAuthGateState,
+  stripPairingTokenFromUrl,
+  submitServerAuthCredential,
+  takePairingTokenFromUrl,
   type ServerClientSessionRecord,
   type ServerPairingLinkRecord,
   __resetServerAuthBootstrapForTests,
@@ -8,7 +13,8 @@ export {
 
 export {
   DesktopEnvironmentBootstrapIncompleteError,
-  readPrimaryEnvironmentTarget,
+  PrimaryEnvironmentProtocolUnsupportedError,
+  PrimaryEnvironmentUrlInvalidError,
   resolvePrimaryEnvironmentHttpUrl,
   type PrimaryEnvironmentTarget,
 } from "./target";

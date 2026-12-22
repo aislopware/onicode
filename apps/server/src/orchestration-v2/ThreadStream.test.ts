@@ -42,7 +42,6 @@ import {
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   withLiveTextDeltas,
 } from "./ThreadStream.ts";
-import { THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
 import { makeLiveBodyDeduper } from "./WireProjection.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-08T00:00:00.000Z");
@@ -157,8 +156,7 @@ describe("decideThreadResume", () => {
   });
 
   it("builds socket fallback snapshots with a bounded timeline and history cursor", () => {
-    const total = THREAD_HISTORY_PAGE_POLICY.maxItems + 10;
-    const projection = timelineProjection(total);
+    const projection = timelineProjection(80);
     // A delivered side chat digest stays "ready", which bounded snapshots keep.
     const sideChatHandoff = {
       id: ContextHandoffId.make("side-chat-handoff"),
@@ -185,11 +183,11 @@ describe("decideThreadResume", () => {
     expect(snapshot.projection.contextHandoffs.map((handoff) => handoff.summaryText)).toEqual([""]);
     expect(snapshot.kind).toBe("snapshot");
     expect(snapshot.snapshotSequence).toBe(44);
-    expect(snapshot.projection.visibleTurnItems).toHaveLength(THREAD_HISTORY_PAGE_POLICY.maxItems);
-    expect(snapshot.projection.turnItems).toHaveLength(THREAD_HISTORY_PAGE_POLICY.maxItems);
+    expect(snapshot.projection.visibleTurnItems).toHaveLength(75);
+    expect(snapshot.projection.turnItems).toHaveLength(75);
     expect(snapshot.historyCursor).not.toBeNull();
     expect(snapshot.hasMoreHistory).toBe(true);
-    expect(snapshot.latestLocalTurnOrdinal).toBe(total);
+    expect(snapshot.latestLocalTurnOrdinal).toBe(80);
   });
 });
 

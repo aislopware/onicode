@@ -1,5 +1,3 @@
-import { isImeKeyDown } from "../../lib/imeKeyDown";
-
 const PAGE_SCROLL_ANIMATION_MS = 150;
 const PAGE_SCROLL_ACCELERATION_MS = 400;
 const PAGE_SCROLL_MAX_MULTIPLIER = 2;
@@ -34,8 +32,8 @@ function canScrollInDirection(
 
 export function getTimelinePageScrollKey({
   altKey,
-  caretAtBoundary,
   clientHeight,
+  composerEmpty,
   ctrlKey,
   defaultPrevented,
   isComposing,
@@ -47,8 +45,8 @@ export function getTimelinePageScrollKey({
   shiftKey,
 }: {
   altKey: boolean;
-  caretAtBoundary: boolean;
   clientHeight: number;
+  composerEmpty: boolean;
   ctrlKey: boolean;
   defaultPrevented: boolean;
   isComposing: boolean;
@@ -64,7 +62,8 @@ export function getTimelinePageScrollKey({
   }
   if (
     defaultPrevented ||
-    isImeKeyDown({ isComposing, keyCode }) ||
+    isComposing ||
+    keyCode === 229 ||
     altKey ||
     ctrlKey ||
     metaKey ||
@@ -73,7 +72,7 @@ export function getTimelinePageScrollKey({
     return null;
   }
 
-  if ((key === "Home" || key === "End") && !caretAtBoundary) return null;
+  if ((key === "Home" || key === "End") && !composerEmpty) return null;
   return canScrollInDirection({ clientHeight, scrollHeight, scrollTop }, key) ? null : key;
 }
 

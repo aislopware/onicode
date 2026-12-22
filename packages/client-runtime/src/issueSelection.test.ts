@@ -77,10 +77,7 @@ describe("issue picker picks", () => {
 
   it("finds loaded assignees by names typed without their accents", () => {
     const view = issueAssigneeSearchView({
-      loaded: {
-        assignees: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
-        truncated: false,
-      },
+      loaded: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
       searchable: false,
       query: "jose mul",
       debouncedQuery: "jose mul",
@@ -101,24 +98,11 @@ describe("issue picker picks", () => {
     expect(names("ux exp")).toEqual(["ux"]);
     expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
   });
-});
 
-describe("issue assignee search", () => {
-  it("reports a failed search beside loaded matches and the search's own truncation", () => {
-    const loaded = { assignees: [person("julius", "u1"), person("julia", "u2")], truncated: true };
-    const view = (data: typeof loaded | null, error: string | null = null) =>
-      issueAssigneeSearchView({
-        loaded,
-        searchable: true,
-        query: "juli",
-        debouncedQuery: "juli",
-        search: { data, isPending: false, error },
-      });
-
-    const failed = view(null, "Rate limited");
-    expect(failed.candidates).toHaveLength(2);
-    expect(failed).toMatchObject({ pending: false, error: "Rate limited", truncated: false });
-    expect(view({ assignees: [person("julius", "u1")], truncated: false }).truncated).toBe(false);
-    expect(view({ assignees: [person("julian", "u3")], truncated: true }).truncated).toBe(true);
+  it("keeps Greek labels visible when a search prefix ends in sigma", () => {
+    const names = (query: string) =>
+      matchingIssueLabels([label("Κόσμος"), label("ux")], query).map((entry) => entry.name);
+    expect(names("ΚΌΣ")).toEqual(["Κόσμος"]);
+    expect(names("κόσμοσ")).toEqual(["Κόσμος"]);
   });
 });

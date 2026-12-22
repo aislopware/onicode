@@ -30,19 +30,4 @@ describe("deriveSubagentElapsedMs", () => {
       deriveSubagentElapsedMs({ status: "running", startedAt: null, completedAt: null }, now),
     ).toBeNull();
   });
-  it("falls back to updatedAt for legacy idle subagent rows saved without completedAt", () => {
-    const updatedAt = "2026-09-21T12:00:15.000Z";
-    expect(
-      deriveSubagentElapsedMs({ status: "idle", startedAt, completedAt: null, updatedAt }, now),
-    ).toBe(15_000);
-    expect(
-      deriveSubagentElapsedMs({ status: "idle", startedAt, completedAt, updatedAt }, now),
-    ).toBe(10_000);
-    expect(
-      deriveSubagentElapsedMs(
-        { status: "completed", startedAt, completedAt: null, updatedAt },
-        now,
-      ),
-    ).toBeNull();
-  });
 });

@@ -2,8 +2,10 @@ import type { ProviderInstanceId } from "@onicode/contracts";
 import type { ProviderMaintenanceCapabilities } from "@onicode/provider-core/server/maintenanceResolver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -58,6 +60,10 @@ export class ProviderInstallationGate extends Context.Service<
       instanceIds: ReadonlyArray<ProviderInstanceId>,
       effect: Effect.Effect<A, E, R>,
       installation?: LocatedInstallation | null,
+      options?: {
+        readonly drainTimeout: Duration.Input;
+        readonly onTimeout: Effect.Effect<A, E, R>;
+      },
     ) => Effect.Effect<A, E, R>;
     /** Names the installation an instance runs, so `execute` can wait for another server's update. */
     readonly setInstallationResolver: (
@@ -136,16 +142,14 @@ export const make = (marker: InstallingMarker) => {
     }
     const gate = yield* gateFor(instanceId);
     yield* gate.turnstile.withPermits(1)(Effect.void);
-    return yield* gate.room.withPermits(1)(
+    return yield* gate.room.withPermit(
       session === undefined
         ? effect
         : Effect.gen(function* () {
             gate.sessions.add(session);
             yield* Scope.addFinalizer(
               session.scope,
-              Effect.sync(() => {
-                gate.sessions.delete(session);
-              }),
+              Effect.sync(() => gate.sessions.delete(session)),
             );
             return yield* effect;
           }),
@@ -156,32 +160,36 @@ export const make = (marker: InstallingMarker) => {
     instanceIds: ReadonlyArray<ProviderInstanceId>,
     effect: Effect.Effect<A, E, R>,
     installation?: LocatedInstallation | null,
+    options?: {
+      readonly drainTimeout: Duration.Input;
+      readonly onTimeout: Effect.Effect<A, E, R>;
+    },
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
-    // Marked only once this server's own work has drained, so other servers wait for the install
-    // alone.
-    const marked = installation
-      ? Effect.scoped(Effect.andThen(marker.hold(installation), effect))
-      : effect;
-    // No launch can register another session while all rooms are held. Wake every idle
-    // check before waiting, so a busy session doesn't delay teardown of its siblings.
-    const drainSessions = Effect.gen(function* () {
-      const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
-      for (const session of sessions) {
-        yield* Deferred.succeed(session.requestIdleRelease, undefined);
-      }
-      for (const session of sessions) {
-        yield* Deferred.await(session.closed);
-      }
-    });
-    const drained = instanceGates.reduceRight(
-      (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
-      Effect.andThen(drainSessions, marked),
-    );
-    return yield* instanceGates.reduceRight(
-      (inner, gate) => gate.turnstile.withPermits(1)(inner),
-      drained,
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        for (const gate of instanceGates) yield* gate.turnstile.takeScoped(1);
+        const drain = Effect.gen(function* () {
+          for (const gate of instanceGates) yield* gate.room.takeScoped(ROOM_PERMITS);
+          // No launch can register another session while all rooms are held. Wake every idle
+          // check before waiting, so a busy session doesn't delay teardown of its siblings.
+          const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
+          for (const session of sessions)
+            yield* Deferred.succeed(session.requestIdleRelease, undefined);
+          for (const session of sessions) yield* Deferred.await(session.closed);
+        });
+        if (options !== undefined) {
+          if (Option.isNone(yield* drain.pipe(Effect.timeoutOption(options.drainTimeout))))
+            return yield* options.onTimeout;
+        } else {
+          yield* drain;
+        }
+        // Marked only once this server's own work has drained, so other servers wait for the
+        // install alone.
+        if (installation) yield* marker.hold(installation);
+        return yield* effect;
+      }),
     );
   });
 

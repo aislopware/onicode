@@ -52,7 +52,6 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
-import { LabeledConnectionField } from "../connection/ConnectionFormField";
 
 /** The same five levels as web's access picker: read-only, then the runtime modes. */
 export const LINK_ACCESS_CHOICES: ReadonlyArray<{
@@ -222,8 +221,8 @@ function LinkRequestSheet(props: {
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
-  // The saved machine the user chose to paste a code for while this app could not create one.
-  const [manualFor, setManualFor] = useState<EnvironmentId | null>(null);
+  // The target the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -260,7 +259,7 @@ function LinkRequestSheet(props: {
     access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
     mintFailed: failedHere,
     pasted: pairingCode.trim().length > 0,
-    pasteChosen: targetId !== null && manualFor === targetId,
+    pasteChosen: manualFor === targetKey,
   } satisfies LinkPairingInput;
   const pairing = linkPairing(pairingInput);
   // Dropped during render, keyed off the machine's own state rather than the form shown.
@@ -400,19 +399,17 @@ function LinkRequestSheet(props: {
         ) : null}
         {needsAddress && item.url === undefined ? (
           <View className="gap-2">
-            <LabeledConnectionField label={gt`Address`}>
-              <TextInput
-                accessibilityLabel={gt`Address`}
-                placeholder="https://machine.tailnet.ts.net"
-                value={address}
-                onChangeText={setAddress}
-                editable={!busy}
-                autoCorrect={false}
-                autoCapitalize="none"
-                keyboardType="url"
-                spellCheck={false}
-              />
-            </LabeledConnectionField>
+            <TextInput
+              accessibilityLabel={gt`Address`}
+              placeholder="https://machine.tailnet.ts.net"
+              value={address}
+              onChangeText={setAddress}
+              editable={!busy}
+              autoCorrect={false}
+              autoCapitalize="none"
+              keyboardType="url"
+              spellCheck={false}
+            />
             {target.kind === "machine" ? (
               <Text className="font-sans text-xs text-foreground-muted">
                 <T>
@@ -437,24 +434,22 @@ function LinkRequestSheet(props: {
                 machine={machine}
                 pairing={waiting}
                 disabled={busy}
-                onUseCode={() => setManualFor(machine.environmentId)}
+                onUseCode={() => setManualFor(targetKey)}
               />
             ) : (
               <View className="gap-2">
-                <LabeledConnectionField label={gt`Pairing code`}>
-                  <TextInput
-                    accessibilityLabel={gt`Pairing code`}
-                    placeholder={gt`Paste the code`}
-                    value={pairingCode}
-                    onChangeText={(code) => setPasted({ key: targetKey, code })}
-                    editable={!busy}
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                    autoComplete="one-time-code"
-                    textContentType="oneTimeCode"
-                    spellCheck={false}
-                  />
-                </LabeledConnectionField>
+                <TextInput
+                  accessibilityLabel={gt`Pairing code`}
+                  placeholder={gt`Paste the code`}
+                  value={pairingCode}
+                  onChangeText={(code) => setPasted({ key: targetKey, code })}
+                  editable={!busy}
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  autoComplete="one-time-code"
+                  textContentType="oneTimeCode"
+                  spellCheck={false}
+                />
                 {pairing.kind === "manual" && pairing.denied ? (
                   <Text className="font-sans text-xs text-foreground-muted">
                     {gt`Your session on ${{ targetName }} cannot create pairing codes.`}
@@ -609,7 +604,13 @@ function MachineRow(props: {
 }) {
   const gt = useGT();
   const { machine } = props;
-  const status = machine.linked ? gt`Linked` : machine.connected ? null : gt`Not connected`;
+  const status = machine.linked
+    ? gt`Linked`
+    : machine.connected
+      ? null
+      : machine.connectOnly
+        ? "T3 Connect"
+        : gt`Not connected`;
   return (
     <Pressable
       accessibilityRole="radio"

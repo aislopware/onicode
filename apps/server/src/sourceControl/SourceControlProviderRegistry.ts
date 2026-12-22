@@ -15,12 +15,7 @@ import {
 } from "@onicode/contracts";
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
-import {
-  configuredRemoteUrlMayWin,
-  parseConfiguredRemoteUrls,
-  preferredRemoteUrl,
-  sourceControlDefinitions,
-} from "./sourceControlDefinitions.ts";
+import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as SourceControlProvider from "@onicode/source-control-core/server/SourceControlProvider";
 import {
   probeSourceControlProvider,
@@ -333,7 +328,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
             }),
         ),
       );
-      const { remotes } = yield* handle.driver.listRemotes(cwd).pipe(
+      const remotes = yield* handle.driver.listRemotes(cwd).pipe(
         Effect.mapError(
           (error) =>
             new SourceControlProviderError({
@@ -345,37 +340,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
             }),
         ),
       );
-      // `git remote -v` applies url.*.insteadOf; `preferredRemoteUrl` weighs the configured URL.
-      const configuredUrls =
-        handle.kind === "git" && remotes.some((remote) => configuredRemoteUrlMayWin(remote.url))
-          ? yield* handle.driver
-              .execute({
-                operation: "SourceControlProviderRegistry.readConfiguredRemoteUrls",
-                cwd,
-                args: ["config", "--get-regexp", "^remote\\..*\\.url$"],
-                allowNonZeroExit: true,
-                timeoutMs: 5_000,
-              })
-              .pipe(
-                Effect.map((result) =>
-                  result.exitCode === 0
-                    ? parseConfiguredRemoteUrls(result.stdout)
-                    : new Map<string, string>(),
-                ),
-                Effect.orElseSucceed(() => new Map<string, string>()),
-              )
-          : new Map<string, string>();
-      return yield* refineContext(
-        cwd,
-        selectProviderContext(
-          remotes.map((remote) => {
-            const configuredUrl = configuredUrls.get(remote.name);
-            return configuredUrl === undefined
-              ? remote
-              : { ...remote, url: preferredRemoteUrl(configuredUrl, remote.url) };
-          }),
-        ),
-      );
+      return yield* refineContext(cwd, selectProviderContext(remotes.remotes));
     },
   );
 
@@ -435,13 +400,13 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
           { concurrency: "unbounded" },
         ),
       ),
-      // A CLI installed or signed in since the last check, or since a remote was looked up
-      // before any check, may claim a remote no forge claimed.
+      // A CLI installed or signed in since the last check may claim a remote no forge claimed.
       Effect.tap((items) => {
         const fingerprint = discoveryFingerprint(items);
         if (fingerprint === lastDiscovery) return Effect.void;
+        const changed = lastDiscovery !== undefined;
         lastDiscovery = fingerprint;
-        return Cache.invalidateAll(unknownRemoteCache);
+        return changed ? Cache.invalidateAll(unknownRemoteCache) : Effect.void;
       }),
     ),
   });

@@ -4,11 +4,13 @@ import {
   MessageId,
   PlanId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadHistoryPage,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2DomainEvent,
@@ -20,12 +22,10 @@ import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Tracer from "effect/Tracer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as EventStore from "./EventStore.ts";
@@ -345,6 +345,143 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("finds the question and same-run answer shown in an answered question card", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which zorblatt should I use?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: "quixmorn please" },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: "Which zorblatt should I use?" },
+        },
+      };
+      yield* putItems([
+        card,
+        item("async-answer:question", 2, "quixmorn please", "user_message"),
+        item("reply", 3, "Done."),
+      ]);
+      for (const query of ["zorblatt", "quixmorn"])
+        assert.equal((yield* projection.searchThread({ threadId, query })).totalMatches, 1, query);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips the question an older answered card without question text does not show", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which zorblatt should I use?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: "quixmorn please" },
+          attachmentsByQuestionId: {},
+        },
+      };
+      yield* putItems([card]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "zorblatt" })).totalMatches,
+        0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "quixmorn" })).totalMatches,
+        1,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("counts the None selected label an answered card shows for an empty choice", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Extras",
+            question: "Which extras should I add?",
+            options: [{ label: "Lint", description: "Add lint." }],
+            multiSelect: true,
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: [] },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: "Which extras should I add?" },
+        },
+      };
+      yield* putItems([card, item("status", 2, "Status so far: None selected.")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "None selected" })).totalMatches,
+        2,
+      );
+      const translated = { threadId, noneSelectedLabel: "Nichts ausgewählt" };
+      for (const [query, total] of [
+        ["None selected", 1],
+        ["Nichts ausgewählt", 1],
+      ] as const)
+        assert.equal(
+          (yield* projection.searchThread({ ...translated, query })).totalMatches,
+          total,
+          query,
+        );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips an answered Claude resume prompt its run's compaction replaced", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const question =
+        "This session is 2h 5m old and uses 250,000 tokens. Compact it before continuing?";
+      const prompt: OrchestrationV2TurnItem = {
+        ...item("resume", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("resume"),
+        questions: [{ id: "q", header: "Compact", question, options: [] }],
+        questionAnswer: {
+          requestId: "resume",
+          answers: { q: "Compact and continue" },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: question },
+        },
+      };
+      const compaction: OrchestrationV2TurnItem = {
+        ...item("compaction", 2, ""),
+        type: "compaction",
+        driver: ProviderDriverKind.make("claudeAgent"),
+      };
+      yield* putItems([prompt, compaction, item("reply", 3, "Done.")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "Compact it before continuing" }))
+          .totalMatches,
+        0,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("starts at the reading position and wraps when no later match exists", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -403,7 +540,10 @@ describe("V2 thread find", () => {
       yield* putItems([
         item("blocks", 3, "décafé\n\ncafé"),
         item("heading", 4, "authentication\n\n# auth\n\nlater"),
+        item("symbols", 5, "red -- green -- blue"),
       ]);
+      // Symbol hits sharing context are skipped when scoring but still numbered.
+      assert.equal((yield* near("symbols", "-", "green ", "- blue")).match?.occurrence, 2);
       assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
       assert.equal(
         (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
@@ -411,11 +551,6 @@ describe("V2 thread find", () => {
       );
       // Text that is nowhere in the message starts at its first hit, as without it.
       assert.equal((yield* near("auth", "auth", "≠", "≠")).match?.occurrence, 0);
-      // Long punctuation runs score in linear time for both empty and non-empty context.
-      const dots = ".".repeat(5_000);
-      yield* putItems([item("dots", 5, `alpha${dots}beta.${dots}gamma`)]);
-      assert.equal((yield* near("dots", ".", "", "")).match?.occurrence, 0);
-      assert.equal((yield* near("dots", ".", "beta", "gamma")).match?.occurrence, 5_000);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -897,116 +1032,6 @@ describe("V2 history materialization", () => {
       assert.deepEqual(
         collected,
         items.map((entry) => String(entry.id)),
-      );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("finds exact matches across cold-compacted messages and proposed plans", () =>
-    Effect.gen(function* () {
-      const projection = yield* ProjectionStore.ProjectionStoreV2;
-      const sql = yield* SqlClient.SqlClient;
-      const hotThreadId = ThreadId.make("thread:find-hot");
-      const coldThreadId = ThreadId.make("thread:find-cold");
-      const hotRunId = RunId.make("run:find-hot");
-      const coldRunId = RunId.make("run:find-cold");
-
-      yield* createProject(projectId);
-      yield* commit([
-        thread(hotThreadId, projectId),
-        run(hotThreadId, hotRunId),
-        thread(coldThreadId, projectId),
-        run(coldThreadId, coldRunId),
-      ]);
-
-      const buildItems = (
-        owner: ThreadId,
-        ownerRunId: RunId,
-      ): ReadonlyArray<OrchestrationV2TurnItem> => {
-        const longPad = " background context filler sentence.".repeat(30);
-        return [
-          {
-            ...item(
-              `u:${owner}`,
-              1,
-              `Find coldneedle once in prompt.${longPad}`,
-              "user_message",
-              owner,
-            ),
-            runId: ownerRunId,
-          },
-          {
-            ...item(
-              `a:${owner}`,
-              2,
-              `Assistant mentions coldneedle first and coldneedle second.${longPad}`,
-              "assistant_message",
-              owner,
-            ),
-            runId: ownerRunId,
-          },
-          {
-            ...item(
-              `p:${owner}`,
-              3,
-              `# Plan\nVerify coldneedle inside proposed plan.${longPad}`,
-              "proposed_plan",
-              owner,
-            ),
-            runId: ownerRunId,
-          },
-        ];
-      };
-
-      yield* putItems(buildItems(hotThreadId, hotRunId));
-      yield* putItems(buildItems(coldThreadId, coldRunId));
-
-      // Compact ONLY coldThreadId (keep hotThreadId fresh by setting updated_at recent).
-      const compactNow = DateTime.add(at(1), { days: 10 });
-      yield* sql`
-        UPDATE orchestration_v2_projection_threads
-        SET updated_at = ${DateTime.formatIso(compactNow)}
-        WHERE thread_id = ${hotThreadId}
-      `;
-      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
-        coldPayloadsAfterDays: 7,
-        now: compactNow,
-      });
-      assert.strictEqual(compacted.compactedTurnItems, 3);
-
-      const coldRows = yield* sql<{ readonly payload_json: string }>`
-        SELECT payload_json FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${coldThreadId}
-      `;
-      assert.lengthOf(coldRows, 3);
-      for (const row of coldRows) {
-        assert.isTrue(ColdPayloadStore.isColdStubJson(row.payload_json));
-      }
-
-      const hotResult = yield* projection.searchThread({
-        threadId: hotThreadId,
-        query: "coldneedle",
-        index: 2,
-      });
-      const coldResult = yield* projection.searchThread({
-        threadId: coldThreadId,
-        query: "coldneedle",
-        index: 2,
-      });
-
-      assert.strictEqual(coldResult.totalMatches, 4);
-      assert.strictEqual(coldResult.totalMatches, hotResult.totalMatches);
-      assert.strictEqual(coldResult.activeIndex, hotResult.activeIndex);
-      assert.strictEqual(coldResult.match?.occurrence, hotResult.match?.occurrence);
-      assert.strictEqual(coldResult.match?.entryId, `a:${coldThreadId}`);
-      assert.deepStrictEqual(
-        coldResult.navigation?.map((entry) => ({
-          count: entry.count,
-          startIndex: entry.startIndex,
-        })),
-        hotResult.navigation?.map((entry) => ({
-          count: entry.count,
-          startIndex: entry.startIndex,
-        })),
       );
     }).pipe(Effect.provide(layerTest)),
   );

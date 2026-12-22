@@ -38,19 +38,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/environments/primary/target"), async (original) => {
-  const [actual, { fakePrimaryEnvironmentTarget }] = await Promise.all([
-    original(),
-    import("../../test/fakeEnvironment"),
-  ]);
-  return {
-    ...actual,
-    readPrimaryEnvironmentTarget: fakePrimaryEnvironmentTarget,
-    resolvePrimaryEnvironmentHttpUrl: (pathname: string) =>
-      new URL(pathname, fakePrimaryEnvironmentTarget().httpBaseUrl).toString(),
-  };
-});
-
 const CLAUDE = ProviderInstanceId.make("claudeAgent");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 
@@ -108,9 +95,9 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   await expect.element(compactAndSend).toBeVisible();
 
   await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
-  await userEvent.type(page.getByPlaceholder("Search models"), "GPT-5.4");
-  await expect.element(page.getByRole("option", { name: "GPT-5.4", exact: false })).toBeVisible();
-  await userEvent.keyboard("{Enter}");
+  // The picker lists only the active provider's models until you search.
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
+  await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
   await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   await expect.element(compactAndSend).not.toBeInTheDocument();
   // Picking a model leaves the composer's settings menu open.

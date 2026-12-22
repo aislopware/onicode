@@ -38,7 +38,7 @@ test(
     await git(["merge", "--quiet", "feature"], [1]);
     const thread = await onicode.thread({ project, title: "Merge", messages: ["merge"] });
 
-    await onicode.open(thread);
+    await onicode.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit").tap();
     await screen.getByPlaceholder("Leave empty to auto-generate").fill("Finish merge");

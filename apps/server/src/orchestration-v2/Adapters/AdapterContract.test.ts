@@ -21,7 +21,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -103,7 +102,6 @@ const makeTestClaudeAdapter = (queryOptions: FakeClaudeQueryOptions = {}) =>
     const fake = yield* makeFakeClaudeQueryRunner(queryOptions);
     const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
       instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
-      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: {},
       attachmentsDir,

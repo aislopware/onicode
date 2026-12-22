@@ -42,11 +42,7 @@ beforeEach(() => {
 });
 
 describe("reopenClosedView", () => {
-  it.each([
-    { relativePath: "src/app.ts", line: 18, folderTrail: undefined },
-    { relativePath: "apps", line: null, folderTrail: "apps/web/src" },
-    { relativePath: "", line: null, folderTrail: "apps/web/src" },
-  ])(
+  it.each([{ relativePath: "src/app.ts", line: 18, folderTrail: undefined }])(
     "restores the captured file or folder tab at '$relativePath'",
     async ({ relativePath, line, folderTrail }) => {
       const panels = useRightPanelStore.getState();
@@ -122,52 +118,6 @@ describe("reopenClosedView", () => {
         .activeSurfaceId,
     ).toBe("browser:new-tab");
   });
-
-  it.each([
-    {
-      case: "opened a file",
-      during: () => useRightPanelStore.getState().openFile(threadRef, "src/app.ts"),
-      isOpen: true,
-    },
-    {
-      // The selected tab stays the file, so only the close itself says the user acted.
-      case: "closed the panel",
-      before: () => useRightPanelStore.getState().openFile(threadRef, "src/app.ts"),
-      during: () => useRightPanelStore.getState().close(threadRef),
-      isOpen: false,
-    },
-  ])(
-    "restores a browser tab behind what the user did while it started: $case",
-    async ({ before, during, isOpen }) => {
-      before?.();
-      const requested = Promise.withResolvers<(snapshot: PreviewSessionSnapshot) => void>();
-      const reopened = reopenClosedView(
-        { kind: "browser", threadRef, snapshot },
-        {
-          openPreview: () =>
-            new Promise((resolve) =>
-              requested.resolve((value) => resolve(AsyncResult.success(value))),
-            ),
-          workspaceAvailable: true,
-        },
-      );
-      const start = await requested.promise;
-      during();
-      start({ ...snapshot, tabId: "new-tab" });
-
-      expect(await reopened).toBe(true);
-      const panel = selectThreadRightPanelState(
-        useRightPanelStore.getState().byThreadKey,
-        threadRef,
-      );
-      expect(panel.isOpen).toBe(isOpen);
-      expect(panel.activeSurfaceId).toBe("file:src/app.ts");
-      expect(panel.surfaces.map((surface) => surface.id)).toEqual([
-        "file:src/app.ts",
-        "browser:new-tab",
-      ]);
-    },
-  );
 });
 
 describe("planNextReopen", () => {
@@ -191,49 +141,7 @@ describe("planNextReopen", () => {
 
   it.each([
     ["restores the newest entry", [known, known], [], "a"],
-    [
-      "drops a removed environment once the catalog is ready",
-      [{ ...known, environmentKnown: false }, known],
-      ["a"],
-      "b",
-    ],
-    [
-      "waits for the catalog before dropping",
-      [{ ...known, environmentKnown: false, catalogReady: false }, known],
-      [],
-      null,
-    ],
-    [
-      "skips but keeps a thread deleted from a live shell",
-      [{ ...known, ownerExists: false }, known],
-      [],
-      "b",
-    ],
-    [
-      "skips but keeps a side chat deleted from a live shell",
-      [{ ...known, sideChatExists: false }, known],
-      [],
-      "b",
-    ],
-    [
-      "waits when a cached shell lacks the side chat",
-      [{ ...known, sideChatExists: false, shellLive: false }, known],
-      [],
-      null,
-    ],
-    [
-      "waits when a cached shell lacks the thread",
-      [{ ...known, ownerExists: false, shellLive: false }, known],
-      [],
-      null,
-    ],
     ["drops a tab that is already open", [{ ...known, panel: openDiff }, known], ["a"], "b"],
-    [
-      "restores a tab whose panel is hidden",
-      [{ ...known, panel: { ...openDiff, isOpen: false } }],
-      [],
-      "a",
-    ],
   ] as const)("%s", (_name, owners, dropped, restored) => {
     const plan = planNextReopen(
       entries.slice(0, owners.length),

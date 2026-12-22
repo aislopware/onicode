@@ -1,4 +1,3 @@
-import { toServerClock } from "@onicode/client-runtime/clock";
 import type { ThreadStructure } from "@onicode/client-runtime/state/shell";
 import {
   pendingWorktreeSetupStage,
@@ -147,10 +146,7 @@ export function useWorktreeSetup(input: {
       thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null,
       checkingProject = false,
     ) => {
-      const startedAt =
-        checkingProject && thread
-          ? new Date(toServerClock(thread.environmentId, Date.now())).toISOString()
-          : null;
+      const startedAt = checkingProject ? new Date().toISOString() : null;
       const projectCheck: WorktreeSetupSnapshot | null =
         thread && startedAt
           ? {

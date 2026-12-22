@@ -1,6 +1,6 @@
 import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "~/icons";
+import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -76,7 +76,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   if (envLocked || forceNewWorktree) {
     const lockedRow = (
       <span
-        className="inline-flex h-7 min-w-0 items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground text-sm sm:h-6 sm:text-xs"
+        className="inline-flex h-7 min-w-0 items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
         data-composer-context-control
       >
         {activeWorktreePath ? (
@@ -87,9 +87,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <FolderIcon className="size-3" />
         )}
         <ComposerContextLabel>
-          {forceNewWorktree
-            ? resolveEnvModeLabel("worktree", m)
-            : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)}
+          <bdi dir="ltr">
+            {forceNewWorktree
+              ? resolveEnvModeLabel("worktree", m)
+              : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)}
+          </bdi>
         </ComposerContextLabel>
       </span>
     );
@@ -98,10 +100,13 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       <SharedTooltipTrigger
         render={lockedRow}
         label={
-          forceNewWorktree
-            ? gt`Each model starts in its own worktree.`
-            : (activeWorktreePath ??
-              resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m))
+          forceNewWorktree ? (
+            gt`Each model starts in its own worktree.`
+          ) : activeWorktreePath ? (
+            <bdi dir="ltr">{activeWorktreePath}</bdi>
+          ) : (
+            resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
+          )
         }
       />
     );
@@ -132,11 +137,13 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           />
         }
         label={
-          effectiveEnvMode === "worktree"
-            ? resolveEnvModeLabel("worktree", m)
-            : resolveCurrentWorkspaceLabel(activeWorktreePath, m)
+          <>
+            {effectiveEnvMode === "worktree"
+              ? resolveEnvModeLabel("worktree", m)
+              : resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
+            {shortcutLabel ? ` · ${shortcutLabel}` : null}
+          </>
         }
-        shortcut={shortcutLabel}
       >
         {effectiveEnvMode === "worktree" ? (
           <FolderGit2Icon className="size-3" />

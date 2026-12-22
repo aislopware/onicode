@@ -1,4 +1,3 @@
-import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,6 +15,7 @@ import type { OrchestrationV2DomainEvent } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 
+import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "../orchestration-v2/pullRequestWatch.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { windowsPowerShellPath } from "@onicode/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
@@ -140,16 +140,11 @@ const backoff = Schedule.exponential("5 seconds").pipe(
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
   ),
 );
-// Server shutdown interrupts these loops; that is not a failure.
-const warnUnlessInterrupted =
-  (message: string) =>
-  <E>(cause: Cause.Cause<E>) =>
-    Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning(message, { cause });
 const retryWithBackoff =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.tapCause(warnUnlessInterrupted(message)),
+      Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
       // oxlint-disable-next-line onicode/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
       Effect.retry(backoff),
     );
@@ -206,9 +201,8 @@ export const hasActiveWork = Effect.gen(function* () {
       OR ${pendingBackgroundWork(sql)}
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
-          INDEXED BY orchestration_v2_projection_threads_pull_requests_idx
-        WHERE thread.deleted_at IS NULL
-          AND thread.archived_at IS NULL
+          INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
+        WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
           AND (CASE WHEN json_valid(thread.payload_json)
                THEN json_type(thread.payload_json, '$.pullRequests[0]')
                END) IS NOT NULL
@@ -262,18 +256,19 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
       Effect.map((afterSequence) =>
         Stream.concat(
           Stream.succeed(undefined),
-          events
-            .streamApplicationEvents({ afterSequence })
-            .pipe(
-              Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
-            ),
+          // Filter before the live buffer so streaming message updates are never queued or sized.
+          events.streamProjectedApplicationEvents({
+            afterSequence,
+            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+            project: ({ sequence }) => ({ sequence }),
+          }),
         ),
       ),
     ),
   ).pipe(
     Stream.mapEffect(() => hasWork),
     // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
-    Stream.tapCause(warnUnlessInterrupted("keep-awake event stream failed")),
+    Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
     Stream.retry(backoff),
   );
 });
@@ -360,7 +355,7 @@ export const layer = Layer.effectDiscard(
       holdWhileWanted(
         Stream.zipLatestWith(enabled, active, (on, busy) => on && busy),
         hold,
-      ).pipe(Effect.catchCause(warnUnlessInterrupted("keep-awake stopped"))),
+      ).pipe(Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause }))),
     );
   }),
 );

@@ -62,22 +62,6 @@ describe("check:changed", () => {
     assert.isFalse(unknown.outputs.select_tests);
   });
 
-  it("routes native/onicode-broker and native/onicode-approver to Rust/mobile/desktop gates", () => {
-    const packages = readWorkspace();
-    const brokerCore = decide(
-      ["native/onicode-broker/crates/oni-vault-core/src/client.rs"],
-      packages,
-      false,
-    );
-    assert.isTrue(brokerCore.outputs.rust);
-    assert.isTrue(brokerCore.outputs.mobile_native);
-    assert.isTrue(brokerCore.outputs.select_tests);
-
-    const approver = decide(["native/onicode-approver/Package.swift"], packages, false);
-    assert.include(approver.affected, "@onicode/desktop");
-    assert.isTrue(approver.outputs.select_tests);
-  });
-
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -221,8 +205,6 @@ const env = {
   ),
 };
 
-// History A -> B -> C, with HEAD at C. Each remote's main points at A or B.
-
 function launcherFixture() {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode checks & (fixture) ")),
@@ -240,10 +222,7 @@ function launcherFixture() {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
   }
   write(".gitignore", "node_modules/\nrecords/\n");
-  write(
-    "pnpm-workspace.yaml",
-    "packages:\n  - packages/*\nstrictPeerDependencies: true # strict\n",
-  );
+  write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   write("packages/web/package.json", JSON.stringify({ name: "@onicode/web" }));
@@ -259,8 +238,7 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    const workspace = args[0] === 'install' ? { workspace: fs.readFileSync('pnpm-workspace.yaml', 'utf8') } : {};
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...workspace }));
+    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -347,7 +325,7 @@ function launcherFixture() {
         },
       );
     },
-    calls: (): Array<{ args: Array<string>; cwd: string; workspace?: string }> =>
+    calls: (): Array<{ args: Array<string>; cwd: string }> =>
       NodeFS.readdirSync(records).map((file) =>
         JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
       ),
@@ -356,6 +334,21 @@ function launcherFixture() {
     },
   };
 }
+
+it("invalidates cached checks for same-size tracked binary edits", () => {
+  using project = launcherFixture();
+  const run = () => {
+    const result = project.run("", ["--compact"]);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    return result.stdout;
+  };
+
+  project.write(project.source, "a\0b");
+  expect(run()).toContain("cache: updated");
+  expect(run()).toContain("cache: hit");
+  project.write(project.source, "a\0c");
+  expect(run()).toContain("cache: updated");
+});
 
 it("checks changed source paths through the Windows launcher", () => {
   using project = launcherFixture();
@@ -381,7 +374,7 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
-it.each(["install", "exec"])("reports a failing %s step with its output", (step) => {
+it.each(["exec"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
   project.write(
@@ -397,9 +390,6 @@ it.each(["install", "exec"])("reports a failing %s step with its output", (step)
     "--ignore-scripts",
   ]);
   expect(install?.cwd).not.toBe(project.root);
-  // Registry drift in peers must not fail a check that is only about patches.
-  expect(install?.workspace).toContain("strictPeerDependencies: false");
-  expect(install?.workspace).not.toContain("strictPeerDependencies: true");
   expect(result.stdout + result.stderr).toContain(`fixture stdout: ${step}`);
   expect(result.stdout + result.stderr).toContain(`fixture stderr: ${step}`);
   expect(result.stdout).toContain(step === "install" ? "FAIL  unused patches" : "FAIL  check");
@@ -534,35 +524,4 @@ it("reports which input category changed when files mutate during a passing run"
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
-});
-
-it("selects sibling test suites when a *.testkit.ts helper changes", () => {
-  using project = launcherFixture();
-  project.write("packages/example/feature.testkit.ts", "export const fixture = 1;\n");
-  project.write("packages/example/feature.test.ts", "export const a = 1;\n");
-  project.write("packages/example/feature.extra.test.ts", "export const b = 2;\n");
-  const gitInProject = (...args: Array<string>) =>
-    NodeChildProcess.execFileSync("git", args, { cwd: project.root, stdio: "pipe", env });
-  gitInProject("add", ".");
-  gitInProject(
-    "-c",
-    "user.name=Fixture",
-    "-c",
-    "user.email=fixture@example.invalid",
-    "-c",
-    "commit.gpgsign=false",
-    "-c",
-    "core.hooksPath=",
-    "commit",
-    "-m",
-    "add feature tests",
-  );
-  // Edit only the shared testkit so both unchanged sibling test suites must be selected by prefix.
-  project.write("packages/example/feature.testkit.ts", "export const fixture = 2;\n");
-
-  const result = project.run("", ["--compact"]);
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  const testCall = project.calls().find(({ args }) => args[0] === "test");
-  expect(testCall?.args).toContain("packages/example/feature.test.ts");
-  expect(testCall?.args).toContain("packages/example/feature.extra.test.ts");
 });

@@ -1,8 +1,8 @@
 import type { EnvironmentId, ProjectId } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
-import { MessageCircleIcon as MessageCircle, Trash2Icon as Trash2 } from "~/icons";
 import { isMacPlatform } from "~/lib/utils";
+import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -19,7 +19,6 @@ import {
 import { markdownProseDirection } from "~/textDirection";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 interface DiffCommentSecondaryAction {
   readonly label: string;
@@ -45,7 +44,6 @@ interface DiffCommentAnnotationProps {
   pending?: boolean;
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
-  onFocus?: () => void;
   /** Set only for pull request comments, where `@` completes the repository's users. */
   completionScope?: PullRequestCompletionScope | null;
 }
@@ -66,7 +64,6 @@ export function DiffCommentAnnotation({
   pending = false,
   secondaryAction,
   focusOnMount = true,
-  onFocus,
   completionScope = null,
 }: DiffCommentAnnotationProps) {
   const gt = useGT();
@@ -89,7 +86,7 @@ export function DiffCommentAnnotation({
     return (
       <div
         data-diff-comment-annotation
-        className="group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/4.5 px-3 py-2.5 font-sans text-foreground selection:bg-primary selection:text-primary-foreground"
+        className="group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/[0.045] px-3 py-2.5 font-sans text-foreground selection:bg-primary selection:text-primary-foreground"
         contentEditable={false}
         onPointerDown={(event) => event.stopPropagation()}
       >
@@ -167,11 +164,10 @@ export function DiffCommentAnnotation({
           onFocus={(event) => {
             const end = event.currentTarget.value.length;
             event.currentTarget.setSelectionRange(end, end);
-            onFocus?.();
           }}
           onKeyDown={(event) => {
             // Unclaimed, an IME Escape would close the right panel sheet or leave the pull requests page.
-            if (isImeKeyDown(event.nativeEvent)) {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
               event.stopPropagation();
               return;
             }
@@ -183,7 +179,7 @@ export function DiffCommentAnnotation({
         />
       </TextFieldDictationCover>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
-        <span className="mr-auto text-3xs text-muted-foreground">
+        <span className="mr-auto text-3xs text-muted-foreground/70">
           {gt`${{ shortcut }} to send`}
         </span>
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}

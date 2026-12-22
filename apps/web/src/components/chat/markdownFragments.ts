@@ -1,5 +1,5 @@
-import { githubHeadingSlug } from "@onicode/shared/markdownChunks";
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { githubHeadingSlug } from "@onicode/shared/markdownStreamBlocks";
 
 export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
@@ -28,13 +28,11 @@ export function renderedMarkdownFragmentId(id: string): string {
 
 function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HTMLElement | null {
   const decodedId = decodeMarkdownFragmentId(href);
-  if (!decodedId) return null;
   // Add the sanitizer prefix without stripping prefixes that belong to the authored slug.
   const sanitizedId = `${SANITIZED_FRAGMENT_PREFIX}${decodedId}`;
   const normalizedId = legacyMarkdownFragmentId(decodedId);
   const matchesFragment = (element: HTMLElement) =>
-    element.id === decodedId ||
-    (normalizedId !== "" && legacyMarkdownFragmentId(element.id) === normalizedId);
+    element.id === decodedId || legacyMarkdownFragmentId(element.id) === normalizedId;
   const markdownRoot = anchor.closest<HTMLElement>(".chat-markdown");
   if (markdownRoot) {
     const localTargets = Array.from(markdownRoot.querySelectorAll<HTMLElement>("[id]"));
@@ -44,10 +42,11 @@ function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HT
     if (localTarget) return localTarget;
   }
 
+  const doc = anchor.ownerDocument;
   return (
-    document.getElementById(sanitizedId) ??
-    document.getElementById(decodedId) ??
-    Array.from(document.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
+    doc.getElementById(sanitizedId) ??
+    doc.getElementById(decodedId) ??
+    Array.from(doc.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
     null
   );
 }
@@ -90,7 +89,7 @@ function headingText(node: HeadingHastNode): string {
   return node.children?.map(headingText).join("") ?? "";
 }
 
-function markdownHeadingSlug(node: HeadingHastNode): string {
+export function markdownHeadingSlug(node: HeadingHastNode): string {
   return githubHeadingSlug(headingText(node));
 }
 

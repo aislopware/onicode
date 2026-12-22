@@ -49,11 +49,10 @@ describe("bound children in the browser", { concurrent: false }, () => {
         update: ($) => $.model,
         view: (h) => h.form(h.input)
       })
-      const Place = Schema.Literals(["direct", "wrapped", "aside", "first"])
       const Places = Html.component({
         name: "Places",
-        model: Place,
-        message: Place,
+        model: Schema.Literals(["direct", "wrapped", "aside"]),
+        message: Schema.Literals(["direct", "wrapped", "aside"]),
         children: () => ({ field: Component.child(Field, { key: "f" }) })
       }).make({
         init: () => "direct",
@@ -61,7 +60,6 @@ describe("bound children in the browser", { concurrent: false }, () => {
         // The old place comes first when moving from main (or its removed section) to aside.
         view: (h, place) =>
           h.div(
-            place === "first" ? h.children.field() : null,
             h.main(
               place === "direct"
                 ? h.children.field()
@@ -109,14 +107,6 @@ describe("bound children in the browser", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(app.querySelector("main")!.childElementCount, 0)
       assert.strictEqual(app.querySelector("aside > form > input"), input)
-      assert.strictEqual(input.value, "typed")
-      assert.strictEqual(document.activeElement, input)
-
-      // Its new place precedes the old parent, which becomes empty.
-      root.send("first")
-      yield* tick
-      assert.strictEqual(app.querySelector("div > form > input"), input)
-      assert.strictEqual(app.querySelector("aside")!.childNodes.length, 0)
       assert.strictEqual(input.value, "typed")
       assert.strictEqual(document.activeElement, input)
     }).pipe(Effect.scoped))

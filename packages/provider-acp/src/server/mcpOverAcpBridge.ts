@@ -7,6 +7,10 @@ import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
 
 import { responsePayloads } from "@onicode/shared/mcpResponsePayloads";
+import {
+  MCP_TOOL_EXPOSURE_HEADER,
+  type McpToolExposureMode,
+} from "@onicode/provider-core/server/mcpSession";
 
 const MAX_CONNECTIONS = 16;
 const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
@@ -24,6 +28,8 @@ interface Connection {
   readonly mutex: Semaphore.Semaphore;
   sessionId: string | null;
   protocolVersion: string | null;
+  /** Bumped by each initialize, so replies to earlier requests cannot restore the old session. */
+  generation: number;
   nextRequestId: number;
 }
 
@@ -67,6 +73,7 @@ function errorMessage(error: unknown): string {
 export interface AcpMcpOverAcpBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
+  readonly toolExposure?: McpToolExposureMode | undefined;
   readonly allocateConnectionId: Effect.Effect<string>;
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
 }
@@ -118,49 +125,67 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
     connection: Connection,
     message: unknown,
   ): Effect.Effect<ReadonlyArray<unknown>, AcpMcpOverAcpError> =>
-    untilNegotiated(
-      connection,
-      Effect.gen(function* () {
-        const body = JSON.stringify(message);
-        if (Buffer.byteLength(body) > MAX_MESSAGE_BYTES) {
-          return yield* new AcpMcpOverAcpError({ message: "MCP-over-ACP message exceeds 8 MiB." });
-        }
-        const response = yield* Effect.tryPromise({
-          try: (signal) =>
-            fetchImplementation(options.endpoint, {
-              method: "POST",
-              signal,
-              headers: {
-                "content-type": "application/json",
-                accept: "application/json, text/event-stream",
-                authorization: options.authorization,
-                ...(connection.sessionId === null
-                  ? {}
-                  : { "mcp-session-id": connection.sessionId }),
-                ...(connection.protocolVersion === null
-                  ? {}
-                  : { "mcp-protocol-version": connection.protocolVersion }),
-              },
-              body,
-            }),
-          catch: bridgeError,
-        });
-        connection.sessionId = response.headers.get("mcp-session-id") ?? connection.sessionId;
-        if (!response.ok) {
-          yield* Effect.promise(
-            () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
-          );
-          return yield* new AcpMcpOverAcpError({
-            message: `Onicode MCP endpoint responded with HTTP ${response.status}.`,
+    Effect.suspend(() => {
+      // MCP rejects an initialize that carries a prior session id.
+      if (asEnvelope(message)?.method === "initialize") {
+        connection.generation += 1;
+        connection.sessionId = null;
+        connection.protocolVersion = null;
+      }
+      const generation = connection.generation;
+      return untilNegotiated(
+        connection,
+        Effect.gen(function* () {
+          const body = JSON.stringify(message);
+          if (Buffer.byteLength(body) > MAX_MESSAGE_BYTES) {
+            return yield* new AcpMcpOverAcpError({
+              message: "MCP-over-ACP message exceeds 8 MiB.",
+            });
+          }
+          const response = yield* Effect.tryPromise({
+            try: (signal) =>
+              fetchImplementation(options.endpoint, {
+                method: "POST",
+                signal,
+                headers: {
+                  "content-type": "application/json",
+                  accept: "application/json, text/event-stream",
+                  authorization: options.authorization,
+                  ...(options.toolExposure === undefined
+                    ? {}
+                    : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
+                  ...(connection.sessionId === null
+                    ? {}
+                    : { "mcp-session-id": connection.sessionId }),
+                  ...(connection.protocolVersion === null
+                    ? {}
+                    : { "mcp-protocol-version": connection.protocolVersion }),
+                },
+                body,
+              }),
+            catch: bridgeError,
           });
-        }
-        const payloads = [...(yield* Stream.runCollect(responsePayloads(response, bridgeError)))];
-        for (const payload of payloads) {
-          connection.protocolVersion = protocolVersionOf(payload) ?? connection.protocolVersion;
-        }
-        return payloads;
-      }).pipe(Effect.mapError(bridgeError)),
-    );
+          if (generation === connection.generation) {
+            connection.sessionId = response.headers.get("mcp-session-id") ?? connection.sessionId;
+          }
+          if (!response.ok) {
+            yield* Effect.promise(
+              () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
+            );
+            return yield* new AcpMcpOverAcpError({
+              message: `Onicode MCP endpoint responded with HTTP ${response.status}.`,
+            });
+          }
+          const payloads = [...(yield* Stream.runCollect(responsePayloads(response, bridgeError)))];
+          for (const payload of payloads) {
+            if (generation === connection.generation) {
+              connection.protocolVersion = protocolVersionOf(payload) ?? connection.protocolVersion;
+            }
+          }
+          return payloads;
+        }).pipe(Effect.mapError(bridgeError)),
+      );
+    });
 
   const send = (
     connection: Connection,
@@ -241,6 +266,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
         mutex: yield* Semaphore.make(1),
         sessionId: null,
         protocolVersion: null,
+        generation: 0,
         nextRequestId: 0,
       });
       return { connectionId };

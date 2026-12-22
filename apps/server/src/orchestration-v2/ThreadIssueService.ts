@@ -8,11 +8,9 @@
 import {
   CommandId,
   threadIssueKeysEqual,
-  type IssueLinkedThreadsInput,
   type IssueLinkedThreadsResult,
   type IssueOperationError,
   type IssueRef,
-  type IssueTrackerKind,
   type ThreadId,
   type ThreadIssueKey,
   type ThreadIssueLinkSource,
@@ -22,10 +20,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { isStandaloneIssueTracker } from "@onicode/source-control-core/server/IssueTracker";
-import { parseUrl } from "@onicode/shared/url";
 
-import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import { listLinkedIssueThreads } from "../issue/linkedThreads.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -55,7 +50,7 @@ export class ThreadIssueService extends Context.Service<
     ) => Effect.Effect<{ readonly wasLinked: boolean }, Orchestrator.OrchestratorV2Error>;
     /** Every thread the issue is linked to, most recently active first. */
     readonly linkedThreads: (
-      issue: IssueLinkedThreadsInput,
+      key: ThreadIssueKey,
     ) => Effect.Effect<IssueLinkedThreadsResult, IssueOperationError>;
   }
 >()("onicode/orchestration-v2/ThreadIssueService") {}
@@ -64,7 +59,6 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const random = yield* SecureRandom.SecureRandom;
   const sql = yield* SqlClient.SqlClient;
-  const trackers = yield* IssueTrackerRegistry.IssueTrackerRegistry;
 
   const commandId = (tag: string, threadId: ThreadId) =>
     random.uuidV4().pipe(
@@ -81,24 +75,9 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** Resolves a standalone tracker's workspace parser; already inside callers' spans. */
-  const workspaceParserFor = Effect.fnUntraced(function* (tracker: IssueTrackerKind) {
-    if (!trackers.standaloneKinds.includes(tracker)) return () => null;
-    const api = yield* trackers.get(tracker);
-    if (api === null || !isStandaloneIssueTracker(api)) return () => null;
-    return (value: string) => {
-      const url = parseUrl(value);
-      return url === null ? null : (api.parseIssueUrl(url)?.workspace.toLowerCase() ?? null);
-    };
-  });
-
   const link: ThreadIssueService["Service"]["link"] = Effect.fn("ThreadIssueService.link")(
     function* (input) {
-      // A key named without its link still has one: the URL the tracker gave names the workspace.
-      const workspace =
-        input.ref.workspace ?? (yield* workspaceParserFor(input.ref.tracker))(input.url);
-      const key = { ...input.ref, ...(workspace === null ? {} : { workspace }) };
-      if (yield* isLinked(input.threadId, key)) return { alreadyLinked: true };
+      if (yield* isLinked(input.threadId, input.ref)) return { alreadyLinked: true };
       yield* orchestrator.dispatch({
         type: "thread.issue.link",
         commandId: yield* commandId("link", input.threadId),
@@ -107,7 +86,6 @@ const make = Effect.gen(function* () {
         host: input.ref.host,
         scope: input.ref.scope,
         key: input.ref.key,
-        ...(workspace === null ? {} : { workspace }),
         projectId: input.ref.projectId,
         url: input.url,
         displayKey: input.displayKey,
@@ -129,20 +107,13 @@ const make = Effect.gen(function* () {
         host: input.key.host,
         scope: input.key.scope,
         key: input.key.key,
-        ...(input.key.workspace === undefined ? {} : { workspace: input.key.workspace }),
       });
       return { wasLinked: true };
     },
   );
 
-  const linkedThreads: ThreadIssueService["Service"]["linkedThreads"] = Effect.fn(
-    "ThreadIssueService.linkedThreads",
-  )(function* (issue) {
-    const parseWorkspace = yield* workspaceParserFor(issue.tracker);
-    return yield* listLinkedIssueThreads(issue, parseWorkspace).pipe(
-      Effect.provideService(SqlClient.SqlClient, sql),
-    );
-  });
+  const linkedThreads: ThreadIssueService["Service"]["linkedThreads"] = (key) =>
+    listLinkedIssueThreads(key).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
   return ThreadIssueService.of({ link, unlink, linkedThreads });
 });

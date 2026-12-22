@@ -15,7 +15,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@onicode/contracts";
-import { ChevronRightIcon, WorkflowIcon } from "~/icons";
+import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -73,7 +73,11 @@ export function WorkflowOpeningBlock(props: {
           <p className="text-2xs font-medium text-muted-foreground">
             <T>Workflow started</T>
           </p>
-          <h3 className="truncate text-sm font-medium text-foreground" data-thread-find-text="true">
+          <h3
+            dir="auto"
+            className="truncate text-sm font-medium text-foreground"
+            data-thread-find-text="true"
+          >
             {headline.title}
           </h3>
           {headline.description ? (
@@ -91,7 +95,7 @@ export function WorkflowOpeningBlock(props: {
       {phases.map((phase) => (
         <section key={phase.index} aria-label={gt`${{ title: phase.title }} phase`}>
           <h4 className="flex items-baseline gap-2 px-2 pb-0.5 text-2xs font-medium text-muted-foreground">
-            <span className="min-w-0 truncate" data-thread-find-text="true">
+            <span dir="auto" className="min-w-0 truncate" data-thread-find-text="true">
               {phase.title}
             </span>
             <span className="shrink-0 font-normal tabular-nums">
@@ -148,7 +152,7 @@ function WorkflowMemberRow(props: {
                 {...trigger((intent) => props.onOpenThread(threadId, intent))}
                 className={cn(
                   className,
-                  "cursor-pointer transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
                 )}
               />
             )
@@ -161,11 +165,12 @@ function WorkflowMemberRow(props: {
             status={member.status}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-medium text-foreground">
+            <span dir="auto" className="block truncate text-xs font-medium text-foreground">
               {member.title}
             </span>
             {detail ? (
               <span
+                dir="auto"
                 className={cn(
                   "block truncate text-2xs leading-relaxed",
                   failed ? "text-destructive" : "text-muted-foreground",
@@ -177,13 +182,13 @@ function WorkflowMemberRow(props: {
           </span>
           {member.cached || member.startedAt ? (
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              <WorkflowMemberElapsed environmentId={props.environmentId} member={member} />
+              <WorkflowMemberElapsed member={member} />
             </span>
           ) : null}
           {threadId !== null ? (
             <ChevronRightIcon
               aria-hidden
-              className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover/subagent:text-foreground"
+              className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
             />
           ) : null}
         </TooltipTrigger>
@@ -199,7 +204,7 @@ function WorkflowMemberRow(props: {
             )}
             providers={props.providers}
             driver={props.driver}
-            elapsed={<WorkflowMemberElapsed environmentId={props.environmentId} member={member} />}
+            elapsed={<WorkflowMemberElapsed member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}

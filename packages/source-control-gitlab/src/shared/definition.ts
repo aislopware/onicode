@@ -12,39 +12,28 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@onicode/source-control-core/shared/definition";
+import { gitLabMediaUrl, isGitLabProjectRelativePath } from "./gitLabMedia.ts";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^glab\s+mr\s+checkout\s+(.+)$/i;
 const CHANGE_REQUEST_REFERENCE =
-  /^https?:\/\/[^/?#\s]+\/[^/?#\s]+(?:\/[^/?#\s]+)+\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
+  /^https?:\/\/[^/?#\s]+\/(?!groups\/)[^/?#\s]+(?:\/[^/?#\s]+)+\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
 
 // Self-managed GitLab runs on any hostname and nests projects in groups.
-const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/-\/merge_requests\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+(?:\/[^/]+)+)\/-\/commit\/([0-9a-f]+)\/?$/iu;
+const CHANGE_REQUEST_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/merge_requests\/(\d+)(?:\/|$)/u;
+const COMMIT_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/commit\/([0-9a-f]+)\/?$/iu;
 // An incident is an issue that GitLab also serves at `/-/issues/incident/<iid>`. No project is
 // below `/groups/`: a work item there is the group's own, such as an epic.
 const ISSUE_PATH =
   /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/(?:issues(?:\/incident)?|work_items)\/(\d+)(?:\/|$)/u;
 // Every GitLab page inside a project sits below its first `/-/`.
-const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/-\//u;
+const REPOSITORY_PAGE_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+?)\/-\//u;
 
 const KIND = SourceControlProviderKind.make("gitlab");
 
-// A group/project path of GitLab's path characters, not led by the host as in `gitlab.com/g/p`.
-function isProjectPath(repository: string, host: string): boolean {
-  const segments = repository.split("/");
-  const first = segments[0]?.toLowerCase();
-  return (
-    segments.length >= 2 &&
-    segments.every((segment) => /^[\w.-]+$/u.test(segment) && !/^\.\.?$/u.test(segment)) &&
-    first !== host.toLowerCase() &&
-    first !== host.toLowerCase().replace(/:\d+$/u, "")
-  );
-}
-
 // GitLab.com also serves SSH on port 443 from this host but names every project on `gitlab.com`.
-const ALT_SSH_HOST_KEY = /^altssh\.gitlab\.com\/(.+)$/iu;
+const ALT_SSH_HOST_KEY = /^altssh\.gitlab\.com\/(.+)$/u;
 
 function canonicalRepositoryKey(key: string): string | null {
   const repository = ALT_SSH_HOST_KEY.exec(key)?.[1];
@@ -63,9 +52,8 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
 }
 
-// Its port, if given, is the SSH one, not where the web pages are.
 function webHost(host: string): string {
-  return /^altssh\.gitlab\.com(?::\d+)?$/iu.test(host) ? "gitlab.com" : host;
+  return host === "altssh.gitlab.com" ? "gitlab.com" : host;
 }
 
 export const definition = defineSourceControl({
@@ -85,20 +73,10 @@ export const definition = defineSourceControl({
   publishHost: () => null,
   newRepositoryOwner: (account) => ({ owner: account }),
   defaultCloneTransport: "ssh",
-  changeRequestUrl: ({ host, repository, number, remoteUrl, webUrl }) => {
-    if (!Number.isSafeInteger(number) || number < 1) return null;
-    if (webUrl) return changeRequestUrlBelow(webUrl, `-/merge_requests/${number}`);
-    const web = webHost(host);
-    if (!isProjectPath(repository, web)) return null;
-    try {
-      return new URL(
-        `/${repository}/-/merge_requests/${number}`,
-        remoteWebOrigin(web, remoteUrl),
-      ).toString();
-    } catch {
-      return null;
-    }
-  },
+  changeRequestUrl: ({ host, repository, number, remoteUrl, webUrl }) =>
+    webUrl
+      ? changeRequestUrlBelow(webUrl, `-/merge_requests/${number}`)
+      : `${remoteWebOrigin(webHost(host), remoteUrl)}/${repository}/-/merge_requests/${number}`,
   parseChangeRequestUrl: (url) => parseChangeRequestPath(url, CHANGE_REQUEST_PATH),
   parseIssueUrl: (url) => parseIssuePath(url, ISSUE_PATH),
   commitUrl: (input) => buildCommitUrl({ ...input, host: webHost(input.host) }, "-/commit"),
@@ -128,6 +106,7 @@ export const definition = defineSourceControl({
   authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitLabReferenceAutolinks,
+  githubEmoji: true,
   reviewSummaryRequired: () => false,
   // Approvals arrive as system notes, which activity leaves out.
   omitsReviewVerdicts: true,
@@ -159,4 +138,6 @@ export const definition = defineSourceControl({
     const identity = withCanonicalKey(saved);
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);
   },
+  isRepositoryRelativePath: isGitLabProjectRelativePath,
+  mediaUrl: gitLabMediaUrl,
 });

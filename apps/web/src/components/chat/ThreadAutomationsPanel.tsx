@@ -4,8 +4,7 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { CalendarClockIcon, PencilIcon, PlayIcon, Settings2Icon } from "~/icons";
+import { CalendarClockIcon, PencilIcon, PlayIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 import { textDirection } from "~/textDirection";
 import {
@@ -52,11 +51,10 @@ function taskScheduleLine(
   timestampFormat: TimestampFormat,
   timeZone: string | undefined,
   resolve: MessageResolver,
-  locale: string | undefined,
 ) {
   return (
     <>
-      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve, locale)}
+      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
       {task.blockedByPolicy !== undefined ? (
         ` · ${task.blockedByPolicy}`
       ) : task.enabled && task.nextRunAt !== null ? (
@@ -99,7 +97,6 @@ export function ThreadAutomationsPanel(props: {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
@@ -205,17 +202,15 @@ export function ThreadAutomationsPanel(props: {
             <SharedTooltipTrigger
               render={<div className="min-w-0 flex-1" />}
               label={
-                <span className="block" dir={textDirection(task.title)}>
-                  {task.title}
-                </span>
+                <>
+                  <p className="font-medium" dir={textDirection(task.title)}>
+                    {task.title}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                  </p>
+                </>
               }
-              description={taskScheduleLine(
-                task,
-                timestampFormat,
-                tasksQuery.data?.timeZone,
-                m,
-                locale,
-              )}
               side="left"
             >
               <span
@@ -225,7 +220,7 @@ export function ThreadAutomationsPanel(props: {
                 {task.title}
               </span>
               <p className="truncate text-2xs text-muted-foreground">
-                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m, locale)}
+                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
               </p>
             </SharedTooltipTrigger>
             <SharedTooltipTrigger

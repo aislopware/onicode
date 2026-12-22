@@ -62,10 +62,8 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import {
   clearComposerDraftContent,
   getComposerDraftSnapshot,
-  composerDraftContentEdited,
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
-  type ComposerSendPress,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { useProjectClone } from "../../state/projectClones";
@@ -75,7 +73,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import {
   describeUnavailableModelSelection,
-  noModelReason,
   isModelSelectionUnavailable,
   resolveSelectableModelSelection,
 } from "../../lib/modelOptions";
@@ -184,12 +181,10 @@ export function NewTaskDraftScreen(props: {
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
   const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
   // selectedProject falls back to the environment's first project; remember only a chosen one.
-  useRememberThreadProject(
-    selectedProject &&
-      selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id)
-      ? selectedProject
-      : null,
-  );
+  const hasExplicitProject =
+    selectedProject !== null &&
+    selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id);
+  useRememberThreadProject(hasExplicitProject ? selectedProject : null);
   const selectedProjectLabel = (() => {
     if (!selectedProject) return null;
     const scope = projectScopes.find((candidate) =>
@@ -286,36 +281,27 @@ export function NewTaskDraftScreen(props: {
     });
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
-  const mountedRef = useRef(true);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- a start held for a pasted image can finish after this screen unmounted, and must not navigate then
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
-  const requestedInitialProjectAvailable = Boolean(
-    props.initialProjectRef?.environmentId &&
-    props.initialProjectRef.projectId &&
-    projects.some(
-      (project) =>
-        project.environmentId === props.initialProjectRef?.environmentId &&
-        project.id === props.initialProjectRef?.projectId,
-    ),
-  );
+  const hasProject =
+    hasExplicitProject ||
+    Boolean(
+      props.initialProjectRef?.environmentId &&
+      props.initialProjectRef.projectId &&
+      projects.some(
+        (project) =>
+          project.environmentId === props.initialProjectRef?.environmentId &&
+          project.id === props.initialProjectRef?.projectId,
+      ),
+    );
   // A route naming a draft that is gone, or whose project is gone, also
   // returns to the picker; a draft that survives goes along with it.
-  const unopenableRouteDraftKind =
-    props.draftId !== undefined && flow.unopenableRouteDraft?.draftId === props.draftId
-      ? flow.unopenableRouteDraft.kind
-      : null;
-  const pickerDraftId = unopenableRouteDraftKind === "pickProject" ? props.draftId : undefined;
+  const unopenable =
+    flow.unopenableRouteDraft?.flowKey === flowKey ? flow.unopenableRouteDraft : null;
+  const pickerDraftId = unopenable?.kind === "pickProject" ? unopenable.draftId : undefined;
   const isProjectPickerReturnActive =
-    (isReturningToProjectPicker && !requestedInitialProjectAvailable) ||
-    unopenableRouteDraftKind !== null;
+    (isReturningToProjectPicker && !hasProject) || unopenable !== null;
   const isIncomingShareAwaitingServerConfig = Boolean(
     incomingShare?.attachments.some((attachment) => attachment.type === "file") &&
     selectedEnvironmentServerConfig === null,
@@ -426,11 +412,11 @@ export function NewTaskDraftScreen(props: {
   const appliedInitialProjectKeyRef = useRef<string | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- ends the picker return once the project arrives, else replaces the route with the picker next frame
   useEffect(() => {
-    if (isReturningToProjectPicker && requestedInitialProjectAvailable) {
+    if (isReturningToProjectPicker && hasProject) {
       // oxlint-disable-next-line react/set-state-in-effect -- Ends the return-to-picker flow once the requested project arrives from the catalog.
       setIsReturningToProjectPicker(false);
     }
-    if (!isProjectPickerReturnActive) {
+    if (!isProjectPickerReturnActive || !isFocused || flow.submitting) {
       return;
     }
     // Wait for usePreventRemove to disable before replacing, or the transfer guard swallows the fallback.
@@ -444,12 +430,14 @@ export function NewTaskDraftScreen(props: {
     });
     return () => cancelAnimationFrame(frame);
   }, [
+    flow.submitting,
+    isFocused,
     isProjectPickerReturnActive,
     isReturningToProjectPicker,
     navigation,
     pickerDraftId,
     props.incomingShareId,
-    requestedInitialProjectAvailable,
+    hasProject,
   ]);
 
   const lastInitialProjectRefRef = useRef(props.initialProjectRef);
@@ -457,7 +445,8 @@ export function NewTaskDraftScreen(props: {
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- applies the route or catalog project to the draft once projects load, or opens the picker in the navigator
   useEffect(() => {
-    if (props.draftId) {
+    // Reapplying the initial project would silently retarget a draft waiting for a choice.
+    if (props.draftId || (flow.draftKey !== null && !selectedProject)) {
       return;
     }
     if (lastInitialProjectRefRef.current !== props.initialProjectRef) {
@@ -505,8 +494,8 @@ export function NewTaskDraftScreen(props: {
         return;
       }
 
-      if (projects.length > 0) {
-        // oxlint-disable-next-line react/set-state-in-effect -- Route-driven project resolution starts the return-to-picker flow when no project matches.
+      if (projects.length > 0 && !hasExplicitProject) {
+        // oxlint-disable-next-line react/set-state-in-effect -- A missing initial project needs a picker only until the draft has its own selection.
         setIsReturningToProjectPicker(true);
       }
       return;
@@ -523,7 +512,6 @@ export function NewTaskDraftScreen(props: {
         pickerClosed: initialPickerRef.current === "open" && isFocused,
         useLastProject: saved?.useLastProjectForNewThreads,
         lastProject: saved?.lastThreadProject,
-        reservedDestination: incomingShare?.destination,
       },
     );
     if (selection.kind === "preserve") {
@@ -544,16 +532,14 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     initialPickerRef.current = "open";
-    navigation.dispatch(
-      CommonActions.navigate("NewTaskProject", { incomingShareId: props.incomingShareId }),
-    );
+    navigation.dispatch(CommonActions.navigate("NewTaskProject"));
   }, [
     goBack,
+    hasExplicitProject,
     isFocused,
     projectScopes,
     projects,
     flow.draftKey,
-    incomingShare?.destination,
     props.initialProjectRef,
     props.incomingShareId,
     props.draftId,
@@ -623,13 +609,7 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  async function handleStart(
-    _followUp?: unknown,
-    _beforeDispatch?: unknown,
-    _onWillEnqueue?: unknown,
-    _approvalsAsSeen?: unknown,
-    press?: ComposerSendPress,
-  ): Promise<import("@onicode/contracts").MessageId | null> {
+  async function handleStart(): Promise<import("@onicode/contracts").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
     if (
@@ -650,11 +630,10 @@ export function NewTaskDraftScreen(props: {
     }
     const draft = getComposerDraftSnapshot(draftKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
-    // A start held for a pasted image goes with the mode and model set when Send was pressed.
     const modelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
-        (press ?? draft).modelSelection ?? null,
+        draft.modelSelection ?? null,
         selectedProject.id,
       ) ?? flow.selectedModel;
     const workspaceSelection = flow.resolveWorkspaceSelection(draft.workspaceSelection);
@@ -723,16 +702,14 @@ export function NewTaskDraftScreen(props: {
 
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
-      ...(press ? { settingsAtPress: press } : {}),
     });
     if (!message) {
       return null;
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
-    // A start left while its image converted has no flow on the stack to lock.
-    if (mountedRef.current) flow.setSubmitting(true);
+    flow.setSubmitting(true);
     const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
-    if (mountedRef.current) flow.setSubmitting(false);
+    flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);
       Dialog.alert(
@@ -742,23 +719,15 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
     promptInputRef.current?.blur();
-    // Left while its image converted: the route is gone or shows another draft now.
-    if (mountedRef.current) {
-      navigation.dispatch(
-        CommonActions.setParams(
-          submittedThreadParams(String(message.environmentId), String(message.threadId)),
-        ),
-      );
-    }
-    const draftSnapshot = getComposerDraftSnapshot(draftKey);
-    // Reopened while the write was pending, the draft keeps its new edits along with what was
-    // sent, and a pick started there still lands.
-    if (!mountedRef.current && composerDraftContentEdited(draft, draftSnapshot)) {
-      return message.messageId;
-    }
+    navigation.dispatch(
+      CommonActions.setParams(
+        submittedThreadParams(String(message.environmentId), String(message.threadId)),
+      ),
+    );
     // The composer has moved to the submitted thread; a pick still converting
     // would otherwise resurrect this draft.
-    if (mountedRef.current) abortComposerDraftOperations(draftKey);
+    abortComposerDraftOperations(draftKey);
+    const draftSnapshot = getComposerDraftSnapshot(draftKey);
     // The queued message owns the attachments now, so the sweep is deferred
     // until the write confirms it.
     clearComposerDraftContent(draftKey, {
@@ -1065,44 +1034,21 @@ export function NewTaskDraftScreen(props: {
   );
 
   if (!flow.selectedModel) {
-    const missingModelReason = noModelReason(selectedEnvironmentServerConfig, selectedProject.id);
     return (
       <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
             {environmentControl}
             <Text className="text-foreground-muted">
-              {!environmentConnected || !selectedEnvironmentServerConfig ? (
-                <T>
-                  Your draft is saved on this device. Connect to an environment to choose its first
-                  model.
-                </T>
-              ) : missingModelReason === "checking" ? (
-                <T>
-                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> is still
-                  checking its providers. Models show here when it finishes.
-                </T>
-              ) : missingModelReason === "policy" ? (
-                <T>
-                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has a
-                  ready provider, but its managed policy does not allow it.
-                </T>
-              ) : missingModelReason === "project" ? (
-                <T>
-                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has a
-                  ready provider that is turned off for this project. Turn it on in the project's
-                  provider settings to choose a model.
-                </T>
-              ) : missingModelReason === "environment" ? (
-                <T>
-                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has a
-                  ready provider that is turned off. Turn it on in its provider settings to choose a
-                  model.
-                </T>
-              ) : (
+              {environmentConnected && selectedEnvironmentServerConfig ? (
                 <T>
                   Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
                   model available. Install or sign in to a provider there to choose one.
+                </T>
+              ) : (
+                <T>
+                  Your draft is saved on this device. Connect to an environment to choose its first
+                  model.
                 </T>
               )}
             </Text>
@@ -1151,7 +1097,11 @@ export function NewTaskDraftScreen(props: {
         selectedThread={thread}
         selectedThreadDetailRef={null}
         contentPresentation={{ kind: "ready" }}
-        screenTone={connectionTone(connectionState, m)}
+        screenTone={connectionTone(
+          connectionState,
+          environmentRuntime?.connectionAwaitingApproval === true,
+          m,
+        )}
         connectionError={
           environmentRuntime ? runtimeConnectionErrorText(environmentRuntime, m) : null
         }

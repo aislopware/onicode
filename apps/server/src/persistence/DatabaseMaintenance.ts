@@ -147,9 +147,8 @@ type RepairTarget = {
 
 type ReclaimRequest = {
   readonly file: FileSystem.File.Info;
-  readonly requestedAt: bigint;
+  readonly requestedAt: number;
   readonly restart: Effect.Effect<void>;
-  readonly onRewriteComplete?: () => void;
 };
 
 // Only the server run that accepted the request may act on it. A crash drops the request.
@@ -381,8 +380,8 @@ const make = Effect.gen(function* () {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         if (onExit) {
-          const age = (yield* Clock.monotonicTimeNanos) - target.requestedAt;
-          if (age < 0n || age > Duration.toNanosUnsafe(Duration.minutes(5))) {
+          const age = (yield* Clock.currentTimeMillis) - target.requestedAt;
+          if (age < 0 || age > Duration.toMillis(Duration.minutes(5))) {
             return yield* new DatabaseRepairExpiredError({ path: databasePath });
           }
         }
@@ -406,17 +405,7 @@ const make = Effect.gen(function* () {
           return summary;
         });
         // A stop can cancel the checks. Once shutdown starts writing, finish through search and checkpoint.
-        return yield* onExit
-          ? Effect.uninterruptible(
-              rewrite.pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    target.onRewriteComplete?.();
-                  }),
-                ),
-              ),
-            )
-          : rewrite;
+        return yield* onExit ? Effect.uninterruptible(rewrite) : rewrite;
       }).pipe(
         Effect.provide(
           ProjectionMaintenance.layer.pipe(
@@ -542,63 +531,20 @@ export const withReclaimOnExit = Effect.fnUntraced(function* <E, R>(
   server: Effect.Effect<never, E, R>,
 ) {
   const pending = yield* Deferred.make<ReclaimRequest>();
-  let finished = false;
-  let rewrote = false;
-  const recordCancel = Effect.gen(function* () {
-    if (finished || !(yield* Deferred.isDone(pending))) return;
-    const fs = yield* FileSystem.FileSystem;
-    const failure = reclaimFailurePath(yield* Path.Path, paths.dbPath);
-    if (rewrote) {
-      yield* fs
-        .remove(failure, { force: true })
-        .pipe(
-          Effect.andThen(Effect.logInfo("Reclaimed database space before service stop")),
-          Effect.ignoreCause,
-        );
-      return;
-    }
-    yield* fs
-      .writeFileString(
-        failure,
-        "Database space reclamation was canceled when the server stopped. Try again.",
-      )
-      .pipe(
-        Effect.andThen(Effect.logWarning("Database space reclamation canceled before restart")),
-        Effect.ignoreCause,
-      );
-  });
   const request = yield* Effect.raceFirst(
     server.pipe(Effect.provideService(ReclaimOnExit, pending)),
     // Give the RPC time to reply before the race interrupts the server and closes its database.
     Deferred.await(pending).pipe(Effect.tap(() => Effect.sleep("500 millis"))),
-  ).pipe(Effect.onInterrupt(() => recordCancel));
-  yield* runRequestedReclaim(paths, {
-    ...request,
-    onRewriteComplete: () => {
-      rewrote = true;
-    },
-  }).pipe(
-    Effect.provide(layer),
-    Effect.tap(() =>
-      Effect.sync(() => {
-        finished = true;
-      }),
-    ),
-    Effect.onInterrupt(() => recordCancel),
   );
+  yield* runRequestedReclaim(paths, request).pipe(Effect.provide(layer));
   yield* request.restart;
 });
 
-// SQLite's search order for its temporary files (unixTempFileDir in os_unix.c / GetTempPathW on win32).
+// SQLite's search order for its temporary files (unixTempFileDir in os_unix.c).
 const sqliteTempDirectory = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) === "win32") return NodeOS.tmpdir();
   const fs = yield* FileSystem.FileSystem;
   const env = yield* HostProcess.Environment;
-  if ((yield* HostProcess.Platform) === "win32") {
-    for (const directory of [env.TMP, env.TEMP, env.USERPROFILE]) {
-      if (directory !== undefined && directory !== "") return directory;
-    }
-    return NodeOS.tmpdir();
-  }
   for (const directory of [env.SQLITE_TMPDIR, env.TMPDIR, "/var/tmp", "/usr/tmp", "/tmp"]) {
     if (directory === undefined || directory === "") continue;
     const info = yield* fs.stat(directory).pipe(Effect.option);

@@ -23,8 +23,6 @@ function restoreIntlProperty(
 
 describe("intl-polyfills", () => {
   beforeAll(async () => {
-    // Node's own Intl.Locale would keep the polyfill out; Android Hermes has none.
-    await import("@formatjs/intl-locale/polyfill-force.js");
     await import("./intl-polyfills");
   });
   afterAll(() => {
@@ -41,10 +39,10 @@ describe("intl-polyfills", () => {
   it("installs DisplayNames and PluralRules directly via polyfill-force with locale data", () => {
     const require = NodeModule.createRequire(import.meta.url);
     expect(
-      Boolean(require.cache[require.resolve("@formatjs/intl-displaynames/should-polyfill.js")]),
+      Boolean(require.cache[require.resolve("@formatjs/intl-displaynames/should-polyfill")]),
     ).toBe(false);
     expect(
-      Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill.js")]),
+      Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill")]),
     ).toBe(false);
     expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);

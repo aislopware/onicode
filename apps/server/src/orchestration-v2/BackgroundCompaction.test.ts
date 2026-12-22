@@ -18,13 +18,18 @@ import {
   TurnItemId,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+import { ServerSettingsService } from "../serverSettings.ts";
 
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
+  backgroundCompactionTokenCounts,
   invalidatesBackgroundCompaction,
   providerThreadUsageByRun,
   shouldPrepareBackgroundCompaction,
@@ -32,6 +37,8 @@ import {
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
+import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 
 const now = DateTime.makeUnsafe(Date.parse("2026-12-10T12:00:00.000Z"));
 const threadId = ThreadId.make("thread-bg");
@@ -188,6 +195,8 @@ describe("invalidatesBackgroundCompaction", () => {
       event("provider-session.updated", { id: source.providerSessionId, status: "error" }),
       // Stop or Force stop, which can keep the session alive for a queued follow-up.
       event("run.updated", run(2, { status: "interrupted" })),
+      // Rollback discards runs the copy was built from, even with the same native session.
+      event("run.updated", run(2, { status: "rolled_back" })),
     ];
     for (const movedOn of moved) {
       expect(invalidatesBackgroundCompaction(source, movedOn), movedOn.type).toBe(true);
@@ -221,6 +230,10 @@ describe("invalidatesBackgroundCompaction", () => {
       event(
         "run.updated",
         run(2, { status: "interrupted", providerThreadId: ProviderThreadId.make("other") }),
+      ),
+      event(
+        "run.updated",
+        run(2, { status: "rolled_back", providerThreadId: ProviderThreadId.make("other") }),
       ),
     ];
     for (const kept of unchanged) {
@@ -291,6 +304,10 @@ describe("backgroundCompactionApplyReason", () => {
         message: "compaction",
         usageByRun: [usage(60_000, 2)],
       });
+    expect(backgroundCompactionTokenCounts(compaction, usage(60_000, 2))).toEqual({
+      beforeTokenCount: 60_000,
+      afterTokenCount: 23_000,
+    });
     expect(reason(8_000)).toBe("compaction_command");
     expect(reason(55_000)).toBe("does_not_fit");
     expect(reason(8_000, 1_000)).toBe("does_not_fit");
@@ -455,87 +472,159 @@ describe("BackgroundCompactions", () => {
       expect(yield* compactions.release(invalidated)).toBe(false);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
+});
 
-  it.effect(
-    "reports activeState across starting, preparing, ready, applying, and scoped hold",
-    () =>
-      Effect.gen(function* () {
-        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(),
-        });
-
-        expect(yield* compactions.reserve(start)).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: true,
-          nativeThreadIds: new Set(),
-        });
-
-        expect(yield* compactions.begin(start, source)).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: true,
-          nativeThreadIds: new Set(),
-        });
-
-        expect(yield* compactions.finish(source, compaction.prepared, {})).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(["native-copy"]),
-        });
-
-        const ready = (yield* compactions.ready(providerThreadId))!;
-        const holdA = yield* Scope.make();
-        const holdB = yield* Scope.make();
-        yield* compactions.hold("native-copy").pipe(Scope.provide(holdA));
-        yield* compactions.hold("native-copy").pipe(Scope.provide(holdB));
-        expect(yield* compactions.take(ready)).toBe(true);
-        expect(yield* compactions.release(ready)).toBe(true);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(["native-copy"]),
-        });
-
-        // Ref-counted hold stays active until every scope closes.
-        yield* Scope.close(holdA, Exit.void);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(["native-copy"]),
-        });
-
-        yield* Scope.close(holdB, Exit.void);
-        expect(yield* compactions.activeState).toEqual({
-          hasPreparing: false,
-          nativeThreadIds: new Set(),
-        });
-      }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+describe("BackgroundCompactionService", () => {
+  it.effect("keeps other threads' session lookups when an unrelated session changes", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      let gets = 0;
+      const service = yield* BackgroundCompactionService.make.pipe(
+        Effect.provideService(ProjectionStoreV2, {
+          getThreadRecords: (appThreadId: string) =>
+            Effect.sync(() => {
+              reads++;
+              const i = appThreadId.slice(1);
+              return {
+                providerThreads: [
+                  {
+                    appThreadId,
+                    id: `pt${i}`,
+                    providerSessionId: `s${i}`,
+                    nativeThreadRef: { nativeId: `n${i}` },
+                  },
+                ],
+              };
+            }),
+        } as never),
+        Effect.provideService(ProviderSessionManagerV2, {
+          // A session without prepareCompaction cannot prepare one.
+          get: () => Effect.sync(() => (gets++, Option.some({}))),
+        } as never),
+        Effect.provideService(ServerSettingsService, {
+          streamChanges: Stream.never,
+          getSettings: Effect.succeed({ backgroundCompactionEnabled: true }),
+        } as never),
+      );
+      const usage = (i: number, outputTokens: number) =>
+        ({
+          type: "provider-turn.updated",
+          threadId: `t${i}`,
+          runId: `r${i}`,
+          payload: {
+            id: `turn${i}`,
+            providerThreadId: `pt${i}`,
+            runAttemptId: `attempt${i}`,
+            status: "running",
+            tokenUsage: { usedTokens: 70_000 + outputTokens, inputTokens: 70_000, outputTokens },
+          },
+        }) as unknown as OrchestrationV2DomainEvent;
+      const events: Array<OrchestrationV2DomainEvent> = [usage(0, 0), usage(1, 0)];
+      for (let k = 1; k <= 3; k++) {
+        events.push({
+          type: "provider-session.updated",
+          threadId: "t-unrelated",
+          payload: { id: "s-unrelated", status: k % 2 ? "running" : "ready" },
+        } as unknown as OrchestrationV2DomainEvent);
+        events.push(usage(0, k), usage(1, k));
+      }
+      const finished = yield* Deferred.make<void>();
+      yield* service.start(
+        Stream.fromIterable(events).pipe(
+          Stream.concat(
+            Stream.fromEffect(Deferred.succeed(finished, undefined)).pipe(Stream.drain),
+          ),
+        ),
+      );
+      yield* Deferred.await(finished);
+      expect({ reads, gets }).toEqual({ reads: 2, gets: 2 });
+    }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 
-  it.effect(
-    "evicts uninstalled compactions consistently in ready(), reserve(), has(), and forFollowUp()",
-    () =>
-      Effect.gen(function* () {
-        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
-        let installed = true;
-        const prepared = { ...compaction.prepared, isInstalled: () => installed };
-        expect(yield* compactions.reserve(start)).toBe(true);
-        expect(yield* compactions.begin(start, source)).toBe(true);
-        expect(
-          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
-        ).toBe(true);
-        expect(yield* compactions.finish(source, prepared, {})).toBe(true);
-        expect(yield* compactions.ready(providerThreadId)).toBeDefined();
-        expect(
-          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
-        ).toBe(true);
+  it.effect("skips repeated checks while the head stays pinned and retries once it unpins", () =>
+    Effect.gen(function* () {
+      const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+      const attempt = RunAttemptId.make("attempt-2");
+      const counts = { runReads: 0, threadReads: 0, sessionGets: 0, prepares: 0 };
+      let pinned = true;
+      const current = () => ({
+        ...providerThread,
+        nativeConversationHeadRef: pinned
+          ? { ...providerThread.nativeThreadRef!, nativeId: "earlier-head" }
+          : null,
+      });
+      const service = yield* BackgroundCompactionService.make.pipe(
+        Effect.provideService(ProjectionStoreV2, {
+          getRun: (_t: ThreadId, id: RunId) =>
+            Effect.sync(
+              () => (
+                counts.runReads++,
+                run(2, { id, status: "running", activeAttemptId: attempt })
+              ),
+            ),
+          getThreadRecords: () =>
+            Effect.sync(() => (counts.threadReads++, { providerThreads: [current()] })),
+        } as never),
+        Effect.provideService(ProviderSessionManagerV2, {
+          get: () =>
+            Effect.sync(() => {
+              counts.sessionGets++;
+              return Option.some({
+                compactionRequiresUnpinnedHead: true,
+                compactionThreshold: () => Effect.succeed(67_000),
+                prepareCompaction: () => Effect.sync(() => (counts.prepares++, null)),
+              });
+            }),
+        } as never),
+        Effect.provideService(ServerSettingsService, {
+          streamChanges: Stream.never,
+          getSettings: Effect.succeed({ backgroundCompactionEnabled: true }),
+        } as never),
+      );
+      const queue = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      let processed: Deferred.Deferred<void> | undefined;
+      // The marker is tapped only after the event before it went through the service.
+      yield* service.start(
+        Stream.fromQueue(queue).pipe(
+          Stream.tap((e) =>
+            e.type === "turn-item.updated" && processed
+              ? Deferred.succeed(processed, undefined)
+              : Effect.void,
+          ),
+        ),
+      );
+      const emit = (next: OrchestrationV2DomainEvent) =>
+        Effect.gen(function* () {
+          const done = (processed = yield* Deferred.make<void>());
+          yield* Queue.offerAll(queue, [
+            next,
+            event("turn-item.updated", { type: "agent_message" }),
+          ]);
+          yield* Deferred.await(done);
+          yield* compactions.settled(providerThreadId);
+        });
+      const sendUsage = (inputTokens: number) =>
+        emit({
+          ...event("provider-turn.updated", {
+            id: ProviderTurnId.make("turn-2"),
+            providerThreadId,
+            runAttemptId: attempt,
+            status: "running",
+            // The default window leaves the threshold to the session.
+            tokenUsage: { ...usage(inputTokens, 1), autoCompactThreshold: undefined, inputTokens },
+          }),
+          runId: RunId.make("run-2"),
+        } as OrchestrationV2DomainEvent);
+      const setPinned = (next: boolean) =>
+        Effect.suspend(() => ((pinned = next), emit(event("provider-thread.updated", current()))));
 
-        installed = false;
-        expect(yield* compactions.ready(providerThreadId)).toBeUndefined();
-        expect(
-          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
-        ).toBe(false);
-        expect(yield* compactions.has(providerThreadId)).toBe(false);
-        expect(yield* compactions.reserve(start)).toBe(true);
-      }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+      for (let k = 0; k < 5; k++) yield* sendUsage(70_000 + k);
+      yield* setPinned(true);
+      yield* sendUsage(70_010);
+      expect(counts).toEqual({ runReads: 1, threadReads: 2, sessionGets: 2, prepares: 0 });
+      yield* setPinned(false);
+      yield* sendUsage(70_020);
+      expect(counts).toEqual({ runReads: 2, threadReads: 4, sessionGets: 4, prepares: 1 });
+    }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 });

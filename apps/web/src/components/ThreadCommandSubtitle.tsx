@@ -1,6 +1,6 @@
 import type { ProviderDriverKind } from "@onicode/contracts";
 import { T } from "gt-react";
-import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "~/icons";
+import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "lucide-react";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
@@ -15,10 +15,10 @@ export type ThreadCommandSubtitleVariant =
 
 const THREAD_COMMAND_SUBTITLE_VARIANT: ThreadCommandSubtitleVariant = "favicon-workspace-harness";
 
-export const COMMAND_PALETTE_META_ICON_CLASS = "size-3 shrink-0 text-muted-foreground";
+export const COMMAND_PALETTE_META_ICON_CLASS = "size-3 shrink-0 text-muted-foreground/70";
 
 export function CommandPaletteMetaDot() {
-  return <span className="shrink-0 text-muted-foreground">·</span>;
+  return <span className="shrink-0 text-muted-foreground/50">·</span>;
 }
 
 function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktree: boolean }) {
@@ -62,7 +62,7 @@ export function ThreadCommandSubtitle(props: {
   return (
     <span
       className={cn(
-        "inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground",
+        "inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground/70",
         props.className,
       )}
     >

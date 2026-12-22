@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  CLIENT_VERSION_HEADER,
   EnvironmentId,
   EventId,
   type OrchestrationV2DomainEvent,
@@ -15,7 +14,6 @@ import {
   TurnItemId,
 } from "@onicode/contracts";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
-import packageJson from "../../package.json" with { type: "json" };
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -54,7 +52,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = descriptorOf("environment-box", "Box", { linkThreadStream: true });
 const boxThread = ThreadId.make("thread:box");
 const boxItem = TurnItemId.make("item:box");
 const input = { environmentId: box.environmentId, threadId: boxThread };
@@ -254,9 +252,9 @@ it.effect("serves a thread only to a link's own session", () =>
       yield* linkTo(a.links, b);
       const linkBearer = `Bearer ${(yield* a.links.resolve(box.environmentId)).token}`;
       const agent = yield* b.auth.issueMcpClientSession({
-        label: "Thread CLI",
+        label: "ChatGPT",
         access: "full-access",
-        purpose: "thread-cli",
+        peerLink: false,
         client: { deviceType: "bot" },
       });
       const http = yield* HttpClient.HttpClient;
@@ -265,20 +263,15 @@ it.effect("serves a thread only to a link's own session", () =>
           .execute(
             HttpClientRequest.get(
               `${b.url}${PEER_LINK_THREAD_STREAM_ROUTE}?thread=${encodeURIComponent(boxThread)}`,
-            ).pipe(
-              HttpClientRequest.setHeaders({
-                [CLIENT_VERSION_HEADER]: packageJson.version,
-                ...headers,
-              }),
-            ),
+            ).pipe(HttpClientRequest.setHeaders(headers)),
           )
           .pipe(Effect.map((response) => response.status));
 
       expect(yield* statusOf({})).toBe(401);
-      // The thread CLI's session reads through `/mcp`, never here.
+      // An outside agent's session reads through `/mcp`, never here.
       expect(yield* statusOf({ authorization: `Bearer ${agent.token}` })).toBe(403);
       // A browser page never holds a link's token, so no page's request is served.
-      expect(yield* statusOf({ authorization: linkBearer, origin: "https://example.com" })).toBe(
+      expect(yield* statusOf({ authorization: linkBearer, origin: "https://app.t3.codes" })).toBe(
         403,
       );
     }),
@@ -308,6 +301,11 @@ it.effect("tells a client why a linked environment's thread cannot be read", () 
       expect(
         yield* reasonOf({ environmentId: EnvironmentId.make("environment-elsewhere") }),
       ).toEqual({ reason: "unknown_link", label: null });
+      // A box from before it served threads to links is never asked for one.
+      yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box"));
+      expect(yield* reasonOf()).toEqual({ reason: "incompatible", label: "Box" });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      yield* Ref.set(b.descriptor, box);
 
       yield* b.auth.revokeSession(session);
       expect(yield* reasonOf()).toEqual({ reason: "rejected", label: "Box" });

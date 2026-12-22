@@ -5,7 +5,7 @@ import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./ba
 
 /**
  * A link from this environment to another one (the peer). This environment
- * signed in to the peer's `/mcp` as a linked environment, with a pairing code from
+ * signed in to the peer's `/mcp` as an outside agent, with a pairing code from
  * the peer, so its agents can work there. The peer enforces the access chosen
  * at linking, and revokes the link from its own Connections.
  */
@@ -23,19 +23,12 @@ export const PeerLink = Schema.Struct({
 export type PeerLink = typeof PeerLink.Type;
 
 /** Whether a link can be used now, as worked out when it is listed. */
-export const PeerLinkStatus = Schema.Literals([
-  "reachable",
-  "unreachable",
-  "expired",
-  "version_mismatch",
-]);
+export const PeerLinkStatus = Schema.Literals(["reachable", "unreachable", "expired"]);
 export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
-  /** Last reported Onicode version of the linked peer, when known. */
-  peerVersion: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 
@@ -81,9 +74,8 @@ export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLinkError", {
   reason: Schema.Literals([
     "unreachable",
-    "not_an_onicode_environment",
+    "not_a_oni_environment",
     "incompatible",
-    "version_mismatch",
     "self",
     "pairing_rejected",
     "expired",
@@ -94,13 +86,6 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
   message: Schema.String,
   /** The environment that answered at the addresses of the one the user picked, when one did. */
   answeredAs: Schema.optionalKey(Schema.String),
-  /** Node's TLS code when an address presented a certificate this machine rejected; waiting will not fix it. */
-  certificate: Schema.optionalKey(Schema.String),
-  /** Version metadata when `reason === "version_mismatch"`. */
-  localVersion: Schema.optionalKey(Schema.String),
-  peerVersion: Schema.optionalKey(Schema.String),
-  minVersion: Schema.optionalKey(Schema.String),
-  outdatedSide: Schema.optionalKey(Schema.Literals(["local", "peer", "both"])),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
@@ -112,7 +97,7 @@ export const peerLinkFailureKind = (
 ): PeerLinkFailureKind =>
   error.answeredAs !== undefined
     ? "wrong_environment"
-    : error.reason === "unreachable" || error.reason === "not_an_onicode_environment"
+    : error.reason === "unreachable" || error.reason === "not_a_oni_environment"
       ? "unreachable"
       : error.reason === "pairing_rejected"
         ? "code_refused"
@@ -138,7 +123,7 @@ export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
 export const PeerLinkSubscribeThreadInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
-  /** Omit to skip snapshot reuse, send null for a first read or the hash of a retained snapshot. */
+  /** Omit for legacy clients, send null for a first read or the hash of a retained snapshot. */
   ifSnapshotMatches: Schema.optionalKey(
     Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   ),
@@ -181,13 +166,9 @@ export class PeerLinkThreadReadError extends Schema.TaggedError<PeerLinkThreadRe
       "rejected",
       "unreachable",
       "thread_not_found",
-      /** The linked environment runs a different Onicode version and must be updated to match. */
-      "version_mismatch",
       /** The linked environment runs a version that does not serve its threads to a link. */
       "incompatible",
     ]),
-    /** As on `PeerLinkError`: an address's certificate was rejected, so waiting will not help. */
-    certificate: Schema.optionalKey(Schema.String),
     /** What this environment calls the linked one, when it still has the link. */
     label: Schema.NullOr(Schema.String),
     message: Schema.String,

@@ -76,10 +76,8 @@ if (stdinMustContain && !stdinContent.includes(stdinMustContain)) {
   fail("stdin missing expected content", 4);
 }
 
-const stdinMustNotContain = JSON.parse(
-  process.env.ONICODE_FAKE_CLAUDE_STDIN_MUST_NOT_CONTAIN ?? "[]",
-);
-if (stdinMustNotContain.some((text) => stdinContent.includes(text))) {
+const stdinMustNotContain = process.env.ONICODE_FAKE_CLAUDE_STDIN_MUST_NOT_CONTAIN;
+if (stdinMustNotContain && stdinContent.includes(stdinMustNotContain)) {
   fail("stdin contained forbidden content", 13);
 }
 
@@ -103,14 +101,6 @@ if (imageRejection && stdinContent.includes('"type":"image"')) {
 const configDirMustBe = process.env.ONICODE_FAKE_CLAUDE_CONFIG_DIR_MUST_BE;
 if (configDirMustBe && process.env.CLAUDE_CONFIG_DIR !== configDirMustBe) {
   fail("CLAUDE_CONFIG_DIR was " + (process.env.CLAUDE_CONFIG_DIR ?? ""), 5);
-}
-
-const entrypointMustBe = process.env.ONICODE_FAKE_CLAUDE_ENTRYPOINT_MUST_BE;
-if (
-  entrypointMustBe !== undefined &&
-  (process.env.CLAUDE_CODE_ENTRYPOINT ?? "") !== entrypointMustBe
-) {
-  fail("CLAUDE_CODE_ENTRYPOINT was " + (process.env.CLAUDE_CODE_ENTRYPOINT ?? ""), 5);
 }
 
 const stderrText = process.env.ONICODE_FAKE_CLAUDE_STDERR;

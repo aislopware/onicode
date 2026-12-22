@@ -15,7 +15,7 @@ import {
 } from "@onicode/shared/desktopBootstrapToken";
 
 import * as ServerConfig from "../config.ts";
-import { PEER_LINK_PAIRING_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
+import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 
@@ -116,24 +116,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
     }).pipe(Effect.provide(layerPairingGrantStore())),
   );
 
-  it.effect("refuses requested scopes the credential does not grant", () =>
+  it.effect("requires the bound proof key thumbprint when present", () =>
     Effect.gen(function* () {
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
       const token = yield* bootstrapCredentials.issueOneTimeToken({
+        proofKeyThumbprint: "client-proof-key-thumbprint",
         scopes: ["orchestration:read"],
       });
 
+      const missing = yield* Effect.flip(bootstrapCredentials.consume(token.credential));
+      const wrong = yield* Effect.flip(
+        bootstrapCredentials.consume(token.credential, {
+          proofKeyThumbprint: "other-proof-key-thumbprint",
+          requestedScopes: ["access:write"],
+        }),
+      );
       const forbiddenScope = yield* Effect.flip(
         bootstrapCredentials.consume(token.credential, {
+          proofKeyThumbprint: "client-proof-key-thumbprint",
           requestedScopes: ["access:write"],
         }),
       );
       const consumed = yield* bootstrapCredentials.consume(token.credential, {
+        proofKeyThumbprint: "client-proof-key-thumbprint",
         requestedScopes: ["orchestration:read"],
       });
 
+      expect(missing.message).toContain("proof key mismatch");
+      expect(wrong.message).toContain("proof key mismatch");
       expect(forbiddenScope._tag).toBe("BootstrapCredentialScopeNotGrantedError");
-      expect(consumed.scopes).toEqual(["orchestration:read"]);
+      expect(consumed.proofKeyThumbprint).toBe("client-proof-key-thumbprint");
     }).pipe(Effect.provide(layerPairingGrantStore())),
   );
 
@@ -206,22 +218,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
         Stream.runForEach((change) => Queue.offer(changes, change)),
         Effect.forkScoped({ startImmediately: true }),
       );
-      // A peer-link code sends no update, issued or spent; the next belongs to a plain code.
-      const peerLink = yield* grants.issueOneTimeToken({
-        subject: `${PEER_LINK_PAIRING_SUBJECT_PREFIX}auto`,
+      // An app approval code sends no update, issued or spent; the next belongs to a plain code.
+      const approval = yield* grants.issueOneTimeToken({ mcpApproval: "auto" });
+      yield* grants.consume(approval.credential, {
+        allowedSubject: `${MCP_APPROVAL_SUBJECT_PREFIX}auto`,
       });
-      yield* grants.consume(peerLink.credential, {
-        allowedSubject: `${PEER_LINK_PAIRING_SUBJECT_PREFIX}auto`,
-      });
-      // A blank label would fail to encode for every client reading the list.
-      for (const input of [{}, { label: "Synthetic phone" }, { label: " " }]) {
+      for (const input of [{}, { label: "Synthetic phone" }]) {
         const issued = yield* grants.issueOneTimeToken(input);
         const change = yield* Queue.take(changes);
         expect(change?.type).toBe("pairingLinkUpserted");
         if (change?.type !== "pairingLinkUpserted")
           throw new Error("Expected a pairing link update");
         expect(change.pairingLink.id).toBe(issued.id);
-        expect(change.pairingLink.label).toBe(input.label?.trim() || undefined);
         expect(change.pairingLink).not.toHaveProperty("credential");
         const listed = (yield* grants.listActive()).find((link) => link.id === issued.id);
         expect(listed).toEqual(change.pairingLink);

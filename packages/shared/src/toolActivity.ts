@@ -4,6 +4,9 @@ import type {
   ToolLifecycleItemType,
 } from "@onicode/contracts";
 
+const MULTI_COMMAND_NOTIFICATION_JOINER =
+  /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?: and command "|, command(?: "|(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))? and command "))/u;
+
 // The single-command summary written by backgroundWorkNotification, including optional exit code.
 export function commandNotificationLabel(
   notification: Pick<OrchestrationV2Notification, "source" | "summary">,
@@ -13,14 +16,7 @@ export function commandNotificationLabel(
     /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
       notification.summary,
     );
-  if (
-    !match ||
-    /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?:,| and) command(?: "| (?:and|finished|failed|was stopped|updated|\(exit ))/u.test(
-      match[2]!,
-    )
-  ) {
-    return undefined;
-  }
+  if (!match || MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) return undefined;
   return { label: match[1]!, command: match[2]!, suffix: match[3]! };
 }
 
@@ -58,15 +54,19 @@ export function fileChangeOperation(
   const change = item.changes[0]!;
   switch (change.operation) {
     case "add":
+    case "added":
     case "create":
       return "create";
     case "modify":
+    case "modified":
     case "update":
     case "edit":
       return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
     case "delete":
+    case "deleted":
+      return "delete";
     case "move":
-      return change.operation;
+      return "move";
   }
 }
 
@@ -176,8 +176,8 @@ function stripTrailingExitCode(value: string | undefined): string | undefined {
   if (!trimmed) {
     return undefined;
   }
-  const suffixMatch = /<exited with exit code \d+>$/iu.exec(trimmed);
-  const output = suffixMatch === null ? trimmed : trimmed.slice(0, suffixMatch.index).trimEnd();
+  const match = /^(?<output>[\s\S]*?)(?:\s*<exited with exit code \d+>)\s*$/iu.exec(trimmed);
+  const output = match?.groups?.output?.trim() ?? trimmed;
   return output.length > 0 ? output : undefined;
 }
 
@@ -316,7 +316,7 @@ function normalizeEquivalentValue(value: string | undefined): string | undefined
   }
   return trimmed
     .replace(/\s+/gu, " ")
-    .replace(/(?: complete| completed| started)$/iu, "")
+    .replace(/\s+(?:complete|completed|started)\s*$/iu, "")
     .trim();
 }
 

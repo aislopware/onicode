@@ -4,7 +4,6 @@ import type {
   SourceControlDriverInstance,
 } from "@onicode/source-control-core/server/driver";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
-import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -103,7 +102,7 @@ export const make = Effect.gen(function* () {
 
   return SourceControlDrivers.of({
     kinds,
-    get: Effect.fn("SourceControlDrivers.get", { attributes: routineSpan })(function* (kind) {
+    get: Effect.fn("SourceControlDrivers.get")(function* (kind) {
       const driver = drivers.get(kind);
       return driver === undefined ? null : yield* Cache.get(builds, driver);
     }),

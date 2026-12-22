@@ -5,16 +5,12 @@ import {
   ProjectSettingsOverrides,
   type RuntimeMode,
   ServerSettings,
+  withIdleCompaction,
 } from "@onicode/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
-import { mcpServerHoldsSecret } from "../mcpServerSecrets.ts";
-import {
-  isLegacySecretReference,
-  sanitizeLegacySettingsJson,
-} from "../secrets/legacySecretMigration.ts";
 import { mapSettingsSecrets } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
@@ -26,10 +22,12 @@ const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
 /** Per-project stores; admins lock the top-level key and the lock reaches every project. */
-const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set(["projectSettingsOverrides"]);
-
-/** Retired top-level settings ignored with a warning rather than blocking server startup. */
-const RETIRED_IGNORED_KEYS: ReadonlySet<string> = new Set(["secretProviders"]);
+const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
+  "projectSettingsOverrides",
+  "projectAgentBrowserAccessOverrides",
+  "projectAutoPullOverrides",
+  "projectScriptOverrides",
+]);
 
 /**
  * Startup resolves OTLP endpoints from the settings file and desktop bootstrap input before the policy
@@ -53,6 +51,15 @@ const OVERRIDDEN_BY: ReadonlyArray<readonly [overridden: string, by: string]> = 
 ];
 
 type Segments = ReadonlyArray<string>;
+
+/**
+ * The server derives the legacy switch from `idleCompaction` on every write, and shipped clients
+ * still read it, so values the policy sets carry the matching switch.
+ */
+const syncIdleCompaction = (settings: ServerSettings): ServerSettings =>
+  settings.idleCompaction === undefined
+    ? settings
+    : withIdleCompaction(settings, settings.idleCompaction);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -155,8 +162,6 @@ export interface ManagedSettings {
    * default runtime modes above the policy's ceiling to it.
    */
   readonly applyLocks: (settings: ServerSettings) => ServerSettings;
-  /** Lay locked values and `maxRuntimeMode` over synced `repo-settings/<repoScopeKey>` overrides. */
-  readonly applyRepoLocks: (overrides: ProjectSettingsOverrides) => ProjectSettingsOverrides;
   /**
    * Vet a write from `current` to `next`. It is refused when it tries to move a locked path off
    * its locked value, whether set in `patch` or changed by another route such as a legacy patch
@@ -192,7 +197,6 @@ export const unmanagedSettings: ManagedSettings = {
   withDefaults: (persisted) => persisted,
   defaults: DEFAULT_SERVER_SETTINGS,
   applyLocks: (settings) => settings,
-  applyRepoLocks: (overrides) => overrides,
   vetWrite: (_current, next) => ({ _tag: "Allowed", settings: next }),
   lockedPaths: [],
 };
@@ -211,55 +215,18 @@ interface Lock extends Entry {
   readonly decodedValue: unknown;
 }
 
-interface LockTarget {
-  readonly segments: Segments;
-  /** Inside a project's overrides, whose shape for some keys differs from the top level's. */
-  readonly inProject: boolean;
-}
-
 /** Locked paths as stored in the top level and in each project's overrides of `encoded`. */
-const lockTargets = (encoded: unknown, entry: Entry): ReadonlyArray<LockTarget> => {
-  const top = { segments: entry.segments, inProject: false };
+const lockTargets = (encoded: unknown, entry: Entry): ReadonlyArray<Segments> => {
   const [head] = entry.segments;
-  if (head === undefined || !PROJECT_OVERRIDE_KEYS.has(head)) return [top];
+  if (head === undefined || !PROJECT_OVERRIDE_KEYS.has(head)) return [entry.segments];
   const projects = getPath(encoded, ["projectSettingsOverrides"]);
   const projectTargets = isRecord(projects)
     ? Object.entries(projects)
         .filter(([, overrides]) => isRecord(overrides) && overrides[head] !== undefined)
-        .map(([projectId]) => ({
-          segments: ["projectSettingsOverrides", projectId, ...entry.segments],
-          inProject: true,
-        }))
+        .map(([projectId]) => ["projectSettingsOverrides", projectId, ...entry.segments])
     : [];
-  return [top, ...projectTargets];
+  return [entry.segments, ...projectTargets];
 };
-
-const enabledOnly = (instance: unknown) =>
-  isRecord(instance) && instance.enabled !== undefined ? { enabled: instance.enabled } : {};
-
-/**
- * A top-level lock as a project's overrides hold it. A project lists skill switches by name and
- * provider instances by their `enabled` alone, so a lock agrees with exactly the project values
- * that leave the locked value in force.
- */
-const projectLockValue = (segments: Segments, value: unknown): unknown => {
-  const [head] = segments;
-  if (head === "disabledSkills" && segments.length === 1 && Array.isArray(value)) {
-    return Object.fromEntries(value.map((name) => [String(name), true]));
-  }
-  if (head === "providerInstances") {
-    if (segments.length === 2) return enabledOnly(value);
-    if (segments.length === 1 && isRecord(value)) {
-      return Object.fromEntries(
-        Object.entries(value).map(([instanceId, instance]) => [instanceId, enabledOnly(instance)]),
-      );
-    }
-  }
-  return value;
-};
-
-const lockValueAt = (target: LockTarget, segments: Segments, value: unknown): unknown =>
-  target.inProject ? projectLockValue(segments, value) : value;
 
 /**
  * A user's stored default runtime mode can sit above a ceiling deployed after it was chosen, and
@@ -334,54 +301,15 @@ export function makeManagedSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
   maxRuntimeMode?: RuntimeMode,
 ):
-  | {
-      readonly _tag: "Valid";
-      readonly settings: ManagedSettings;
-      readonly retiredIgnoredPaths: ReadonlyArray<string>;
-      readonly legacyClearedPaths: ReadonlyArray<string>;
-    }
+  | { readonly _tag: "Valid"; readonly settings: ManagedSettings }
   | { readonly _tag: "Invalid"; readonly reason: string } {
   const defaults: Entry[] = [];
   const locks: Entry[] = [];
-  const retiredIgnoredPaths: Array<string> = [];
-  const legacyClearedPaths: Array<string> = [];
-  const syntheticEntries: Array<{ readonly locked: boolean; readonly entry: Entry }> = [];
-  const queueSyntheticFailClosed = (
-    targetPath: string,
-    targetSegments: ReadonlyArray<string>,
-    value: unknown,
-    locked: boolean,
-  ) => {
-    const existingIdx = syntheticEntries.findIndex((item) => item.entry.path === targetPath);
-    if (existingIdx >= 0) {
-      const existing = syntheticEntries[existingIdx]!;
-      syntheticEntries[existingIdx] = {
-        locked: existing.locked || locked,
-        entry: existing.entry,
-      };
-      return;
-    }
-    syntheticEntries.push({
-      locked,
-      entry: { path: targetPath, segments: targetSegments, value },
-    });
-  };
   for (const [path, setting] of Object.entries(settings)) {
     const segments = path.split(".");
     const [head] = segments;
     if (head === undefined || segments.some((segment) => segment.length === 0)) {
       return { _tag: "Invalid", reason: `"${path}" is not a settings path` };
-    }
-    if (RETIRED_IGNORED_KEYS.has(head)) {
-      retiredIgnoredPaths.push(path);
-      continue;
-    }
-    const source = DERIVED_FROM.get(head);
-    if (source !== undefined) {
-      return {
-        _tag: "Invalid",
-        reason: `"${head}" follows "${source}"; manage "${source}" instead`,
-      };
     }
     if (!(head in ServerSettings.fields) || UNMANAGEABLE_KEYS.has(head)) {
       return { _tag: "Invalid", reason: `"${path}" is not a setting this version can manage` };
@@ -392,132 +320,14 @@ export function makeManagedSettings(
         reason: `"${path}" is resolved at startup from each user's environment, settings file and desktop bootstrap input, which a policy cannot override`,
       };
     }
-    const sanitizedProbe = sanitizeLegacySettingsJson(setPath({}, segments, setting.value));
-    // Sub-paths deeper than the entity root (e.g. `providerInstances.codex.environment`,
-    // `textGenerators.fast.apiKey`, `sourceControlHosts.bitbucket.accessToken`) lose the
-    // sibling `enabled: false` / `credentialRetired: true` flag when read back at `segments`.
-    // Emit a synthetic fail-closed entry on the parent entity unless already managed explicitly.
-    if (sanitizedProbe.modified && segments.length > 2) {
-      for (const providerId of sanitizedProbe.disabledProviders) {
-        if (head === "providerInstances" && segments[1] === providerId) {
-          queueSyntheticFailClosed(
-            `providerInstances.${providerId}.enabled`,
-            ["providerInstances", providerId, "enabled"],
-            false,
-            setting.locked,
-          );
-        }
-      }
-      for (const mcpPath of sanitizedProbe.disabledMcpServers) {
-        if (mcpPath.startsWith("mcpServers.") && path.startsWith(`${mcpPath}.`)) {
-          const serverName = mcpPath.slice("mcpServers.".length);
-          queueSyntheticFailClosed(
-            `mcpServers.${serverName}.enabled`,
-            ["mcpServers", serverName, "enabled"],
-            false,
-            setting.locked,
-          );
-        }
-      }
-      for (const generatorId of sanitizedProbe.disabledTextGenerators) {
-        if (head === "textGenerators" && segments[1] === generatorId) {
-          queueSyntheticFailClosed(
-            `textGenerators.${generatorId}.enabled`,
-            ["textGenerators", generatorId, "enabled"],
-            false,
-            setting.locked,
-          );
-        }
-      }
-      for (const sourceId of sanitizedProbe.disabledUsageLimitSources) {
-        if (head === "usageLimitSources" && segments[1] === sourceId) {
-          queueSyntheticFailClosed(
-            `usageLimitSources.${sourceId}.enabled`,
-            ["usageLimitSources", sourceId, "enabled"],
-            false,
-            setting.locked,
-          );
-        }
-      }
-      for (const retiredHost of sanitizedProbe.retiredSourceControlHosts) {
-        const colonIdx = retiredHost.indexOf(":");
-        if (colonIdx > 0) {
-          const kind = retiredHost.slice(0, colonIdx);
-          const hostname = retiredHost.slice(colonIdx + 1);
-          if (head === "sourceControlHosts" && segments[1] === kind) {
-            queueSyntheticFailClosed(
-              `sourceControlHosts.${kind}.hosts.${hostname}.enabled`,
-              ["sourceControlHosts", kind, "hosts", hostname, "enabled"],
-              false,
-              setting.locked,
-            );
-          }
-        } else if (head === "sourceControlHosts" && segments[1] === retiredHost) {
-          queueSyntheticFailClosed(
-            `sourceControlHosts.${retiredHost}.credentialRetired`,
-            ["sourceControlHosts", retiredHost, "credentialRetired"],
-            true,
-            setting.locked,
-          );
-        }
-      }
+    const source = DERIVED_FROM.get(head);
+    if (source !== undefined) {
+      return {
+        _tag: "Invalid",
+        reason: `"${head}" follows "${source}"; manage "${source}" instead`,
+      };
     }
-    if (isLegacySecretReference(setting.value)) {
-      legacyClearedPaths.push(path);
-      // Drop standalone leaf secret references (e.g. `cloudSpeechCredentials.openai`) rather than
-      // locking an empty string over a retired reference; parent entities received synthetic disables above.
-      continue;
-    }
-    let sanitizedValue = setting.value;
-    if (sanitizedProbe.modified) {
-      legacyClearedPaths.push(...sanitizedProbe.clearedPaths);
-      sanitizedValue = getPath(sanitizedProbe.sanitized, segments);
-      if (sanitizedValue === undefined) {
-        continue;
-      }
-    }
-    (setting.locked ? locks : defaults).push({ path, segments, value: sanitizedValue });
-  }
-  for (const { locked, entry } of syntheticEntries) {
-    let appliedInLocks = false;
-    let appliedInDefaults = false;
-    const patchList = (list: Entry[], target: "locks" | "defaults", promoteToLocks: boolean) => {
-      const next: Entry[] = [];
-      for (const existing of list) {
-        if (existing.path === entry.path) {
-          const updated: Entry = { ...existing, value: entry.value };
-          if (promoteToLocks) {
-            if (!locks.some((lock) => lock.path === entry.path)) {
-              locks.push(updated);
-            }
-            appliedInLocks = true;
-          } else {
-            next.push(updated);
-            if (target === "locks") appliedInLocks = true;
-            else appliedInDefaults = true;
-          }
-          continue;
-        }
-        if (entry.path.startsWith(`${existing.path}.`)) {
-          const relativeSegments = entry.segments.slice(existing.segments.length);
-          next.push({
-            ...existing,
-            value: setPath(existing.value, relativeSegments, entry.value),
-          });
-          if (target === "locks") appliedInLocks = true;
-          else appliedInDefaults = true;
-          continue;
-        }
-        next.push(existing);
-      }
-      list.length = 0;
-      list.push(...next);
-    };
-    patchList(locks, "locks", false);
-    patchList(defaults, "defaults", locked);
-    if (locked ? !appliedInLocks : !appliedInLocks && !appliedInDefaults) {
-      (locked ? locks : defaults).push(entry);
-    }
+    (setting.locked ? locks : defaults).push({ path, segments, value: setting.value });
   }
 
   for (const lock of locks) {
@@ -535,14 +345,6 @@ export function makeManagedSettings(
     // An instance's fields override each other: a variable replaces launch arguments, a home
     // path rewrites a home variable, and a setup mode brings its own runtime.
     const [head, instanceId] = lock.segments;
-    // A server's secrets are kept under its name, so a lock on its address alone would send the
-    // user's stored headers to the policy's server.
-    if (head === "mcpServers" && instanceId !== undefined && lock.segments.length > 2) {
-      return {
-        _tag: "Invalid",
-        reason: `"${lock.path}" is one field of an MCP server whose fields override each other; lock "mcpServers.${instanceId}" as a whole`,
-      };
-    }
     if (head === "providerInstances" && instanceId !== undefined && lock.segments.length > 2) {
       return {
         _tag: "Invalid",
@@ -594,7 +396,7 @@ export function makeManagedSettings(
   }
   // The server moves a credential it finds in settings into the user's secret store, where a
   // policy's would outlive the policy. Built-in defaults hold none, so any found is the policy's.
-  let holdsCredential = mcpServerHoldsSecret(decoded.value);
+  let holdsCredential = false;
   mapSettingsSecrets(decoded.value, (secret) => {
     if (secret.sensitive && !secret.redacted && secret.value.length > 0) holdsCredential = true;
     return secret;
@@ -639,6 +441,7 @@ export function makeManagedSettings(
     decodedValue: getPath(decoded.value, entry.segments),
   }));
   const lockedPaths = locks.map((entry) => entry.path);
+  const idleCompactionLocked = lockedPaths.includes("idleCompaction");
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
   const applyLocks = (current: ServerSettings): ServerSettings => {
@@ -653,52 +456,17 @@ export function makeManagedSettings(
             locks.reduce<unknown>(
               (tree, entry) =>
                 lockTargets(tree, entry).reduce<unknown>(
-                  (next, target) =>
-                    setPath(
-                      next,
-                      target.segments,
-                      lockValueAt(target, entry.segments, entry.value),
-                    ),
+                  (next, target) => setPath(next, target, entry.value),
                   tree,
                 ),
               encodeSettings(current),
             ),
           );
+    const derived = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
     const result =
-      maxRuntimeMode === undefined ? locked : clampDefaultRuntimeModes(locked, maxRuntimeMode);
+      maxRuntimeMode === undefined ? derived : clampDefaultRuntimeModes(derived, maxRuntimeMode);
     lockCache.set(current, result);
     return result;
-  };
-
-  const decodeRepoOverrides = Schema.decodeUnknownSync(ProjectSettingsOverrides);
-  const encodeRepoOverrides = Schema.encodeSync(ProjectSettingsOverrides);
-  const applyRepoLocks = (overrides: ProjectSettingsOverrides): ProjectSettingsOverrides => {
-    if (locks.length === 0 && maxRuntimeMode === undefined) return overrides;
-    const locked =
-      locks.length === 0
-        ? overrides
-        : decodeRepoOverrides(
-            locks.reduce<unknown>((tree, entry) => {
-              const [head] = entry.segments;
-              if (
-                head === undefined ||
-                !PROJECT_OVERRIDE_KEYS.has(head) ||
-                !isRecord(tree) ||
-                tree[head] === undefined
-              ) {
-                return tree;
-              }
-              return setPath(tree, entry.segments, projectLockValue(entry.segments, entry.value));
-            }, encodeRepoOverrides(overrides)),
-          );
-    if (
-      maxRuntimeMode !== undefined &&
-      locked.defaultRuntimeMode !== undefined &&
-      isRuntimeModeAbove(locked.defaultRuntimeMode, maxRuntimeMode)
-    ) {
-      return { ...locked, defaultRuntimeMode: maxRuntimeMode };
-    }
-    return locked;
   };
 
   const vetWrite: ManagedSettings["vetWrite"] = (current, next, patch) => {
@@ -710,26 +478,23 @@ export function makeManagedSettings(
         // Re-sending a stored value the lock overrides changes nothing on disk, but it is still
         // an attempt to change what the user sees.
         lockTargets(patch, entry).some((target) => {
-          const value = getPath(patch, target.segments);
-          return (
-            value !== undefined &&
-            !matchesLock(value, lockValueAt(target, entry.segments, entry.decodedValue))
-          );
+          const value = getPath(patch, target);
+          return value !== undefined && !matchesLock(value, entry.decodedValue);
         }) ||
         lockTargets(after, entry).some((target) => {
-          const value = getPath(after, target.segments);
+          const value = getPath(after, target);
           // Removing a project's override of a locked key is harmless; the lock applies either way.
           return (
             value !== undefined &&
-            !jsonEqual(value, getPath(before, target.segments)) &&
-            !matchesLock(value, lockValueAt(target, entry.segments, entry.value))
+            !jsonEqual(value, getPath(before, target)) &&
+            !matchesLock(value, entry.value)
           );
         }),
     );
     if (changed !== undefined) return { _tag: "Locked", path: changed.path };
     const kept = locks.reduce<unknown>(
       (tree, entry) =>
-        lockTargets(tree, entry).reduce<unknown>((result, { segments: target }) => {
+        lockTargets(tree, entry).reduce<unknown>((result, target) => {
           // A parent the write adds holds the locked value already; removing only the locked key
           // inside it would leave a partial object.
           const added = target
@@ -790,19 +555,18 @@ export function makeManagedSettings(
 
   return {
     _tag: "Valid",
-    retiredIgnoredPaths,
-    legacyClearedPaths,
     settings: {
       keepStored,
       withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),
-      defaults: decodeSettings(
-        defaults.reduce<unknown>(
-          (tree, entry) => setPath(tree, entry.segments, entry.value),
-          builtIn,
+      defaults: syncIdleCompaction(
+        decodeSettings(
+          defaults.reduce<unknown>(
+            (tree, entry) => setPath(tree, entry.segments, entry.value),
+            builtIn,
+          ),
         ),
       ),
       applyLocks,
-      applyRepoLocks,
       vetWrite,
       lockedPaths,
     },

@@ -21,7 +21,6 @@ import {
   deriveLatestThreadRun,
   deriveThreadStructureRuntime,
 } from "@onicode/client-runtime/state/thread-execution";
-import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -66,7 +65,7 @@ function latestUserMessageAt(
   return null;
 }
 
-export function threadDetailToShell(
+function threadDetailToShell(
   environmentId: EnvironmentId,
   projection: ThreadStructure,
 ): EnvironmentThreadShell {
@@ -95,8 +94,6 @@ export function threadDetailToShell(
     createdBy: thread.createdBy,
     creationSource: thread.creationSource,
     latestRunId: latestRun?.runId ?? null,
-    latestRunCompletedAt:
-      latestRun?.completedAt != null ? DateTime.makeUnsafe(latestRun.completedAt) : null,
     activeRunId: runtime?.activeRunId ?? null,
     status: runtime?.status ?? "idle",
     pendingRuntimeRequest:
@@ -124,7 +121,6 @@ export function threadDetailToShell(
     pinOrderKey: thread.pinOrderKey,
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
-    lastVisitedAt: null,
     deletedAt: thread.deletedAt,
   });
 }

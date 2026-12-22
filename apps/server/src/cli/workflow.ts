@@ -18,10 +18,7 @@ import {
   withThreadTools,
 } from "./thread.ts";
 
-const RunResult = Schema.Struct({
-  run: WorkflowRun,
-  steps: Schema.Array(Schema.toType(WorkflowStep)),
-});
+const RunResult = Schema.Struct({ run: WorkflowRun, steps: Schema.Array(WorkflowStep) });
 const RunsResult = Schema.Struct({
   runs: Schema.Array(WorkflowRun),
   more: Schema.optional(Schema.Boolean),
@@ -407,6 +404,27 @@ const questionsCommand = Command.make("questions", {
   ),
 );
 
+const hooksCommand = Command.make("hooks", {
+  ...projectLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "List the URL paths that start runs. Each holds its hook's secret; add the server's origin.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      flags,
+      Effect.fn("cli.workflow.hooks")(function* (tools) {
+        const { hooks } = yield* tools.call("oni_workflow", { action: "hooks" }, HooksResult);
+        if (flags.json) return yield* printJson(hooks);
+        for (const hook of hooks) {
+          yield* Console.log(`${hook.workflow}  ${hook.name}  ${hook.path}`);
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 const StoreResult = Schema.Struct({
   entries: Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.Json })),
 });
@@ -475,27 +493,6 @@ const storeDeleteCommand = Command.make("delete", {
       Effect.fn("cli.workflow.store.delete")(function* (tools) {
         yield* tools.call("oni_workflow", { action: "store_delete", key: flags.key }, StoreResult);
         yield* Console.log(`Deleted ${flags.key}.`);
-      }),
-    ).pipe(reportThreadErrors),
-  ),
-);
-
-const hooksCommand = Command.make("hooks", {
-  ...projectLocationFlags,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "List the URLs that start runs. Each holds its hook's secret. Without public webhooks, put this server's LAN or tailnet address before the path.",
-  ),
-  Command.withHandler((flags) =>
-    withThreadTools(
-      flags,
-      Effect.fn("cli.workflow.hooks")(function* (tools) {
-        const { hooks } = yield* tools.call("oni_workflow", { action: "hooks" }, HooksResult);
-        if (flags.json) return yield* printJson(hooks);
-        for (const hook of hooks) {
-          yield* Console.log(`${hook.workflow}  ${hook.name}  ${hook.url ?? hook.path}`);
-        }
       }),
     ).pipe(reportThreadErrors),
   ),

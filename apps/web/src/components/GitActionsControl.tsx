@@ -1,8 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { sourceControlInstallHintText } from "@onicode/client-runtime/contract-labels";
-import { msg, T, useGT, useMessages, Var, select, mSource } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { type MessageResolver } from "../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useDiffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
@@ -40,13 +39,14 @@ import {
   CloudUploadIcon,
   FileDiffIcon,
   GitBranchPlusIcon,
-  GitCommitHorizontalIcon as GitCommitIcon,
+  GitCommitIcon,
   InfoIcon,
   LockIcon,
   GlobeIcon,
-} from "~/icons";
+} from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
@@ -54,7 +54,6 @@ import {
   buildMenuItems,
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
-  gitActionResultTitle,
   hasUsableGitMenuContent,
   type GitActionProgressPresentation,
   type GitActionIconName,
@@ -73,6 +72,7 @@ import {
   resolveQuickAction,
   resolveThreadBranchUpdate,
 } from "./GitActionsControl.logic";
+import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Button } from "~/components/ui/button";
@@ -140,10 +140,9 @@ import {
 } from "@onicode/client-runtime/operations/projects";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
-import { formatDiffCount } from "@onicode/client-runtime/diff-count";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -330,35 +329,16 @@ function GitQuickActionIcon({
   return <InfoIcon className={className} />;
 }
 
-function GitActionElapsedTime({
-  startedAtMs,
-  className,
-}: {
-  startedAtMs: number | null;
-  className?: string;
-}) {
-  return startedAtMs === null ? null : (
-    <RunningGitActionElapsedTime startedAtMs={startedAtMs} className={className} />
-  );
-}
-
-function RunningGitActionElapsedTime({
-  startedAtMs,
-  className,
-}: {
-  startedAtMs: number;
-  className: string | undefined;
-}) {
+function GitActionElapsedTime({ startedAtMs }: { startedAtMs: number }) {
   const messages = useMessages();
   const nowMs = useNowSecond();
-  const elapsed = formatGitActionElapsed(startedAtMs, nowMs, messages);
-  if (!elapsed) {
-    return null;
-  }
 
   return (
-    <p aria-live="off" className={className}>
-      {elapsed}
+    <p
+      aria-live="off"
+      className="col-start-3 row-start-1 text-2xs font-normal tabular-nums text-muted-foreground"
+    >
+      {formatGitActionElapsed(startedAtMs, nowMs, messages)}
     </p>
   );
 }
@@ -366,9 +346,11 @@ function RunningGitActionElapsedTime({
 function GitActionProgressButtonContent({
   progress,
   id,
+  showElapsed,
 }: {
   progress: GitActionProgressPresentation;
   id: string;
+  showElapsed: boolean;
 }) {
   const hasOutput = progress.output !== null;
 
@@ -379,18 +361,17 @@ function GitActionProgressButtonContent({
       aria-live="polite"
       className={cn(
         "grid min-w-0 flex-1 items-center",
-        "grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[1.125rem] gap-x-3",
+        "grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[1.125rem] gap-x-2.5",
       )}
       role="status"
     >
-      <Spinner aria-hidden="true" className="row-start-1 -mx-0.5 shrink-0" />
+      <Spinner aria-hidden="true" size="md" tone="muted" className="row-start-1" />
       <p className={cn("row-start-1 min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
         {progress.status}
       </p>
-      <GitActionElapsedTime
-        startedAtMs={progress.startedAtMs}
-        className="col-start-3 row-start-1 text-2xs font-normal tabular-nums text-muted-foreground"
-      />
+      {showElapsed && progress.startedAtMs !== null ? (
+        <GitActionElapsedTime startedAtMs={progress.startedAtMs} />
+      ) : null}
       <div
         className={cn(
           "col-start-2 grid min-w-0 transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
@@ -400,10 +381,14 @@ function GitActionProgressButtonContent({
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p
+                dir="ltr"
+                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+              />
             }
-            label={progress.output}
+            label={<bdi dir="ltr">{progress.output}</bdi>}
             side="bottom"
+            className="max-w-96 break-words"
           >
             {progress.output}
           </SharedTooltipTrigger>
@@ -423,7 +408,7 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
       role="status"
     >
       <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-      <p className={cn("min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+      <p dir="auto" className={cn("min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
         {success.title}
       </p>
       <div
@@ -435,10 +420,14 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p
+                dir="auto"
+                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+              />
             }
             label={success.description}
             side="bottom"
+            className="max-w-96 break-words"
           >
             {success.description}
           </SharedTooltipTrigger>
@@ -680,7 +669,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   return (
                     <div
                       key={option.value}
-                      className="relative flex cursor-not-allowed items-center gap-3 rounded-lg border border-border bg-background px-3 py-3 text-left opacity-64 dark:border-transparent dark:bg-muted"
+                      className="relative flex cursor-not-allowed items-center gap-3 rounded-lg border border-border bg-background px-3 py-3 text-left opacity-64 dark:border-transparent dark:bg-white/[0.035]"
                     >
                       <option.Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
@@ -716,8 +705,10 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     value={option.value}
                     className={cn(
                       "relative flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-3 text-left outline-none transition-[background-color,border-color,box-shadow]",
-                      "focus-visible:outline-ring-inset",
-                      isSelected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
+                      "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                      isSelected
+                        ? "border-primary bg-background shadow-sm ring-2 ring-inset ring-primary/35 dark:border-transparent dark:bg-primary/10 dark:shadow-none dark:ring-1 dark:ring-primary/30"
+                        : "border-border bg-background hover:border-foreground/20 hover:bg-muted/50 dark:border-transparent dark:bg-white/[0.035] dark:hover:bg-accent",
                     )}
                   >
                     <option.Icon className="size-5 shrink-0" aria-hidden />
@@ -739,7 +730,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 <T>Repository</T>
               </label>
               <div className="flex items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring">
-                <span className="flex max-w-1/2 shrink-0 items-center gap-1.5 border-r border-input bg-muted px-2.5 font-mono text-xs text-muted-foreground">
+                <span className="flex max-w-1/2 shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
                   <currentPublishProvider.Icon className="size-3.5 shrink-0" />
                   {publishHost && (
                     <SharedTooltipTrigger
@@ -762,7 +753,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     if (event.key !== "Enter") {
                       return;
                     }
-                    if (isImeKeyDown(event.nativeEvent)) {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) {
                       return;
                     }
                     event.preventDefault();
@@ -770,7 +761,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   }}
                   placeholder={publishPathPlaceholder}
                   disabled={publishRepositoryAction.isPending}
-                  className="w-full bg-transparent px-3 py-2 font-mono text-sm placeholder:text-muted-foreground focus:outline-none"
+                  className="w-full bg-transparent px-3 py-2 font-mono text-sm placeholder:text-muted-foreground/60 focus:outline-none"
                 />
               </div>
             </div>
@@ -812,10 +803,10 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       value={option.value}
                       className={cn(
                         "relative flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left outline-none transition-[background-color,border-color,box-shadow]",
-                        "focus-visible:outline-ring-inset",
+                        "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                         isSelected
-                          ? "border-primary bg-accent"
-                          : "border-border hover:bg-accent/60",
+                          ? "border-primary bg-background shadow-sm ring-2 ring-inset ring-primary/35 dark:border-transparent dark:bg-primary/10 dark:shadow-none dark:ring-1 dark:ring-primary/30"
+                          : "border-border bg-background hover:border-foreground/20 hover:bg-muted/50 dark:border-transparent dark:bg-white/[0.035] dark:hover:bg-accent",
                       )}
                     >
                       <option.Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -855,6 +846,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       <T context="git remote name">Remote</T>
                     </span>
                     <Input
+                      dir="ltr"
                       id="publish-remote-name"
                       value={publishRemoteName}
                       onChange={(event) => setPublishRemoteName(event.target.value)}
@@ -892,11 +884,11 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
               <div
                 role="status"
                 aria-live="polite"
-                className="flex items-center gap-2 rounded-md border border-input px-3 py-2 text-xs text-muted-foreground dark:border-transparent dark:bg-muted"
+                className="flex items-center gap-2 rounded-md border border-input bg-muted/40 px-3 py-2 text-xs text-muted-foreground dark:border-transparent dark:bg-white/[0.035]"
               >
                 <Spinner size="sm" aria-hidden />
                 <T>
-                  Publishing repository to <Var>{publishProviderLabel}</Var>…
+                  Publishing repository to <Var>{publishProviderLabel}</Var>...
                 </T>
               </div>
             ) : null}
@@ -931,7 +923,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       : gt`Remote "${{ remote: publishResult.remoteName }}" is set up. Make a commit and push it to share your code.`}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 rounded-lg border border-input px-3 py-2 dark:border-transparent dark:bg-muted">
+                <div className="flex items-center gap-2 rounded-lg border border-input bg-muted/40 px-3 py-2 dark:border-transparent dark:bg-white/[0.035]">
                   <publishedProvider.Icon className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
                     {publishResult.repository.nameWithOwner}
@@ -951,7 +943,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 </Button>
               </>
             ) : (
-              <div className="rounded-md border border-input bg-background px-3 py-2 text-xs text-muted-foreground dark:border-transparent dark:bg-muted">
+              <div className="rounded-md border border-input bg-background px-3 py-2 text-xs text-muted-foreground dark:border-transparent dark:bg-white/[0.035]">
                 <T>Publish result unavailable.</T>
               </div>
             )}
@@ -993,7 +985,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   {publishRepositoryAction.isPending ? (
                     <>
                       <Spinner size="sm" aria-hidden />
-                      <T>Publishing…</T>
+                      <T>Publishing...</T>
                     </>
                   ) : (
                     <T context="verb">Publish</T>
@@ -1032,7 +1024,7 @@ function CheckoutGitActionsControl({
   workspaceMutationId = null,
 }: GitActionsControlProps) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const formatDiffTotal = useDiffTotalFormat();
   const messages = useMessages();
   const progressLabelId = useId();
@@ -1044,10 +1036,15 @@ function CheckoutGitActionsControl({
     AuthSourceControlWriteScope,
   );
   const canOperateThread = useEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(activeEnvironmentId));
+  const configAtom = serverEnvironment.configValueAtom(activeEnvironmentId);
+  const availableEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
+  const offeredSourceControlProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.offeredSourceControlProviders,
+  );
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeEnvironmentId,
-    serverConfig?.availableEditors ?? [],
+    availableEditors ?? [],
   );
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
@@ -1317,7 +1314,8 @@ function CheckoutGitActionsControl({
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
-        if (event.kind === "action_failed") createdBranch = event.createdBranch;
+        if (action !== "commit_push" && event.kind !== "action_failed") return;
+        if ("createdBranch" in event) createdBranch = event.createdBranch;
       },
     });
 
@@ -1333,6 +1331,20 @@ function CheckoutGitActionsControl({
 
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) {
+        if (featureBranch && createdBranch && gitCwd !== null && branchFollower?.canFollow()) {
+          const status = await refreshVcsStatus({
+            environmentId: activeEnvironmentId,
+            input: { cwd: gitCwd, localOnly: true },
+          });
+          if (
+            status._tag === "Success" &&
+            !("omitted" in status.value) &&
+            status.value.refName === createdBranch &&
+            branchFollower.canFollow()
+          ) {
+            branchFollower.follow(createdBranch);
+          }
+        }
         return false;
       }
 
@@ -1342,7 +1354,7 @@ function CheckoutGitActionsControl({
         stackedThreadToast({
           type: "error",
           title: gt`Action failed`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+          description: toBranchActionErrorMessage(error, messages),
           timeout: errorToastTiming.timeout,
           ...(scopedToastData !== undefined ? { data: scopedToastData } : {}),
         }),
@@ -1359,8 +1371,15 @@ function CheckoutGitActionsControl({
     const createdPullRequest = actionResult.pr.status === "created";
     setInlineSuccess({
       title: createdPullRequest
-        ? gt`Created ${select({ term: changeRequestTermKind(changeRequestTerminology) }, { mr: "MR", cr: "change request", other: "PR" })}`
-        : gitActionResultTitle(actionResult, changeRequestTerminology, messages),
+        ? gt`Created ${select(
+            { term: changeRequestTermKind(changeRequestTerminology) },
+            {
+              mr: "MR",
+              cr: "change request",
+              other: "PR",
+            },
+          )}`
+        : actionResult.toast.title,
       description: createdPullRequest ? null : (actionResult.toast.description ?? null),
       expiresAtMs: inlineSuccessExpiresAt(),
     });
@@ -1427,7 +1446,7 @@ function CheckoutGitActionsControl({
             stackedThreadToast({
               type: "error",
               title: gt`Pull failed`,
-              description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+              description: toBranchActionErrorMessage(error, messages),
               timeout: errorToastTiming.timeout,
               ...(threadToastData !== undefined ? { data: threadToastData } : {}),
             }),
@@ -1597,13 +1616,20 @@ function CheckoutGitActionsControl({
         >
           <CloudUploadIcon />
           <MenuItemLabel>
-            <T>Publish repository…</T>
+            <T>Publish repository...</T>
           </MenuItemLabel>
         </MenuItem>
       ) : null}
       {isDetachedHead && (
         <p className="px-2 py-1.5 text-xs text-warning">
-          {gt`Detached HEAD: create and check out a branch to enable push and ${select({ term: changeRequestTermKind(changeRequestTerminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} actions.`}
+          {gt`Detached HEAD: create and check out a branch to enable push and ${select(
+            { term: changeRequestTermKind(changeRequestTerminology) },
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} actions.`}
         </p>
       )}
       {isCleanAndBehind && (
@@ -1630,7 +1656,7 @@ function CheckoutGitActionsControl({
         >
           <GitBranchPlusIcon className="size-3.5" aria-hidden />
           <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {initAction.isPending ? <T>Initializing…</T> : <T>Initialize Git</T>}
+            {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
           </span>
         </ThreadDetailsControl>
       ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : (
@@ -1643,7 +1669,7 @@ function CheckoutGitActionsControl({
           className={cn(
             "shrink-0",
             THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
-            gitActionProgress && "bg-row-selected",
+            gitActionProgress && "bg-black/[0.035] dark:bg-white/[0.055]",
           )}
         >
           {gitActionProgress ? (
@@ -1656,7 +1682,11 @@ function CheckoutGitActionsControl({
               size="xs"
               variant="ghost"
             >
-              <GitActionProgressButtonContent id={progressLabelId} progress={gitActionProgress} />
+              <GitActionProgressButtonContent
+                id={progressLabelId}
+                progress={gitActionProgress}
+                showElapsed={!vcsActionState.cancel}
+              />
             </ThreadDetailsControl>
           ) : visibleInlineSuccess ? (
             <ThreadDetailsControl part="primary" multiline disabled size="xs" variant="ghost">
@@ -1724,6 +1754,18 @@ function CheckoutGitActionsControl({
               </span>
             </SharedTooltipTrigger>
           )}
+          {gitActionProgress && vcsActionState.cancel ? (
+            <div className="flex h-8 shrink-0 items-center self-start overflow-clip pe-2">
+              <Button
+                size="xs"
+                variant="ghost-destructive"
+                aria-describedby={progressLabelId}
+                onClick={vcsActionState.cancel}
+              >
+                <T>Cancel</T>
+              </Button>
+            </div>
+          ) : null}
           {!gitActionProgress ? (
             <>
               <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
@@ -1792,39 +1834,53 @@ function CheckoutGitActionsControl({
               {changesBaseLabel ? (
                 <SharedTooltipTrigger
                   render={
-                    <span className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground" />
+                    <span
+                      dir="ltr"
+                      className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground"
+                    />
                   }
-                  label={changesBaseLabel}
+                  label={<bdi dir="ltr">{changesBaseLabel}</bdi>}
+                  className="max-w-96 break-words"
                 >
                   {changesBaseLabel}
                 </SharedTooltipTrigger>
               ) : null}
-              <span
-                role="group"
-                aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
-                className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
-              >
+              {resolvedChangesTotals ? (
                 <span
-                  aria-hidden="true"
-                  className={
-                    changesTotals.insertions
-                      ? "text-diff-addition-foreground"
-                      : "text-muted-foreground"
-                  }
+                  role="group"
+                  aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
+                  className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
                 >
-                  +{formatDiffTotal(changesTotals.insertions)}
+                  <span
+                    aria-hidden="true"
+                    className={
+                      changesTotals.insertions
+                        ? "text-diff-addition-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    +{formatDiffTotal(changesTotals.insertions)}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={
+                      changesTotals.deletions
+                        ? "text-diff-deletion-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    -{formatDiffTotal(changesTotals.deletions)}
+                  </span>
                 </span>
-                <span
-                  aria-hidden="true"
-                  className={
-                    changesTotals.deletions
-                      ? "text-diff-deletion-foreground"
-                      : "text-muted-foreground"
-                  }
-                >
-                  −{formatDiffTotal(changesTotals.deletions)}
+              ) : gitStatusError ? null : (
+                <span className="ml-auto flex shrink-0 items-center gap-2 self-center ps-2">
+                  <Skeleton shape="pill" className="h-3 w-5" />
+                  <Skeleton shape="pill" className="h-3 w-5" />
+                  <span className="sr-only">
+                    <T>Loading totals</T>
+                  </span>
                 </span>
-              </span>
+              )}
             </span>
           </TooltipTrigger>
           {changesBreakdown && (changesTotals.insertions > 0 || changesTotals.deletions > 0) ? (
@@ -1833,6 +1889,7 @@ function CheckoutGitActionsControl({
               <ChangeBreakdownGrid
                 breakdown={changesBreakdown}
                 total={{ additions: changesTotals.insertions, deletions: changesTotals.deletions }}
+                formatCount={formatDiffCount}
               />
             </TooltipPopup>
           ) : null}
@@ -1856,12 +1913,14 @@ function CheckoutGitActionsControl({
             <DialogDescription>{messages(COMMIT_DIALOG_DESCRIPTION)}</DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            <div className="space-y-3 rounded-xl bg-muted p-3 text-sm">
+            <div className="space-y-3 rounded-xl bg-zinc-25 p-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
               <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
                 <span className="text-muted-foreground">
                   <T context="the folder Git actions run in">Folder</T>
                 </span>
-                <span className="min-w-0 truncate font-medium">{target?.name}</span>
+                <span dir="ltr" className="min-w-0 truncate font-medium">
+                  {target?.name}
+                </span>
                 <span className="text-muted-foreground">
                   <T context="git branch">Branch</T>
                 </span>
@@ -1941,44 +2000,57 @@ function CheckoutGitActionsControl({
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    <div className="h-44 rounded-lg bg-card shadow-card">
+                    <div className="h-44 rounded-lg bg-card ring-1 ring-black/5 dark:bg-white/[0.025] dark:ring-white/5">
                       <ScrollArea>
                         <div className="space-y-1 p-1">
                           {allFiles.map((file) => {
                             const isExcluded = excludedFiles.has(file.path);
+                            const toggleExcluded = () => {
+                              setExcludedFiles((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(file.path)) {
+                                  next.delete(file.path);
+                                } else {
+                                  next.add(file.path);
+                                }
+                                return next;
+                              });
+                            };
                             return (
                               <div
                                 key={file.path}
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1 font-mono hover:bg-accent/60"
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1 font-mono hover:bg-accent/50"
                               >
                                 {isEditingFiles && (
                                   <Checkbox
                                     aria-label={gt`Include ${{ path: file.path }}`}
-                                    checked={!excludedFiles.has(file.path)}
-                                    onCheckedChange={() => {
-                                      setExcludedFiles((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(file.path)) {
-                                          next.delete(file.path);
-                                        } else {
-                                          next.add(file.path);
-                                        }
-                                        return next;
-                                      });
-                                    }}
+                                    checked={!isExcluded}
+                                    onCheckedChange={toggleExcluded}
                                   />
                                 )}
                                 <button
                                   type="button"
                                   className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left enabled:cursor-pointer"
-                                  disabled={!canOperateThread || workingTreeRoot === null}
-                                  aria-label={gt`Open ${{ path: file.path }} in editor`}
+                                  disabled={
+                                    !isEditingFiles &&
+                                    (!canOperateThread || workingTreeRoot === null)
+                                  }
+                                  aria-label={
+                                    isEditingFiles
+                                      ? gt`Include ${{ path: file.path }}`
+                                      : gt`Open ${{ path: file.path }} in editor`
+                                  }
+                                  aria-pressed={isEditingFiles ? !isExcluded : undefined}
                                   aria-description={
                                     isExcluded
                                       ? undefined
                                       : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
                                   }
-                                  onClick={() => openChangedFileInEditor(file.path)}
+                                  onClick={() =>
+                                    isEditingFiles
+                                      ? toggleExcluded()
+                                      : openChangedFileInEditor(file.path)
+                                  }
                                 >
                                   <StartTruncatedPath
                                     path={file.path}
@@ -1991,12 +2063,12 @@ function CheckoutGitActionsControl({
                                       </span>
                                     ) : (
                                       <>
-                                        <span className="text-diff-addition-foreground">
-                                          +{formatDiffCount(file.insertions, locale)}
+                                        <span className="text-diff-addition">
+                                          +{formatDiffCount(file.insertions)}
                                         </span>
                                         <span className="text-muted-foreground"> / </span>
-                                        <span className="text-diff-deletion-foreground">
-                                          −{formatDiffCount(file.deletions, locale)}
+                                        <span className="text-diff-deletion">
+                                          -{formatDiffCount(file.deletions)}
                                         </span>
                                       </>
                                     )}
@@ -2013,15 +2085,15 @@ function CheckoutGitActionsControl({
                       aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
                       className="flex justify-end font-mono"
                     >
-                      <span aria-hidden="true" className="text-diff-addition-foreground">
-                        +{formatDiffCount(selectedInsertions, locale)}
+                      <span aria-hidden="true" className="text-diff-addition">
+                        +{formatDiffCount(selectedInsertions)}
                       </span>
                       <span aria-hidden="true" className="text-muted-foreground">
                         {" "}
                         /{" "}
                       </span>
-                      <span aria-hidden="true" className="text-diff-deletion-foreground">
-                        −{formatDiffCount(selectedDeletions, locale)}
+                      <span aria-hidden="true" className="text-diff-deletion">
+                        -{formatDiffCount(selectedDeletions)}
                       </span>
                     </div>
                   </div>
@@ -2033,7 +2105,6 @@ function CheckoutGitActionsControl({
                 <T>Commit message (optional)</T>
               </p>
               <Textarea
-                dir="auto"
                 value={dialogCommitMessage}
                 onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={gt`Leave empty to auto-generate`}
@@ -2081,7 +2152,7 @@ function CheckoutGitActionsControl({
           environmentId={activeEnvironmentId}
           threadRef={activeThreadRef}
           gitCwd={gitCwd}
-          offeredProviders={serverConfig?.settings.offeredSourceControlProviders}
+          offeredProviders={offeredSourceControlProviders}
         />
       ) : null}
 
@@ -2150,12 +2221,9 @@ export default function ThreadGitActionsControl({
   // Subscribed so a granted or revoked scope re-renders the control that reads it on demand.
   useEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope);
   const activeServerThreadShell = useQuietThreadShell(activeThreadRef);
+  const draftTarget = draftId ?? activeThreadRef;
   const activeDraftThread = useComposerDraftStore((store) =>
-    draftId
-      ? store.getDraftSession(draftId)
-      : activeThreadRef
-        ? store.getDraftThreadByRef(activeThreadRef)
-        : null,
+    draftTarget ? store.getDraftThread(draftTarget) : null,
   );
   const activeServerThreadProjection = useQuietThreadProjection(
     activeServerThreadShell !== null || activeDraftThread !== null ? null : activeThreadRef,
@@ -2163,7 +2231,6 @@ export default function ThreadGitActionsControl({
   const activeServerThread =
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
-  const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const changesBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, activeThreadRef),
   );
@@ -2203,17 +2270,29 @@ export default function ThreadGitActionsControl({
       return;
     }
 
-    if (!activeDraftThread || activeDraftThread.branch === branch) {
+    if (!draftTarget || !activeDraftThread || activeDraftThread.branch === branch) {
       return;
     }
 
-    setDraftThreadContext(draftId ?? activeThreadRef, {
+    const drafts = useComposerDraftStore.getState();
+    const draft = drafts.getDraftThread(draftTarget);
+    if (
+      !draft ||
+      draft.promotedTo ||
+      draft.environmentId !== activeDraftThread.environmentId ||
+      draft.projectId !== activeDraftThread.projectId ||
+      draft.envMode !== activeDraftThread.envMode ||
+      draft.worktreePath !== activeDraftThread.worktreePath ||
+      draft.branch !== activeDraftThread.branch
+    ) {
+      return;
+    }
+
+    drafts.setDraftThreadContext(draftTarget, {
       branch,
-      worktreePath: activeDraftThread.worktreePath,
       environmentSelection: manualSelection
         ? "manual"
-        : (activeDraftThread.environmentSelection ??
-          (activeDraftThread.branch ? "manual" : "auto")),
+        : (draft.environmentSelection ?? (draft.branch ? "manual" : "auto")),
     });
   };
   const persistLiveThreadBranch = useEffectEvent((branch: string | null) => {

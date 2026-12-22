@@ -1,9 +1,10 @@
+import { foldSearchText } from "@onicode/shared/path";
 import {
   buildBoringProjectFolderScopes,
   resolveProjectFolderNewThreadProject,
   toProjectFolderGroups,
   type HomeProjectScope,
-} from "../home/homeThreadList";
+} from "@onicode/client-runtime/state/home-project-scopes";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -14,10 +15,9 @@ import {
 } from "@onicode/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@onicode/contracts";
 import type { SnoozePresetSetting } from "@onicode/contracts/settings";
-import { useMessages } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -28,10 +28,10 @@ import {
   resolveThreadListSnoozePresetsByEnvironment,
   threadListInboxReturns,
   threadListLayoutTime,
+  threadListMinute,
   type ThreadListItem,
 } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
-import { useSystem24HourClock } from "./useMessageTimeFormatter";
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -50,18 +50,13 @@ export function useThreadListSnoozePresets(
   now: string,
 ) {
   const resolve = useMessages();
-  const locale = useFormattingLocale();
-  const is24Hour = useSystem24HourClock();
+  const locale = useLocale();
   const minute = threadListMinute(now);
   const presetsByEnvironment = useMemo(
-    () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale, is24Hour),
-    [settings, minute, resolve, locale, is24Hour],
+    () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale),
+    [settings, minute, resolve, locale],
   );
-  return { locale, is24Hour, presetsByEnvironment };
-}
-
-function threadListMinute(now: string) {
-  return `${now.slice(0, 16)}:00.000Z`;
+  return { locale, minute, presetsByEnvironment };
 }
 
 type LayoutInput = Parameters<typeof buildThreadListItems>[0];
@@ -178,7 +173,6 @@ export function useThreadList(input: {
   readonly projectTitleByKey?: LayoutInput["projectTitleByKey"];
   readonly environmentLabelById?: LayoutInput["environmentLabelById"];
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
@@ -369,7 +363,7 @@ export function useThreadList(input: {
         : new Set(
             input.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)),
           );
-    const searchQuery = input.searchQuery.trim().toLocaleLowerCase();
+    const searchQuery = foldSearchText(input.searchQuery.trim());
     return input.pendingTasks.filter(
       (pendingTask) =>
         (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
@@ -377,7 +371,7 @@ export function useThreadList(input: {
           scopedProjectKeys.has(
             scopedProjectKey(pendingTask.environmentId, pendingTask.projectId),
           )) &&
-        (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
+        (searchQuery.length === 0 || foldSearchText(pendingTask.title).includes(searchQuery)),
     );
   }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
   const visibleReorderMask = visibleReorderSupportMask(
@@ -405,7 +399,6 @@ export function useThreadList(input: {
       settledShelfExpanded: input.settledShelfExpanded,
       settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
       snoozeLabelNow: threadListMinute(input.now),
-      snoozeEnvironmentIds: input.snoozeEnvironmentIds,
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
       workingShelfEnabled: activeReorderDisabled,
@@ -422,7 +415,6 @@ export function useThreadList(input: {
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
     input.now,
-    input.snoozeEnvironmentIds,
     visibleReorderMask,
     activeReorderDisabled,
     input.queuedThreadKeys,

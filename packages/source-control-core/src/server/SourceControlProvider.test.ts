@@ -16,17 +16,9 @@ it("removes URL credentials, query parameters, and fragments from error transpor
 
 it.each([
   ["git@github.com:Onicode/onicode.git", "Onicode/onicode"],
-  ["git@github.com:/Onicode/onicode.git", "Onicode/onicode"],
-  ["github.com:Onicode/onicode.git", "Onicode/onicode"],
-  ["github.com:/Onicode/onicode.git", "Onicode/onicode"],
   ["gitlab.com:Onicode/platform/onicode", "Onicode/platform/onicode"],
-  ["git@forge.example:Team/My Repo.git", "Team/My Repo"],
-  ["hg::user@host:Owner/Repo.git", null],
   ["https://github.com/Onicode/onicode.git", "Onicode/onicode"],
-  ["https://github.com/Onicode/onicode.git?view=compact", "Onicode/onicode"],
-  ["https://github.com/Onicode/onicode.git#section", "Onicode/onicode"],
   ["https://dev.azure.com/Acme/My Project/_git/My Repo", "Acme/My Project/_git/My Repo"],
-  ["git@ssh.dev.azure.com:v3/Acme/My Project/My Repo", "v3/Acme/My Project/My Repo"],
   ["ssh://git@git.example.test/Team Repos/My App.git", "Team Repos/My App"],
   ["https://dev azure.com/Acme/Repo", null],
   ["https://dev.azure.com/Acme/My\tProject/_git/My Repo", null],

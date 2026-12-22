@@ -126,7 +126,6 @@ struct Capabilities {
     process_start_time: bool,
     process_tree: bool,
     process_identities: bool,
-    memory_pressure: bool,
     process_footprints: bool,
 }
 
@@ -521,7 +520,7 @@ struct Collector {
 impl Collector {
     fn new() -> Self {
         Self {
-            system: new_system(),
+            system: System::new(),
             sequence: 0,
             cpu_baseline_refreshed_at: None,
         }
@@ -645,7 +644,7 @@ impl Collector {
             .keys()
             .any(|pid| !keep.contains(pid))
         {
-            self.system = new_system();
+            self.system = System::new();
             let keep = keep.into_iter().collect::<Vec<_>>();
             self.system.refresh_processes_specifics(
                 ProcessesToUpdate::Some(&keep),
@@ -702,7 +701,7 @@ impl Collector {
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     fn process_table(&self) -> Vec<ProcessTableEntry> {
         // A separate System preserves snapshot CPU baselines.
-        let mut process_table_system = new_system();
+        let mut process_table_system = System::new();
         process_table_system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
@@ -755,7 +754,7 @@ impl Collector {
                 detail_pids.push(monitor_pid);
             }
             // Detail fields need no baseline. Drop command data and OS handles after each sample.
-            let mut details = new_system();
+            let mut details = System::new();
             details.refresh_processes_specifics(
                 ProcessesToUpdate::Some(&detail_pids),
                 true,
@@ -906,11 +905,6 @@ mod windows_processes {
 }
 
 // Keep CPU baselines separate. Even a metadata refresh resets Linux process times.
-// sysinfo only fails to create a System on platforms it does not support.
-fn new_system() -> System {
-    System::new().expect("sysinfo supports this platform")
-}
-
 fn process_discovery_refresh_kind() -> ProcessRefreshKind {
     if TWO_STAGE_PROCESS_REFRESH {
         ProcessRefreshKind::nothing().with_cpu().without_tasks()
@@ -1246,7 +1240,6 @@ fn main() -> io::Result<()> {
                 process_start_time: true,
                 process_tree: true,
                 process_identities: cfg!(target_os = "macos"),
-                memory_pressure: true,
                 process_footprints: cfg!(target_os = "macos"),
             },
         },
@@ -1929,7 +1922,7 @@ mod tests {
     #[test]
     fn linux_process_table_reports_own_process_like_sysinfo() {
         let collector = Collector::new();
-        let mut system = new_system();
+        let mut system = System::new();
         system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
@@ -1988,97 +1981,5 @@ mod tests {
             ),
             Some(deadline)
         );
-    }
-
-    fn next_u64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    #[test]
-    fn fuzz_parse_proc_stat_and_truncate_utf8_enforce_bounds_without_panicking() {
-        let mut seed = 0x2026_1204_u64;
-        let palette: &[u8] = b"0123456789() S R Z - \x00\xff\xc3\xa9\xf0\x9f\x9a\x80";
-
-        for _ in 0..512 {
-            let len = (next_u64(&mut seed) as usize) % 256;
-            let mut bytes = Vec::with_capacity(len);
-            for _ in 0..len {
-                let idx = (next_u64(&mut seed) as usize) % palette.len();
-                bytes.push(palette[idx]);
-            }
-            if let Some((name, _ppid)) = parse_proc_stat(&bytes) {
-                assert!(name.len() <= MAX_PROCESS_NAME_BYTES);
-                assert!(name.is_char_boundary(name.len()));
-            }
-        }
-
-        // Valid stat lines with adversarial nested parentheses and huge names must preserve ppid and cap bytes.
-        for extra_len in [0_usize, 1, 63, 64, 65, 200] {
-            let comm = format!("a) {} 🚀 (b", "é".repeat(extra_len));
-            let stat = format!("99 ({comm}) S 4242 99 99 0 -1");
-            let (name, ppid) = parse_proc_stat(stat.as_bytes()).expect("valid proc stat");
-            assert_eq!(ppid, 4242);
-            assert!(name.len() <= MAX_PROCESS_NAME_BYTES);
-            assert!(comm.starts_with(&name));
-        }
-
-        let utf8_sample = "aé🚀👨‍👩‍👧‍👦中";
-        for cap in 0..=utf8_sample.len() + 4 {
-            let truncated = truncate_utf8(utf8_sample.to_owned(), cap);
-            assert!(truncated.len() <= cap);
-            assert!(utf8_sample.starts_with(&truncated));
-        }
-    }
-
-    #[test]
-    fn fuzz_select_tracked_pids_terminates_on_cycles_and_respects_roots() {
-        let mut seed = 0xfeed_face_u64;
-
-        for _ in 0..256 {
-            let node_count = 1 + ((next_u64(&mut seed) as usize) % 16);
-            let mut rows = Vec::with_capacity(node_count);
-            for idx in 0..node_count {
-                let pid = (idx as u32) + 1;
-                let ppid = (next_u64(&mut seed) as u32) % (node_count as u32 + 1);
-                let start_time_ms = (next_u64(&mut seed) % 5) * 1_000;
-                rows.push((pid, ppid, start_time_ms));
-            }
-            let mut roots = HashSet::new();
-            let root_count = 1 + ((next_u64(&mut seed) as usize) % 4);
-            for _ in 0..root_count {
-                roots.insert(1 + ((next_u64(&mut seed) as u32) % (node_count as u32 + 2)));
-            }
-
-            let tracked = select_tracked_pids(&rows, &roots);
-            let present: HashSet<u32> = rows.iter().map(|(pid, _, _)| *pid).collect();
-            // Every existing root is tracked; no non-existent PID is ever tracked.
-            for root in &roots {
-                assert_eq!(tracked.contains(root), present.contains(root));
-            }
-            for pid in &tracked {
-                assert!(present.contains(pid));
-            }
-            // Monotonicity: no tracked non-root can have a strictly earlier start time than every tracked parent.
-            let min_root_start = roots
-                .iter()
-                .filter_map(|root| {
-                    rows.iter()
-                        .find(|(pid, _, _)| pid == root)
-                        .map(|(_, _, ts)| *ts)
-                })
-                .min();
-            if let Some(min_start) = min_root_start {
-                for (pid, _, ts) in &rows {
-                    if tracked.contains(pid) {
-                        assert!(*ts >= min_start);
-                    }
-                }
-            }
-        }
     }
 }

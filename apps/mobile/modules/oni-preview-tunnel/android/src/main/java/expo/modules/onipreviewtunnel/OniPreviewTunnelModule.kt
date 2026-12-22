@@ -16,14 +16,7 @@ class OniPreviewTunnelModule : Module() {
     }
 
     View(OniTunnelWebView::class) {
-      Events(
-        "onAccessRequest",
-        "onNavigationChange",
-        "onLoadError",
-        "onPageScroll",
-        "onAuthRequest",
-        "onAuthCancel"
-      )
+      Events("onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll")
 
       OnViewDestroys { view: OniTunnelWebView -> view.destroyWebView() }
 
@@ -34,15 +27,6 @@ class OniPreviewTunnelModule : Module() {
 
       AsyncFunction("loadUrl") { view: OniTunnelWebView, url: String ->
         view.post { view.loadUrl(url) }
-      }
-
-      AsyncFunction("resolveAuth") {
-          view: OniTunnelWebView,
-          requestId: String,
-          username: String?,
-          password: String?
-        ->
-        view.post { view.resolveAuth(requestId, username, password) }
       }
 
       AsyncFunction("goBack") { view: OniTunnelWebView -> view.goBack() }

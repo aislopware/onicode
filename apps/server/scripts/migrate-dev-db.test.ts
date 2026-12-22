@@ -8,7 +8,6 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../src/persistence/Migrations.ts";
-import { SEEDED_DEV_DATABASE_MARKER } from "@onicode/shared/devHome";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
 
@@ -173,39 +172,15 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
           created_at, updated_at, last_run_status, run_count)
         VALUES ('task-1', 'Nightly', 'Run it', 1, '{}', 'project-kept', '{}', '{}',
           'full-access', 'default', 'user', 'user', '2026-08-01', '2026-08-01', 'never', 0)`;
-      // Migration 84 drops auth_sessions.method; older fixtures still require it.
-      if (toMigrationInclusive !== undefined && toMigrationInclusive < 84) {
-        yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
-          VALUES ('session-1', 'user', '[]', 'pairing', '2026-08-01', '2027-08-01')`;
-      } else {
-        yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, issued_at, expires_at)
-          VALUES ('session-1', 'user', '[]', '2026-08-01', '2027-08-01')`;
-      }
-      if (toMigrationInclusive === undefined) {
-        yield* sql`INSERT INTO scheduled_task_webhook_replay_keys
-          (task_id, replay_key, delivery_id, expires_at)
-          VALUES ('task-1', 'replay-1', 'delivery-1', 1900000000000)`;
-        yield* sql`INSERT INTO scheduled_task_webhook_pending
-          (delivery_id, task_id, coalesce_key, due_at, task_json, request_json, delivery_ids_json)
-          VALUES ('delivery-1', 'task-1', 'key-1', 1900000000000, '{}', '{}', '[]')`;
-        yield* sql`INSERT INTO scheduled_task_webhook_deliveries
-          (delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes,
-            body_truncated, outcome, signature_verified, missing_fields_json)
-          VALUES ('delivery-1', 'task-1', '2026-08-01', 'POST', '', '{}', '{}', 2, 0, 'started', 0, '[]')`;
-        yield* sql`INSERT INTO workflow_hooks (hook_id, token) VALUES ('wf-inbound.push', 'secret')`;
-        yield* sql`INSERT INTO workflow_runs (run_id, workflow, version, engine_tag,
-          idempotency_key, title, status, started_at, updated_at, input_json)
-          VALUES ('run-1', 'inbound', 1, 'inbound/1', 'd1', 'Inbound', 'waiting', '2026-08-01',
-            '2026-08-01', '{}')`;
-        yield* insertPeerLink(sql);
-        yield* sql`INSERT INTO agent_instructions (scope_key, text, updated_at) VALUES
-          ('environment', 'Use pnpm.', '2026-08-01'),
-          ('project:project-kept', 'Kept rules.', '2026-08-01'),
-          ('project:project-deleted', 'Dropped rules.', '2026-08-01')`;
-        yield* sql`INSERT INTO task_folders
-          (root, real_root, project_id, project_root, anchor, project_path, project_is_worktree, created_at)
-          VALUES ('/real/task', '/real/task', 'project-kept', '/real/project', 'project', '/real/task/project', 0, '2026-08-01')`;
-      }
+      yield* sql`INSERT INTO scheduled_task_webhook_replay_keys
+        (task_id, replay_key, delivery_id, expires_at)
+        VALUES ('task-1', 'replay-1', 'delivery-1', 1900000000000)`;
+      yield* sql`INSERT INTO scheduled_task_webhook_pending
+        (delivery_id, task_id, coalesce_key, due_at, task_json, request_json, delivery_ids_json)
+        VALUES ('delivery-1', 'task-1', 'key-1', 1900000000000, '{}', '{}', '[]')`;
+      yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+        VALUES ('session-1', 'user', '[]', 'pairing', '2026-08-01', '2027-08-01')`;
+      if (toMigrationInclusive === undefined) yield* insertPeerLink(sql);
     }),
   );
   return databasePath;
@@ -226,8 +201,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       );
 
       assert.equal(result.databasePath, path.join(destDir, "userdata", "statev2.sqlite"));
-      // Copied threads keep their real worktree paths; the marker keeps cleanup off them.
-      assert.isTrue(yield* fs.exists(path.join(destDir, "userdata", SEEDED_DEV_DATABASE_MARKER)));
       const kept = yield* withDatabase(
         result.databasePath,
         Effect.gen(function* () {
@@ -249,25 +222,17 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             auth: number;
             tasks: number;
             webhooks: number;
-            workflowRuns: number;
             transfers: number;
             links: number;
-            taskFolders: number;
           }>`
             SELECT
               (SELECT COUNT(*) FROM auth_sessions) AS auth,
               (SELECT COUNT(*) FROM scheduled_tasks) AS tasks,
               (SELECT COUNT(*) FROM scheduled_task_webhook_replay_keys) +
-                (SELECT COUNT(*) FROM scheduled_task_webhook_pending) +
-                (SELECT COUNT(*) FROM scheduled_task_webhook_deliveries) +
-                (SELECT COUNT(*) FROM workflow_hooks) AS webhooks,
-              (SELECT COUNT(*) FROM workflow_runs) AS workflowRuns,
+                (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
               (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
-              (SELECT COUNT(*) FROM peer_environment_links) AS links,
-              (SELECT COUNT(*) FROM task_folders) AS taskFolders`;
-          const instructions = yield* sql<{ scope_key: string }>`
-            SELECT scope_key FROM agent_instructions ORDER BY scope_key`;
-          return { threads, events, sessions, pullRequest, project, leftovers, instructions };
+              (SELECT COUNT(*) FROM peer_environment_links) AS links`;
+          return { threads, events, sessions, pullRequest, project, leftovers };
         }),
       );
       assert.deepStrictEqual(
@@ -311,15 +276,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         auth: 0,
         tasks: 0,
         webhooks: 0,
-        workflowRuns: 0,
         transfers: 0,
         links: 0,
-        taskFolders: 0,
       });
-      assert.deepStrictEqual(
-        kept.instructions.map((row) => row.scope_key),
-        ["environment", "project:project-kept"],
-      );
     }),
   );
 
@@ -367,16 +326,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { sharedHome: sourceDir },
       ).pipe(Effect.flip);
       assert.equal(error._tag, "MigrateDevDbSharedHomeError");
-
-      // A home whose userdata links to the shared userdata is the shared home too.
-      const path = yield* Path.Path;
-      const linkedHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-linked-" });
-      yield* fs.symlink(path.join(sourceDir, "userdata"), path.join(linkedHome, "userdata"));
-      const linked = yield* runMigrateDevDb(
-        { baseDir: linkedHome, source, projects: 5, threadsPerProject: 10 },
-        { sharedHome: sourceDir },
-      ).pipe(Effect.flip);
-      assert.equal(linked._tag, "MigrateDevDbSharedHomeError");
     }),
   );
 });

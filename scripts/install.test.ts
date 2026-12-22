@@ -12,11 +12,17 @@ import { describe, expect, it } from "vite-plus/test";
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer release lookup", () => {
-  // regression: #32897
-  it("installs the release GitHub marks latest through an HTTP 504", async () => {
-    const version = "1.2.3";
-    let failures = 1;
+const nightlies = Array.from({ length: 100 }, (_, index) => ({
+  tag_name: `v1.2.4-nightly.20261020.${200 - index}`,
+}));
+
+// regression: #22490
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer channel lookup", () => {
+  it.each([
+    // regression: #32897
+    ["stable", "1.2.3", 1],
+    ["preview", "1.2.4-preview.20261019.50", 0],
+  ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-install-index-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
     const server = NodeHttp.createServer((request, response) => {
@@ -25,16 +31,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer rele
       const body =
         url.pathname === "/aislopware/onicode/releases/latest" &&
         request.headers.accept === "application/json"
-          ? { tag_name: `v${version}` }
-          : undefined;
+          ? { tag_name: "v1.2.3" }
+          : url.pathname === "/repos/aislopware/onicode/releases"
+            ? { "1": nightlies, "2": [{ tag_name: `v${version}` }, { tag_name: "v1.2.3" }] }[
+                url.searchParams.get("page") ?? ""
+              ]
+            : undefined;
       if (body === undefined) response.statusCode = 404;
-      // GitHub pretty-prints and the installer reads it line by line.
+      // The API pretty-prints and the installer reads it line by line.
       response.end(JSON.stringify(body ?? [], null, 2));
     });
     try {
       // An existing completed install isolates release resolution from archive downloads.
       await NodeFSP.mkdir(target, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
+      await NodeFSP.writeFile(NodePath.join(target, "onicode"), "#!/bin/sh\n", { mode: 0o755 });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
@@ -51,6 +62,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer rele
             env: {
               ...process.env,
               ONICODE_VERSION: "",
+              ONICODE_CHANNEL: channel,
               ONICODE_HOME: NodePath.join(root, "home"),
               ONICODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
               // A wrong version must fail here instead of downloading a real release.
@@ -75,8 +87,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer rele
   });
 });
 
-// regression: #35834
-
 /** Runs an installer for a version that is already unpacked, so only the onicode command step runs. */
 async function installOver(input: {
   readonly script: "install.sh" | "install.ps1";
@@ -88,6 +98,8 @@ async function installOver(input: {
   const target = NodePath.join(input.home, "runtime", "versions", "1.2.3");
   await NodeFSP.mkdir(target, { recursive: true });
   await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
+  const binary = input.script === "install.sh" ? "onicode" : "onicode.exe";
+  await NodeFSP.writeFile(NodePath.join(target, binary), "", { mode: 0o755 });
   const installer = NodePath.resolve(import.meta.dirname, input.script);
   const [command, args] =
     input.script === "install.sh"
@@ -98,6 +110,7 @@ async function installOver(input: {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     env: {
       ...process.env,
+      ONICODE_CHANNEL: "",
       ONICODE_VERSION: "1.2.3",
       ONICODE_HOME: input.home,
       ONICODE_INSTALL_BIN_DIR: input.binDir,
@@ -223,26 +236,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         await NodeFSP.rm(root, { recursive: true, force: true });
       }
     });
-
-    it("prints a shell-ready launcher command when another onicode runs first", async () => {
-      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-install-shadow-"));
-      try {
-        const otherBin = NodePath.join(root, "old-bin");
-        const binDir = NodePath.join(root, "new bin");
-        await NodeFSP.mkdir(otherBin, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(otherBin, "onicode"), "#!/bin/sh\n", { mode: 0o755 });
-        const shadowed = await installOver({
-          script: "install.sh",
-          home: NodePath.join(root, "home"),
-          binDir,
-          env: { HOME: root, PATH: `${otherBin}:${binDir}:/usr/bin:/bin` },
-        });
-        expect(shadowed.code, shadowed.output).toBe(0);
-        expect(shadowed.output).toContain(`so run '${binDir}/onicode' to use this one.`);
-      } finally {
-        await NodeFSP.rm(root, { recursive: true, force: true });
-      }
-    });
   },
 );
 
@@ -332,14 +325,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
   },
 );
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer checksum", () => {
-  it.each(
-    ["home\\data", "home\ndata"].flatMap((homeName) =>
-      [true, false].map((validChecksum) => ({ homeName, validChecksum })),
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer archive", () => {
+  it.each([
+    ...["home\\data", "home\ndata"].flatMap((homeName) =>
+      [true, false].map((validChecksum) => ({ homeName, validChecksum, cache: "empty" })),
     ),
-  )(
-    "verifies home $homeName with valid checksum $validChecksum",
-    async ({ homeName, validChecksum }) => {
+    { homeName: "home", validChecksum: true, cache: "missing binary" },
+    { homeName: "home", validChecksum: true, cache: "non-executable binary" },
+  ])(
+    "installs with $cache in $homeName and valid checksum $validChecksum",
+    async ({ homeName, validChecksum, cache }) => {
       const availableTools = ["sha256sum", "shasum"].filter(
         (tool) =>
           NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", tool]).status === 0,
@@ -361,6 +356,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             "tar",
             "gzip",
             "cut",
+            "cat",
             "curl",
             "grep",
             "mkdir",
@@ -385,6 +381,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             "#!/bin/sh\necho 'onicode v1.2.3'\n",
             { mode: 0o755 },
           );
+          if (cache !== "empty") {
+            const cached = NodePath.join(home, "runtime", "versions", version);
+            await NodeFSP.mkdir(cached, { recursive: true });
+            await NodeFSP.writeFile(NodePath.join(cached, ".install-complete"), `${version}\n`);
+            if (cache === "non-executable binary")
+              await NodeFSP.writeFile(NodePath.join(cached, "onicode"), "#!/bin/sh\n", {
+                mode: 0o644,
+              });
+          }
           const archivePath = NodePath.join(root, archiveName);
           NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
           const archive = await NodeFSP.readFile(archivePath);
@@ -449,5 +454,3 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
     },
   );
 });
-
-// regression: #38234

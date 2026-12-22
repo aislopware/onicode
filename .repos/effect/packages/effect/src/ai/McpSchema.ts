@@ -2774,14 +2774,6 @@ export class UntitledSingleSelectEnum extends Schema.Class<UntitledSingleSelectE
   default: optional(Schema.String)
 }) {}
 
-const ElicitationEnumOption = Schema.StructWithRest(
-  Schema.Struct({
-    const: Schema.String,
-    title: Schema.String
-  }),
-  [UnknownObject]
-)
-
 /**
  * Schema for a titled single-select field in an MCP elicitation form.
  *
@@ -2795,7 +2787,10 @@ export class TitledSingleSelectEnum extends Schema.Class<TitledSingleSelectEnum>
   type: Schema.tag("string"),
   title: optional(Schema.String),
   description: optional(Schema.String),
-  oneOf: Schema.Array(ElicitationEnumOption),
+  oneOf: Schema.Array(Schema.Struct({
+    const: Schema.String,
+    title: Schema.String
+  })),
   default: optional(Schema.String)
 }) {}
 
@@ -2858,7 +2853,10 @@ export class TitledMultiSelectEnum extends Schema.Class<TitledMultiSelectEnum>(
   minItems: optional(Schema.Int),
   maxItems: optional(Schema.Int),
   items: Schema.Struct({
-    anyOf: Schema.Array(ElicitationEnumOption)
+    anyOf: Schema.Array(Schema.Struct({
+      const: Schema.String,
+      title: Schema.String
+    }))
   }),
   default: optional(Schema.Array(Schema.String))
 }) {}

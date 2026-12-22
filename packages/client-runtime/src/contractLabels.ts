@@ -4,7 +4,6 @@
  */
 import {
   type BrowserImportFailureReason,
-  formatGitLfsDownloadSize,
   isRuntimeModeAbove,
   managedCapabilityDenial as contractsManagedCapabilityDenial,
   managedUpdatesDenial as contractsManagedUpdatesDenial,
@@ -19,7 +18,8 @@ import {
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@onicode/contracts";
 import type { IdleCompactionMode } from "@onicode/contracts/settings";
-import { mSource, msg, type M, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
 const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {
@@ -63,22 +63,13 @@ export function projectCloneStageLabel(stage: ProjectCloneStage, resolve: M = mS
 
 /** @public */
 export function projectCloneProgressSummary(
-  snapshot: Pick<
-    ProjectCloneSnapshot,
-    "stage" | "percent" | "detail" | "stalled" | "lfsDownloadBytes"
-  >,
+  snapshot: Pick<ProjectCloneSnapshot, "stage" | "percent" | "detail" | "stalled">,
   resolve: M = mSource,
 ): string {
   const parts = [projectCloneStageLabel(snapshot.stage, resolve)];
   if (snapshot.percent !== null) parts.push(`${snapshot.percent}%`);
   // The detail carries git's last transfer speed, which a stall makes a lie.
   if (snapshot.stalled) parts.push(resolve(msg({ context: "git clone progress" })`Stalled`));
-  else if (typeof snapshot.lfsDownloadBytes === "number")
-    parts.push(
-      resolve(
-        msg`Downloading Git LFS objects: ${{ size: formatGitLfsDownloadSize(snapshot.lfsDownloadBytes) }} in progress`,
-      ),
-    );
   else if (snapshot.detail) parts.push(snapshot.detail);
   return parts.join(" · ");
 }
@@ -86,6 +77,13 @@ export function projectCloneProgressSummary(
 /** @public */
 export function managedUpdatesMessage(organization: string, resolve: M = mSource): string {
   return resolve(msg`${{ organization }} manages Onicode updates.`);
+}
+
+/** @public */
+export function managedNightlyDeniedMessage(organization: string, resolve: M = mSource): string {
+  return resolve(
+    msg`${{ organization }} manages Onicode updates. Only stable releases can be installed.`,
+  );
 }
 
 /** @public */
@@ -151,11 +149,11 @@ export function providerRuntimeModeLimitMessage(
 
 export type ManagedCapability =
   | "remoteClients"
+  | "connect"
+  | "webhookTasks"
   | "browserCookieImport"
   | "previewTunnel"
-  | "webhookTasks"
-  | "worktreeLayoutCommands"
-  | "linkedEnvironments";
+  | "worktreeLayoutCommands";
 
 function managedCapabilityDeniedMessage(
   organization: string,
@@ -167,10 +165,12 @@ function managedCapabilityDeniedMessage(
       return resolve(
         msg`${{ organization }}'s policy does not allow connecting from other devices.`,
       );
-    case "browserCookieImport":
-      return resolve(msg`${{ organization }}'s policy does not allow importing browser cookies.`);
+    case "connect":
+      return resolve(msg`${{ organization }}'s policy does not allow T3 Connect.`);
     case "webhookTasks":
       return resolve(msg`${{ organization }}'s policy does not allow webhook tasks.`);
+    case "browserCookieImport":
+      return resolve(msg`${{ organization }}'s policy does not allow importing browser cookies.`);
     case "previewTunnel":
       return resolve(
         msg`${{ organization }}'s policy does not allow opening this machine's local servers on other devices.`,
@@ -179,8 +179,6 @@ function managedCapabilityDeniedMessage(
       return resolve(
         msg`${{ organization }}'s policy does not allow project worktree layout commands.`,
       );
-    case "linkedEnvironments":
-      return resolve(msg`${{ organization }}'s policy does not allow linked environments.`);
   }
 }
 

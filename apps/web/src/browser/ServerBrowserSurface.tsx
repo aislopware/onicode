@@ -5,7 +5,6 @@ import {
   previewStreamModifiers,
   type PreviewStreamClient,
   type PreviewStreamControl,
-  type PreviewFramePainter,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
   uploadPreviewStreamFiles,
@@ -35,9 +34,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
-import { BotIcon, EyeIcon, MousePointer2Icon, UsersIcon } from "~/icons";
-import { msg, T, useGT, useMessages, type M, getMessages } from "gt-react";
+import { type M, getMessages, msg, T, useGT, useMessages } from "gt-react";
 
 import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
 import { CommandBlock } from "~/components/CommandBlock";
@@ -45,14 +42,12 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -99,12 +94,6 @@ interface PagePoint {
   readonly x: number;
   readonly y: number;
   readonly scale: number;
-}
-
-/** What one stream connection has shown. A new connection starts from nothing. */
-interface StreamConnection {
-  viewport: PreviewStreamViewport | null;
-  painted: boolean;
 }
 
 interface TouchGesture {
@@ -204,104 +193,13 @@ function offerDownload(download: PreviewStreamDownload, m: M) {
   });
 }
 
-/**
- * Who drives the page, and the way to take or give back control. In an icon row it is one toggle;
- * floating over the page it names its action, and shrinks to its icon while you drive so it stays
- * out of the page's way.
- */
-function StreamControl(props: {
-  readonly control: PreviewStreamControl;
-  readonly label: string;
-  readonly onToggle: () => void;
-  readonly floating?: boolean;
-}) {
-  const gt = useGT();
-  const { control, label } = props;
-  const you = control.controller === "you";
-  const locked = !control.canOperate || control.controller === "another-viewer";
-  const Icon =
-    control.controller === "another-viewer"
-      ? UsersIcon
-      : !control.canOperate
-        ? EyeIcon
-        : control.controller === "agent"
-          ? BotIcon
-          : MousePointer2Icon;
-  const action = you ? gt`Release control` : gt`Take control`;
-
-  if (props.floating) {
-    return (
-      <div
-        data-stream-control
-        className="group/control pointer-events-auto flex h-7 items-center rounded-lg bg-popover p-0.5 text-xs shadow-raised"
-      >
-        {locked ? (
-          <span className="flex items-center gap-1.5 px-1.5 text-muted-foreground">
-            <Icon aria-hidden="true" className="size-3.5" />
-            {label}
-          </span>
-        ) : (
-          <Button
-            variant="ghost"
-            size="xs"
-            aria-label={action}
-            aria-pressed={you}
-            onClick={props.onToggle}
-          >
-            <Icon aria-hidden="true" className={cn(you && "text-primary")} />
-            <span
-              className={cn(
-                you && "hidden group-focus-within/control:inline group-hover/control:inline",
-              )}
-            >
-              {action}
-            </span>
-          </Button>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          locked ? (
-            <span
-              role="img"
-              aria-label={label}
-              className="flex size-6 shrink-0 items-center justify-center text-muted-foreground"
-            />
-          ) : (
-            <Button
-              variant={you ? "secondary" : "ghost"}
-              size="icon-xs"
-              type="button"
-              aria-label={action}
-              aria-pressed={you}
-              onClick={props.onToggle}
-            />
-          )
-        }
-      >
-        <Icon aria-hidden="true" className={cn(locked ? "size-3.5" : you && "text-primary")} />
-      </TooltipTrigger>
-      <TooltipPopup>{locked ? label : `${label} · ${action}`}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
 export function ServerBrowserSurface(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
   readonly tabId: string;
   readonly visible: boolean;
   readonly followSize?: boolean;
-  /**
-   * An icon row that takes the control toggle, or null until that row mounts. Without one the
-   * control floats over the page.
-   */
-  readonly controlSlot?: HTMLElement | null;
+  readonly controlPosition?: "top" | "bottom";
   readonly onFirstFrame?: () => void;
   readonly onNoFrames?: () => void;
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
@@ -317,7 +215,7 @@ export function ServerBrowserSurface(props: {
     tabId,
     visible,
     followSize = true,
-    controlSlot,
+    controlPosition = "top",
     onFirstFrame,
     onNoFrames,
     onViewport,
@@ -333,8 +231,9 @@ export function ServerBrowserSurface(props: {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
   const clientRef = useRef<PreviewStreamClient | null>(null);
-  const connectionRef = useRef<StreamConnection>({ viewport: null, painted: false });
+  const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
+  const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
   // Persists across reconnects so an open dialog keeps its draft only for the same instance.
   const dialogIdentityRef = useRef<DialogIdentity | null>(null);
@@ -397,16 +296,15 @@ export function ServerBrowserSurface(props: {
     offerDownload(download, resolve),
   );
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
-  const noFrames = useEffectEvent(() => onNoFrames?.());
-  const [frames, setFrames] = useState<"waiting" | "painted" | "stalled">("waiting");
+  const [framesStalled, setFramesStalled] = useState(false);
   const syncNoFrameTimer = useEffectEvent((paused: boolean) => {
     if (noFrameTimerRef.current !== null) clearTimeout(noFrameTimerRef.current);
     noFrameTimerRef.current = null;
-    if (paused || !connectedRef.current || connectionRef.current.painted) return;
+    if (paused || !connectedRef.current || hasFrameRef.current) return;
     noFrameTimerRef.current = setTimeout(() => {
       noFrameTimerRef.current = null;
-      setFrames("stalled");
-      noFrames();
+      setFramesStalled(true);
+      onNoFrames?.();
     }, NO_FRAME_TIMEOUT_MS);
   });
   const viewportChanged = useEffectEvent((viewport: PreviewStreamViewport) =>
@@ -506,8 +404,9 @@ export function ServerBrowserSurface(props: {
 
   const pagePoint = (clientX: number, clientY: number, clamp: boolean): PagePoint | null => {
     const canvas = canvasRef.current;
-    const { viewport, painted } = connectionRef.current;
-    if (!canvas || !viewport || !painted || controlRef.current?.controller !== "you") return null;
+    const viewport = viewportRef.current;
+    if (!canvas || !viewport || !hasFrameRef.current || controlRef.current?.controller !== "you")
+      return null;
     const rect = canvas.getBoundingClientRect();
     const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
     const width = canvas.width * fit;
@@ -554,7 +453,7 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
-      canvas: () => (!pdfUrl && connectionRef.current.painted ? canvasRef.current : null),
+      canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
     }),
     [pdfUrl, send],
   );
@@ -629,22 +528,13 @@ export function ServerBrowserSurface(props: {
     )
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let painter: PreviewFramePainter | null = null;
-    // The canvas keeps the last connection's pixels and its decodes may still land; only a frame
-    // from this connection shows the page.
-    const startConnection = () => {
-      painter?.stop();
-      const connection: StreamConnection = { viewport: null, painted: false };
-      connectionRef.current = connection;
-      painter = createPreviewFramePainter(canvas, () => {
-        if (connection.painted) return;
-        connection.painted = true;
-        syncNoFrameTimer(true);
-        setFrames("painted");
-        firstFrame();
-      });
-    };
-    startConnection();
+    const painter = createPreviewFramePainter(canvas, () => {
+      if (hasFrameRef.current) return;
+      hasFrameRef.current = true;
+      syncNoFrameTimer(true);
+      setFramesStalled(false);
+      firstFrame();
+    });
     const client = createPreviewStreamClient(
       {
         access,
@@ -657,7 +547,7 @@ export function ServerBrowserSurface(props: {
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
-          painter?.paint(jpeg);
+          painter.paint(jpeg);
         },
         onProbe: (result) => {
           if (controlRef.current?.controller !== "you") return;
@@ -672,11 +562,7 @@ export function ServerBrowserSurface(props: {
           else inputRef.current?.blur();
         },
         onPointer: (pointer) => {
-          const placed = placeAgentCursor(
-            pointer,
-            canvasRef.current,
-            connectionRef.current.viewport,
-          );
+          const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
           if (placed) setAgentCursor(placed);
         },
         onClipboard: (text) => void copyPageText(text),
@@ -685,7 +571,7 @@ export function ServerBrowserSurface(props: {
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,
         onViewport: (viewport) => {
-          connectionRef.current.viewport = viewport;
+          viewportRef.current = viewport;
           viewportChanged(viewport);
         },
         onControl: (next) => {
@@ -723,12 +609,7 @@ export function ServerBrowserSurface(props: {
           }
         },
         onConnectedChange: (connected) => {
-          syncNoFrameTimer(true);
           connectedRef.current = connected;
-          startConnection();
-          setAgentCursor(null);
-          // An alert stays over the old pixels until this connection paints.
-          setFrames((current) => (current === "stalled" ? current : "waiting"));
           if (connected) {
             syncNoFrameTimer(getDocumentHidden());
             return;
@@ -758,14 +639,12 @@ export function ServerBrowserSurface(props: {
     );
     clientRef.current = client;
     return () => {
-      painter?.stop();
+      painter.stop();
       connectedRef.current = false;
       syncNoFrameTimer(true);
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
-      connectionRef.current = { viewport: null, painted: false };
-      setAgentCursor(null);
       controlRef.current = null;
       setControl(null);
       controlChanged(null);
@@ -808,7 +687,7 @@ export function ServerBrowserSurface(props: {
         event.deltaMode === WheelEvent.DOM_DELTA_LINE
           ? WHEEL_LINE_PX
           : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-            ? (connectionRef.current.viewport?.height ?? 0)
+            ? (viewportRef.current?.height ?? 0)
             : 1;
       queueWheel(point, event.deltaX * unit, event.deltaY * unit, previewStreamModifiers(event));
     };
@@ -1001,7 +880,8 @@ export function ServerBrowserSurface(props: {
     if (controlRef.current?.controller !== "you") return;
     keySentRef.current = false;
     if (
-      isImeKeyDown(event.nativeEvent) ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
       event.key === "Process" ||
       event.key === "Unidentified"
     ) {
@@ -1079,43 +959,35 @@ export function ServerBrowserSurface(props: {
     resetInput(textarea);
   };
 
-  const controlLabel = previewStreamControlLabel(control, resolve);
-  const toggleControl = () =>
-    send({ type: control?.controller === "you" ? "releaseControl" : "takeControl" });
-
   return (
     <div
       className={cn("relative flex flex-col overflow-hidden", className)}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >
-      {control && controlSlot
-        ? createPortal(
-            <StreamControl control={control} label={controlLabel} onToggle={toggleControl} />,
-            controlSlot,
-          )
-        : null}
-      <div className="relative min-h-0 flex-1">
-        <span
-          role="status"
-          className={
-            control
-              ? "sr-only"
-              : "pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-xs text-muted-foreground"
-          }
-        >
-          {controlLabel}
+      <div
+        className={cn(
+          "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
+          controlPosition === "bottom" ? "order-last border-t" : "border-b",
+        )}
+      >
+        <span role="status" className="text-xs text-muted-foreground">
+          {previewStreamControlLabel(control, resolve)}
         </span>
-        {control && controlSlot === undefined ? (
-          <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex">
-            <StreamControl
-              control={control}
-              label={controlLabel}
-              onToggle={toggleControl}
-              floating
-            />
-          </div>
+        {control?.canOperate ? (
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={control.controller === "another-viewer"}
+            onClick={() =>
+              send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
+            }
+          >
+            {control.controller === "you" ? <T>Release control</T> : <T>Take control</T>}
+          </Button>
         ) : null}
+      </div>
+      <div className="relative min-h-0 flex-1">
         {pdfUrl ? (
           <embed
             src={pdfUrl}
@@ -1149,7 +1021,7 @@ export function ServerBrowserSurface(props: {
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
-          disabled={pdfUrl !== null || control?.controller !== "you" || frames !== "painted"}
+          disabled={pdfUrl !== null || control?.controller !== "you"}
           defaultValue={INPUT_SENTINEL}
           onFocus={(event) => resetInput(event.currentTarget)}
           onBlur={releaseHeldKeys}
@@ -1173,9 +1045,7 @@ export function ServerBrowserSurface(props: {
         {selectMenu && control?.controller === "you" ? (
           <Menu open modal={false} onOpenChange={(open) => !open && setSelectMenu(null)}>
             <MenuPopup
-              anchor={() =>
-                selectMenuAnchor(selectMenu, canvasRef.current, connectionRef.current.viewport)
-              }
+              anchor={() => selectMenuAnchor(selectMenu, canvasRef.current, viewportRef.current)}
               align="start"
               sideOffset={0}
               finalFocus={inputRef}
@@ -1204,7 +1074,7 @@ export function ServerBrowserSurface(props: {
             </MenuPopup>
           </Menu>
         ) : null}
-        {visible && frames === "stalled" && !pdfUrl && control?.dialog?.type !== "auth" ? (
+        {visible && framesStalled && !pdfUrl && control?.dialog?.type !== "auth" ? (
           <div className="absolute inset-0 flex items-center justify-center bg-background p-4 text-center">
             <p role="alert" className="max-w-sm text-sm text-muted-foreground">
               <T>
@@ -1216,7 +1086,7 @@ export function ServerBrowserSurface(props: {
         ) : null}
         {fileChooser && control?.controller === "you" ? (
           <div
-            className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-popup dark:shadow-popup-dark"
+            className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
             role="dialog"
             aria-label={gt`Choose files for the page`}
           >
@@ -1260,7 +1130,7 @@ export function ServerBrowserSurface(props: {
         ) : null}
         {control?.dialog ? (
           <div
-            className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-popup dark:shadow-popup-dark"
+            className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
             role="dialog"
             aria-label={gt`Browser dialog`}
           >

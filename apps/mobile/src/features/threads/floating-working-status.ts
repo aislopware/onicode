@@ -45,9 +45,13 @@ export function connectionRetryLabel(
   input: {
     readonly connectionError: string | null;
     readonly connectionState: EnvironmentConnectionPhase;
+    readonly connectionAwaitingApproval?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): string | null {
+  if (input.connectionState === "reconnecting" && input.connectionAwaitingApproval) {
+    return resolve(msg("Awaiting device approval"));
+  }
   if (input.connectionState !== "connecting" && input.connectionState !== "reconnecting") {
     return null;
   }
@@ -76,7 +80,7 @@ export function connectionFloatingStatus(
     case "offline":
       return unavailable(resolve(msg("You are offline")));
     case "unsupported":
-      return unavailable(resolve(msg("Version mismatch")));
+      return unavailable(resolve(msg("Client not supported")));
     case "error":
       return unavailable(
         input.connectionError

@@ -24,7 +24,8 @@ export interface ProfileReport {
 /** Server-browser environments this client may operate, keyed by live RPC session generation. */
 const reportTargetsAtom = Atom.make((get) => {
   const targets = new Map<EnvironmentId, number>();
-  for (const [environmentId] of get(environmentPresentations.serverConfigsAtom)) {
+  for (const [environmentId, config] of get(environmentPresentations.serverConfigsAtom)) {
+    if (!config.environment.capabilities.serverBrowser) continue;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (!sessionHasScope(session, AuthPreviewOperateScope)) continue;
     const sessionGeneration = get(environmentCatalog.sessionGenerationAtom(environmentId));
@@ -56,8 +57,7 @@ export function startBrowserProfileReporting(): () => void {
         appAtomRegistry,
         previewEnvironment.reportProfiles,
         { environmentId, input: reportInput },
-        // Pushed on every settings change; a server without it answers with a defect.
-        { reportFailure: false, reportDefect: false },
+        { reportFailure: false },
       ),
     );
   };
@@ -138,8 +138,25 @@ export function dispatchDueProfileReports(
 
 function sameReportInput(left: ProfileReport, right: ProfileReport): boolean {
   return (
-    left.profiles === right.profiles &&
+    sameBrowserProfiles(left.profiles, right.profiles) &&
     left.defaultProfileId === right.defaultProfileId &&
     left.recordingFrameRate === right.recordingFrameRate
   );
+}
+
+function sameBrowserProfiles(
+  left: ProfileReport["profiles"],
+  right: ProfileReport["profiles"],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  return left.every((profile, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      profile.id === other.id &&
+      profile.name === other.name &&
+      profile.kind === other.kind
+    );
+  });
 }

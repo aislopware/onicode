@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { T, part, plural, useGT, Var, useMessages } from "gt-react-native";
+import { useMessages, T, useGT, Var, part, plural } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -22,7 +22,7 @@ import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
-import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -48,9 +48,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
-import { canRemoveProviderInstance, managedAcpAgentIdForRemoval } from "./provider-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { ConnectionFormField } from "../connection/ConnectionFormField";
 
 export type SettingsProviderAccountsRouteParams = {
   readonly environmentId?: EnvironmentId;
@@ -62,7 +60,7 @@ export function SettingsProviderAccountsRouteScreen({
 }: StaticScreenProps<SettingsProviderAccountsRouteParams | undefined>) {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
+  const { availableTargets, selectedTargets, configPending } = useSettingsEnvironmentFilter();
   const pinnedEnvironmentId = route.params?.environmentId;
   const focusedInstanceId = route.params?.instanceId;
   const visibleTargets =
@@ -80,12 +78,13 @@ export function SettingsProviderAccountsRouteScreen({
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {visibleTargets.length === 0 ? (
           <Text className="text-foreground-muted">
-            <T>Select a connected environment.</T>
+            {configPending ? <T>Loading…</T> : <T>Select a connected environment.</T>}
           </Text>
         ) : (
           visibleTargets.map((environment) => {
@@ -228,7 +227,6 @@ function EnvironmentProviders({
     (provider) => provider.driver === CLAUDE_DRIVER && provider.managedPool !== undefined,
   );
   const antigravityAccounts = providers.filter((provider) => provider.driver === "antigravity");
-  const hasMultipleAntigravityInstances = antigravityAccounts.length > 1;
   const canAddGoogleAccount =
     antigravityAccounts.some((provider) => provider.installed) &&
     isManagedDriverAllowed(
@@ -247,12 +245,11 @@ function EnvironmentProviders({
           environment={environment}
           provider={provider}
           divider={index > 0}
-          hasMultipleAntigravityInstances={hasMultipleAntigravityInstances}
         />
       ))}
       {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
-          <T>Configure a provider with in-app sign-in in desktop Settings.</T>
+          <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
       ) : null}
       {claudeAccounts.map((provider, index) => (
@@ -471,12 +468,10 @@ function ProviderAccount({
   environment,
   provider,
   divider,
-  hasMultipleAntigravityInstances,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly divider: boolean;
-  readonly hasMultipleAntigravityInstances: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -491,21 +486,9 @@ function ProviderAccount({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
-  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
-  const uninstallAcpRegistryManagedBinary = useAtomCommand(
-    serverEnvironment.uninstallAcpRegistryManagedBinary,
-    options,
-  );
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
-  const configuredInstance = environment.serverConfig.settings.providerInstances[instanceId];
-  const canRemoveInstance = canRemoveProviderInstance({
-    instanceId,
-    driver: provider.driver,
-    providerInstances: environment.serverConfig.settings.providerInstances,
-    managedPolicy: environment.serverConfig.managedPolicy,
-  });
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
@@ -569,8 +552,11 @@ function ProviderAccount({
   function field(name: string, label: string, secret: boolean) {
     const oneTimeCode = name === "callback" && callbackIsCode;
     return (
-      <ConnectionFormField
-        label={label}
+      <TextInput
+        accessibilityLabel={label}
+        className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+        placeholderTextColorClassName="accent-foreground-muted"
+        placeholder={label}
         secureTextEntry={secret}
         autoComplete={oneTimeCode ? "off" : undefined}
         textContentType={oneTimeCode ? "none" : undefined}
@@ -603,30 +589,22 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
-  const needsKeyringIsolation =
-    signedIn &&
-    !active &&
-    provider.driver === "antigravity" &&
-    provider.auth.usesSharedKeyring === true &&
-    hasMultipleAntigravityInstances;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? gt`Turned off`
-        : needsKeyringIsolation
-          ? gt`Sign in again to isolate this account from other Google accounts.`
-          : signedIn
-            ? gt`Signed in`
-            : isDiscovering
-              ? gt`Discovering sign-in methods…`
-              : needsExternalSetup
-                ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-                : !provider.installed
-                  ? gt`Not installed`
-                  : usesCredentials
-                    ? gt`Connect to load models`
-                    : gt`Not signed in`;
+        : signedIn
+          ? gt`Signed in`
+          : isDiscovering
+            ? gt`Discovering sign-in methods…`
+            : needsExternalSetup
+              ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+              : !provider.installed
+                ? gt`Not installed`
+                : usesCredentials
+                  ? gt`Connect to load models`
+                  : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -666,50 +644,8 @@ function ProviderAccount({
       ],
     );
   }
-  function removeInstance() {
-    Dialog.alert(
-      gt`Remove ${{ account: name }}?`,
-      gt`Its saved settings will be removed on ${{ environment: environment.label }}. Thread history is kept.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Remove`,
-          style: "destructive",
-          onPress: () => {
-            void run(() =>
-              mutateProviderInstance({
-                environmentId,
-                input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
-              }),
-            ).then((removed) => {
-              if (!removed) return;
-              const agentId = managedAcpAgentIdForRemoval(configuredInstance);
-              if (agentId === null) return;
-              void uninstallAcpRegistryManagedBinary({
-                environmentId,
-                input: { agentId },
-              }).then((cleanup) => {
-                if (cleanup._tag === "Failure" && !isAtomCommandInterrupted(cleanup)) {
-                  const failure = squashAtomCommandFailure(cleanup);
-                  const detail =
-                    failure instanceof Error
-                      ? (errorDisplayMessage(failure, m) ?? failure.message)
-                      : undefined;
-                  Dialog.alert(gt`Provider deleted, but managed files remain.`, detail);
-                }
-              });
-            });
-          },
-        },
-      ],
-    );
-  }
   function onMenuAction(id: string) {
     if (id === "signOut") signOut();
-    else if (id === "removeInstance") {
-      if (pending || active || !canRemoveInstance) return;
-      removeInstance();
-    }
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
@@ -720,16 +656,6 @@ function ProviderAccount({
     } else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
     else if (id === "change") startSignIn();
   }
-  const removeInstanceAction: MenuAction[] = canRemoveInstance
-    ? [
-        {
-          id: "removeInstance",
-          title: gt`Remove`,
-          image: "trash",
-          attributes: { destructive: true, disabled: pending || active },
-        },
-      ]
-    : [];
   const accountActions: MenuAction[] = [
     ...removeActions,
     ...(canSignIn
@@ -760,41 +686,21 @@ function ProviderAccount({
           },
         ]
       : []),
-    ...removeInstanceAction,
   ];
-  const removeOverflowMenu =
-    canRemoveInstance && !active ? (
-      <Menu
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={gt`${{ provider: name }} account options`}
-        title={name}
-        actions={removeInstanceAction}
-        onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
-      >
-        <ControlPill
-          icon="ellipsis"
-          accessibilityLabel={gt`${{ provider: name }} account options`}
-        />
-      </Menu>
-    ) : null;
   const trailing = pending ? (
     <View className="h-11 w-11 items-center justify-center">
       <AppActivityIndicator colorClassName="accent-icon" />
     </View>
   ) : needsExternalSetup && provider.setup?.documentationUrl ? (
-    <View className="flex-row items-center gap-2">
-      <ControlPill
-        variant="pill"
-        label={gt`Docs`}
-        onPress={() => {
-          void tryOpenExternalUrl(provider.setup!.documentationUrl!).then((opened) => {
-            if (!opened) setError(gt`Could not open the provider docs.`);
-          });
-        }}
-      />
-      {removeOverflowMenu}
-    </View>
+    <ControlPill
+      variant="pill"
+      label={gt`Docs`}
+      onPress={() => {
+        void tryOpenExternalUrl(provider.setup!.documentationUrl!).then((opened) => {
+          if (!opened) setError(gt`Could not open the provider docs.`);
+        });
+      }}
+    />
   ) : active && state?.flowId ? (
     <ControlPill
       variant="pill"
@@ -817,43 +723,35 @@ function ProviderAccount({
       <ControlPill icon="ellipsis" accessibilityLabel={gt`${{ provider: name }} account options`} />
     </Menu>
   ) : canSignIn && !signedIn && methodActions.length > 1 && !signInDisabled ? (
-    <View className="flex-row items-center gap-2">
-      <Menu
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
-        title={gt`Sign in with`}
-        actions={[...methodActions, ...removeActions]}
-        onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
-      >
-        <ControlPill
-          variant="primary"
-          label={gt`Sign in`}
-          accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
-        />
-      </Menu>
-      {removeOverflowMenu}
-    </View>
-  ) : canSignIn && !signedIn ? (
-    <View className="flex-row items-center gap-2">
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
+      title={gt`Sign in with`}
+      actions={[...methodActions, ...removeActions]}
+      onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+    >
       <ControlPill
         variant="primary"
-        label={usesCredentials ? gt`Connect` : gt`Sign in`}
-        accessibilityLabel={
-          usesCredentials
-            ? gt`Connect to ${{ provider: name }}`
-            : gt`Sign in to ${{ provider: name }}`
-        }
-        disabled={signInDisabled}
-        onPress={() => startSignIn()}
+        label={gt`Sign in`}
+        accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
       />
-      {removeOverflowMenu}
-    </View>
-  ) : (
-    removeOverflowMenu
-  );
+    </Menu>
+  ) : canSignIn && !signedIn ? (
+    <ControlPill
+      variant="primary"
+      label={usesCredentials ? gt`Connect` : gt`Sign in`}
+      accessibilityLabel={
+        usesCredentials
+          ? gt`Connect to ${{ provider: name }}`
+          : gt`Sign in to ${{ provider: name }}`
+      }
+      disabled={signInDisabled}
+      onPress={() => startSignIn()}
+    />
+  ) : null;
   return (
-    <View {...(divider ? { className: "border-t border-border-subtle" } : {})}>
+    <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View
         className={
           stacked

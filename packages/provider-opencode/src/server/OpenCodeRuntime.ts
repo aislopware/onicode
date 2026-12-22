@@ -1,12 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
-import {
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ChatAttachment,
-  type ModelSelection,
-  type ProviderApprovalDecision,
-} from "@onicode/contracts";
+import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@onicode/contracts";
 import type {
   Agent,
   Command,
@@ -42,8 +37,8 @@ import { isWindowsCommandNotFound } from "@onicode/provider-core/server/snapshot
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@onicode/provider-core/server/snapshotProbe";
 import * as NetService from "@onicode/shared/Net";
-import { AgentScope, trackAgentProcess } from "@onicode/shared/AgentScope";
-import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
+import { trackAgentProcess, AgentScope } from "@onicode/shared/AgentScope";
+import { imageMimeTypeFromBytes } from "@onicode/shared/image";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -51,7 +46,6 @@ import {
 } from "@onicode/shared/model";
 import { parseSemver } from "@onicode/shared/semver";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
-import { openCodeContextWindow } from "./tokenCounts.ts";
 const encodeUnknownJsonStringExit = Schema.encodeUnknownExit(Schema.fromJsonString(Schema.Unknown));
 const OPENCODE_EMPTY_CONFIG_CONTENT = "{}";
 
@@ -311,7 +305,7 @@ export const readOpenCodeCatalogModel = Effect.fnUntraced(function* (
     ?.models[model.modelID];
   const entry: OpenCodeCatalogModel | undefined = catalogModel && {
     variants: new Set(Object.keys(catalogModel.variants ?? {})),
-    contextWindow: openCodeContextWindow(catalogModel.limit?.input ?? catalogModel.limit?.context),
+    contextWindow: catalogModel.limit?.input ?? catalogModel.limit?.context,
     limit: catalogModel.limit,
   };
   // Keep only what this model needs; provider.list can return several megabytes.
@@ -450,7 +444,6 @@ export const toOpenCodeFileParts = Effect.fn("OpenCodeRuntime.toOpenCodeFilePart
     readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
     readonly fileSystem: FileSystem.FileSystem;
-    readonly corruptedNotes?: Array<string> | undefined;
   }) {
     const parts: Array<FilePartInput> = [];
 
@@ -470,34 +463,19 @@ export const toOpenCodeFileParts = Effect.fn("OpenCodeRuntime.toOpenCodeFilePart
         continue;
       }
 
-      // OpenCode inlines the file under `mime`; providers reject corrupted or mislabelled image bytes.
-      const isNativeImage = OPENCODE_NATIVE_IMAGE_MIMES.has(
+      // OpenCode inlines the file under `mime`; Anthropic rejects a type that disagrees with the bytes.
+      const sniffedMimeType = OPENCODE_NATIVE_IMAGE_MIMES.has(
         attachment.mimeType.trim().toLowerCase(),
-      );
-      let resolvedMime = attachment.mimeType;
-      if (isNativeImage) {
-        const bytes = yield* input.fileSystem
-          .stream(attachmentPath, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
-          .pipe(
+      )
+        ? yield* input.fileSystem.stream(attachmentPath, { bytesToRead: 12 }).pipe(
             Stream.runCollect,
-            Effect.map((chunks) => Buffer.concat(chunks)),
+            Effect.map((chunks) => imageMimeTypeFromBytes(Buffer.concat(chunks))),
             Effect.orElseSucceed(() => null),
-          );
-        if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-          continue;
-        }
-        const validated = validateImageBytes(bytes);
-        if (!validated.ok) {
-          input.corruptedNotes?.push(
-            formatCorruptedImageNote(attachment.name, bytes.byteLength, validated.detail),
-          );
-          continue;
-        }
-        resolvedMime = validated.mimeType;
-      }
+          )
+        : null;
       parts.push({
         type: "file",
-        mime: resolvedMime,
+        mime: sniffedMimeType ?? attachment.mimeType,
         filename: attachment.name,
         url: NodeURL.pathToFileURL(attachmentPath).href,
       });

@@ -1,33 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import * as EffectAcpErrors from "effect-acp/errors";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
-import { parseAntigravityLocalHttpPort } from "./AntigravityAcpSupport.ts";
-import { selectAntigravitySteerNowAction } from "./AntigravitySteerControl.ts";
 import {
   extractAntigravityCommand,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
-  boundAntigravityToolText,
-  comparableAntigravityToolText,
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
   createAntigravityPromptSteerBoundary,
   isAntigravityForwardedChildToolUpdate,
-  isAntigravitySteerWaitingForInteractionError,
   isAntigravityUserInputRequest,
-  isCutAntigravityToolText,
+  makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
-  makeAntigravityUpdateStepsPlans,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -87,52 +80,6 @@ describe("native Antigravity subagent tools", () => {
     });
     expect(result?.length).toBeLessThan(8_100);
     expect(result?.endsWith("The result.")).toBe(true);
-    const splitEmoji = antigravitySubagentOutput({
-      toolCallId: "trajectory:4",
-      data: { rawOutput: `🚀${"y".repeat(7_999)}` },
-    });
-    expect(splitEmoji).toBe(`[Earlier output truncated]\n\n${"y".repeat(7_999)}`);
-    // A skin tone goes with its emoji, and a launch an older build cut between them still matches.
-    const launch = `${"a".repeat(10)}👍🏽${"x".repeat(7_998)}`;
-    expect(boundAntigravityToolText(launch)).toBe(
-      `[Earlier output truncated]\n\n${"x".repeat(7_998)}`,
-    );
-    // Non-command boundAntigravityToolText keeps standard tail-only bounding (even if text begins
-    // with a bracketed prefix) so subagent prompts and edit snippets never emit preview markers.
-    const fakeHeader = "[ok · not-an-exec]";
-    expect(
-      boundAntigravityToolText(`${fakeHeader}\n${"a".repeat(20_000)}\nEND_MARKER`).startsWith(
-        "[Earlier output truncated]\n\n",
-      ),
-    ).toBe(true);
-    // MCP run_code outputs flow through sanitizeAntigravityToolPayload -> boundCommandText and
-    // preserve every valid formatRunCodeHeader status (`ok`, `exit 1`, `timed out`, `queued`, …).
-    for (const header of ["[ok · 0.42 s · exec-1234]", "[exit 1 · 0.12 s · exec-5678]"]) {
-      const sanitized = sanitizeAntigravityToolPayload({
-        text: `${header}\n${"a".repeat(20_000)}\nEND_MARKER`,
-      }) as { text: string };
-      expect(sanitized.text.startsWith(`${header}\n\n… [output truncated in preview] …\n\n`)).toBe(
-        true,
-      );
-      expect(sanitized.text.endsWith("END_MARKER")).toBe(true);
-      expect(sanitized.text.length).toBeLessThanOrEqual(9 * 1024);
-      expect(isCutAntigravityToolText(sanitized.text)).toBe(true);
-    }
-    // An 8_800-char inline run_code result (within Antigravity's 9 KiB cap) stays unclipped in preview.
-    const inlineRunCode = `[ok · 0.12 s · exec-inline]\n${"b".repeat(8_700)}`;
-    const inlineSanitized = sanitizeAntigravityToolPayload({ text: inlineRunCode }) as {
-      text: string;
-    };
-    expect(inlineSanitized.text).toBe(inlineRunCode);
-    expect(isCutAntigravityToolText(inlineSanitized.text)).toBe(false);
-    // Non-run_code command text starting with `[ok · …]` (missing `exec-`) stays tail-only.
-    const nonRunCodeCmd = sanitizeAntigravityToolPayload({
-      text: `${fakeHeader}\n${"a".repeat(20_000)}\nEND_MARKER`,
-    }) as { text: string };
-    expect(nonRunCodeCmd.text.startsWith("[Earlier output truncated]\n\n")).toBe(true);
-    expect(
-      comparableAntigravityToolText(`[Earlier output truncated]\n\n🏽${"x".repeat(7_998)}`),
-    ).toBe(comparableAntigravityToolText(boundAntigravityToolText(launch)));
     expect(
       antigravitySubagentOutput({ toolCallId: "trajectory:4", data: { rawOutput: {} } }),
     ).toBeUndefined();
@@ -234,26 +181,6 @@ describe("Antigravity permissions and questions", () => {
       { decision: "cancel", label: "Cancel" },
     ]);
     expect(antigravityApprovalOptions(permissionRequest)[1]).not.toHaveProperty("warning");
-    const emojiBoundary = {
-      ...permissionRequest,
-      options: [
-        {
-          optionId: "remember-this-command",
-          name: "Allow Always (risky)",
-          kind: "allow_always" as const,
-          _meta: {
-            "agy.security.warning": {
-              message: `${"a".repeat(508)}🚀tail`,
-            },
-          },
-        },
-      ],
-    } satisfies EffectAcpSchema.RequestPermissionRequest;
-    expect(antigravityApprovalOptions(emojiBoundary)[0]).toEqual({
-      decision: "acceptForSession",
-      label: "Allow for this thread",
-      warning: `${"a".repeat(508)}...`,
-    });
   });
 
   it("extracts Antigravity native command and file-path approval prompts verbatim", () => {
@@ -614,10 +541,6 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q2: ["1", "3"], q2_other: fileRef },
     });
-  });
-
-  it("raises no card for a form with no question (Onicode's push-hook consent form, #965)", () => {
-    expect(askQuestion({})).toBeUndefined();
   });
 });
 
@@ -1060,28 +983,6 @@ describe("Antigravity tool results", () => {
     expect(toolCall.data.imagePath).toBe(expected);
   });
 
-  it.each([
-    [{ kind: "read", rawInput: { Path: "/workspace/shot.png" } }, "/workspace/shot.png"],
-    [{ kind: "other", rawInput: { AbsolutePath: "/workspace/shot.webp" } }, "/workspace/shot.webp"],
-    [{ kind: "read", rawInput: { absolute_path: "/workspace/shot.jpg" } }, "/workspace/shot.jpg"],
-    [{ kind: "other", rawOutput: { image_path: "/workspace/out.png" } }, "/workspace/out.png"],
-    [{ kind: "read", rawInput: { Path: "/workspace/app.ts" } }, undefined],
-    [{ kind: "edit", rawInput: { AbsolutePath: "/workspace/logo.png" } }, undefined],
-  ] as const)(
-    "promotes image view input keys only for local image reads: %j",
-    (input, expected) => {
-      const toolCall = normalizeAntigravityToolCall({
-        toolCallId: "image-view-1",
-        kind: input.kind,
-        data: {
-          ...("rawInput" in input ? { rawInput: input.rawInput } : {}),
-          ...("rawOutput" in input ? { rawOutput: input.rawOutput } : {}),
-        },
-      });
-      expect(toolCall.data.imagePath).toBe(expected);
-    },
-  );
-
   it("bounds nested tool data and drops image blobs and data URLs", () => {
     const payload = sanitizeAntigravityToolPayload({
       rawOutput: {
@@ -1162,6 +1063,30 @@ describe("Antigravity served reads", () => {
     );
     expect(oniCall.data.rawInput).toEqual({ message: "Hello" });
 
+    const proxiedOniCall = normalizeAntigravityToolCall(
+      parseToolUpdate(
+        normalizeAntigravitySessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_oni_proxy_send",
+            title: "Run mcp_onicode_tool_call",
+            kind: "other",
+            status: "in_progress",
+            rawInput: {
+              name: "send_to_user",
+              arguments: { message: "Hello", toolSummary: "Nested summary" },
+              toolSummary: "Outer summary",
+            },
+          },
+        }),
+      ).toolCall,
+    );
+    expect(proxiedOniCall.data.rawInput).toEqual({
+      name: "send_to_user",
+      arguments: { message: "Hello" },
+    });
+
     const callMcpProxiedOniCall = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
@@ -1169,13 +1094,17 @@ describe("Antigravity served reads", () => {
           update: {
             sessionUpdate: "tool_call",
             toolCallId: "call_oni_call_mcp_proxy_send",
-            title: "MCP Tool send_to_user",
+            title: "MCP Tool tool_call",
             kind: "execute",
             status: "in_progress",
             rawInput: {
               ServerName: "onicode",
-              ToolName: "send_to_user",
-              Arguments: { message: "Hello", toolSummary: "Send greeting" },
+              ToolName: "tool_call",
+              Arguments: {
+                name: "send_to_user",
+                arguments: { message: "Hello", toolSummary: "Nested summary" },
+                toolSummary: "Outer summary",
+              },
             },
           },
         }),
@@ -1183,8 +1112,11 @@ describe("Antigravity served reads", () => {
     );
     expect(callMcpProxiedOniCall.data.rawInput).toEqual({
       ServerName: "onicode",
-      ToolName: "send_to_user",
-      Arguments: { message: "Hello" },
+      ToolName: "tool_call",
+      Arguments: {
+        name: "send_to_user",
+        arguments: { message: "Hello" },
+      },
     });
 
     const foreignCall = normalizeAntigravityToolCall(
@@ -1201,286 +1133,6 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
-  });
-});
-
-describe("Antigravity steer-now classification and error matching", () => {
-  it("parses the local HTTP port line and rejects out-of-range ports", () => {
-    expect(
-      parseAntigravityLocalHttpPort(
-        "I1209 10:00:00.123456 99 server.go:1427] Language server listening on random port at 54321 for HTTP\n",
-      ),
-    ).toBe(54_321);
-    expect(
-      parseAntigravityLocalHttpPort(
-        "I1209 10:00:00.123456 99 server.go:1427] Language server listening on random port at 70000 for HTTP\n",
-      ),
-    ).toBeUndefined();
-    expect(parseAntigravityLocalHttpPort("unrelated log")).toBeUndefined();
-  });
-
-  it("matches only the mid-interaction permission/question steer rejection error", () => {
-    expect(
-      isAntigravitySteerWaitingForInteractionError(
-        new EffectAcpErrors.AcpRequestError({
-          method: "session/prompt",
-          code: -32603,
-          errorMessage:
-            "the running prompt is waiting for a permission or question answer; answer it or send session/cancel",
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      isAntigravitySteerWaitingForInteractionError(
-        new EffectAcpErrors.AcpRequestError({
-          method: "session/prompt",
-          code: -32603,
-          errorMessage: "internal error",
-        }),
-      ),
-    ).toBe(false);
-    expect(
-      isAntigravitySteerWaitingForInteractionError(
-        new EffectAcpErrors.AcpRequestError({
-          method: "session/prompt",
-          code: -32600,
-          errorMessage: "waiting for a permission or question answer",
-        }),
-      ),
-    ).toBe(false);
-  });
-
-  it("cancels only foreground blocking steps and preserves daemons, subagents, and background work", () => {
-    const empty = new Set<string>();
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          {
-            type: "CORTEX_STEP_TYPE_GENERIC",
-            status: "CORTEX_STEP_STATUS_RUNNING",
-            metadata: {
-              toolCall: {
-                id: "call_daemon",
-                name: "run_command",
-                argumentsJson: '{"IsDaemon":true}',
-              },
-            },
-          },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          {
-            type: "CORTEX_STEP_TYPE_GENERIC",
-            status: "CORTEX_STEP_STATUS_RUNNING",
-            metadata: {
-              toolCall: { id: "call_sub", name: "invoke_subagent", argumentsJson: "{}" },
-            },
-          },
-          {
-            type: "CORTEX_STEP_TYPE_GENERIC",
-            status: "CORTEX_STEP_STATUS_RUNNING",
-            metadata: {
-              toolCall: {
-                id: "call_fg",
-                name: "run_command",
-                argumentsJson: '{"CommandLine":"sleep 15"}',
-              },
-            },
-          },
-        ],
-        hasBackgroundWork: true,
-        backgroundToolCallIds: new Set(["call_daemon"]),
-        subagentToolCallIds: new Set(["call_sub"]),
-      }),
-    ).toEqual({ kind: "cancel_steps", stepIndices: [5] });
-
-    // Daemon after the last planner step with no ACP backgroundToolCallId yet: exercises isDaemonRunCommand directly.
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          {
-            type: "CORTEX_STEP_TYPE_GENERIC",
-            status: "CORTEX_STEP_STATUS_RUNNING",
-            metadata: {
-              toolCall: {
-                id: "call_daemon_unreported",
-                name: "run_command",
-                argumentsJson: '{"CommandLine":"sleep 30","IsDaemon":true}',
-              },
-            },
-          },
-          {
-            type: "CORTEX_STEP_TYPE_GENERIC",
-            status: "CORTEX_STEP_STATUS_RUNNING",
-            metadata: {
-              toolCall: {
-                id: "call_fg_beside_daemon",
-                name: "run_command",
-                argumentsJson: '{"CommandLine":"sleep 15"}',
-              },
-            },
-          },
-        ],
-        hasBackgroundWork: false,
-        backgroundToolCallIds: empty,
-        subagentToolCallIds: empty,
-      }),
-    ).toEqual({ kind: "cancel_steps", stepIndices: [3] });
-
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          {
-            type: "CORTEX_STEP_TYPE_GENERIC",
-            status: "CORTEX_STEP_STATUS_RUNNING",
-            metadata: {
-              toolCall: {
-                id: "call_fg_offset",
-                name: "run_command",
-                argumentsJson: '{"CommandLine":"sleep 15"}',
-              },
-            },
-          },
-        ],
-        stepOffset: 200,
-        hasBackgroundWork: false,
-        backgroundToolCallIds: empty,
-        subagentToolCallIds: empty,
-      }),
-    ).toEqual({ kind: "cancel_steps", stepIndices: [202] });
-
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_WAITING" },
-        ],
-        hasBackgroundWork: false,
-        backgroundToolCallIds: empty,
-        subagentToolCallIds: empty,
-      }),
-    ).toEqual({ kind: "waiting_for_user" });
-
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_GENERATING" },
-        ],
-        hasBackgroundWork: false,
-        backgroundToolCallIds: empty,
-        subagentToolCallIds: empty,
-      }),
-    ).toEqual({ kind: "interrupt_planner" });
-
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_RUNNING" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_GENERATING" },
-        ],
-        hasBackgroundWork: false,
-        backgroundToolCallIds: empty,
-        subagentToolCallIds: empty,
-      }),
-    ).toEqual({ kind: "deferred_background" });
-
-    // A running compaction checkpoint is not a cancellable foreground tool.
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_CHECKPOINT", status: "CORTEX_STEP_STATUS_RUNNING" },
-        ],
-        hasBackgroundWork: false,
-        backgroundToolCallIds: empty,
-        subagentToolCallIds: empty,
-      }),
-    ).toEqual({ kind: "noop" });
-
-    expect(
-      selectAntigravitySteerNowAction({
-        steps: [
-          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
-          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_RUNNING" },
-          { type: "CORTEX_STEP_TYPE_CHECKPOINT", status: "CORTEX_STEP_STATUS_RUNNING" },
-        ],
-        hasBackgroundWork: false,
-        backgroundToolCallIds: empty,
-        subagentToolCallIds: empty,
-      }),
-    ).toEqual({ kind: "cancel_steps", stepIndices: [2] });
-  });
-});
-
-describe("makeAntigravityUpdateStepsPlans", () => {
-  it("handles title variants, skips failed updates, deduplicates unchanged snapshots, and preserves skipped/failed statuses", () => {
-    const plans = makeAntigravityUpdateStepsPlans();
-    const first = plans({
-      sessionId: "sess-1",
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "call-1",
-        title: "Running update_steps",
-        kind: "other",
-        status: "in_progress",
-        rawInput: {
-          steps: [
-            { title: "Step A", status: "done" },
-            { title: "Step B", status: "skipped" },
-            { title: "Step C", status: "failed" },
-          ],
-        },
-      },
-    });
-    expect(first?.update).toEqual({
-      sessionUpdate: "plan",
-      entries: [
-        { content: "Step A", priority: "medium", status: "completed" },
-        { content: "Step B", priority: "medium", status: "skipped" },
-        { content: "Step C", priority: "medium", status: "failed" },
-      ],
-    });
-    // Exact duplicate snapshot on completion is suppressed so text streams aren't chopped.
-    const dup = plans({
-      sessionId: "sess-1",
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call-1",
-        status: "completed",
-        rawInput: {
-          steps: [
-            { title: "Step A", status: "done" },
-            { title: "Step B", status: "skipped" },
-            { title: "Step C", status: "failed" },
-          ],
-        },
-      },
-    });
-    expect(dup).toBeUndefined();
-    // Rejected / failed update_steps calls never commit their steps.
-    const failed = plans({
-      sessionId: "sess-1",
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "call-2",
-        title: "Run update_steps?",
-        kind: "other",
-        status: "failed",
-        rawInput: { steps: [{ title: "Bad step", status: "in_progress" }] },
-      },
-    });
-    expect(failed).toBeUndefined();
   });
 });
 
@@ -1569,72 +1221,11 @@ describe("Antigravity forwarded child tool updates", () => {
       }),
     ).toBe("none");
     expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId: root,
-          toolCall: { toolCallId: `${child}:perm_2`, title: "Run cmd", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasPendingSteers: true,
-        hasCompletedPreSteerReply: false,
-        isKnownToolCall: false,
-      }),
-    ).toBe("none");
-    expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId: root,
-          toolCall: { toolCallId: "root_known", title: "Run cmd", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasPendingSteers: true,
-        hasCompletedPreSteerReply: true,
-        isKnownToolCall: true,
-      }),
-    ).toBe("none");
-    expect(
       boundary.onSteerQueued({
         previousPromptSettled: true,
         hasPendingSteers: false,
         hasAssistantReply: true,
       }),
     ).toBe("finalize_prior_reply");
-    // Root-session unknown permission requests sync delivery before reply completion and release after.
-    expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId: root,
-          toolCall: { toolCallId: "root_perm_1", title: "Run cmd", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasPendingSteers: false,
-        hasCompletedPreSteerReply: false,
-        isKnownToolCall: false,
-      }),
-    ).toBe("none");
-    expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId: root,
-          toolCall: { toolCallId: "root_perm_2", title: "Run cmd", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasPendingSteers: true,
-        hasCompletedPreSteerReply: false,
-        isKnownToolCall: false,
-      }),
-    ).toBe("sync_delivery");
-    expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId: root,
-          toolCall: { toolCallId: "root_perm_3", title: "Run cmd", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasPendingSteers: true,
-        hasCompletedPreSteerReply: true,
-        isKnownToolCall: false,
-      }),
-    ).toBe("release_deferred");
   });
 });

@@ -3,7 +3,7 @@ import {
   readHostCredentialSettings,
   sourceControlClients,
 } from "@onicode/client-runtime/source-control-clients";
-import { ExternalLinkIcon } from "~/icons";
+import { ExternalLinkIcon } from "lucide-react";
 import { T, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../hooks/useSettings";
@@ -48,7 +48,7 @@ export function SourceControlAppAccessNotice(props: {
     <div
       role="note"
       className={cn(
-        "flex items-center gap-2.5 bg-muted px-4 py-2 text-xs text-muted-foreground",
+        "flex items-center gap-2.5 bg-muted/40 px-4 py-2 text-xs text-muted-foreground",
         props.className,
       )}
     >

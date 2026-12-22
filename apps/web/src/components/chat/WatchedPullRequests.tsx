@@ -46,7 +46,7 @@ const watchSummaries = Atom.family((key: string) => {
   ];
   return Atom.make((get) =>
     references.map((ref) => get(sharedPullRequestSummaryAtom(environmentId, ref))),
-  ).pipe(Atom.setIdleTTL(5 * 60_000));
+  );
 });
 
 function watchDetails(link: ThreadPullRequestLink, summary: PullRequestSummary | null) {

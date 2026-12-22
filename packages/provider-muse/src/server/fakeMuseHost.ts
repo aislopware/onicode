@@ -153,18 +153,13 @@ export const makeFakeMuse = Effect.fn("FakeMuse.make")(function* (options: FakeM
   const host: MuseSdkHost = {
     connection: {
       mintCommandId: () => `${idPrefix}-${++sequence}`,
-      command: (
-        method: string,
-        params: Record<string, unknown>,
-        commandOptions?: { readonly commandId?: string },
-      ) =>
+      command: (method, params, commandOptions) =>
         respond({
           method,
           params,
           ...(commandOptions?.commandId ? { commandId: commandOptions.commandId } : {}),
         }),
-      request: (method: string, params: Record<string, unknown> = {}) =>
-        respond({ method, params }),
+      request: (method, params = {}) => respond({ method, params }),
       onNotification: (handler) => {
         listeners.add(handler);
         return () => void listeners.delete(handler);

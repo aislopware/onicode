@@ -14,7 +14,6 @@ import {
   type TextGeneratorKind,
   type TextGeneratorModel,
 } from "@onicode/contracts";
-import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { getMessages, mSource, msg, useMessages } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -181,36 +180,36 @@ export async function checkTextGeneratorConfig(
   environmentId: EnvironmentId,
   id: ProviderInstanceId,
   config: TextGeneratorConfig,
-): Promise<
-  | { readonly models: ReadonlyArray<TextGeneratorModel> }
-  | { readonly failure: Cause.Cause<unknown> }
-> {
+): Promise<{ readonly models: ReadonlyArray<TextGeneratorModel> } | { readonly error: string }> {
   const result = await runAtomCommand(
     appAtomRegistry,
     serverEnvironment.listTextGeneratorModels,
     { environmentId, input: { id, config } },
     { reportFailure: false },
   );
-  return result._tag === "Success" ? { models: result.value.models } : { failure: result.cause };
+  return result._tag === "Success"
+    ? { models: result.value.models }
+    : { error: formatEnvironmentQueryError(result.cause, await getMessages()) };
 }
 
 /**
  * Has a saved generator's model answer a tiny prompt. Some APIs list models without checking the
- * key, so only this proves the key, endpoint, and model together. Resolves to the failure, if
- * any, for the caller to word with `formatEnvironmentQueryError` where it renders.
+ * key, so only this proves the key, endpoint, and model together. Resolves to the error, if any.
  */
 export async function testTextGeneratorModel(
   environmentId: EnvironmentId,
   id: ProviderInstanceId,
   model: string,
-): Promise<Cause.Cause<unknown> | null> {
+): Promise<string | null> {
   const result = await runAtomCommand(
     appAtomRegistry,
     serverEnvironment.listTextGeneratorModels,
     { environmentId, input: { id, test: true, model } },
     { reportFailure: false },
   );
-  return result._tag === "Success" ? null : result.cause;
+  return result._tag === "Success"
+    ? null
+    : formatEnvironmentQueryError(result.cause, await getMessages());
 }
 
 /** A saved text generator's model list, shared with the pickers. */
@@ -253,9 +252,8 @@ function textGeneratorSnapshot(
       isCustom: false,
       capabilities: null,
     }));
-  const failure = AsyncResult.isFailure(result)
-    ? formatEnvironmentQueryError(result.cause, resolve)
-    : undefined;
+  const failure =
+    result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : undefined;
   return {
     instanceId: id,
     driver: textGeneratorBrand(config),

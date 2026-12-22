@@ -1,5 +1,5 @@
-import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { mSource, msg, type M } from "gt-i18n";
+import { errorDisplayMessage, translatableMessage } from "../errors/translatable.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -17,6 +17,7 @@ import {
   type ClientGuardedRpcTag,
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
+  OrchestrationV2DispatchCommandError,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -51,6 +52,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**
  * Holds back the unavailable failure of a query whose session went away. The
@@ -410,9 +412,16 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
-/** The command may have been applied even though its reply was lost with the socket. */
+/** A transport failure or a failure after commit leaves the command unanswered. */
 export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
-  return result._tag === "Failure" && isLostTransportCause(result.cause);
+  if (result._tag !== "Failure") return false;
+  if (isLostTransportCause(result.cause) || Cause.hasDies(result.cause)) return true;
+  const error = Cause.squash(result.cause);
+  if (isDispatchError(error) && error.commandType === "message.dispatch") {
+    // The RPC carries the server's cause as a defect. Its name survives the wire, its tag does not.
+    return !(error.cause instanceof Error) || error.cause.name === "OrchestratorDispatchError";
+  }
+  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown === true;
 }
 
 export function squashAtomCommandFailure(result: {
@@ -421,6 +430,14 @@ export function squashAtomCommandFailure(result: {
   const squashed = Cause.squash(result.cause);
   // A server `Effect.die("text")` decodes over RPC as a bare string; callers read `Error`s.
   return typeof squashed === "string" ? new Error(squashed) : squashed;
+}
+
+export function atomCommandFailureMessage(
+  result: { readonly cause: Cause.Cause<unknown> },
+  resolve: M = mSource,
+): string {
+  const error = squashAtomCommandFailure(result);
+  return errorDisplayMessage(error, resolve) ?? String(error);
 }
 
 export async function settleAsyncResult<A, E>(
@@ -627,10 +644,7 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-export const isQueryResultStale = (
-  result: AsyncResult.AsyncResult<unknown, unknown>,
-  staleTimeMs: number,
-) => {
+const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
   if (result.waiting) return false;
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
@@ -653,7 +667,7 @@ export const revalidateOnMount =
       self,
       (get) => {
         const current = get(self);
-        if (Option.isNone(get.self()) && isQueryResultStale(current, staleTimeMs)) {
+        if (Option.isNone(get.self()) && isStale(current, staleTimeMs)) {
           let active = true;
           get.addFinalizer(() => {
             active = false;
@@ -661,7 +675,7 @@ export const revalidateOnMount =
           // Deferred out of the build, which runs while React renders. A plain read drops this
           // node before the task runs, so only a mount refetches.
           get.registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
-            if (active && isQueryResultStale(get.once(self), staleTimeMs)) get.refresh(self);
+            if (active && isStale(get.once(self), staleTimeMs)) get.refresh(self);
           }, 0);
         }
         return current;
@@ -699,6 +713,40 @@ function environmentConnectionAtoms<R, ER>(
     environmentId: EnvironmentIdType,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentConnection | null>>;
   connectionAtomsByRuntime.set(runtime, family);
+  return family;
+}
+
+const queryConnectionAtomsByRuntime = new WeakMap<
+  object,
+  (environmentId: EnvironmentIdType) => Atom.Atom<EnvironmentConnection | null>
+>();
+
+/**
+ * The connection as a query's read sees it. `confirmedResumes` is for thread lists; a socket
+ * that answered a resume probe delivered everything, so queries must not refetch for it.
+ */
+function queryConnectionAtoms<R, ER>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+) {
+  const existing = queryConnectionAtomsByRuntime.get(runtime);
+  if (existing !== undefined) return existing;
+  const connectionAtom = environmentConnectionAtoms(runtime);
+  const family = Atom.family((environmentId: EnvironmentIdType) =>
+    Atom.make((get): EnvironmentConnection | null => {
+      const next = AsyncResult.getOrElse(get(connectionAtom(environmentId)), () => null);
+      const previous = Option.getOrNull(get.self<EnvironmentConnection | null>());
+      if (previous === null || next === null) return next;
+      const [{ confirmedResumes: _previous, ...previousState }, previousSession] = previous;
+      const [{ confirmedResumes: _next, ...nextState }, nextSession] = next;
+      const same =
+        Option.getOrUndefined(previousSession) === Option.getOrUndefined(nextSession) &&
+        (Object.keys(nextState) as Array<keyof typeof nextState>).every((key) =>
+          Object.is(previousState[key], nextState[key]),
+        );
+      return same ? previous : next;
+    }),
+  );
+  queryConnectionAtomsByRuntime.set(runtime, family);
   return family;
 }
 
@@ -758,7 +806,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   target: { readonly environmentId: EnvironmentIdType; readonly input: Input },
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
-  const connectionAtom = environmentConnectionAtoms(runtime);
+  const connectionAtom = queryConnectionAtoms(runtime);
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -772,10 +820,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         | EnvironmentRegistry.EnvironmentNotRegisteredError
         | EnvironmentRpcUnavailableError
       >((get) => {
-        const connection = AsyncResult.getOrElse(
-          get(connectionAtom(target.environmentId)),
-          () => null,
-        );
+        const connection = get(connectionAtom(target.environmentId));
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
         const share = (value: A): A =>
@@ -1079,57 +1124,6 @@ export function createEnvironmentRpcQueryAtomFamily<
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
       previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
     ) => options.execute?.(input, emit, previous) ?? request(options.tag, input),
-  });
-}
-
-export function createEnvironmentGuardedRpcQueryAtomFamily<
-  R,
-  ER,
-  TTag extends ClientGuardedRpcTag & EnvironmentUnaryRpcTag,
->(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
-  options: {
-    readonly label: string;
-    readonly tag: TTag;
-    readonly persistence?: QueryPersistence<EnvironmentRpcSuccess<TTag>>;
-    readonly staleTimeMs?: number;
-    readonly idleTtlMs?: number;
-    readonly refreshIntervalMs?: number;
-    readonly refreshTrigger?: (target: {
-      readonly environmentId: EnvironmentIdType;
-      readonly input: EnvironmentRpcInput<TTag>;
-    }) => Atom.Atom<unknown> | undefined;
-    readonly isFinal?: (value: EnvironmentRpcSuccess<TTag>) => boolean;
-    readonly onAnswer?: QueryAnswerHandler<EnvironmentRpcInput<TTag>, EnvironmentRpcSuccess<TTag>>;
-  },
-) {
-  const permissions = createCommandPermissions(runtime, options.tag);
-  const query = createEnvironmentQueryAtomFamily(runtime, {
-    label: options.label,
-    ...(options.persistence === undefined ? {} : { persistence: options.persistence }),
-    ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
-    ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
-    ...(options.refreshIntervalMs === undefined
-      ? {}
-      : { refreshIntervalMs: options.refreshIntervalMs }),
-    ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
-    ...(options.isFinal === undefined ? {} : { isFinal: options.isFinal }),
-    ...(options.onAnswer === undefined ? {} : { onAnswer: options.onAnswer }),
-    execute: (input: EnvironmentRpcInput<TTag>) =>
-      AtomRegistry.AtomRegistry.pipe(
-        Effect.flatMap((registry) =>
-          requestGuarded(options.tag, input).pipe(
-            Effect.provideService(RpcPermissionGuard, {
-              authorize: (id, method, payload) =>
-                createCommandPermissions(runtime, method).authorize(registry, id, payload),
-            }),
-          ),
-        ),
-      ),
-  });
-  return Object.assign(query, {
-    permissionAtom: permissions.permissionAtom,
-    requiredScopes: permissions.requiredScopes,
   });
 }
 

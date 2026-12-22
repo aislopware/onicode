@@ -2,7 +2,7 @@ import type { FileReadExcerpt } from "@onicode/client-runtime/work-log/item-deta
 import { useGT } from "gt-react";
 import { memo } from "react";
 
-import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
+import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {

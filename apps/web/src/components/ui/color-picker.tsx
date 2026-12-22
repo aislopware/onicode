@@ -10,6 +10,7 @@ import {
 
 import type { HsvColor } from "../../lib/color";
 import { cn } from "../../lib/utils";
+import { isPressMove } from "~/lib/pressPointer";
 
 function clamp(value: number) {
   return Math.min(1, Math.max(0, value));
@@ -24,6 +25,7 @@ function useColorDrag(
   const thumbRef = useRef<HTMLSpanElement>(null);
   const drag = useRef<{
     pointerId: number;
+    pointerType: string;
     x: number;
     y: number;
     width: number;
@@ -31,7 +33,7 @@ function useColorDrag(
   } | null>(null);
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const grip = drag.current;
-    if (!grip || grip.pointerId !== event.pointerId) return;
+    if (!grip || !isPressMove(grip, event)) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const width = bounds.width - grip.width;
     const height = bounds.height - grip.height;
@@ -61,6 +63,7 @@ function useColorDrag(
           event.target === thumbRef.current ? thumbRef.current.getBoundingClientRect() : null;
         drag.current = {
           pointerId: event.pointerId,
+          pointerType: event.pointerType,
           x: thumb ? event.clientX - thumb.left : 0,
           y: thumb ? event.clientY - thumb.top : 0,
           width: thumb?.width ?? 0,
@@ -134,7 +137,7 @@ export function ColorSaturationValuePlane({
       aria-label={gt`${{ label }} saturation and brightness`}
       role="group"
       className={cn(
-        "relative cursor-crosshair touch-none overflow-hidden forced-color-adjust-none bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:outline-ring-inset",
+        "relative cursor-crosshair touch-none overflow-hidden forced-color-adjust-none bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover",
         variant === "edge" ? "h-36 rounded-none" : "h-32 rounded-lg",
         className,
       )}
@@ -182,7 +185,7 @@ export function ColorSaturationValuePlane({
           />
           <span
             aria-hidden
-            className="pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded-sm bg-popover forced-color-adjust-auto px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible"
+            className="pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded bg-popover forced-color-adjust-auto px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible"
           >
             {axisValueText}
           </span>
@@ -233,7 +236,7 @@ export function ColorHueSlider({
       aria-valuemin={0}
       aria-valuenow={Math.round(value)}
       className={cn(
-        "relative flex h-6 cursor-pointer touch-none items-center rounded-full outline-none forced-color-adjust-none focus-visible:outline-ring-inset",
+        "relative flex h-6 cursor-pointer touch-none items-center rounded-full outline-none forced-color-adjust-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
         className,
       )}
       role="slider"

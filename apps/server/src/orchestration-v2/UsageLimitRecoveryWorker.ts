@@ -45,13 +45,13 @@ const makeSweep = Effect.gen(function* () {
   const invalidateAndKick = due.invalidate.pipe(
     Effect.andThen(
       Option.isSome(schedulerOption)
-        ? (schedulerOption.value.kick?.("usage-limit-recovery") ?? Effect.void).pipe(Effect.ignore)
+        ? schedulerOption.value.kick("usage-limit-recovery").pipe(Effect.ignore)
         : Effect.void,
     ),
   );
 
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+    Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) => {
       if (!affectsLimitRecovery(event)) return Effect.void;
       // Background task / subagent drain immediately wakes any held failover candidate (<50ms).
       if (event.type === "provider-thread.updated" || event.type === "subagent.updated") {

@@ -23,8 +23,7 @@ import {
   markedTextEnglish,
   type MarkedText,
 } from "@onicode/client-runtime/errors";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentAtomList } from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
 const EMPTY_FORWARDS: ReadonlyArray<DesktopPortForward> = [];
@@ -48,14 +47,8 @@ const portForwardsAtom = Atom.make(
         ),
         (unsubscribe) => Effect.sync(unsubscribe),
       );
-      // A failed read leaves the pushes flowing.
-      const initial = yield* Effect.option(
-        Effect.tryPromise({
-          try: () => bridge.listPortForwards(),
-          catch: () => "unavailable" as const,
-        }),
-      );
-      if (!changed && Option.isSome(initial)) Queue.offerUnsafe(queue, initial.value);
+      const initial = yield* Effect.promise(() => bridge.listPortForwards());
+      if (!changed) Queue.offerUnsafe(queue, initial);
       return yield* Effect.never;
     }),
   ),
@@ -72,7 +65,7 @@ export const canForwardPorts = (environment: {
   readonly serverConfig: Parameters<typeof allowsPreviewTunnel>[0] | null;
 }): boolean =>
   previewBridge() !== undefined &&
-  tunnelsEnvironmentLoopback(environment.entry.target) === true &&
+  tunnelsEnvironmentLoopback(environment.entry.target) &&
   environment.serverConfig !== null &&
   allowsPreviewTunnel(environment.serverConfig);
 
@@ -142,11 +135,6 @@ export function useForwardLocality(environmentId: EnvironmentId | null): Forward
   return useAtomValue(environmentId === null ? NO_LOCALITY : localityAtom(environmentId));
 }
 
-/** The locality now, for handlers; an unprobed environment starts its probe and reads "pending". */
-export function readForwardLocality(environmentId: EnvironmentId): ForwardLocality {
-  return appAtomRegistry.get(localityAtom(environmentId));
-}
-
 export const forwardLocalitiesAtom = environmentAtomList(
   "desktop:port-forward-localities",
   localityAtom,
@@ -161,14 +149,6 @@ export const findPortForward = (
     (forward) => forward.environmentId === environmentId && forward.remotePort === remotePort,
   );
 
-const SAME_MACHINE_FORWARD = "LoopbackTunnelSameMachineError";
-
-/** A forward refused because the environment shares this machine's loopback. */
-export const isSameMachineForwardError = (error: unknown): boolean =>
-  error instanceof Error &&
-  error.cause instanceof Error &&
-  error.cause.message.includes(SAME_MACHINE_FORWARD);
-
 export function forwardPort(environmentId: EnvironmentId, remotePort: number, m: M) {
   const bridge = previewBridge();
   if (!bridge)
@@ -177,7 +157,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number, m:
     // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
     const raw = error instanceof Error ? error.message : String(error);
     throw new Error(
-      raw.includes(SAME_MACHINE_FORWARD)
+      raw.includes("LoopbackTunnelSameMachineError")
         ? m(
             msg`This environment runs on this computer, so localhost:${{ port: remotePort }} already reaches it.`,
           )
@@ -196,8 +176,7 @@ export function stopPortForward(environmentId: EnvironmentId, remotePort: number
 /** `url` with its host and port moved to the forward's end on this machine. */
 export function forwardedUrl(forward: DesktopPortForward, url?: string): string {
   const local = new URL(url ?? "http://localhost/");
-  // A *.localhost name already reaches this machine's loopback and may route a dev server.
-  if (!local.hostname.endsWith(".localhost")) local.hostname = "localhost";
+  local.hostname = "localhost";
   local.port = String(forward.localPort);
   return local.toString();
 }

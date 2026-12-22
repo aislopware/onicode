@@ -27,7 +27,7 @@ const layerFor = (mode: ServerConfig.RuntimeMode) =>
   );
 
 it.effect.each([
-  { label: "a standalone server", mode: "standalone", settings: undefined, target: "app" },
+  { label: "a standalone server", mode: "web", settings: undefined, target: "app" },
   { label: "the desktop app by default", mode: "desktop", settings: undefined, target: "system" },
   {
     label: "the desktop app set to open links in the app",

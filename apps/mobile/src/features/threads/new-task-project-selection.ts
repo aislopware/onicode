@@ -3,7 +3,6 @@ import { availableScratchWorkspaceRoot } from "@onicode/client-runtime/operation
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
-  selectRepositoryCounterpart,
 } from "@onicode/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@onicode/contracts";
@@ -113,10 +112,9 @@ export function workspaceFolderName(workspaceRoot: string): string | null {
 }
 
 export function resolveEnvironmentProjectMatch(
-  targetProjects: ReadonlyArray<EnvironmentProject>,
+  projectsOnTarget: ReadonlyArray<EnvironmentProject>,
   selectedProject: EnvironmentProject | null,
 ): EnvironmentProject | null {
-  const projectsOnTarget = targetProjects.filter(isPickableProjectMember);
   const repositoryKey = selectedProject?.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
     : null;
@@ -131,15 +129,12 @@ export function resolveEnvironmentProjectMatch(
     return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
   };
   return (
-    (repositoryKey !== null && selectedProject !== null
-      ? selectRepositoryCounterpart(
-          selectedProject,
-          projectsOnTarget.filter(
-            (project) =>
-              (project.repositoryIdentity
-                ? repositoryGroupingKeyOf(project.repositoryIdentity)
-                : null) === repositoryKey,
-          ),
+    (repositoryKey !== null
+      ? projectsOnTarget.find(
+          (project) =>
+            (project.repositoryIdentity
+              ? repositoryGroupingKeyOf(project.repositoryIdentity)
+              : null) === repositoryKey,
         )
       : undefined) ??
     (workspaceBasename !== null
@@ -182,8 +177,6 @@ export function resolveDraftProjectSelection(
     readonly pickerClosed: boolean;
     readonly useLastProject?: boolean | undefined;
     readonly lastProject?: ProjectRef | undefined;
-    /** The project an interrupted import already reserved the share for. */
-    readonly reservedDestination?: ProjectRef | undefined;
   },
 ): DraftProjectSelectionResolution {
   const hasExplicitProjectSelection =
@@ -201,15 +194,6 @@ export function resolveDraftProjectSelection(
 
   if (draft.incomingShareId === undefined) {
     return { kind: "pick" };
-  }
-  // Any other project fails the import, and the picker resumes or releases a reservation it cannot find.
-  const reserved = draft.reservedDestination;
-  if (reserved) {
-    const project = projects.find(
-      (candidate) =>
-        candidate.environmentId === reserved.environmentId && candidate.id === reserved.projectId,
-    );
-    return project ? { kind: "select", project } : { kind: "pick" };
   }
   const last =
     draft.useLastProject === false

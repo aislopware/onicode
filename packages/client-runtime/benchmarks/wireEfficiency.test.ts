@@ -15,13 +15,14 @@ import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2Command,
+  OrchestrationV2GetThreadTitlesInput,
   OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   PullRequestRef,
-  PullRequestRefreshEvent,
+  PullRequestRefreshSignal,
   PullRequestSubscribeRefreshesInput,
   PullRequestSummary,
   ReviewDiffPreviewInput,
@@ -63,8 +64,10 @@ import {
 } from "../src/operations/commands.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../src/state/orchestrationV2TestFixtures.ts";
 import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
+import { createOrchestrationEnvironmentAtoms } from "../src/state/orchestration.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "../src/state/pullRequests.ts";
 import { createReviewEnvironmentAtoms } from "../src/state/review.ts";
+import { environmentSessionGenerationAtom } from "../src/state/runtime.ts";
 import { createServerEnvironmentAtoms } from "../src/state/server.ts";
 import { makeThreadOpenLedger } from "../src/state/threadSearch.ts";
 import { createThreadVisitTracker } from "../src/state/threadVisits.ts";
@@ -91,6 +94,7 @@ const CLIENT_WIRE_CEILINGS = {
   "thread-visit-dispatches-per-60s-stream": 7,
   "pr-unrelated-refresh-refetches": 0,
   "gitlab-linked-issue-reads": 2,
+  "thread-link-lookups-per-message": 1,
 } as const;
 
 const CLIENT_WIRE_REPORT_PATH_ENV = "ONICODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
@@ -115,16 +119,25 @@ const encodePullRequestSummary = Schema.encodeSync(PullRequestSummary);
 const decodePullRequestSubscribeRefreshesInput = Schema.decodeUnknownSync(
   PullRequestSubscribeRefreshesInput,
 );
-const encodePullRequestRefreshSignal = Schema.encodeSync(PullRequestRefreshEvent);
+const encodePullRequestRefreshSignal = Schema.encodeSync(PullRequestRefreshSignal);
 const decodeIssueSummariesInput = Schema.decodeUnknownSync(IssueSummariesInput);
 const encodeIssueSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
+const decodeThreadLinkLookup = Schema.decodeUnknownSync(OrchestrationV2GetThreadTitlesInput);
 
-const makeWireHost = () =>
+const makeWireHost = (
+  capabilities: {
+    readonly issues?: boolean;
+    readonly gitLabIssueSummaries?: boolean;
+  } = {},
+) =>
   Story.Host.define(ENV_ID, {
     label: "Wire efficiency environment",
     httpBaseUrl: "https://environment.example.test",
     capabilities: {
+      repositoryIdentity: true,
+      connectionProbe: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+      ...capabilities,
     },
     serverConfig: {
       cwd: "/workspace/wire-efficiency",
@@ -677,7 +690,7 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
           }),
         );
 
-        const received = yield* Queue.unbounded<PullRequestRefreshEvent>();
+        const received = yield* Queue.unbounded<PullRequestRefreshSignal>();
         const streamFiber = yield* session.client[WS_METHODS.pullRequestsSubscribeRefreshes](
           {},
         ).pipe(
@@ -691,9 +704,9 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
         const sentIndexBeforeChunks = socket.sent.length;
 
         for (let index = 1; index <= 50; index += 1) {
-          socket.sendChunk(streamRequest.id, [{ revision: index }]);
+          socket.sendChunk(streamRequest.id, [index]);
           const value = yield* Queue.take(received);
-          expect(value).toEqual({ revision: index });
+          expect(value).toBe(index);
         }
         // End the stream from the server so RpcClient's sequential inbound loop flushes the final Ack before Exit ends the queue.
         socket.sendExitSuccess(streamRequest.id, null);
@@ -812,7 +825,8 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const readsByNumber = new Map<number, number>(prNumbers.map((n) => [n, 0]));
   const pr101Refreshed = yield* Deferred.make<void>();
   const refreshSubscribed = yield* Deferred.make<void>();
-  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshEvent>();
+  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshSignal>();
+  let subscribedWithScoped = false;
 
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
@@ -843,7 +857,8 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
       );
       h.setRpcHandler(WS_METHODS.pullRequestsSubscribeRefreshes, ({ socket, request }) =>
         Effect.gen(function* () {
-          decodePullRequestSubscribeRefreshesInput(request.payload);
+          const input = decodePullRequestSubscribeRefreshesInput(request.payload);
+          subscribedWithScoped = input.scoped === true;
           yield* Deferred.succeed(refreshSubscribed, undefined);
           for (;;) {
             const signal = yield* Queue.take(refreshQueue);
@@ -876,18 +891,23 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
           }
 
           yield* Deferred.await(refreshSubscribed);
-          // Emit one single-PR mutation refresh signal.
-          yield* Queue.offer(refreshQueue, {
-            revision: 1,
-            streamId: "wire-efficiency-stream",
-            scope: {
-              projectId: PROJECT_ID,
-              projectIds: [PROJECT_ID],
-              repositories: [{ host: "github.com", repository: "onicode/onicode" }],
-              reference: refs[0],
-            },
-            reason: "mutation",
-          });
+          // Emit one single-PR mutation refresh signal, scoped when the client opted in and legacy integer otherwise.
+          yield* Queue.offer(
+            refreshQueue,
+            subscribedWithScoped
+              ? {
+                  revision: 1,
+                  streamId: "wire-efficiency-stream",
+                  scope: {
+                    projectId: PROJECT_ID,
+                    projectIds: [PROJECT_ID],
+                    repositories: [{ host: "github.com", repository: "onicode/onicode" }],
+                    reference: refs[0],
+                  },
+                  reason: "mutation",
+                }
+              : 1,
+          );
 
           yield* Deferred.await(pr101Refreshed);
           yield* Effect.yieldNow;
@@ -907,9 +927,14 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
   function* () {
     const GITLAB = IssueTrackerKind.make("gitlab");
     const otherProject = ProjectId.make("project-wire-efficiency-other");
-    const host = makeWireHost();
+    const host = makeWireHost({ issues: true, gitLabIssueSummaries: true });
     const reads: IssueSummariesInput[] = [];
     let detailReads = 0;
+
+    let firstAtom:
+      | ReturnType<ReturnType<typeof createIssueEnvironmentAtoms<never, never>>["summary"]>
+      | undefined;
+    let reconnectedAtom: Deferred.Deferred<void> | undefined;
 
     yield* Story.make({ name: "wire-gitlab-linked-issue-reads", hosts: [host] })(
       Story.Host.configure(host, "serve batched GitLab issue summaries", (h) => {
@@ -964,7 +989,12 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
             key,
           }));
           const atoms = refs.map((input) => issues.summary({ environmentId: ENV_ID, input }));
-          const unmounts = atoms.map((atom) => state.atomRegistry.mount(atom));
+          firstAtom = atoms[0];
+          const generationAtom = environmentSessionGenerationAtom(runtime, ENV_ID);
+          const unmounts = [
+            state.atomRegistry.mount(generationAtom),
+            ...atoms.map((atom) => state.atomRegistry.mount(atom)),
+          ];
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => unmounts.forEach((unmount) => unmount())),
           );
@@ -986,6 +1016,41 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
               [otherProject, ["1", "2"]],
             ]),
           );
+
+          const ready = yield* Deferred.make<void>();
+          reconnectedAtom = ready;
+          const unsubscribeGen = state.atomRegistry.subscribe(
+            generationAtom,
+            (generation) => {
+              if (generation >= 2) {
+                Deferred.doneUnsafe(ready, Effect.void);
+              }
+            },
+            { immediate: true },
+          );
+          yield* Effect.addFinalizer(() => Effect.sync(unsubscribeGen));
+        }),
+      ),
+      // The sidebar can still be mounted when a reconnect brings back an older server.
+      Story.Host.configure(
+        host,
+        "downgrade server capabilities without gitLabIssueSummaries",
+        (h) => {
+          const { gitLabIssueSummaries: _removed, ...olderCapabilities } =
+            h.descriptor.capabilities;
+          h.descriptor = { ...h.descriptor, capabilities: olderCapabilities };
+        },
+      ),
+      Story.Host.dropSockets(host, { code: 1012 }),
+      Story.Client.awaitPhase(host, "backoff"),
+      Story.Client.retryNow(host),
+      Story.Client.awaitConnected(host, { minGeneration: 2 }),
+      Story.do("refresh first badge after reconnecting to older server", (state) =>
+        Effect.gen(function* () {
+          yield* Deferred.await(reconnectedAtom!);
+          const first = firstAtom!;
+          state.atomRegistry.refresh(first);
+          expect(yield* readAtomValue(state.atomRegistry, first)).toBeNull();
         }),
       ),
     );
@@ -993,6 +1058,75 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
     return reads.length + detailReads;
   },
 );
+
+// 9. Title lookups for one message's thread links and a row that names a thread. With a request per
+// link, a phone parses the whole message again for every answer.
+const measureThreadLinkLookups = Effect.fn("WireEfficiency.measureThreadLinkLookups")(function* () {
+  const host = makeWireHost();
+  let lookups = 0;
+
+  yield* Story.make({ name: "wire-thread-link-lookups", hosts: [host] })(
+    Story.Host.configure(host, "answer lookups for every thread but a deleted one", (h) => {
+      h.serverConfig = { ...h.serverConfig, threadLinkMetadata: true };
+      const title = (id: ThreadId) => `Title of ${id}`;
+      for (const [method, found] of [
+        [ORCHESTRATION_V2_WS_METHODS.getThreadTitles, title],
+        [
+          ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+          (id: ThreadId) => ({ title: title(id), projectId: PROJECT_ID }),
+        ],
+      ] as const) {
+        h.setRpcHandler(method, ({ socket, request }) =>
+          Effect.sync(() => {
+            lookups += 1;
+            const { threadIds } = decodeThreadLinkLookup(request.payload);
+            socket.sendExitSuccess(
+              request.id,
+              Object.fromEntries(
+                threadIds.filter((id) => id !== "deleted").map((id) => [id, found(id)]),
+              ),
+            );
+          }),
+        );
+      }
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("mount the lookups of 20 links and of a row that names a thread", (state) =>
+      Effect.gen(function* () {
+        const runtime = Atom.runtime(state.runtimeLayer());
+        const { threadLinkMetadata, threadTitles } = createOrchestrationEnvironmentAtoms(runtime);
+        const lookup = (id: string) =>
+          readAtomValue(
+            state.atomRegistry,
+            threadLinkMetadata({
+              environmentId: ENV_ID,
+              input: { threadIds: [ThreadId.make(id)] },
+            }),
+          );
+        const ids = Array.from({ length: 19 }, (_, index) => `linked-${index}`);
+        const row = threadTitles({
+          environmentId: ENV_ID,
+          input: { threadIds: [ThreadId.make("read-by-agent")] },
+        });
+        const [answers, rowTitles] = yield* Effect.all(
+          [
+            Effect.forEach([...ids, "deleted"], lookup, { concurrency: "unbounded" }),
+            readAtomValue(state.atomRegistry, row),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(answers).toEqual([
+          ...ids.map((id) => ({ [id]: { title: `Title of ${id}`, projectId: PROJECT_ID } })),
+          {},
+        ]);
+        expect(rowTitles).toEqual({ "read-by-agent": "Title of read-by-agent" });
+      }),
+    ),
+  );
+
+  return lookups;
+});
 
 describe("client wire efficiency benchmark", () => {
   it.effect("measures client wire efficiency metrics and enforces regression ceilings", () =>
@@ -1004,6 +1138,7 @@ describe("client wire efficiency benchmark", () => {
       const visitDispatches = yield* measureThreadVisitDispatchesPer60sStream();
       const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches();
       const gitLabLinkedIssueReads = yield* measureGitLabLinkedIssueReads();
+      const threadLinkLookups = yield* measureThreadLinkLookups();
 
       const metrics: ReadonlyArray<ClientWireEfficiencyMetric> = [
         {
@@ -1061,6 +1196,13 @@ describe("client wire efficiency benchmark", () => {
           unit: "count",
           observed: gitLabLinkedIssueReads,
           ceiling: CLIENT_WIRE_CEILINGS["gitlab-linked-issue-reads"],
+        },
+        {
+          id: "thread-link-lookups-per-message",
+          label: "Title requests for 20 thread links in one message and one row",
+          unit: "count",
+          observed: threadLinkLookups,
+          ceiling: CLIENT_WIRE_CEILINGS["thread-link-lookups-per-message"],
         },
       ];
 

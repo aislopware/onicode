@@ -30,16 +30,12 @@ vi.mock("./Toolbar", () => {
 });
 vi.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("./nativeHeaderMenu.ios", () => ({ createNativeHeaderMenu: () => null }));
-vi.mock("./Pane", () => ({ usePaneRole: () => null }));
 vi.mock("./ScreenHeaderButton", () => ({ ScreenHeaderButton: () => null }));
 vi.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) }));
 vi.mock("../../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
 }));
-vi.mock("../../native/native-layout-metrics", () => ({
-  useDeviceType: () => "phone",
-  useNativeLayoutMetrics: () => null,
-}));
+vi.mock("../../native/native-layout-metrics", () => ({ useDeviceType: () => "phone" }));
 vi.mock("../../native/use-native-mail-search-toolbar", () => ({
   useNativeMailSearchToolbar: () => false,
 }));

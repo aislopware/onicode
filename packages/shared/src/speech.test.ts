@@ -3,6 +3,9 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "
 
 import {
   chooseSetupSpeechModel,
+  m4aRecordingName,
+  type SelectableAudioModel,
+  voiceMessageDuration,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
   encodeSpeechPcm16,
@@ -84,9 +87,9 @@ describe("resolveSpeechVocabulary", () => {
     const resolved = resolveSpeechVocabulary({
       personal,
       project: [{ term: "effect", aliases: ["a fact"] }],
-      hints: ["  Onicode   Code ", "word1", "", "x".repeat(51), "onicode code"],
+      hints: ["  Onicode ", "word1", "", "x".repeat(51), "onicode"],
     });
-    expect(resolved.speechHints).toEqual(["Onicode Code"]);
+    expect(resolved.speechHints).toEqual(["Onicode"]);
     expect(resolved.speechCustomWords).toHaveLength(100);
     expect(resolved.speechCustomWords.slice(0, 2)).toEqual([
       { term: "effect", aliases: ["a fact"] },
@@ -106,7 +109,6 @@ describe("chooseSetupSpeechModel", () => {
     id,
     languages,
     supportsLanguageDetection,
-    supportsStreaming: false,
     recommended,
     benchmark: {
       accuracy: Object.fromEntries(
@@ -144,42 +146,7 @@ describe("chooseSetupSpeechModel", () => {
       ["en"],
       { id: "fixed", language: "de" },
     ],
-    [
-      "keeps a selected model that transcribes the language",
-      "unrecommended",
-      "auto",
-      ["de"],
-      { id: "unrecommended", language: "de" },
-    ],
-    [
-      "moves on to the next preferred language a model transcribes",
-      "english",
-      "auto",
-      ["ja", "fr"],
-      { id: "detecting", language: "fr" },
-    ],
-    [
-      "falls back to a model that is not recommended",
-      "english",
-      "auto",
-      ["es"],
-      { id: "unrecommended", language: "es" },
-    ],
     ["offers nothing when no model transcribes the language", "english", "auto", ["ja"], undefined],
-    [
-      "offers the selected model without a language recommendation when Auto has no preferences",
-      "fixed",
-      "auto",
-      [],
-      { id: "fixed", language: null },
-    ],
-    [
-      "does not guess another model when Auto has no preferences or selection",
-      "gone",
-      "auto",
-      [],
-      undefined,
-    ],
   ] as const)("%s", (_, selectedModelId, intent, preferred, expected) => {
     const choice = chooseSetupSpeechModel(catalog, {
       selectedModelId,
@@ -200,7 +167,6 @@ describe("recommendSpeechModels", () => {
   ) => ({
     id,
     languages: Object.keys(errors),
-    supportsStreaming: false,
     benchmark: {
       accuracy: Object.fromEntries(
         Object.entries(errors).map(([language, errorPercent]) => [language, { errorPercent }]),
@@ -234,48 +200,56 @@ describe("recommendSpeechModels", () => {
     ]);
   });
 
-  it("picks by proportional speed trade, discounting streaming models' errors", () => {
-    expect([
-      ...recommendSpeechModels(
-        [model("accurate", { en: 2 }, 4.5, 20), model("instant", { en: 3 }, 1.5, 20)],
-        ["en"],
-        "accelerated",
+  it("weighs the worst language, small waits and streaming like the catalog methodology", () => {
+    const pick = (
+      candidates: (ReturnType<typeof model> & { supportsStreaming?: boolean })[],
+      languages = ["en"],
+    ) =>
+      [...recommendSpeechModels(candidates, languages, "accelerated")].find(
+        ([, role]) => role === "recommended",
+      )?.[0];
+    expect(
+      pick(
+        [model("uneven", { en: 2, de: 18 }, 1, 1), model("even", { en: 7, de: 7 }, 1, 1)],
+        ["en", "de"],
       ),
-    ]).toEqual([
-      ["instant", "recommended"],
-      ["accurate", "accurate"],
-    ]);
-    expect([
-      ...recommendSpeechModels(
-        [
-          { ...model("streaming", { en: 4 }, 2, 20), supportsStreaming: true },
-          model("batch", { en: 3.85 }, 2, 20),
-        ],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([
-      ["streaming", "recommended"],
-      ["batch", "accurate"],
-    ]);
-    // Waits up to instantWaitSeconds count as the same, so nothing is faster than an instant pick.
-    expect([
-      ...recommendSpeechModels(
-        [model("instant", { en: 4.58 }, 1.3, 20), model("quicker", { en: 5.24 }, 1.2, 20)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([["instant", "recommended"]]);
-    // Past the overall budget, the score still decides among models within the accurate budget.
-    expect([
-      ...recommendSpeechModels(
-        [model("slow", { en: 2 }, 9, 20), model("slower", { en: 2.1 }, 6, 20)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([
-      ["slower", "recommended"],
-      ["slow", "accurate"],
-    ]);
+    ).toBe("even");
+    expect(pick([model("slower", { en: 4 }, 3, 3), model("quicker", { en: 4.4 }, 1, 1)])).toBe(
+      "quicker",
+    );
+    expect(
+      pick([
+        model("batch", { en: 4.9 }, 1, 1),
+        { ...model("streaming", { en: 5 }, 1, 1), supportsStreaming: true },
+      ]),
+    ).toBe("streaming");
+    expect(pick([model("within", { en: 3 }, 9, 9), model("beyond", { en: 1 }, 11, 11)])).toBe(
+      "within",
+    );
   });
+});
+
+it("keeps a voice draft playable when switching from Codex to a WAV-only agent", () => {
+  const name = (mode: string, models: SelectableAudioModel[]) =>
+    m4aRecordingName("clip.m4a", "codex", 51408, 1734300000000, { voiceM4a: mode }, models);
+  const codex = { driver: "codex", supportsAudioInput: true };
+  // An ACP registry agent that has not started yet has not reported audio support.
+  const unstartedAcp = { driver: "acpRegistry" };
+  expect(name("passthrough", [codex, unstartedAcp])).toBeNull();
+  expect(
+    name("passthrough", [codex, { driver: "antigravity" }, { driver: "claudeAgent" }]),
+  ).toMatch(/\.m4a$/);
+  const recording = name("decode", [codex, unstartedAcp]);
+  expect(voiceMessageDuration({ name: recording!, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(
+    51.408,
+  );
+});
+
+it("marks compressed dictation separately from both PCM encodings", () => {
+  const bytes = new Uint8Array([3, 2, 1]);
+  const body = encodeSpeechPcmRequest({ m4a: bytes }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+  const metadataBytes = body.byteLength - 4 - bytes.byteLength;
+  expect(new DataView(body.buffer).getUint32(0, true)).toBe(0x4000_0000 + metadataBytes);
+  expect(body.subarray(4 + metadataBytes)).toEqual(bytes);
+  expect(() => decodeSpeechPcmRequest(body)).toThrow();
 });

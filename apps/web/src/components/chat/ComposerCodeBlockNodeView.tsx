@@ -1,4 +1,9 @@
-import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import {
+  NodeViewContent,
+  NodeViewWrapper,
+  useEditorState,
+  type NodeViewProps,
+} from "@tiptap/react";
 
 import { languageOfInfoString, withInfoStringLanguage } from "~/composer-code-languages";
 
@@ -13,20 +18,21 @@ export function ComposerCodeBlockNodeView({
   updateAttributes,
 }: NodeViewProps) {
   const resolvedTheme = useRenderedAppearance();
+  const isEditable = useEditorState({
+    editor,
+    selector: ({ editor: current }) => current.isEditable,
+  });
   const info = typeof node.attrs.language === "string" ? node.attrs.language : "";
   const language = languageOfInfoString(info);
 
   const changeLanguage = (next: string) => {
+    if (!editor.isEditable) return;
     updateAttributes({ language: withInfoStringLanguage(info, next) });
     const position = getPos();
     if (typeof position === "number") {
-      // Not the focus command: it defers DOM focus a frame, so keys typed meanwhile are lost.
-      // Focus comes first because the view scrolls only to a selection it owns.
-      editor.view.focus();
       editor
         .chain()
-        .setTextSelection(position + 1 + node.content.size)
-        .scrollIntoView()
+        .focus(position + 1 + node.content.size)
         .run();
     }
   };
@@ -42,7 +48,7 @@ export function ComposerCodeBlockNodeView({
         <ComposerCodeBlockLanguagePicker
           language={language}
           theme={resolvedTheme}
-          disabled={!editor.isEditable}
+          disabled={!isEditable}
           onChange={changeLanguage}
         />
       }

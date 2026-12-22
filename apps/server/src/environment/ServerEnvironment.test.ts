@@ -13,6 +13,11 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as OtelEnvironment from "@onicode/shared/otelEnvironment";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import {
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
+} from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
@@ -36,7 +41,7 @@ const layerEmptySecretStore = Layer.succeed(
 );
 
 const makeServerConfig = Effect.fn(function* (baseDir: string) {
-  const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, false);
+  const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
 
   return {
     ...derivedPaths,
@@ -55,7 +60,7 @@ const makeServerConfig = Effect.fn(function* (baseDir: string) {
     otelEnvironment: OtelEnvironment.none,
     cwd: process.cwd(),
     baseDir,
-    mode: "standalone",
+    mode: "web",
     autoBootstrapProjectFromCwd: false,
     logWebSocketEvents: false,
     tailscaleServeEnabled: false,
@@ -63,7 +68,11 @@ const makeServerConfig = Effect.fn(function* (baseDir: string) {
     port: 0,
     host: undefined,
     desktopBootstrapToken: undefined,
-    dev: false,
+    staticDir: undefined,
+    devUrl: undefined,
+    devAllowedOrigins: [],
+    noBrowser: false,
+    startupPresentation: "browser",
   } satisfies ServerConfig.ServerConfig["Service"];
 });
 
@@ -85,7 +94,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       yield* fs.symlink(entry, `${prefix}/bin/onicode`);
       const config = yield* makeServerConfig(baseDir);
       yield* fs.makeDirectory(config.stateDir, { recursive: true });
-      for (const mode of ["standalone", "desktop"] as const) {
+      for (const mode of ["web", "desktop"] as const) {
         const descriptor = yield* Effect.gen(function* () {
           const environment = yield* ServerEnvironment.ServerEnvironment;
           return yield* environment.getDescriptor;
@@ -102,13 +111,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           Effect.provideService(HostProcess.Environment, {}),
         );
         expect(descriptor.capabilities.serverInstallation).toEqual(
-          mode === "standalone" && platform !== "win32"
-            ? { kind: "npm-global", prefix }
-            : undefined,
+          mode === "web" && platform !== "win32" ? { kind: "npm-global", prefix } : undefined,
         );
         expect(descriptor.capabilities.serverSelfUpdate).toBe(
-          mode === "standalone" ? undefined : "desktop-managed",
+          mode === "web" ? undefined : "desktop-managed",
         );
+        expect(descriptor.capabilities).toMatchObject({
+          settledWorktreeCleanup: true,
+          storageCleanupRun: true,
+          projectWorktreeCleanup: true,
+          worktreesDirectory: true,
+          threadAutoSettlementScope: true,
+        });
       }
     }),
   );
@@ -147,38 +161,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         expect({
           serverSelfUpdate: capabilities.serverSelfUpdate,
           desktopAppUpdate: capabilities.desktopAppUpdate,
+          desktopAppChannelSwitch: capabilities.desktopAppChannelSwitch,
           serverSelfUpdateProgress: capabilities.serverSelfUpdateProgress,
         }).toEqual({
           serverSelfUpdate: "desktop-managed",
           desktopAppUpdate: advertised,
+          desktopAppChannelSwitch: advertised,
           serverSelfUpdateProgress: advertised,
         });
       }),
   );
-  it.effect("takes the machine kind ONICODE_ENVIRONMENT_MACHINE_KIND names", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "oni-server-environment-override-test-",
-      });
-      const descriptor = yield* Effect.gen(function* () {
-        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-        return yield* serverEnvironment.getDescriptor;
-      }).pipe(
-        Effect.provide(layerServerEnvironment(baseDir)),
-        Effect.provideService(HostProcess.Environment, {
-          ONICODE_ENVIRONMENT_MACHINE_KIND: "laptop",
-        }),
-      );
-      expect(descriptor.platform.machine).toBe("laptop");
-    }),
-  );
   it.effect.each([
     { platform: "darwin", architecture: "arm64", supported: true },
-    { platform: "linux", architecture: "x64", supported: true },
     { platform: "linux", architecture: "x64", libc: "musl", supported: false },
     { platform: "win32", architecture: "arm64", supported: false },
-    { platform: "linux", architecture: "arm", supported: false },
   ] as const)("advertises voice transcription on $platform-$architecture: $supported", (host) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -200,7 +196,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   it.effect.each([
     { name: "missing", content: undefined },
     { name: "empty", content: "" },
-    { name: "whitespace-only", content: " \t\n" },
   ])("concurrent initializers recover a $name environment id file", ({ content }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -286,61 +281,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
 
       expect(first.environmentId).toBe(second.environmentId);
       expect(first.orchestrationProtocolVersion).toBe(ORCHESTRATION_PROTOCOL_VERSION);
+      expect(second.capabilities.repositoryIdentity).toBe(true);
+      expect(second.capabilities.connectionProbe).toBe(true);
+      expect(second.capabilities.attachmentUploads).toBe(true);
       expect(second.capabilities.fileAttachments).toEqual({ maxUploadBytes: 50 * 1024 * 1024 });
+      expect(second.capabilities.pullRequests).toBe(true);
+      expect(second.capabilities.requiredWorktreeBootstrap).toBe(true);
+      expect(second.capabilities.usagePriceOverrides).toBe(true);
+      expect(second.capabilities.threadActiveReorder).toBe(true);
+      expect(second.capabilities.threadTitleRegeneration).toBe(true);
+      expect(second.capabilities.threadPullRequests).toBe(true);
+      expect(second.capabilities.threadPullRequestLinking).toBe(true);
+      expect(second.capabilities.serverResolvedCommandContext).toBe(true);
+      expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
       expect(second.capabilities.wsAckWindow).toBe(4);
+      expect(second.capabilities.agentActivityPublishing).toBe(false);
     }),
-  );
-
-  it.effect.each([
-    { platform: "darwin", libc: "gnu", env: {}, advertised: true },
-    {
-      platform: "darwin",
-      libc: "gnu",
-      env: { ONICODE_SECRET_BROKER_ENABLED: "1" },
-      advertised: true,
-    },
-    {
-      platform: "darwin",
-      libc: "gnu",
-      env: { ONICODE_SECRET_BROKER_ENABLED: "0" },
-      advertised: undefined,
-    },
-    { platform: "darwin", libc: "gnu", env: { ONICODE_BROKER_SUPERVISOR: "0" }, advertised: true },
-    { platform: "linux", libc: "gnu", env: {}, advertised: true },
-    { platform: "linux", libc: "musl", env: {}, advertised: undefined },
-    {
-      platform: "linux",
-      libc: "gnu",
-      env: { ONICODE_SECRET_BROKER_ENABLED: "0" },
-      advertised: undefined,
-    },
-    { platform: "win32", libc: "gnu", env: {}, advertised: undefined },
-    {
-      platform: "win32",
-      libc: "gnu",
-      env: { ONICODE_SECRET_BROKER_ENABLED: "1" },
-      advertised: undefined,
-    },
-  ] as const)(
-    "enables secretBroker and secretLeases on supported macOS/Linux glibc hosts and disables on Windows/musl/opt-out ($platform $libc)",
-    ({ platform, libc, env, advertised }) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "oni-server-environment-broker-test-",
-        });
-        const descriptor = yield* Effect.gen(function* () {
-          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-          return yield* serverEnvironment.getDescriptor;
-        }).pipe(
-          Effect.provide(layerServerEnvironment(baseDir)),
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.provideService(HostProcess.LinuxLibc, libc),
-          Effect.provideService(HostProcess.Environment, env),
-        );
-        expect(descriptor.capabilities.secretBroker).toBe(advertised);
-        expect(descriptor.capabilities.secretLeases).toBe(advertised);
-      }),
   );
 
   it.effect("names itself from settings and falls back to the machine name", () =>
@@ -368,6 +324,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           ),
         ),
       );
+    }),
+  );
+
+  it.effect("reports agent activity publishing from the current secret state", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-server-environment-publish-test-",
+      });
+      const layerTest = Layer.mergeAll(
+        ServerEnvironment.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ServerSettings.layerTest()),
+        ),
+        ServerSecretStore.layer,
+      ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
+
+      yield* Effect.gen(function* () {
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        const encode = (value: string) => new TextEncoder().encode(value);
+
+        const unlinked = yield* serverEnvironment.getDescriptor;
+        expect(unlinked.capabilities.agentActivityPublishing).toBe(false);
+
+        yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("true"));
+        const withoutLink = yield* serverEnvironment.getDescriptor;
+        expect(withoutLink.capabilities.agentActivityPublishing).toBe(false);
+
+        yield* secrets.set(RELAY_URL_SECRET, encode(""));
+        yield* secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential"));
+        const emptyUrl = yield* serverEnvironment.getDescriptor;
+        expect(emptyUrl.capabilities.agentActivityPublishing).toBe(false);
+
+        yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
+        const linked = yield* serverEnvironment.getDescriptor;
+        expect(linked.capabilities.agentActivityPublishing).toBe(true);
+
+        yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
+        const disabled = yield* serverEnvironment.getDescriptor;
+        expect(disabled.capabilities.agentActivityPublishing).toBe(false);
+      }).pipe(Effect.provide(layerTest));
     }),
   );
 });

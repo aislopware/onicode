@@ -10,7 +10,6 @@ import * as Path from "effect/Path";
 import {
   makeClaudeContinuationGroupKey,
   makeClaudeCredentialKey,
-  makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
 } from "./ClaudeHome.ts";
 import {
@@ -241,13 +240,6 @@ describe("ClaudeManaged hardening & isolation", () => {
           expect(merged.SCC_PLACEMENT_POOL).toBeUndefined();
           expect(merged.SCC_PLACEMENT_SESSION).toBeUndefined();
           expect(merged.CLAUDE_CONFIG_DIR).toBeUndefined();
-
-          const managedEnv = yield* makeClaudeEnvironment(
-            { homePath: "~/.claude-custom" },
-            merged,
-            { isManaged: true },
-          );
-          expect(managedEnv.CLAUDE_CONFIG_DIR).toBeUndefined();
 
           // claudeUsageReader ignores an inherited managed zone CLAUDE_CONFIG_DIR and scans both
           // ~/.claude/projects and regional zone directories read-only.

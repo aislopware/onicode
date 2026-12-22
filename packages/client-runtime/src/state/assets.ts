@@ -15,7 +15,6 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -47,8 +46,7 @@ export type AssetUrlState =
   | { readonly _tag: "Loading" }
   | {
       readonly _tag: "Failure";
-      /** `preview-type`: the server will not serve this file's type at this resource. */
-      readonly reason?: "missing-file-access" | "preview-type";
+      readonly reason?: "missing-file-access";
     }
   | {
       readonly _tag: "Success";
@@ -59,9 +57,6 @@ export type AssetUrlState =
       readonly fileRevision?: string;
       readonly mcpAppDocumentProof?: string;
     };
-
-export const MISSING_FILE_ACCESS_MESSAGE =
-  "This connection cannot read host files. Pair again with a new link to view it.";
 
 export function blockedAssetUrlState(
   resource: AssetResource | null,
@@ -91,15 +86,7 @@ export function assetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,
 ): AssetUrlState {
-  if (result._tag === "Failure") {
-    return result.cause.reasons.some(
-      (reason) =>
-        Cause.isFailReason(reason) &&
-        Predicate.isTagged(reason.error, "AssetPreviewTypeValidationError"),
-    )
-      ? { _tag: "Failure", reason: "preview-type" }
-      : { _tag: "Failure" };
-  }
+  if (result._tag === "Failure") return { _tag: "Failure" };
   if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
   const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   if (url === null) return { _tag: "Failure" };
@@ -116,28 +103,6 @@ export function assetUrlStateFromResult(
       ? { mcpAppDocumentProof: result.value.mcpAppDocumentProof }
       : {}),
   };
-}
-
-/**
- * A key that changes when the file behind a minted URL does, or null while the answer says
- * nothing about the file. A server that reports no revision gives one key for every readable file.
- */
-export function assetFileRevisionKey(
-  result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
-): string | null {
-  if (result.waiting) return null;
-  if (result._tag === "Success") {
-    const { fileRevision } = result.value;
-    return fileRevision === undefined ? "readable" : `revision:${fileRevision}`;
-  }
-  if (result._tag !== "Failure") return null;
-  return result.cause.reasons.some(
-    (reason) =>
-      Cause.isFailReason(reason) &&
-      Predicate.isTagged(reason.error, "AssetWorkspaceAssetNotFoundError"),
-  )
-    ? "missing"
-    : null;
 }
 
 type ResolvedAssetUrl = Extract<AssetUrlState, { readonly _tag: "Success" }>;
@@ -421,17 +386,13 @@ export function createProjectFaviconUrlAtomFamily<R, E>(input: {
     const image = Atom.make((get) => {
       get(urlResult);
       const url = get(resolvedUrl);
-      return Effect.promise((signal) => cache.resolve(target, url ?? null, signal));
+      return Effect.promise((signal) => cache.resolve(target, url, signal));
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
 
-    return Atom.make((get): string | null | undefined => {
+    return Atom.make((get): string | null => {
       const result = get(image);
-      const url = get(resolvedUrl);
-      if (isProjectFaviconFallbackUrl(url)) return null;
-      const cached = AsyncResult.getOrElse(result, () => null) ?? cache.peek(target);
-      if (cached !== null) return cached;
-      // An answered URL always resolves to an image, so a null one is still loading.
-      return url === null ? null : undefined;
+      if (isProjectFaviconFallbackUrl(get(resolvedUrl))) return null;
+      return AsyncResult.getOrElse(result, () => cache.peek(target));
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
   });
   const refresh = createRuntimeCommand(runtime, {

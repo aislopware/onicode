@@ -19,7 +19,6 @@ import {
   ComboboxStatus,
 } from "./ui/combobox";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { isImeKeyDown } from "../lib/imeKeyDown";
 
 export function BranchPicker({
   items,
@@ -110,14 +109,17 @@ export function BranchPicker({
       {children}
       <ComboboxPopup {...popupProps}>
         <ComboboxSearchInput
-          placeholder={gt`Search refs…`}
+          dir="ltr"
+          pending={isLoadingRefs || isFetchingNextPage}
+          placeholder={gt`Search refs...`}
           value={query}
           onChange={(event) => {
             onQueryChange(event.target.value);
             void branchListRef.current?.scrollToOffset?.({ offset: 0, animated: false });
           }}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || isImeKeyDown(event.nativeEvent)) return;
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+              return;
             const highlightedValue = highlightedValueRef.current;
             if (highlightedValue === null || !filteredItems.includes(highlightedValue)) return;
             (
@@ -130,11 +132,9 @@ export function BranchPicker({
           }}
         />
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {!isLoadingRefs ? (
-            <ComboboxEmpty>
-              <T>No refs found.</T>
-            </ComboboxEmpty>
-          ) : null}
+          <ComboboxEmpty>
+            {isLoadingRefs ? gt`Loading refs...` : <T>No refs found.</T>}
+          </ComboboxEmpty>
           <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden">
             <ComboboxListVirtualized className="flex size-full min-h-0 min-w-0 flex-col">
               <LegendList<string>
@@ -167,7 +167,7 @@ export function BranchPicker({
               render={
                 <label
                   htmlFor={startFromOriginSwitchId}
-                  className="flex cursor-pointer items-center justify-between gap-3 border-t border-border px-3 py-2 text-xs"
+                  className="flex cursor-pointer items-center justify-between gap-3 border-t border-border/60 px-3 py-2 text-xs"
                 >
                   <span className="flex min-w-0 items-center gap-1.5 font-medium text-muted-foreground">
                     <RefreshIcon aria-hidden="true" className="size-3 shrink-0" />
@@ -185,16 +185,23 @@ export function BranchPicker({
                 </label>
               }
               label={
-                <T>
-                  Uses the latest commit of the base branch’s tracked remote branch, even if its
-                  name differs. Otherwise uses the same-named branch on origin. Uses your local
-                  branch if that remote branch is missing.
-                </T>
+                <>
+                  <T>
+                    Uses the latest commit of the base branch’s tracked remote branch, even if its
+                    name differs. Otherwise uses the same-named branch on origin. Uses your local
+                    branch if that remote branch is missing.
+                  </T>
+                </>
               }
+              className="max-w-72 whitespace-normal"
             />
           ) : null}
           {notice ? <ComboboxStatus>{notice}</ComboboxStatus> : null}
-          {statusText ? <ComboboxStatus>{statusText}</ComboboxStatus> : null}
+          {isFetchingNextPage ? (
+            <ComboboxStatus>{gt`Loading more refs...`}</ComboboxStatus>
+          ) : statusText ? (
+            <ComboboxStatus>{statusText}</ComboboxStatus>
+          ) : null}
         </div>
       </ComboboxPopup>
     </Combobox>
@@ -243,7 +250,7 @@ export function BranchPickerRefItem({
     >
       <div className="flex w-full min-w-0 items-center justify-between gap-2">
         <MiddleTruncate value={itemValue} className="flex-1" />
-        {badge && <span className="shrink-0 text-3xs text-muted-foreground">{badge}</span>}
+        {badge && <span className="shrink-0 text-3xs text-muted-foreground/45">{badge}</span>}
       </div>
     </ComboboxItem>
   );

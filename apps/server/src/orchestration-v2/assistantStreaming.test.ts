@@ -2,7 +2,7 @@ import { MessageId, ProviderDriverKind, ThreadId, TurnItemId } from "@onicode/co
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
-import { makeAssistantStreamingFilter, REASONING_MAX_HOLD_MS } from "./assistantStreaming.ts";
+import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
@@ -33,12 +33,41 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       updatedAt: createdAt,
     },
   }) satisfies ProviderAdapter.ProviderAdapterEvent;
+const reasoning = (id: string, text: string, streaming: boolean) =>
+  ({
+    type: "turn_item.updated",
+    driver: ProviderDriverKind.make("codex"),
+    turnItem: {
+      id: TurnItemId.make(id),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: streaming ? "running" : "completed",
+      title: null,
+      startedAt: createdAt,
+      completedAt: null,
+      updatedAt: createdAt,
+      type: "reasoning",
+      text,
+      streaming,
+    },
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
 const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
-  event?.type === "message.updated" ? event.message.text : null;
+  event?.type === "message.updated"
+    ? event.message.text
+    : event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
+      ? event.turnItem.text
+      : null;
 
 const paragraphCases: ReadonlyArray<{
   readonly name: string;
   readonly mode?: "turn";
+  readonly reasoning?: true;
   readonly steps: ReadonlyArray<Step>;
 }> = [
   {
@@ -180,79 +209,38 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "reasoning that keeps growing without a boundary",
+    reasoning: true,
+    steps: [
+      { at: 0, text: "Checking", shows: null },
+      { at: 500, text: "Checking the diff", shows: null },
+      { idle: 800, shows: ["Checking the diff"] },
+      { at: 900, text: "Checking the diff again", shows: null },
+      { dueAt: 1_700 },
+    ],
+  },
+  {
     name: "turn mode",
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
 ];
-it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
-  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
-  for (const step of steps) {
-    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
-    else if ("idle" in step)
-      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
-    else if ("final" in step)
-      assert.equal(shown(filter.filter(snapshot("m", step.final, false), step.at)), step.final);
-    else
-      assert.equal(
-        shown(filter.filter(snapshot("id" in step ? step.id : "m", step.text, true), step.at)),
-        step.shows,
-      );
-  }
-});
-
-it("flushes continuously streaming reasoning at REASONING_MAX_HOLD_MS without starving on paragraph boundaries", () => {
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const reasoning = (text: string, streaming = true): ProviderAdapter.ProviderAdapterEvent => ({
-    type: "turn_item.updated",
-    driver: ProviderDriverKind.make("antigravity"),
-    turnItem: {
-      id: TurnItemId.make("reasoning-1"),
-      threadId: ThreadId.make("thread"),
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: streaming ? "running" : "completed",
-      title: null,
-      type: "reasoning",
-      text,
-      streaming,
-      startedAt: createdAt,
-      completedAt: streaming ? null : createdAt,
-      updatedAt: createdAt,
-    },
-  });
-  const reasoningText = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
-    event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
-      ? event.turnItem.text
-      : null;
-
-  // Continuous single-paragraph chunks every 200ms (faster than 800ms idle flush).
-  assert.equal(reasoningText(filter.filter(reasoning("Checking the"), 0)), null);
-  assert.equal(filter.nextIdleFlushAt(), REASONING_MAX_HOLD_MS);
-  assert.equal(reasoningText(filter.filter(reasoning("Checking the server"), 200)), null);
-  assert.equal(reasoningText(filter.filter(reasoning("Checking the server code"), 400)), null);
-  // At 600ms (REASONING_MAX_HOLD_MS), held reasoning flushes immediately even without a paragraph break.
-  assert.equal(
-    reasoningText(filter.filter(reasoning("Checking the server code now"), REASONING_MAX_HOLD_MS)),
-    "Checking the server code now",
-  );
-  // Subsequent single-paragraph stream starts a fresh hold window and flushes again after 600ms.
-  assert.equal(
-    reasoningText(filter.filter(reasoning("Checking the server code now and more"), 800)),
-    null,
-  );
-  assert.equal(
-    reasoningText(
-      filter.filter(
-        reasoning("Checking the server code now and more details"),
-        800 + REASONING_MAX_HOLD_MS,
-      ),
-    ),
-    "Checking the server code now and more details",
-  );
-});
+it.each(paragraphCases)(
+  "paragraph streaming holds and idle-delivers $name",
+  ({ mode, reasoning: isReasoning, steps }) => {
+    const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+    const item = isReasoning ? reasoning : snapshot;
+    for (const step of steps) {
+      if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
+      else if ("idle" in step)
+        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+      else if ("final" in step)
+        assert.equal(shown(filter.filter(item("m", step.final, false), step.at)), step.final);
+      else
+        assert.equal(
+          shown(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
+          step.shows,
+        );
+    }
+  },
+);

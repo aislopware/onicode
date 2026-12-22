@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
   isReady: true,
   projects: [] as ReadonlyArray<EnvironmentProject>,
   navigation: { setParams: vi.fn<(params: Partial<PullRequestEnvironmentTarget>) => void>() },
-  readHosts: [] as Array<string | undefined>,
 }));
 
 vi.mock("@react-navigation/native", async () => {
@@ -41,6 +40,7 @@ function environment(
     environmentId: EnvironmentId.make(environmentId),
     environmentLabel: environmentId,
     displayUrl: "",
+    isRelayManaged: false,
     isEnabled,
     isPinned: false,
     connectionState,
@@ -49,7 +49,7 @@ function environment(
   };
 }
 
-function setup(initial: { readonly host?: string } = { host: "github.com" }) {
+function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.isReady = true;
   mocks.environments = [environment("requested", "connecting"), environment("copy", "connected")];
@@ -60,30 +60,25 @@ function setup(initial: { readonly host?: string } = { host: "github.com" }) {
     (project) =>
       ({
         ...project,
-        repositoryIdentity: {
-          canonicalKey: "github.com/owner/repo",
-          provider: "github",
-          displayName: "owner/repo",
-        },
+        repositoryIdentity: { canonicalKey: "github.com/owner/repo" },
       }) as unknown as EnvironmentProject,
   );
   const container = document.createElement("div");
   const root = createRoot(container);
   mocks.navigation.setParams = vi.fn();
-  mocks.readHosts = [];
   function Probe() {
-    const [params, updateParams] = useState<PullRequestEnvironmentTarget>({
+    const [params, updateParams] = useState({
       environmentId: "requested",
       projectId: "original",
       repository: "owner/repo",
-      ...initial,
+      host: "github.com",
     });
     useEffect(() => {
       mocks.navigation.setParams.mockImplementation((next) =>
         updateParams((previous) => ({ ...previous, ...next })),
       );
     }, []);
-    mocks.readHosts.push(usePullRequestEnvironmentFallback(params).host);
+    usePullRequestEnvironmentFallback(params);
     return <span>{`${params.environmentId}/${params.projectId}`}</span>;
   }
   return {
@@ -114,12 +109,4 @@ it("keeps the requested target while the catalog initializes or its enabled conn
     expect(screen.target).toBe("requested/original");
     expect(mocks.navigation.setParams).not.toHaveBeenCalled();
   }
-});
-
-it("reads a host-less link on the project's host from the first render", () => {
-  using screen = setup({});
-  mocks.environments = [environment("requested", "connected")];
-  screen.render();
-  expect(mocks.readHosts[0]).toBe("github.com");
-  expect(mocks.navigation.setParams).toHaveBeenCalledExactlyOnceWith({ host: "github.com" });
 });

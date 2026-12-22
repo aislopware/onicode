@@ -87,8 +87,7 @@ export function nativePullRequestMarkdown(
           const start = child.position?.start.offset;
           const end = child.position?.end.offset;
           const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
-          const tags = tag.replace(/<!--(?:-?>|[\s\S]*?-->)/gu, "");
-          const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tags);
+          const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
           if (match) {
             protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
           }

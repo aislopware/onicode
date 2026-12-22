@@ -72,6 +72,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     reportProgress: (
       stage: ServerSelfUpdateProgressStage,
     ) => Effect.Effect<void, ServerSelfUpdateError>,
+    trackSwitch: boolean,
   ) {
     const lastStage = yield* Ref.make<ServerSelfUpdateProgressStage | null>(null);
     const emitStage = (
@@ -127,13 +128,27 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
       };
     }
     if (report.outcome === "up-to-date") {
+      // A switch's host already on the newest build of its track only saved the track.
+      if (trackSwitch) {
+        yield* Ref.set(inFlight, false);
+        return { targetVersion: report.state.currentVersion, method: "desktop-app" as const };
+      }
       return yield* failWith(
         `The Onicode desktop app on this machine is already up to date on ${report.state.currentVersion}.`,
       );
     }
-    return yield* failWith(
-      report.reason ?? report.state.message ?? "The desktop app update failed.",
-    );
+    const reason = report.reason ?? report.state.message ?? "The desktop app update failed.";
+    const mismatch = report.state.trackMismatch;
+    if (mismatch !== undefined && reason === report.state.message) {
+      return yield* new ServerSelfUpdateError({
+        reason,
+        trackMismatch: {
+          buildChannel: mismatch.buildChannel,
+          savedChannel: report.state.channel,
+        },
+      });
+    }
+    return yield* failWith(reason);
   });
 
   const run: DesktopAppUpdate["Service"]["run"] = Effect.fn("desktopUpdate.desktopAppUpdate.run")(
@@ -165,7 +180,12 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
                 failWith("Could not reach the Onicode desktop app on this machine.", error),
               ),
             );
-          return yield* consumeReports(requestId, changes, reportProgress).pipe(
+          return yield* consumeReports(
+            requestId,
+            changes,
+            reportProgress,
+            target?.channel !== undefined,
+          ).pipe(
             Effect.onInterrupt(() => receiver.cancelDesktopUpdate(requestId).pipe(Effect.ignore)),
           );
         }),

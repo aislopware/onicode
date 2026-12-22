@@ -1,5 +1,5 @@
-import { threadTitleText } from "@onicode/client-runtime/operations";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
+import { resolveThreadActivityTimestamp } from "@onicode/client-runtime/state/thread-sort";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -40,11 +40,10 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@onicode/contracts";
 import { filterFilesystemBrowseEntries } from "@onicode/client-runtime/state/filesystem";
-import { findProjectByPath } from "@onicode/client-runtime/state/projects";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@onicode/client-runtime/relative-time";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -63,7 +62,7 @@ export function buildLinkedThreadActionItems(
     kind: "action",
     value: `thread:${input.environmentId}:${thread.id}`,
     threadRef: { environmentId: input.environmentId, threadId: thread.id },
-    title: threadTitleText(thread.title, resolve),
+    title: thread.title || resolve(msg("Untitled thread")),
     description:
       thread.archivedAt === null ? resolve(msg("Linked thread")) : resolve(msg("Archived thread")),
     searchTerms: [input.query, thread.title],
@@ -77,12 +76,12 @@ export function browseInputEndPaddingClass(input: {
   readonly hasHighlightedBrowseItem: boolean;
 }): string {
   if (input.willCreateProjectPath) {
-    return "*:data-[slot=autocomplete-input]:pe-38!";
+    return "*:data-[slot=autocomplete-input]:pr-38!";
   }
   if (input.hasHighlightedBrowseItem) {
-    return "*:data-[slot=autocomplete-input]:pe-30!";
+    return "*:data-[slot=autocomplete-input]:pr-30!";
   }
-  return "*:data-[slot=autocomplete-input]:pe-24!";
+  return "*:data-[slot=autocomplete-input]:pr-24!";
 }
 
 export type SearchOverlayMode = "command" | "files" | "content";
@@ -214,17 +213,6 @@ export function resolveAddProjectEntry(
   return { kind: "choose-source", environmentId: defaultEnvironmentId };
 }
 
-/** The folder a browse query names, as the server listed it; absent until it exists. */
-export function browsedFolder(
-  browsePath: { readonly namesDirectory: boolean },
-  browseResult: { readonly parentPath?: string } | null | undefined,
-  exactEntry: { readonly fullPath: string } | null | undefined,
-): { readonly exists: boolean; readonly path: string | undefined } {
-  return browsePath.namesDirectory
-    ? { exists: Boolean(browseResult), path: browseResult?.parentPath }
-    : { exists: exactEntry !== null, path: exactEntry?.fullPath };
-}
-
 export interface CommandPaletteThreadContentMatch {
   readonly source: "user" | "assistant";
   readonly snippet: string;
@@ -292,8 +280,6 @@ export interface CommandPaletteView {
   readonly addonIcon: ReactNode;
   readonly groups: ReadonlyArray<CommandPaletteGroup>;
   readonly initialQuery?: string;
-  /** Add project's local folder step, where a non-path query searches recent folders. */
-  readonly searchesFolders?: true;
 }
 
 // Child search unmounts the palette; retain search data without its view closures.
@@ -472,6 +458,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "environmentId"
   | "id"
   | "lineage"
+  | "latestRun"
   | "latestUserMessageAt"
   | "modelSelection"
   | "projectId"
@@ -555,8 +542,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         description,
         descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
-          thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
-          undefined,
+          resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
           resolve,
         ),
         icon: input.icon,
@@ -852,40 +838,6 @@ export function buildBrowseGroups(
   return [{ value: "directories", label: resolve(msg("Directories")), items }];
 }
 
-export const FOLDER_SEARCH_MIN_QUERY_LENGTH = 2;
-
-/** Server-ranked folders, kept in the server's order; `skipProjects` leaves out folders already added. */
-export function buildFolderSearchGroup(input: {
-  readonly value: string;
-  readonly label: string;
-  readonly entries: ReadonlyArray<FilesystemBrowseEntry>;
-  readonly skipProjects?: ReadonlyArray<{
-    readonly workspaceRoot: string;
-    readonly archivedAt?: unknown;
-  }>;
-  readonly icon: ReactNode;
-  readonly disabled?: boolean;
-  readonly run: (entry: FilesystemBrowseEntry) => void | Promise<void>;
-}): CommandPaletteGroup | null {
-  const activeProjects = input.skipProjects?.filter((project) => project.archivedAt == null) ?? [];
-  const items = input.entries
-    .filter((entry) => findProjectByPath(activeProjects, entry.fullPath) === undefined)
-    .map((entry): CommandPaletteActionItem => ({
-      kind: "action",
-      value: `folder:${entry.fullPath}`,
-      searchTerms: [entry.name, entry.fullPath],
-      title: entry.name,
-      description: entry.fullPath,
-      icon: input.icon,
-      ...(input.disabled ? { disabled: true } : {}),
-      keepOpen: true,
-      run: async () => {
-        await input.run(entry);
-      },
-    }));
-  return items.length > 0 ? { value: input.value, label: input.label, items } : null;
-}
-
 export function filterPinnedBrowseEntries(input: {
   browseEntries: ReadonlyArray<FilesystemBrowseEntry>;
   filterQuery: string;
@@ -947,11 +899,11 @@ export function getCommandPaletteInputPlaceholder(
 ): string {
   switch (mode) {
     case "root":
-      return resolve(msg("Search commands, projects, and threads…"));
+      return resolve(msg("Search commands, projects, and threads..."));
     case "root-browse":
       return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
     case "submenu":
-      return resolve(msg("Search…"));
+      return resolve(msg("Search..."));
     case "submenu-browse":
       return resolve(msg("Enter path (e.g. ~/projects/my-app)"));
   }

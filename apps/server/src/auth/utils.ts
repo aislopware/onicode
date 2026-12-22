@@ -4,9 +4,11 @@ import type {
   AuthClientPresentationMetadata,
 } from "@onicode/contracts";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; the cookie name stays a plain function.
+import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import {
-  isLocalLoopbackHost,
+  isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
   normalizeHostname,
@@ -14,6 +16,47 @@ import {
 import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
+
+const SESSION_COOKIE_NAME = "oni_session";
+
+/** Cookies span ports; use separate names for servers sharing a hostname. */
+export function resolveSessionCookieName(input: {
+  readonly mode: "web" | "desktop";
+  readonly port: number;
+  readonly host: string | undefined;
+  readonly instanceKey: string;
+  readonly environmentId: string;
+  readonly development: boolean;
+}): string {
+  if (input.mode === "desktop") {
+    return `${SESSION_COOKIE_NAME}_${input.port}`;
+  }
+
+  const instanceHash = NodeCrypto.createHash("sha256")
+    .update(
+      !input.development && isRemoteReachableHost(input.host)
+        ? input.environmentId
+        : input.instanceKey,
+    )
+    .digest("hex")
+    .slice(0, 12);
+
+  if (!input.development && isRemoteReachableHost(input.host)) {
+    return `${SESSION_COOKIE_NAME}_${instanceHash}`;
+  }
+
+  return `${SESSION_COOKIE_NAME}_${input.port}_${instanceHash}`;
+}
+
+export function resolveLegacySessionCookieName(input: {
+  readonly mode: "web" | "desktop";
+  readonly host: string | undefined;
+  readonly development: boolean;
+}): string | undefined {
+  return input.mode === "web" && !input.development && isRemoteReachableHost(input.host)
+    ? SESSION_COOKIE_NAME
+    : undefined;
+}
 
 /**
  * The loopback address a server given `host` listens on, or undefined when it may listen beyond
@@ -88,6 +131,20 @@ function inferDeviceType(userAgent: string | undefined): AuthClientMetadataDevic
   return "desktop";
 }
 
+function inferBrowser(userAgent: string | undefined): string | undefined {
+  if (!userAgent) {
+    return undefined;
+  }
+  const normalized = userAgent.toLowerCase();
+  if (/edg(?:e|a|ios)?\//.test(normalized)) return "Edge";
+  if (/opr\/|opios\//.test(normalized)) return "Opera";
+  if (/firefox\/|fxios\//.test(normalized)) return "Firefox";
+  if (/electron\//.test(normalized)) return "Electron";
+  if (/chrome\//.test(normalized) || /crios\//.test(normalized)) return "Chrome";
+  if (/safari\//.test(normalized) && !/chrome\//.test(normalized)) return "Safari";
+  return undefined;
+}
+
 function inferOs(userAgent: string | undefined): string | undefined {
   if (!userAgent) {
     return undefined;
@@ -116,6 +173,68 @@ function readRemoteAddressFromSource(source: unknown): string | undefined {
   return normalizeIpAddress(candidate.socket?.remoteAddress ?? candidate.remoteAddress);
 }
 
+const isLoopbackIpAddress = (address: string): boolean =>
+  (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1";
+
+// A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
+function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
+  const peer = readRemoteAddressFromSource(request.source);
+  if (!peer || !isLoopbackIpAddress(peer)) {
+    return peer;
+  }
+  const forwarded = normalizeIpAddress(request.headers["x-forwarded-for"]?.split(",").at(-1));
+  return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
+}
+
+function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
+  return (
+    request.headers["x-forwarded-for"] !== undefined || request.headers["forwarded"] !== undefined
+  );
+}
+
+export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  // Cloudflare tunnels can look like loopback even with no forwarded address.
+  if (request.headers["cf-ray"] !== undefined) return false;
+  const address = resolveClientIpAddress(request);
+  if (address === undefined || NodeNet.isIP(address) === 0) return false;
+  // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.
+  if (isForwarded(request)) {
+    return isTailnetHost(address) || isSharedAddressSpaceHost(address);
+  }
+  return isPrivateNetworkHost(address);
+}
+
+/**
+ * Whether the peer itself has a Tailscale address and nothing forwarded the request. The client
+ * is then on a direct Tailscale route whatever host name it dialed, such as a short MagicDNS name.
+ */
+export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const peer = readRemoteAddressFromSource(request.source);
+  return (
+    peer !== undefined &&
+    (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
+    !isForwarded(request)
+  );
+}
+
+export function deriveAuthClientMetadata(input: {
+  readonly request: HttpServerRequest.HttpServerRequest;
+  readonly presented?: AuthClientPresentationMetadata;
+}): AuthClientMetadata {
+  const userAgent = normalizeNonEmptyString(input.request.headers["user-agent"]);
+  const ipAddress = resolveClientIpAddress(input.request);
+  const os = input.presented?.os ?? inferOs(userAgent);
+  const browser = inferBrowser(userAgent);
+  return {
+    ...(input.presented?.label ? { label: input.presented.label } : {}),
+    ...(ipAddress ? { ipAddress } : {}),
+    ...(userAgent ? { userAgent } : {}),
+    deviceType: input.presented?.deviceType ?? inferDeviceType(userAgent),
+    ...(os ? { os } : {}),
+    ...(browser ? { browser } : {}),
+  };
+}
+
 /** The socket's own view of both ends, which a proxy cannot rewrite. */
 export function readRequestSocketPeer(source: unknown): {
   readonly remoteAddress: string | undefined;
@@ -138,61 +257,5 @@ export function readRequestSocketPeer(source: unknown): {
     remoteAddress: socket?.remoteAddress,
     remotePort: socket?.remotePort,
     localAddress: socket?.localAddress,
-  };
-}
-
-const isLoopbackIpAddress = (address: string): boolean =>
-  (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1";
-
-// A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
-function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
-  const peer = readRemoteAddressFromSource(request.source);
-  if (!peer || !isLoopbackIpAddress(peer)) {
-    return peer;
-  }
-  const forwarded = normalizeIpAddress(request.headers["x-forwarded-for"]?.split(",").at(-1));
-  return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
-}
-
-/**
- * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
- * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
- */
-export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
-  if (request.headers["cf-ray"] !== undefined) return false;
-  const address = resolveClientIpAddress(request);
-  return (
-    address !== undefined &&
-    (isLocalLoopbackHost(address) || isTailnetHost(address) || isSharedAddressSpaceHost(address))
-  );
-}
-
-/**
- * Whether the peer itself has a Tailscale address and nothing forwarded the request. The client
- * is then on a direct Tailscale route whatever host name it dialed, such as a short MagicDNS name.
- */
-export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
-  const peer = readRemoteAddressFromSource(request.source);
-  return (
-    peer !== undefined &&
-    (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
-    request.headers["x-forwarded-for"] === undefined &&
-    request.headers["forwarded"] === undefined
-  );
-}
-
-export function deriveAuthClientMetadata(input: {
-  readonly request: HttpServerRequest.HttpServerRequest;
-  readonly presented?: AuthClientPresentationMetadata;
-}): AuthClientMetadata {
-  const userAgent = normalizeNonEmptyString(input.request.headers["user-agent"]);
-  const ipAddress = resolveClientIpAddress(input.request);
-  const os = input.presented?.os ?? inferOs(userAgent);
-  return {
-    ...(input.presented?.label ? { label: input.presented.label } : {}),
-    ...(ipAddress ? { ipAddress } : {}),
-    ...(userAgent ? { userAgent } : {}),
-    deviceType: input.presented?.deviceType ?? inferDeviceType(userAgent),
-    ...(os ? { os } : {}),
   };
 }

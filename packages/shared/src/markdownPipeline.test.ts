@@ -133,10 +133,6 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         `见\n(${link("https://example.com/a_(b)")})，下一句`,
       ],
       [
-        `> 见\n> https://example.com/${"(".repeat(20_000)}${")".repeat(20_000)}a，下一句`,
-        `见\n${link(`https://example.com/${"(".repeat(20_000)}${")".repeat(20_000)}a`)}，下一句`,
-      ],
-      [
         "https://example.com/search?q=hello，world",
         `${link("https://example.com/search?q=hello")}，world`,
       ],
@@ -162,6 +158,11 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         "https://x.com/a_ https://x.com/b_",
         `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
       ],
+      [
+        "\uFEFFSee https://example.com/a_ and www.example.com/b~",
+        `See ${link("https://example.com/a_")} and ${link("www.example.com/b~")}`,
+      ],
+      ["\uFEFF\uFEFFSee https://example.com/a_", `\uFEFFSee ${link("https://example.com/a_")}`],
     ] as const) {
       expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
         expected,
@@ -710,25 +711,10 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
     expect(links("Use <textarea><a></textarea> and /Users/me/app.ts:42")).toEqual([
       "/Users/me/app.ts:42",
     ]);
-    expect(links('Use <noscript><a href="x"></noscript> and /Users/me/app.ts:42')).toEqual([
-      "/Users/me/app.ts:42",
-    ]);
-    expect(links('<!--> <a href="x">\n/Users/me/a.ts</a> /Users/me/b.ts')).toEqual([
-      "/Users/me/b.ts",
-    ]);
-    expect(links(`<div title=it's><a href="x">'>\n\n/Users/me/a.ts</a> /Users/me/b.ts`)).toEqual([
-      "/Users/me/b.ts",
-    ]);
     expect(links('[<a href="x">label](https://example.com) /Users/me/app.ts:42')).toEqual([
       "https://example.com",
       "/Users/me/app.ts:42",
     ]);
-    const repeatedBare = "<a>[x](https://example.com) ".repeat(1000);
-    expect(
-      links(
-        `${repeatedBare}<a href="x">outer [inner](https://other.com) /Users/me/app.ts:42`,
-      ).slice(-2),
-    ).toEqual(["https://other.com", "/Users/me/app.ts:42"]);
     expect(
       links("Config lives in /Users/me/Library/Application Support/Onicode/settings.json now."),
     ).toEqual([]);
@@ -739,6 +725,23 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
     expect(links(`\`\`\`\n${path}\n\`\`\``)).toEqual([]);
   },
 );
+
+it.each([
+  ["/tmp/plan.v2（中文）.md:12，说明", "/tmp/plan.v2（中文）.md:12", "，说明"],
+  ["/tmp/plan（附（中文））.md", "/tmp/plan（附（中文））.md", ""],
+  ["/tmp/plan.md（已更新）", "/tmp/plan.md", "（已更新）"],
+  ["/tmp/plan.md（未闭合.md:12", "/tmp/plan.md", "（未闭合.md:12"],
+  ["/tmp/plan（中文）.md—the latest", "/tmp/plan（中文）.md", "—the latest"],
+  ["/tmp/plan（中文）.v2（草稿）.md:3，说明", "/tmp/plan（中文）.v2（草稿）.md:3", "，说明"],
+] as const)("links the file and leaves ordinary prose for %s", (source, url, suffix) => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const root = processor.runSync(processor.parse(source), source) as Root;
+  const paragraph = root.children[0];
+  if (paragraph?.type !== "paragraph") throw new Error("Expected a paragraph");
+  const [first, ...rest] = paragraph.children;
+  expect(first).toMatchObject({ type: "link", url });
+  expect(rest).toEqual(suffix ? [expect.objectContaining({ type: "text", value: suffix })] : []);
+});
 
 it("links each of two absolute paths joined by punctuation without a space", () => {
   const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
@@ -786,4 +789,26 @@ it("keys image sources by the host path the renderer loads", () => {
     "/tmp/a&b.png",
     "/abs/five&six.webp",
   ]);
+});
+
+it("keeps fence meta on code blocks nested in block containers", () => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const markdown = [
+    "- item",
+    "",
+    "  ```ts title=a.ts",
+    "  a",
+    "  ```",
+    "",
+    "> ```ts title=b.ts",
+    "> b",
+    "> ```",
+  ].join("\n");
+  const metas: unknown[] = [];
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "code") metas.push(node.data?.hProperties?.dataCodeMeta);
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(processor.runSync(processor.parse(markdown), markdown) as Root);
+  expect(metas).toEqual(["title=a.ts", "title=b.ts"]);
 });

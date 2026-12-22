@@ -10,13 +10,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type ScopedThreadRef,
 } from "@onicode/contracts";
-import {
-  linkOptions,
-  useLocation,
-  useNavigate,
-  useParams,
-  useRouter,
-} from "@tanstack/react-router";
+import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { useMessages, useGT } from "gt-react";
@@ -27,7 +21,6 @@ import { useClosedViewStore } from "../closedViewStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
-import { useKeyboardLayoutLetters } from "../keyboardLayout";
 import { isEditableFocused } from "../lib/editableFocus";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -66,6 +59,12 @@ import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { readWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    reopenedViewId?: string;
+  }
+}
 
 const PREVIEW_FORWARDED_COMMANDS = [
   "workspace.focusNext",
@@ -141,23 +140,11 @@ export function ReopenClosedViewShortcut() {
   const previewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
   );
-  const pathname = useLocation({ select: (location) => location.pathname });
-  // The pull request and issue pages own a panel without a thread route.
-  const panelRef =
-    threadRef ??
-    (pathname === "/pull-requests"
-      ? PULL_REQUESTS_PANEL_REF
-      : pathname === "/issues"
-        ? ISSUES_PANEL_REF
-        : null);
-  const activeRightPanelOpen = useRightPanelStore(
-    (state) => panelRef !== null && selectThreadRightPanelState(state.byThreadKey, panelRef).isOpen,
+  const rightPanelOpen = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
   );
-  // Routes without a known panel forward the chord rather than guess.
-  const forwardedRightPanelOpen = panelRef === null || activeRightPanelOpen;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
-  const keyboardLayout = useKeyboardLayoutLetters();
   const openPreview = useAtomCommand(previewEnvironment.open);
   const pending = useRef(Promise.resolve());
   type ReopenNavigation = { location: typeof router.history.location };
@@ -221,7 +208,8 @@ export function ReopenClosedViewShortcut() {
           entry.surface.kind !== "thread" ||
           readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId)) !== null ||
           // The shell leaves idle subagents out, so one it does not list may still exist.
-          appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId)) !== null,
+          appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
+            ?.shellThreadFamilies === true,
         shellLive,
         panel,
       };
@@ -321,7 +309,6 @@ export function ReopenClosedViewShortcut() {
     }
 
     const { history } = router;
-    const href = router.buildLocation(destination).publicHref;
     const consumeWorkflowRun = () => {
       if (
         workflowRun &&
@@ -330,12 +317,10 @@ export function ReopenClosedViewShortcut() {
         useClosedViewStore.getState().remove(restore.id);
       }
     };
-    // Navigating to the same URL with custom history state would push a duplicate entry.
-    if (href === history.location.href) {
-      if (workflowRun) {
-        await navigate({ ...destination, replace: true });
-        consumeWorkflowRun();
-      }
+    if (router.buildLocation(destination).publicHref === history.location.href) {
+      const { reopenedViewId } = history.location.state;
+      await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
+      consumeWorkflowRun();
       return;
     }
 
@@ -343,7 +328,7 @@ export function ReopenClosedViewShortcut() {
     const unsubscribe = history.subscribe(({ location, action }) => {
       if (location === request.location) return;
       unsubscribe();
-      if (action.type === "PUSH" && location.href === href) {
+      if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
         request.location = location;
         // The workflow run is reopened by navigation, which an unsaved draft can block.
         consumeWorkflowRun();
@@ -351,15 +336,18 @@ export function ReopenClosedViewShortcut() {
     });
     // TanStack leaves navigate pending when a history blocker declines the push.
     const canceled = Promise.withResolvers<void>();
-    const unsubscribeBlocked = onNavigationBlocked(history, (nextLocation) => {
-      if (nextLocation.href === href) canceled.resolve();
+    const unsubscribeBlocked = onNavigationBlocked(history, (state) => {
+      if (state.reopenedViewId === restore.id) canceled.resolve();
     });
     const stopWatching = () => {
       unsubscribeBlocked();
       unsubscribe();
     };
     try {
-      await Promise.race([navigate(destination), canceled.promise]);
+      await Promise.race([
+        navigate({ ...destination, state: { reopenedViewId: restore.id } }),
+        canceled.promise,
+      ]);
     } catch (error) {
       stopWatching();
       throw error;
@@ -400,7 +388,7 @@ export function ReopenClosedViewShortcut() {
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
-          rightPanelOpen: activeRightPanelOpen,
+          rightPanelOpen,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
         }),
@@ -419,7 +407,7 @@ export function ReopenClosedViewShortcut() {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [activeRightPanelOpen, keybindings, previewOpen, terminalOpen]);
+  }, [keybindings, previewOpen, rightPanelOpen, terminalOpen]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers forwarded shortcut chords with the desktop preview bridge and clears them on cleanup
   useEffect(() => {
@@ -429,11 +417,13 @@ export function ReopenClosedViewShortcut() {
       context: {
         previewFocus: true,
         previewOpen: true,
-        rightPanelOpen: forwardedRightPanelOpen,
+        rightPanelOpen: true,
         terminalFocus: false,
         terminalOpen,
         editableFocus: false,
         modelPickerOpen: false,
+        isDesktop: true,
+        isWeb: false,
       },
     };
     // Guest browser processes miss app keydown listeners; desktop forwards the chords as menu actions.
@@ -449,13 +439,12 @@ export function ReopenClosedViewShortcut() {
             shortcut,
           })),
         ),
-        keyboardLayout,
       )
       .catch(() => undefined);
     return () => {
       void preview.setForwardedShortcuts([]).catch(() => undefined);
     };
-  }, [forwardedRightPanelOpen, hasHistory, keybindings, keyboardLayout, terminalOpen]);
+  }, [hasHistory, keybindings, terminalOpen]);
 
   return null;
 }

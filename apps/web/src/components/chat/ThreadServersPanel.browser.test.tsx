@@ -1,26 +1,60 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId, type DiscoveredLocalServer } from "@onicode/contracts";
+import * as Option from "effect/Option";
+import type { Atom } from "effect/reactivity";
+import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+const ENV_ID = EnvironmentId.make("env");
+
+const makePresentation = (options?: {
+  readonly localServerStop?: boolean;
+  readonly revision?: number;
+}) => ({
+  connection: { phase: "connected" as const },
+  entry: {
+    target: {
+      _tag: "BearerConnectionTarget" as const,
+      connectionId: "saved:remote",
+      label: "Remote",
+    },
+    profile: Option.none(),
+    pinned: false,
+  },
+  serverConfig: {
+    environment: {
+      capabilities: {
+        localServerStop: options?.localServerStop ?? false,
+      },
+    },
+    revision: options?.revision ?? 0,
+  },
+});
+
 const mocks = vi.hoisted(() => ({
   shell: { openExternal: vi.fn(async (_url: string) => undefined) },
-  canForward: false,
-  forwards: [] as Array<{ environmentId: string; remotePort: number; localPort: number }>,
+  presentationAtom: null as Atom.Writable<ReturnType<typeof makePresentation> | null> | null,
 }));
-const setup = (options: {
-  canForward: boolean;
-  forwards: Array<{ environmentId: string; remotePort: number; localPort: number }>;
-}) => {
-  mocks.shell.openExternal.mockClear();
-  mocks.canForward = options.canForward;
-  mocks.forwards = options.forwards;
-};
 
+const servers: ReadonlyArray<DiscoveredLocalServer> = Array.from(
+  { length: 10 },
+  (_, index) =>
+    ({
+      pid: index,
+      port: 3000 + index,
+      url: `http://localhost:${3000 + index}`,
+      terminal: null,
+      processName: "node",
+    }) as DiscoveredLocalServer,
+);
+
+vi.mock("~/env", () => ({ isElectron: true }));
 vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
   ...(await importOriginal()),
-  canForwardPorts: () => mocks.canForward,
-  useForwardLocality: (environmentId) => (environmentId === null ? "unknown" : "remote"),
-  usePortForwards: (() => mocks.forwards) as never,
+  canForwardPorts: () => true,
+  useForwardLocality: () => "remote" as const,
+  usePortForwards: () => [],
   forwardPort: (async (environmentId: string, remotePort: number) => ({
     environmentId,
     remotePort,
@@ -31,65 +65,112 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironment: (() => ({
-    connection: { phase: "connected" },
-    entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
-    serverConfig: null,
-  })) as never,
-}));
+vi.mock(import("../../state/presentation"), async (importOriginal) => {
+  const { useAtomValue } = await import("@effect/atom-react");
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  const actual = await importOriginal();
+  const presentationAtom = ReactivityAtom.make<ReturnType<typeof makePresentation> | null>(null);
+  mocks.presentationAtom = presentationAtom;
+  const presentationsAtom = ReactivityAtom.make((get) => {
+    const presentation = get(presentationAtom);
+    return presentation === null ? new Map() : new Map([[EnvironmentId.make("env"), presentation]]);
+  });
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationAtom: (() => presentationAtom) as never,
+      presentationsAtom: presentationsAtom as never,
+    },
+    useEnvironmentPresentation: (() => ({
+      isReady: true,
+      presentation: useAtomValue(presentationAtom),
+    })) as never,
+  };
+});
+vi.mock(import("../../state/preview"), async (importOriginal) => {
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    previewEnvironment: {
+      ...actual.previewEnvironment,
+      stopLocalServer: {
+        ...actual.previewEnvironment.stopLocalServer,
+        permissionAtom: (() => ReactivityAtom.make(true)) as never,
+      },
+    },
+  };
+});
 vi.mock(import("../../localApi"), async (importOriginal) => ({
   ...(await importOriginal()),
   readLocalApi: (() => ({ shell: mocks.shell })) as never,
 }));
-
 vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadDiscoveredPorts: () =>
-    Array.from(
-      { length: 10 },
-      (_, index) =>
-        ({
-          pid: index,
-          port: 3000 + index,
-          url: `http://localhost:${3000 + index}`,
-          terminal: null,
-          processName: "node",
-        }) as DiscoveredLocalServer,
-    ),
+  useThreadDiscoveredPorts: () => servers,
 }));
 
-import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { act, render } from "../../../test/render";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 
+function setup() {
+  appAtomRegistry.set(mocks.presentationAtom!, makePresentation());
+  mocks.shell.openExternal.mockClear();
+}
+
 const panel = (threadId: string) => (
-  <ThreadServersPanel
-    environmentId={EnvironmentId.make("env")}
-    threadId={ThreadId.make(threadId)}
-  />
+  <RegistryContext.Provider value={appAtomRegistry}>
+    <ThreadServersPanel environmentId={ENV_ID} threadId={ThreadId.make(threadId)} />
+  </RegistryContext.Provider>
 );
 
-it("keeps a held forward stoppable where new ports cannot be forwarded", async () => {
-  setup({
-    canForward: false,
-    forwards: [{ environmentId: "env", remotePort: 3000, localPort: 3000 }],
-  });
-  await using _screen = await render(panel("a"));
-
-  await expect
-    .element(page.getByRole("button", { name: "Stop forwarding localhost:3000" }))
-    .toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Forward localhost:3001 to this machine" }))
-    .not.toBeInTheDocument();
-});
-
 it("opens a remote server in the system browser through the forward a modified click starts", async () => {
-  setup({ canForward: true, forwards: [] });
+  setup();
   await using _screen = await render(panel("a"));
   await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
   await vi.waitFor(() =>
     expect(mocks.shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
   );
+});
+
+it("skips re-renders on unrelated environment config updates when servers are listed", async () => {
+  setup();
+
+  let updateCommits = 0;
+  await using _screen = await render(
+    <Profiler
+      id="ThreadServersPanel-with-servers"
+      onRender={(_id, phase) => {
+        if (phase === "update") updateCommits += 1;
+      }}
+    >
+      {panel("b")}
+    </Profiler>,
+  );
+
+  await expect.element(page.getByText("localhost:3000", { exact: true })).toBeVisible();
+  updateCommits = 0;
+
+  for (let revision = 1; revision <= 3; revision++) {
+    await act(() => {
+      appAtomRegistry.set(
+        mocks.presentationAtom!,
+        makePresentation({ localServerStop: false, revision }),
+      );
+    });
+  }
+  expect(updateCommits).toBe(0);
+
+  // Real capability change still updates the UI.
+  await act(() => {
+    appAtomRegistry.set(
+      mocks.presentationAtom!,
+      makePresentation({ localServerStop: true, revision: 4 }),
+    );
+  });
+  await expect
+    .element(page.getByRole("button", { name: "Stop localhost:3000" }))
+    .toBeInTheDocument();
 });

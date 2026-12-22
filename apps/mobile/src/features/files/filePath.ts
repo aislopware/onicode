@@ -6,14 +6,9 @@ import {
   resolvePathLinkTarget,
 } from "@onicode/shared/fileLinks";
 import {
-  filePreviewKind,
   isWorkspaceAudioPreviewPath,
-  isWorkspaceBrowserPreviewPath,
-  isWorkspaceImagePreviewPath,
   isWorkspaceVideoPreviewPath,
 } from "@onicode/shared/filePreview";
-
-import { isAudioSupportedOnPlatform } from "../../lib/filePreview";
 
 function isWindowsAbsolutePath(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
@@ -128,8 +123,8 @@ export function isVideoPreviewFile(path: string): boolean {
   return isWorkspaceVideoPreviewPath(path);
 }
 
-export function isAudioPreviewFile(path: string, platform = "ios"): boolean {
-  return isWorkspaceAudioPreviewPath(path) && isAudioSupportedOnPlatform({ name: path }, platform);
+export function isAudioPreviewFile(path: string): boolean {
+  return isWorkspaceAudioPreviewPath(path);
 }
 
 export function isSvgImagePreviewFile(path: string): boolean {
@@ -140,72 +135,17 @@ export function isMarkdownPreviewFile(path: string): boolean {
   return /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 }
 
-export function isZipPreviewFile(path: string): boolean {
-  return /\.zip$/i.test(path);
-}
-
-export function isEpubPreviewFile(path: string): boolean {
-  return filePreviewKind({ name: path }) === "epub";
-}
-
-export type WorkspaceFileViewMode = "preview" | "source";
-
-export function defaultWorkspaceFileViewMode(input: {
-  readonly relativePath: string | null;
-  readonly targetLine?: number | null;
-  readonly platform?: string;
-}): WorkspaceFileViewMode {
-  const path = input.relativePath;
-  if (path === null) {
-    return "source";
-  }
-  if (
-    input.targetLine !== undefined &&
-    input.targetLine !== null &&
-    (isMarkdownPreviewFile(path) ||
-      filePreviewDelimiter({ name: path }) !== null ||
-      filePreviewKind({ name: path }) === "html")
-  ) {
-    return "source";
-  }
-  return isMarkdownPreviewFile(path) ||
-    isWorkspaceBrowserPreviewPath(path) ||
-    isWorkspaceImagePreviewPath(path) ||
-    isVideoPreviewFile(path) ||
-    isAudioPreviewFile(path, input.platform) ||
-    isEpubPreviewFile(path) ||
-    filePreviewDelimiter({ name: path }) !== null
-    ? "preview"
-    : "source";
-}
-
-export function workspacePreviewUri(
-  url: string,
-  input: { readonly retry: number; readonly fileVersion: string | null },
-): string {
-  const params = [
-    ...(input.retry === 0 ? [] : [`revision=${input.retry}`]),
-    ...(input.fileVersion === null
-      ? []
-      : [`workspace-revision=${encodeURIComponent(input.fileVersion)}`]),
-  ];
-  return params.length === 0 ? url : `${url}${url.includes("?") ? "&" : "?"}${params.join("&")}`;
-}
-
 export function needsWorkspaceFileContents(input: {
   readonly relativePath: string | null;
   readonly metadataKind: FilesystemEntryMetadata["kind"] | undefined;
   readonly activeMode: "preview" | "source";
-  readonly platform?: string;
 }): boolean {
   const path = input.relativePath;
   return (
     input.metadataKind !== "directory" &&
     path !== null &&
     !isVideoPreviewFile(path) &&
-    !isAudioPreviewFile(path, input.platform) &&
-    !isZipPreviewFile(path) &&
-    !isEpubPreviewFile(path) &&
+    !isAudioPreviewFile(path) &&
     (input.activeMode === "source" ||
       isMarkdownPreviewFile(path) ||
       filePreviewDelimiter({ name: path }) !== null)

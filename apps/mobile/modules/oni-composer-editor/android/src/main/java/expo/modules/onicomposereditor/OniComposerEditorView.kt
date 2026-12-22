@@ -30,6 +30,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -44,6 +45,7 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -65,7 +67,6 @@ class OniComposerEditorView(context: Context, appContext: AppContext) : ExpoView
   private val onComposerFocus by EventDispatcher()
   private val onComposerBlur by EventDispatcher()
   private val onComposerSubmit by EventDispatcher()
-  private val onComposerRecallPrompt by EventDispatcher()
   private val onComposerPasteImages by EventDispatcher()
   private val onComposerContextPress by EventDispatcher()
   private val onComposerPasteContext by EventDispatcher()
@@ -186,9 +187,6 @@ class OniComposerEditorView(context: Context, appContext: AppContext) : ExpoView
     }
     editor.submitListener = { alternate ->
       onComposerSubmit(mapOf("alternate" to alternate))
-    }
-    editor.promptRecallListener = { older ->
-      onComposerRecallPrompt(mapOf("direction" to if (older) "backward" else "forward"))
     }
     editor.setOnFocusChangeListener { _, hasFocus ->
       if (hasFocus) {
@@ -364,10 +362,6 @@ class OniComposerEditorView(context: Context, appContext: AppContext) : ExpoView
 
   fun setSubmitEnabled(enabled: Boolean) {
     editor.submitEnabled = enabled
-  }
-
-  fun setPromptRecallEnabled(enabled: Boolean) {
-    editor.promptRecallEnabled = enabled
   }
 
   fun setScrollEnabled(scrollEnabled: Boolean) {
@@ -680,16 +674,16 @@ internal class SelectionAwareEditText(
   var submitListener: ((Boolean) -> Unit)? = null
   var submitEnabled = false
   var returnSends = true
-  var promptRecallListener: ((Boolean) -> Unit)? = null
-
-  /** JS turns this on while the draft is empty or still shows a recalled prompt unedited. */
-  var promptRecallEnabled = false
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
   private var touchDownScrollX = 0
   private var touchDownScrollY = 0
   private var touchDownCaret = -1
+  private var touchDownX = 0f
+  private var touchDownY = 0f
+  private var touchDragged = false
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
@@ -772,7 +766,6 @@ internal class SelectionAwareEditText(
   }
 
   // Mirrors the iOS key commands with Ctrl for Command. Returns `alternate`, or null to type Return.
-  // Not Meta: Android 14+ takes Meta+Return as Home before the app sees it.
   // No composing-text guard: some IMEs keep a composing region over the last word while hardware typing.
   private fun returnSubmission(keyCode: Int, event: KeyEvent): Boolean? {
     val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
@@ -804,29 +797,6 @@ internal class SelectionAwareEditText(
       device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
   }
 
-  // Up recalls from the first line and Down from the last; on any other line the arrow moves the
-  // caret. Returns false to leave the key to the editor.
-  private fun recallPrompt(older: Boolean, event: KeyEvent): Boolean {
-    val recalls = canRecallPrompt() &&
-      event.hasNoModifiers() &&
-      isFromPhysicalKeyboard(event) &&
-      caretIsOnEdgeLine(first = older)
-    if (recalls) promptRecallListener?.invoke(older)
-    return recalls
-  }
-
-  private fun canRecallPrompt(): Boolean =
-    promptRecallEnabled && promptRecallListener != null && !readOnly && isEnabled
-
-  private fun caretIsOnEdgeLine(first: Boolean): Boolean {
-    val lines = layout
-    val caret = selectionStart
-    return lines != null &&
-      caret >= 0 &&
-      caret == selectionEnd &&
-      lines.getLineForOffset(caret) == if (first) 0 else lines.lineCount - 1
-  }
-
   override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
     val alternate = returnSubmission(keyCode, event)
     if (alternate != null) {
@@ -837,8 +807,6 @@ internal class SelectionAwareEditText(
     val handled = when (keyCode) {
       KeyEvent.KEYCODE_DEL -> deleteChip(true)
       KeyEvent.KEYCODE_FORWARD_DEL -> deleteChip(false)
-      KeyEvent.KEYCODE_DPAD_UP -> recallPrompt(older = true, event)
-      KeyEvent.KEYCODE_DPAD_DOWN -> recallPrompt(older = false, event)
       else -> false
     }
     return handled || super.onKeyDown(keyCode, event)
@@ -923,7 +891,10 @@ internal class SelectionAwareEditText(
       touchDownScrollX = scrollX
       touchDownScrollY = scrollY
       touchDownCaret = if (selectionStart == selectionEnd) selectionStart else -1
+      touchDownX = event.x
+      touchDownY = event.y
     }
+    updateTouchDragged(event)
     val releasesScroll =
       event.actionMasked == MotionEvent.ACTION_UP &&
         event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
@@ -938,6 +909,21 @@ internal class SelectionAwareEditText(
       super.onTouchEvent(cancel)
     } finally {
       cancel.recycle()
+    }
+  }
+
+  // Touch drops a pending long press only if a drag scrolls, so at a scroll limit it would select.
+  override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
+
+  // Latched until the touch ends, so sliding back within slop does not re-enable the long press.
+  private fun updateTouchDragged(event: MotionEvent) {
+    touchDragged = when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> false
+      MotionEvent.ACTION_MOVE -> touchDragged || (
+        event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+          (abs(event.x - touchDownX) >= touchSlop || abs(event.y - touchDownY) >= touchSlop)
+        )
+      else -> touchDragged
     }
   }
 
@@ -1007,15 +993,12 @@ internal class SelectionAwareEditText(
 
   private fun pasteContextOrImages(): Boolean {
     val payload = OniComposerClipboard.read(context)
-    val text = payload["text"].orEmpty()
-    // JS restores links onto the plain text, so a clip without one pastes natively.
-    val linked = OniComposerClipboard.hasThreadLink(text) ||
-      (text.isNotEmpty() && OniComposerClipboard.hasWebLink(payload["html"].orEmpty()))
     return when {
       !payload["fragment"].isNullOrEmpty() ||
         payload["html"]?.contains("data-oni-context-fragment=") == true -> pasteContext(payload)
       pasteImagesOrInterceptedText() -> true
-      isSingleItemClip() && linked -> pasteContext(payload)
+      isSingleItemClip() && OniComposerClipboard.hasThreadLink(payload["text"].orEmpty()) ->
+        pasteContext(payload)
       else -> false
     }
   }

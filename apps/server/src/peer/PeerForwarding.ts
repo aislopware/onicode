@@ -47,7 +47,8 @@ export class PeerForwarding extends Context.Service<
   PeerForwarding,
   {
     /**
-     * Runs `tool` in the linked environment `environmentId` with `params`.
+     * Runs `tool` in the linked environment `environmentId` with `params`. A
+     * `oni_thread_wait` goes in pieces short enough to survive any route.
      */
     readonly call: <T extends Tool.Any>(
       scope: Scope,
@@ -78,8 +79,6 @@ export class PeerForwarding extends Context.Service<
     readonly links: (
       scope: Scope,
     ) => Effect.Effect<OrchestratorMcpEnvironmentLinksResult, OrchestratorMcpFailure>;
-    /** Stored label for a linked environment here, so UI cards never trust a peer-reported name. */
-    readonly linkLabel: (environmentId: EnvironmentId) => Effect.Effect<string | undefined>;
   }
 >()("onicode/peer/PeerForwarding") {}
 
@@ -99,24 +98,20 @@ const linkStorageFailure = (error: PeerLinkError) =>
 export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefined) =>
   environmentId === scope.environmentId ? undefined : environmentId;
 
-const isDiscardStagingCleanup = (toolName: string, params: unknown) =>
-  toolName === "oni_plugin_peer" &&
-  typeof params === "object" &&
-  params !== null &&
-  "action" in params &&
-  params.action === "discard_staging";
+// Older peers reject beforePosition during parameter validation.
+const BEFORE_POSITION_REFUSAL =
+  /^Invalid parameters for tool 'oni_thread_read': Unknown arguments? (?:"[^"]+", )*"beforePosition"(?:, "[^"]+")*\. Accepted arguments: /;
+const refusesBeforePosition = (failure: { readonly code: string; readonly message: string }) =>
+  failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
 
-/**
- * Caller-local `notifyOnCompletion` is handled on this server after forwarding,
- * never sent to the remote peer.
- */
-export const stripLocalLaunchOptions = (params: unknown): unknown => {
-  if (typeof params !== "object" || params === null || !("notifyOnCompletion" in params)) {
-    return params;
-  }
-  const { notifyOnCompletion: _notifyOnCompletion, ...forwarded } = params;
-  return forwarded;
-};
+/** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
+const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
+  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
+  newest: unknown,
+  params: unknown,
+) {
+  return yield* read(newest).pipe(Effect.catchIf(refusesBeforePosition, () => read(params)));
+});
 
 const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
@@ -267,36 +262,37 @@ const make = Effect.gen(function* () {
   const requireEnabled =
     links.disabled === undefined ? Effect.void : Effect.fail(linkedEnvironmentsOff);
 
-  // Staging discard cleans up an in-flight review even if Linked environments was turned off.
+  // Older peers page some cursorless reads forward; ask for the newest page, as a read here gets.
+  const newestPage = (toolName: string, params: unknown) => {
+    if (toolName !== "oni_thread_read") return undefined;
+    const input = params as OrchestratorMcpThreadReadInput;
+    return input.afterPosition === undefined && input.beforePosition === undefined
+      ? { ...input, beforePosition: Number.MAX_SAFE_INTEGER }
+      : undefined;
+  };
+
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
-    const forwardOnce = (
+    const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
       forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+    const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
       OrchestratorMcpFailure
     > = tool.name === "oni_thread_wait"
       ? (validateThreadWaitTimeoutMs((params as OrchestratorMcpThreadWaitInput).timeoutMs).pipe(
-          Effect.flatMap(({ timeoutMs, clamped }) =>
+          Effect.flatMap((timeoutMs) =>
             waitForThread(scope, environmentId, {
               ...(params as OrchestratorMcpThreadWaitInput),
               timeoutMs,
-            }).pipe(
-              Effect.map((result) =>
-                clamped && result.clampedTimeoutMs === undefined
-                  ? { ...result, clampedTimeoutMs: timeoutMs }
-                  : result,
-              ),
-            ),
+            }),
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
-      : tool.name === "oni_thread_launch"
-        ? forwardOnce(stripLocalLaunchOptions(params))
-        : forwardOnce(params);
-    return isDiscardStagingCleanup(tool.name, params)
-      ? forwarded
-      : Effect.andThen(requireEnabled, forwarded);
+      : newest === undefined
+        ? forwardTool(params)
+        : readNewestOrRetry(forwardTool, newest, params);
+    return Effect.andThen(requireEnabled, forwarded);
   };
 
   /**
@@ -326,20 +322,12 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const linkLabel: PeerForwarding["Service"]["linkLabel"] = (environmentId) =>
-    links.get(environmentId).pipe(
-      Effect.map(Option.map((link) => link.label)),
-      Effect.map(Option.getOrUndefined),
-      Effect.orElseSucceed(() => undefined),
-    );
-
   return PeerForwarding.of({
     call,
     readThread,
     interruptThread,
     waitForThread,
     links: listLinks,
-    linkLabel,
   });
 });
 

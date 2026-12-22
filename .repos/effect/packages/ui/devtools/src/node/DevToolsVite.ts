@@ -166,10 +166,6 @@ export interface DevServer {
   readonly httpServer: {
     readonly once: (event: "close", listener: () => void) => unknown
   } | null
-  readonly ws?: {
-    listen: () => void
-    close: () => Promise<void>
-  } | undefined
   readonly middlewares: {
     readonly use: (
       handler: (
@@ -279,9 +275,9 @@ const reasonOf = (error: unknown): string =>
     : String(error)
 
 /**
- * Starts the DevTools server when `vite dev` starts or restarts, stops it with
- * the dev server, mounts the DevTools overlay by default, and turns on hot
- * state preservation across Vite reloads.
+ * Starts the DevTools server when `vite dev` starts, stops it with the
+ * dev server, mounts the DevTools overlay by default, and turns on hot state
+ * preservation across Vite reloads.
  *
  * **Details**
  *
@@ -389,44 +385,32 @@ export const plugin = (options?: Options): Plugin => {
         })
       }
       const { logger } = server.config
-      const ws = server.ws
-      if (ws === undefined) return
-      // Vite opens its WebSocket server only after a restarted server has
-      // closed, so the DevTools server starts and stops with it.
-      const { listen, close } = ws
-      let fiber: Fiber.Fiber<void> | undefined
-      ws.listen = () => {
-        listen.call(ws)
-        if (fiber !== undefined) return
-        let settle: (ok: boolean) => void = () => {}
-        bound = new Promise((resolve) => settle = resolve)
-        fiber = Layer.build(DevToolsServer.layer(options)).pipe(
-          Effect.andThen(Effect.sync(() => {
-            settle(true)
-            logger.info("Effect UI DevTools: " + url)
-            logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
-          })),
-          Effect.andThen(Effect.never),
-          Effect.scoped,
-          Effect.catchCause((cause) =>
-            Effect.sync(() => {
-              settle(false)
-              if (Cause.hasInterruptsOnly(cause)) return
-              logger.warn(
-                "Effect UI DevTools could not start on " + url + ": " +
-                  reasonOf(Cause.squash(cause)) +
-                  ". Give DevToolsVite.plugin another port."
-              )
-            })
-          ),
-          Effect.runFork
-        )
-      }
-      ws.close = () =>
-        Promise.all([
-          close.call(ws),
-          fiber && Effect.runPromise(Fiber.interrupt(fiber))
-        ]).then(() => {})
+      let settle: (ok: boolean) => void = () => {}
+      bound = new Promise((resolve) => settle = resolve)
+      const fiber = Layer.build(DevToolsServer.layer(options)).pipe(
+        Effect.andThen(Effect.sync(() => {
+          settle(true)
+          logger.info("Effect UI DevTools: " + url)
+          logger.info("Effect UI DevTools MCP server: " + url + "/mcp")
+        })),
+        Effect.andThen(Effect.never),
+        Effect.scoped,
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            settle(false)
+            if (Cause.hasInterruptsOnly(cause)) return
+            logger.warn(
+              "Effect UI DevTools could not start on " + url + ": " +
+                reasonOf(Cause.squash(cause)) +
+                ". Give DevToolsVite.plugin another port."
+            )
+          })
+        ),
+        Effect.runFork
+      )
+      server.httpServer?.once("close", () => {
+        Effect.runFork(Fiber.interrupt(fiber))
+      })
     },
     transformIndexHtml: async () => {
       const tags: Array<HtmlTag> = []

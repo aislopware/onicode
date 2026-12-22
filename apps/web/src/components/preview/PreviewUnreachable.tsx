@@ -11,8 +11,6 @@ interface Props {
   description: string;
   onReload: () => void;
   move?: { readonly label: string; readonly onMove: () => void };
-  /** The URL went through the desktop's loopback tunnel to another environment. */
-  tunnelled?: boolean;
 }
 
 export function PreviewFileNotShown({
@@ -24,14 +22,13 @@ export function PreviewFileNotShown({
   url: string;
   fileName: string;
   downloadUrl: string | null;
-  /** Absent when the system browser has no route to the page. */
-  onOpen: (() => void) | undefined;
+  onOpen: () => void;
 }) {
   const host = safeHost(url) ?? url;
   return (
     <div className="scrollbar-gutter-both relative flex h-full min-h-0 w-full overflow-y-auto bg-background">
       <div className="mx-auto flex w-full max-w-xl flex-1 flex-col px-8 py-12 sm:py-16">
-        <ErrorIcon className="mb-6 size-12 text-muted-foreground" />
+        <ErrorIcon className="mb-6 size-12 text-muted-foreground/70" />
         <h1 className="mb-3 text-2xl font-semibold leading-tight text-foreground">
           <T>This file can&rsquo;t be shown here</T>
         </h1>
@@ -45,11 +42,9 @@ export function PreviewFileNotShown({
         </p>
         <div className="mt-auto flex items-center gap-2 pt-8">
           <div className="flex-1" />
-          {onOpen ? (
-            <Button type="button" variant="outline" size="sm" onClick={onOpen}>
-              <T>Open in browser</T>
-            </Button>
-          ) : null}
+          <Button type="button" variant="outline" size="sm" onClick={onOpen}>
+            <T>Open in browser</T>
+          </Button>
           {downloadUrl ? (
             <Button type="button" size="sm" render={<a href={downloadUrl} download={fileName} />}>
               <T context="verb">Download</T>
@@ -61,25 +56,18 @@ export function PreviewFileNotShown({
   );
 }
 
-export function PreviewUnreachable({
-  url,
-  code,
-  description,
-  onReload,
-  move,
-  tunnelled = false,
-}: Props) {
+export function PreviewUnreachable({ url, code, description, onReload, move }: Props) {
   const gt = useGT();
   const m = useMessages();
   const [showDetails, setShowDetails] = useState(false);
   const host = safeHost(url) ?? url;
-  const friendly = describePreviewError(description, m, tunnelled);
+  const friendly = describePreviewError(description, m);
   const errorLabel = description.length > 0 ? description : `ERR_${Math.abs(code) || "FAILED"}`;
 
   return (
     <div className="scrollbar-gutter-both relative flex h-full min-h-0 w-full overflow-y-auto bg-background">
       <div className="mx-auto flex w-full max-w-xl flex-1 flex-col px-8 py-12 sm:py-16">
-        <ErrorIcon className="mb-6 size-12 text-muted-foreground" />
+        <ErrorIcon className="mb-6 size-12 text-muted-foreground/70" />
         <h1 className="mb-3 text-2xl font-semibold leading-tight text-foreground">
           <T>This site can&rsquo;t be reached</T>
         </h1>
@@ -93,7 +81,7 @@ export function PreviewUnreachable({
         </p>
 
         {showDetails ? (
-          <div className="mt-6 rounded-lg border border-border p-4 text-sm">
+          <div className="mt-6 rounded-lg border border-border bg-muted/40 p-4 text-sm">
             <p className="mb-2 font-medium text-foreground">
               <T>Try:</T>
             </p>
@@ -116,7 +104,7 @@ export function PreviewUnreachable({
           </div>
         ) : null}
 
-        <div className="mt-8 text-xs uppercase tracking-wide text-muted-foreground">
+        <div className="mt-8 text-xs uppercase tracking-wide text-muted-foreground/70">
           {errorLabel}
         </div>
 

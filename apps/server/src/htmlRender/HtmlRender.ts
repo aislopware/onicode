@@ -1,7 +1,6 @@
 import type { ThreadId } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "@onicode/shared/htmlSyntax";
 import { safeDecodeURIComponent } from "@onicode/shared/markdownLinks";
 import { isNetworkPath } from "@onicode/shared/path";
 import {
@@ -26,12 +25,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { openMediaFile, realPathWithoutNativeResolver } from "../assets/MediaFile.ts";
+import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
@@ -42,7 +42,6 @@ import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
-import { networkPathReachedBy } from "../workspace/networkLinks.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
@@ -127,8 +126,10 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
+// A start tag's attributes, where a quoted value may hold `>`, as in `media="(width > 400px)"`.
+const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
 const HTML_CSS_SOURCE = new RegExp(
-  String.raw`${HTML_COMMENT}|<script(?=[\s/>])(${HTML_TAG_ATTRIBUTES})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${HTML_TAG_ATTRIBUTES})`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${TAG_BODY}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${TAG_BODY})`,
   "gi",
 );
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
@@ -136,10 +137,8 @@ const HTML_CSS_SOURCE = new RegExp(
 const TAG_STYLE =
   /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
 // A script is not markup, so take any style block or attribute it spells out.
-const SCRIPT_STYLE = new RegExp(
-  String.raw`${HTML_COMMENT}|<style(?=[\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))`,
-  "gi",
-);
+const SCRIPT_STYLE =
+  /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
 // vb and vmax follow the frame height too; vmin stays, as the frame width caps it.
 const VIEWPORT_HEIGHT_LENGTH = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[sld]?v(?:h|b|max)(?![\w-])`;
 // The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh",
@@ -149,7 +148,7 @@ const VIEWPORT_HEIGHT_UNIT = new RegExp(String.raw`(?<![\w.+/\\-])${VIEWPORT_HEI
 // so a length may follow `/`, as in `*/100vh` or `14px/3vh`. Escapes go first, running on
 // through their identifier (`.h\/100vh`): after one, a quote or `/*` is plain text.
 const CSS_VIEWPORT_HEIGHT_UNIT = new RegExp(
-  String.raw`\\[\s\S][\w-]*|url\((?!\s*["'])(?:\\[\s\S]|[^)\\])*\)?|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|((?<![\w.+\\-])${VIEWPORT_HEIGHT_LENGTH})`,
+  String.raw`\\[\s\S][\w-]*|url\((?!\s*["'])[^)]*\)?|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|((?<![\w.+\\-])${VIEWPORT_HEIGHT_LENGTH})`,
   "gi",
 );
 
@@ -279,73 +278,109 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
-const ABSOLUTE_PATH = String.raw`(?:/(?!/)|[a-z]:[\\/])`;
+const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?![\\/]))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?![\\/])|[a-z]:[\\/])`;
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
-    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
+    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
   "gid",
 );
-const HTML_TAG_END = String.raw`${HTML_TAG_ATTRIBUTES}(?:>|$)`;
-// A self-closed one, such as an SVG `<title/>` or `<title data-x/>`, opens no raw text, or the rest of
-// the page would hide in it and keep its comments. HTML ignores that slash outside SVG and MathML; not
-// tracking namespaces costs at most a stray rewrite. The slash of `data-base=/assets/>` is the value's.
-const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`${HTML_COMMENT}|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})(?<!(?<!=\s*(?:[^\s"'>][^\s"'>]*)?)\/>)[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
+// The lookahead-and-backreference makes the tag name atomic, so an unterminated tag cannot backtrack quadratically.
+const HTML_TOKEN = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(\/?)(?=([a-z][^\s"'<>/=]*))\2${HTML_TAG_END}|<[!/?]${HTML_TAG_END}`,
   "gi",
 );
-const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
 const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
 const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
+const CODE_ELEMENT = /^(?:script|style)$/;
+const TEXT_ELEMENT = /^(?:textarea|title|xmp|iframe|noembed|noframes|noscript)$/;
+const FOREIGN_ELEMENT = /^(?:svg|math)$/;
+// Elements inside SVG/MathML whose children browsers parse as HTML again.
+const HTML_INTEGRATION_POINT = /^(?:svg (?:foreignobject|desc)|math (?:mi|mo|mn|ms|mtext))$/;
 const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
 const blankPlainTextAttrs = (tag: string) =>
   tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
     value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
   );
 
-// A path in text content or a text attribute like `title` is visible text, never an image reference.
+// Text content, comments and text attributes like `title` are visible text, never image references.
 const findLocalImages = (html: string) => {
-  const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
-  let context = contexts.next().value;
-  return Array.from(
-    // Blank comments and text attribute values without shifting offsets; keep everything else.
-    html
-      .replace(HTML_COMMENT_CONTEXT, (source, openTag: string | undefined) =>
-        source.startsWith("<!--")
-          ? blank(source)
-          : openTag
-            ? blankPlainTextAttrs(openTag) + source.slice(openTag.length)
-            : isStartTag(source)
-              ? blankPlainTextAttrs(source)
-              : source,
-      )
-      .matchAll(LOCAL_IMAGE_PATTERN),
-  ).flatMap((match) => {
-    const span = match.indices?.[2] ?? match.indices?.[3];
-    if (!span) return [];
-    const [start, end] = span;
-    const rawPath = html.slice(start, end);
-    while (context && context.index + context[0].length <= start) context = contexts.next().value;
-    if (!context || start < context.index) return [];
-    const [source, , rawText] = context;
-    const path =
-      !rawText && isStartTag(source) && end <= context.index + source.length
-        ? decodeHtmlAttribute(rawPath, true)
-        : rawPath;
-    return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
-  });
+  const images: Array<{ readonly start: number; readonly end: number; readonly path: string }> = [];
+  const scan = (offset: number, source: string, inTag: boolean) => {
+    for (const match of source.matchAll(LOCAL_IMAGE_PATTERN)) {
+      const span = match.indices?.[2] ?? match.indices?.[3];
+      if (!span) continue;
+      const start = offset + span[0];
+      const end = offset + span[1];
+      const rawPath = html.slice(start, end);
+      const path = inTag ? decodeHtmlAttribute(rawPath, true) : rawPath;
+      if (path === rawPath || !isNetworkPath(path)) images.push({ start, end, path });
+    }
+  };
+  // Inside SVG/MathML `<x/>` closes itself and `</svg>` ends an unclosed `title`. Script and style
+  // still end only at their own close tag, since SVG script bodies may quote markup in CDATA.
+  // One entry per open `<svg>`/`<math>`, with the HTML integration point open in it, if any.
+  const foreignRoots: Array<{ readonly root: string; htmlIn?: string | undefined }> = [];
+  const tokens = new RegExp(HTML_TOKEN);
+  for (let token = tokens.exec(html); token; token = tokens.exec(html)) {
+    const [source, closing, rawName] = token;
+    const name = rawName?.toLowerCase();
+    if (!name) continue;
+    const current = foreignRoots.at(-1);
+    if (closing) {
+      if (FOREIGN_ELEMENT.test(name)) foreignRoots.pop();
+      else if (current?.htmlIn === name) current.htmlIn = undefined;
+      continue;
+    }
+    scan(token.index, blankPlainTextAttrs(source), true);
+    // Unquoted values keep a trailing `/` (`data-base=/assets/>`), so drop attributes first.
+    const selfClosing = source.replace(HTML_TAG_ATTR, "").endsWith("/>");
+    const foreign = current !== undefined && current.htmlIn === undefined;
+    if (FOREIGN_ELEMENT.test(name)) {
+      // An `<svg>` directly inside `<math>` stays MathML, and the reverse.
+      if (!selfClosing) foreignRoots.push({ root: foreign ? current.root : name });
+      continue;
+    }
+    if (foreign && !selfClosing && HTML_INTEGRATION_POINT.test(`${current.root} ${name}`)) {
+      current.htmlIn = name;
+      continue;
+    }
+    if (!foreign && name === "plaintext") break;
+    const code = CODE_ELEMENT.test(name);
+    if ((!code && !TEXT_ELEMENT.test(name)) || (foreign && selfClosing)) continue;
+    const bodyStart = token.index + source.length;
+    const close = new RegExp(
+      String.raw`</(${name}${foreign && !code ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
+      "gi",
+    );
+    close.lastIndex = bodyStart;
+    const end = close.exec(html);
+    const bodyEnd = end?.index ?? html.length;
+    if (code) scan(bodyStart, html.slice(bodyStart, bodyEnd), false);
+    tokens.lastIndex = end?.[1]!.toLowerCase() === name ? bodyEnd + end[0].length : bodyEnd;
+  }
+  return images;
 };
 
 // Inside a JS string literal a Windows path's backslashes are escaped.
-const filePathFor = (reference: string) =>
-  /^[a-z]:/i.test(reference) ? reference.replaceAll("\\\\", "\\") : reference;
+const filePathFor = (reference: string) => {
+  const local = /^file:\/\/\/[a-z]:[\\/]/i.test(reference)
+    ? reference.slice("file:///".length)
+    : /^file:\/\/\/(?![\\/])/i.test(reference)
+      ? reference.slice("file://".length)
+      : reference;
+  return /^[a-z]:/i.test(local) ? local.replaceAll("\\\\", "\\") : local;
+};
 
-// Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
+// A file: URL means its decoded path; a raw path tries itself before its decoded form.
 const filePathCandidatesFor = (reference: string) => {
   const literal = filePathFor(reference);
+  if (/^file:/i.test(literal)) return [];
   const decoded = safeDecodeURIComponent(literal);
-  return decoded !== literal && !decoded.includes("\0") && !isNetworkPath(decoded)
-    ? [literal, decoded]
-    : [literal];
+  const candidates = /^file:/i.test(reference) ? [decoded, literal] : [literal, decoded];
+  return [...new Set(candidates)].filter(
+    (candidate) => !candidate.includes("\0") && !isNetworkPath(candidate),
+  );
 };
 
 const dataUriPrefix = (path: string) =>
@@ -412,7 +447,6 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   localImages: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const pathService = yield* Path.Path;
   const references = findLocalImages(html);
   // Decided on the exact references read below, before any file is touched.
   if (!localImages && references.length > 0) {
@@ -425,9 +459,6 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     (path) =>
       Effect.gen(function* () {
         for (const candidate of filePathCandidatesFor(path)) {
-          // stat through a link onto a share would sign in to it first.
-          const reached = yield* Effect.promise(() => networkPathReachedBy(pathService, candidate));
-          if (reached !== null) continue;
           const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
           if (Option.isSome(info) && info.value.type === "File") {
             return { path, filePath: candidate, size: Number(info.value.size) };
@@ -565,12 +596,11 @@ const make = Effect.gen(function* () {
 
   const measure = Effect.fn("HtmlRender.measure")(
     function* (html: string) {
-      const installed = yield* previewBrowser.installed;
-      if (Option.isNone(installed)) return undefined;
-      const executable = installed.value.path;
-      const heights = yield* launching(executable, (noSandbox) =>
+      const executable = yield* previewBrowser.installed;
+      if (Option.isNone(executable)) return undefined;
+      const heights = yield* launching(executable.value, (noSandbox) =>
         HeadlessChrome.measureHtmlHeights({
-          executable,
+          executable: executable.value,
           noSandbox,
           html,
           widths: HTML_RENDER_MEASURE_WIDTHS,
@@ -598,24 +628,20 @@ const make = Effect.gen(function* () {
 
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
-    if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
-    // realpath through a link onto a share would sign in to it first.
-    if ((yield* Effect.promise(() => networkPathReachedBy(path, filePath))) !== null) {
-      return yield* unreadable;
-    }
+    const [primary, fallback] = filePathCandidatesFor(filePath).filter((candidate) =>
+      path.isAbsolute(candidate),
+    );
+    if (primary === undefined) return yield* unreadable;
     // Check the resolved file, so a symlink named .html cannot reach another file.
-    // Windows' native realpath returns ENOENT on drives without a mount-manager name
-    // (some USB and RAM-disk drivers), and UNKNOWN on some FUSE drives (rclone over WinFsp).
-    const realPath = yield* fileSystem.realPath(filePath).pipe(
+    const realPath = yield* fileSystem.realPath(primary).pipe(
       Effect.catchIf(
-        (cause) => cause.reason._tag === "NotFound" || cause.reason._tag === "Unknown",
         (cause) =>
-          realPathWithoutNativeResolver(filePath).pipe(
-            Effect.filterOrFail(
-              (resolved): resolved is string => resolved !== null,
-              () => cause,
-            ),
-          ),
+          fallback !== undefined &&
+          (cause.reason._tag === "NotFound" ||
+            (cause.reason._tag === "Unknown" &&
+              Predicate.hasProperty(cause.reason.cause, "code") &&
+              cause.reason.cause.code === "ENAMETOOLONG")),
+        () => fileSystem.realPath(fallback!),
       ),
       Effect.mapError((cause) =>
         cause.reason._tag === "NotFound"
@@ -623,11 +649,7 @@ const make = Effect.gen(function* () {
           : new HtmlRenderFileError({ path: filePath, cause }),
       ),
     );
-    if (
-      isNetworkPath(realPath) ||
-      !HTML_FILE_EXTENSION.test(realPath) ||
-      (yield* isServerInternalPath(realPath))
-    ) {
+    if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }
     // Open without following links and recheck the path, so a link or FIFO swapped in is refused.
@@ -762,7 +784,7 @@ const make = Effect.gen(function* () {
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source, input.localImages);
-    const executable = (yield* previewBrowser.executable).path;
+    const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
       appearance === "light" ? ONICODE_CODE_LIGHT_THEME_COLORS : ONICODE_CODE_DARK_THEME_COLORS,
       appearance,

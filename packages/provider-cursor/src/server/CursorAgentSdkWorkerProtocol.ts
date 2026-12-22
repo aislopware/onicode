@@ -5,6 +5,7 @@ import type {
   RunResult,
   SDKUserMessage,
   SendOptions,
+  SteerAckOutcome,
 } from "@cursor/sdk";
 import type { OrchestrationV2ProviderSession, ThreadId } from "@onicode/contracts";
 
@@ -13,7 +14,6 @@ import type {
   CursorAgentSdkProtocolLogEvent,
   CursorAgentSdkTextGenerateInput,
   CursorContextUsage,
-  CursorSteerOutcome,
 } from "./CursorAgentSdk.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
 
@@ -148,7 +148,7 @@ export type CursorWorkerRequest =
 export type CursorWorkerResponsePayload =
   | { readonly agentId: string }
   | { readonly runId: string; readonly agentId: string }
-  | CursorSteerOutcome
+  | SteerAckOutcome
   | ReadonlyArray<AgentMessage>
   | CursorContextUsage
   | SerializedRunResult

@@ -532,7 +532,7 @@ class Poly1305 {
     const t0 = u8to16(key, 0)
     const t1 = u8to16(key, 2)
     const t2 = u8to16(key, 4)
-    const t3 = u8to16(key, 6)
+    const onicode = u8to16(key, 6)
     const t4 = u8to16(key, 8)
     const t5 = u8to16(key, 10)
     const t6 = u8to16(key, 12)
@@ -545,8 +545,8 @@ class Poly1305 {
     this.r[0] = t0 & 0x1fff
     this.r[1] = ((t0 >>> 13) | (t1 << 3)) & 0x1fff
     this.r[2] = ((t1 >>> 10) | (t2 << 6)) & 0x1f03
-    this.r[3] = ((t2 >>> 7) | (t3 << 9)) & 0x1fff
-    this.r[4] = ((t3 >>> 4) | (t4 << 12)) & 0x00ff
+    this.r[3] = ((t2 >>> 7) | (onicode << 9)) & 0x1fff
+    this.r[4] = ((onicode >>> 4) | (t4 << 12)) & 0x00ff
     this.r[5] = (t4 >>> 1) & 0x1ffe
     this.r[6] = ((t4 >>> 14) | (t5 << 2)) & 0x1fff
     this.r[7] = ((t5 >>> 11) | (t6 << 5)) & 0x1f81
@@ -575,7 +575,7 @@ class Poly1305 {
     const t0 = u8to16(data, offset + 0)
     const t1 = u8to16(data, offset + 2)
     const t2 = u8to16(data, offset + 4)
-    const t3 = u8to16(data, offset + 6)
+    const onicode = u8to16(data, offset + 6)
     const t4 = u8to16(data, offset + 8)
     const t5 = u8to16(data, offset + 10)
     const t6 = u8to16(data, offset + 12)
@@ -584,8 +584,8 @@ class Poly1305 {
     let h0 = h[0] + (t0 & 0x1fff)
     let h1 = h[1] + (((t0 >>> 13) | (t1 << 3)) & 0x1fff)
     let h2 = h[2] + (((t1 >>> 10) | (t2 << 6)) & 0x1fff)
-    let h3 = h[3] + (((t2 >>> 7) | (t3 << 9)) & 0x1fff)
-    let h4 = h[4] + (((t3 >>> 4) | (t4 << 12)) & 0x1fff)
+    let h3 = h[3] + (((t2 >>> 7) | (onicode << 9)) & 0x1fff)
+    let h4 = h[4] + (((onicode >>> 4) | (t4 << 12)) & 0x1fff)
     let h5 = h[5] + ((t4 >>> 1) & 0x1fff)
     let h6 = h[6] + (((t4 >>> 14) | (t5 << 2)) & 0x1fff)
     let h7 = h[7] + (((t5 >>> 11) | (t6 << 5)) & 0x1fff)

@@ -7,6 +7,13 @@ import type { SettingsPageTarget } from "./components/settings-page-targets";
 
 /** What each page holds besides its row's label, so search finds a setting by its own name. */
 const SETTINGS_SEARCH_TERMS = {
+  account: [
+    msg({ context: "settings search keyword" })`sign in`,
+    msg({ context: "settings search keyword" })`sign out`,
+    msg({ context: "settings search keyword" })`login`,
+    "clerk",
+    msg({ context: "settings search keyword" })`connect`,
+  ],
   SettingsEnvironments: [
     msg({ context: "settings search keyword" })`servers`,
     msg({ context: "settings search keyword" })`connections`,
@@ -20,53 +27,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`public agents`,
     msg({ context: "settings search keyword" })`public webhooks`,
     "funnel",
-    "mcp",
-    msg({ context: "settings search keyword" })`mcp servers`,
-    msg({ context: "settings search keyword" })`callback port`,
-    msg({ context: "settings search keyword" })`use in another app`,
-    msg({ context: "settings search keyword" })`outside agents`,
-    msg({ context: "settings search keyword" })`agent sign-in`,
-    msg({ context: "settings search keyword" })`agent token`,
-    msg({ context: "settings search keyword" })`plugins`,
-    msg({ context: "settings search keyword" })`install plugin`,
-    msg({ context: "settings search keyword" })`skills`,
-    msg({ context: "settings search keyword" })`hooks`,
-  ],
-  SettingsSyncedMachines: [
-    msg({ context: "settings search keyword" })`sync`,
-    msg({ context: "settings search keyword" })`profile`,
-    msg({ context: "settings search keyword" })`synced machines`,
-    msg({ context: "settings search keyword" })`join`,
-    msg({ context: "settings search keyword" })`leave`,
-    msg({ context: "settings search keyword" })`revoke`,
-    msg({ context: "settings search keyword" })`lost laptop`,
-    msg({ context: "settings search keyword" })`relay`,
-    msg({ context: "settings search keyword" })`backup`,
-    msg({ context: "settings search keyword" })`approvals`,
-    msg({ context: "settings search keyword" })`overrides`,
-  ],
-  SettingsSyncAttention: [
-    msg({ context: "settings search keyword" })`needs attention`,
-    msg({ context: "settings search keyword" })`pending approvals`,
-    msg({ context: "settings search keyword" })`approve`,
-    msg({ context: "settings search keyword" })`dispute`,
-    msg({ context: "settings search keyword" })`clock skew`,
-    msg({ context: "settings search keyword" })`sign in`,
-  ],
-  SettingsSecretProviders: [
-    msg({ context: "settings search keyword" })`secrets`,
-    "bitwarden",
-    msg({ context: "settings search keyword" })`broker`,
-    msg({ context: "settings search keyword" })`vault`,
-    msg({ context: "settings search keyword" })`lease`,
-    msg({ context: "settings search keyword" })`api key`,
   ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
     msg({ context: "settings search keyword" })`alerts`,
     msg({ context: "settings search keyword" })`live activity`,
-    msg({ context: "settings search keyword" })`live updates`,
     msg({ context: "settings search keyword" })`agent activity`,
+    msg({ context: "settings search keyword" })`live updates`,
   ],
   SettingsAppearance: [
     msg({ context: "settings search keyword" })`show usage consumed`,
@@ -147,20 +114,21 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`text to speech`,
     msg({ context: "settings search keyword" })`speech provider`,
   ],
+  SettingsTools: [
+    "mcp",
+    msg({ context: "settings search keyword" })`MCP servers`,
+    msg({ context: "settings search keyword" })`sign in`,
+    msg({ context: "settings search keyword" })`sign out`,
+    "oauth",
+    msg({ context: "settings search keyword" })`gateway`,
+    msg({ context: "settings search keyword" })`connector`,
+  ],
   SettingsScheduledTasks: [
     msg({ context: "settings search keyword" })`automations`,
     msg({ context: "settings search keyword" })`schedule`,
     "cron",
     msg({ context: "settings search keyword" })`recurring`,
     msg({ context: "settings search keyword" })`webhook`,
-  ],
-  SettingsMemory: [
-    msg({ context: "settings search keyword" })`memory`,
-    msg({ context: "settings search keyword" })`notes`,
-    msg({ context: "settings search keyword" })`remember`,
-    msg({ context: "settings search keyword" })`Claude memory`,
-    msg({ context: "settings search keyword" })`Codex memory`,
-    msg({ context: "settings search keyword" })`tidy memory`,
   ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
@@ -169,10 +137,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`delete project`,
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
-    ".mcp.json",
-    msg({ context: "settings search keyword" })`mcp servers`,
-    msg({ context: "settings search keyword" })`suggested by repository`,
-    msg({ context: "settings search keyword" })`trust`,
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,
@@ -186,7 +150,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`working section`,
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`last project`,
-    msg({ context: "settings search keyword" })`delete confirmation`,
   ],
   SettingsThreads: [
     msg({ context: "settings search keyword" })`new threads`,
@@ -196,6 +159,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`response streaming`,
     msg({ context: "settings search keyword" })`preview browser`,
     msg({ context: "settings search keyword" })`browser access`,
+    msg({ context: "settings search keyword" })`suggest next prompt`,
+    msg({ context: "settings search keyword" })`tab complete`,
+    msg({ context: "settings search keyword" })`autocomplete`,
     msg({ context: "settings search keyword" })`auto-settle`,
     msg({ context: "settings search keyword" })`settle`,
     msg({ context: "settings search keyword" })`snooze`,
@@ -208,6 +174,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`queue`,
     msg({ context: "settings search keyword" })`steer`,
     msg({ context: "settings search keyword" })`while the agent is running`,
+    msg("Opening threads"),
+    msg("Open threads at your last message"),
     msg({ context: "settings search keyword" })`attachments`,
     msg({ context: "settings search keyword" })`resize image attachments`,
     msg({ context: "settings search keyword" })`image resizing`,
@@ -235,16 +203,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`sign in`,
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
-  ],
-  SettingsInstructions: [
-    msg({ context: "settings search keyword" })`custom instructions`,
-    msg({ context: "settings search keyword" })`system prompt`,
-    msg({ context: "settings search keyword" })`rules`,
-    msg({ context: "settings search keyword" })`memory`,
-    msg({ context: "settings search keyword" })`guidelines`,
-    msg({ context: "settings search keyword" })`project instructions`,
-    "AGENTS.md",
-    "CLAUDE.md",
   ],
   SettingsEnvironmentSourceControl: [
     "git",
@@ -286,7 +244,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`cache`,
     msg({ context: "settings search keyword" })`open source licenses`,
   ],
-} satisfies Partial<Record<SettingsPageTarget, readonly (string | Msg)[]>>;
+} satisfies Partial<Record<SettingsPageTarget | "account", readonly (string | Msg)[]>>;
 const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),
 );
@@ -294,6 +252,7 @@ const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(
 export interface SettingsSearchRow {
   readonly id: string;
   readonly label: string;
+  readonly terms?: readonly (string | Msg)[];
 }
 
 export interface SettingsSearchSection<Row extends SettingsSearchRow> {
@@ -322,6 +281,7 @@ export function filterSettingsSections<
               row.label,
               ...(section ? [section] : []),
               ...(termsById.get(row.id) ?? []).map((term) => resolve(term)),
+              ...(row.terms ?? []).map((term) => resolve(term)),
             ],
             options,
           ),

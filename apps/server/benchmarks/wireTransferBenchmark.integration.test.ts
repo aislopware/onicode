@@ -9,8 +9,6 @@ import {
   AuthSessionId,
   CheckpointId,
   CheckpointScopeId,
-  CLIENT_VERSION_HEADER,
-  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
@@ -39,6 +37,8 @@ import {
   ThreadId,
   TurnItemId,
   WS_METHODS,
+  expandCompactServerConfig,
+  serverConfigSnapshotDigest,
   type EnvironmentOrchestrationShellSnapshotQuery,
   type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
   type EnvironmentOrchestrationThreadHistoryQuery,
@@ -54,6 +54,7 @@ import {
   type ResourceMonitorProcessSample,
   type ResourceMonitorSnapshotEvent,
   type ReviewDiffPreviewResult,
+  type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent,
   type ServerProvider,
   type TerminalAttachStreamEvent,
@@ -62,7 +63,10 @@ import {
   type VcsStatusStreamEvent,
   type WsSubscribeServerConfigRpc,
 } from "@onicode/contracts";
-import { KEYBINDINGS_DEFAULTS_DIGEST } from "@onicode/shared/keybindings";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  mergeWithDefaultKeybindings,
+} from "@onicode/shared/keybindings";
 import * as PtyAdapter from "@onicode/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
@@ -83,7 +87,6 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import packageJson from "../package.json" with { type: "json" };
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as ServerHttp from "../src/http.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
@@ -135,7 +138,6 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferWork: "1",
   deferTurns: "1",
   pruneOffWindowMessages: "1",
-  historyGaps: "1",
   historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
@@ -167,8 +169,6 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
-  acceptCodeModeProgress: true,
-  acceptHistoryGaps: true,
   acceptHistoryGap: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
@@ -198,11 +198,12 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
-  editorUpdates: true,
   modelCapabilityProfiles: true,
   discoveryDeltas: true,
   checkStampDeltas: true,
-} satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
+} satisfies Required<
+  Omit<typeof WsSubscribeServerConfigRpc.payloadSchema.Type, "knownConfigDigest">
+>;
 
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
 const CLIENT_BOUNDED_QUERY = query(CLIENT_BOUNDED_OPT_INS);
@@ -964,6 +965,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {
             sessionId: AuthSessionId.make(`wire-bench-http-${mode}`),
             subject: sessionSubject,
+            method: "browser-session-cookie",
             scopes: new Set([AuthOrchestrationReadScope]),
           }),
         ),
@@ -992,12 +994,14 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               connection.middleware,
               Ws.layerServerConfigWsRpc({
                 currentSession: connection.session,
+                settingsClient: connection.settingsClient,
                 directFileAttachments: connection.directFileAttachments,
               }),
               Ws.layerServerLifecycleAndTelemetryWsRpc(connection.session.sessionId),
               Ws.layerOrchestrationReadWsRpc,
               Ws.layerOrchestrationDispatchWsRpc({
                 currentSession: connection.session,
+                clientAnalyticsProps: connection.clientAnalyticsProps,
               }),
               Ws.layerVcsStatusAndWorkspaceWsRpc,
               Ws.layerTerminalWsRpc,
@@ -1032,7 +1036,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         label: "wire-benchmark-env",
         platform: { os: "linux" as const, arch: "x64" as const },
         serverVersion: "0.0.0-benchmark",
-        capabilities: {},
+        capabilities: { repositoryIdentity: true },
       };
       yield* lifecycleEvents.publish({
         version: 1,
@@ -1111,7 +1115,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const address = Context.get(server, HttpServer.HttpServer).address;
       if (!("port" in address)) return yield* Effect.die("Expected TCP server");
       const base = `http://127.0.0.1:${address.port}`;
-      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`;
+      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
 
       const httpGet = (
         route: string,
@@ -1122,7 +1126,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           acceptEncoding,
           headers: {
             [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
-            [CLIENT_VERSION_HEADER]: packageJson.version,
             ...headers,
           },
         }).pipe(Effect.orDie);
@@ -1178,11 +1181,46 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       let sawConfigSnapshot = false;
       let sawUsageSources = false;
-      yield* collectUntil(configQueue, (event) => {
-        if (isCompactSnapshotEvent(event)) sawConfigSnapshot = true;
+      let latestHeldConfig: ServerConfigType | undefined;
+      const coldConfigEvents = yield* collectUntil(configQueue, (event) => {
+        if (isCompactSnapshotEvent(event)) {
+          sawConfigSnapshot = true;
+          const expanded = expandCompactServerConfig(event.config);
+          latestHeldConfig =
+            event.config.keybindingsOverridesOnly === true
+              ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
+              : expanded;
+        }
         if (event.type === "usageLimitSourcesUpdated") sawUsageSources = true;
         return sawConfigSnapshot && sawUsageSources;
       });
+      assert.isAbove(coldConfigEvents.length, 0);
+      if (latestHeldConfig === undefined) {
+        return yield* Effect.die("Expected expanded config from cold open");
+      }
+      let heldConfig: ServerConfigType = latestHeldConfig;
+      const applyDiscoveryToHeld = (events: ReadonlyArray<ServerConfigStreamEvent>) => {
+        const next: Record<string, unknown> = { ...heldConfig };
+        for (const event of events) {
+          if (event.type !== "discoveryUpdated") continue;
+          if (event.payload.availableEditors !== undefined) {
+            next.availableEditors = event.payload.availableEditors;
+          }
+          if (event.payload.shellRevealInFileManager !== undefined) {
+            next.shellRevealInFileManager = event.payload.shellRevealInFileManager;
+          }
+          if (event.payload.shellRevealInFileManagerKind !== undefined) {
+            next.shellRevealInFileManagerKind = event.payload.shellRevealInFileManagerKind;
+          }
+          if (event.payload.remoteOpenTargets !== undefined) {
+            next.remoteOpenTargets = event.payload.remoteOpenTargets;
+          }
+          if (event.payload.directEndpoints !== undefined) {
+            next.directEndpoints = event.payload.directEndpoints;
+          }
+        }
+        heldConfig = next as ServerConfigType;
+      };
       yield* wsConfig.recorder.awaitFlushed;
       const afterConfigColdOpen = wsConfig.recorder.totals();
       scenarios.push(
@@ -1196,27 +1234,34 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       // Late discovery: editors, remote targets, and direct endpoints resolve after snapshot.
       yield* Deferred.succeed(lateEditorsGate, undefined);
-      yield* collectUntil(
-        configQueue,
-        (event) =>
-          (event.type === "editorsUpdated" && event.payload.availableEditors.includes("cursor")) ||
-          (isCompactSnapshotEvent(event) && event.config.availableEditors.includes("cursor")) ||
-          (event.type === "discoveryUpdated" &&
-            (event.payload.availableEditors?.includes("cursor") ?? false)),
+      applyDiscoveryToHeld(
+        yield* collectUntil(
+          configQueue,
+          (event) =>
+            (isCompactSnapshotEvent(event) && event.config.availableEditors.includes("cursor")) ||
+            (event.type === "discoveryUpdated" &&
+              (event.payload.availableEditors?.includes("cursor") ?? false)),
+        ),
       );
       yield* Deferred.succeed(lateRemoteTargetsGate, undefined);
-      yield* collectUntil(
-        configQueue,
-        (event) =>
-          (isCompactSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0) ||
-          (event.type === "discoveryUpdated" && (event.payload.remoteOpenTargets?.length ?? 0) > 0),
+      applyDiscoveryToHeld(
+        yield* collectUntil(
+          configQueue,
+          (event) =>
+            (isCompactSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0) ||
+            (event.type === "discoveryUpdated" &&
+              (event.payload.remoteOpenTargets?.length ?? 0) > 0),
+        ),
       );
       yield* Deferred.succeed(lateDirectEndpointsGate, undefined);
-      yield* collectUntil(
-        configQueue,
-        (event) =>
-          (isCompactSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2) ||
-          (event.type === "discoveryUpdated" && (event.payload.directEndpoints?.length ?? 0) >= 2),
+      applyDiscoveryToHeld(
+        yield* collectUntil(
+          configQueue,
+          (event) =>
+            (isCompactSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2) ||
+            (event.type === "discoveryUpdated" &&
+              (event.payload.directEndpoints?.length ?? 0) >= 2),
+        ),
       );
       yield* wsConfig.recorder.awaitFlushed;
       const afterLateDiscovery = wsConfig.recorder.totals();
@@ -1266,6 +1311,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
       }).pipe(Effect.orDie);
       assert.isFalse(updatedSettings.sidebarAutoSettleOnMerge);
+      heldConfig = { ...heldConfig, settings: updatedSettings };
       const settingsEvent = yield* collectUntil(
         configQueue,
         (event) =>
@@ -1890,7 +1936,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         yield* wsControl.client[WS_METHODS.serverReportClientActivity]({
           environmentId: BENCH_ENV_ID,
           clientId: "wire-bench-web",
-          clientKind: "desktop-renderer",
+          clientKind: "web",
           visible: true,
           focused: true,
           recentlyInteracted: true,
@@ -1942,6 +1988,46 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           measurement: shellResumeHttp,
         }),
       );
+
+      const wsConfigReconnect = yield* openWs();
+      const configReconnectQueue = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      yield* wsConfigReconnect.client[WS_METHODS.subscribeServerConfig]({
+        ...CLIENT_SERVER_CONFIG_OPT_INS,
+        knownConfigDigest: serverConfigSnapshotDigest(heldConfig),
+      }).pipe(
+        Stream.runForEach((event) => Queue.offer(configReconnectQueue, event)),
+        Scope.provide(wsConfigReconnect.scope),
+        Effect.forkIn(wsConfigReconnect.scope),
+      );
+      let sawConfigInitial = false;
+      let sawConfigUnchanged = false;
+      let sawReconnectUsageSources = false;
+      const reconnectConfigEvents = yield* collectUntil(configReconnectQueue, (event) => {
+        if (event.type === "snapshotUnchanged") {
+          sawConfigUnchanged = true;
+          sawConfigInitial = true;
+        } else if (event.type === "snapshot" || event.type === "compactSnapshot") {
+          sawConfigInitial = true;
+        }
+        if (event.type === "usageLimitSourcesUpdated") sawReconnectUsageSources = true;
+        return sawConfigInitial && sawReconnectUsageSources;
+      });
+      assert.isTrue(sawConfigUnchanged);
+      assert.isFalse(
+        reconnectConfigEvents.some(
+          (event) => event.type === "snapshot" || event.type === "compactSnapshot",
+        ),
+      );
+      yield* wsConfigReconnect.recorder.awaitFlushed;
+      scenarios.push(
+        wsScenarioInput({
+          bucket: "reconnect-resume",
+          id: "config-reconnect-unchanged",
+          label: "WS subscribeServerConfig reconnect unchanged",
+          totals: wsConfigReconnect.recorder.totals(),
+        }),
+      );
+      yield* wsConfigReconnect.close;
 
       const wsIdleResume = yield* openWs();
       const idleItems = yield* wsIdleResume.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({

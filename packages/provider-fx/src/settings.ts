@@ -16,19 +16,18 @@ export const FxSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(false)),
-      Schema.annotateKey({ profileSyncRule: "local", providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     binaryPath: makeBinaryPathSetting("fx").pipe(
       Schema.annotateKey({
         title: "Binary path",
         description: "Path to the fx binary. All fx instances on this machine share its fx login.",
-        profileSyncRule: "local",
         providerSettingsForm: { placeholder: "fx", clearWhenEmpty: "omit" },
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ profileSyncRule: "shared", providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {

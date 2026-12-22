@@ -7,106 +7,86 @@ import {
   type MergedIssueList,
 } from "@onicode/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
-import { issueLinkWorkspace } from "@onicode/client-runtime/issue-links";
-import { selectEnvironmentQueryData } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId, IssueRef, IssueSummary, ThreadIssueLink } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
+import { selectEnvironmentQueryData } from "@onicode/client-runtime/state/runtime";
+import type { EnvironmentId, IssueState, ThreadIssueLink } from "@onicode/contracts";
+import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useServerConfig } from "./entities";
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
-import { pullRequestEnvironment } from "./pullRequests";
+import { environmentPresentations } from "./presentation";
+import { formatEnvironmentQueryError, useEnvironmentQueryData } from "./query";
 
 export type { IssueListTarget };
 
-export const issueEnvironment = createIssueEnvironmentAtoms(
-  connectionAtomRuntime,
-  pullRequestEnvironment.linkChanges,
-);
+export const issueEnvironment = createIssueEnvironmentAtoms(connectionAtomRuntime);
 
-type IssueReadScope = "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip";
+const linkedIssueRef = ({ projectId, tracker, host, scope, key }: ThreadIssueLink) => ({
+  projectId,
+  tracker,
+  host,
+  scope,
+  key,
+});
 
-/** An issue's live summary, for rows and icons that show its state rather than its conversation. */
-export function useIssueSummary(
-  environmentId: EnvironmentId | null,
-  input: IssueRef | null,
-  mountScope?: IssueReadScope,
-): IssueSummary | null {
-  const hasConfig = useServerConfig(
-    input === null ? null : environmentId,
-    (config) => config != null,
-  );
-  const target =
-    environmentId === null || input === null || !hasConfig ? null : { environmentId, input };
-  return useEnvironmentQuery(target !== null ? issueEnvironment.summary(target, mountScope) : null)
-    .data;
+function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) {
+  return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
+    if (!enabled) return null;
+    const capabilities = configs.get(environmentId)?.environment.capabilities;
+    if (capabilities?.issues !== true) return null;
+    return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
+  });
 }
 
-/** A link's reference, read in the workspace it kept, or for older links the one its URL names. */
-function linkedIssueRef(link: ThreadIssueLink): IssueRef {
-  const workspace = link.workspace ?? issueLinkWorkspace(link.url);
-  return {
-    projectId: link.projectId,
-    tracker: link.tracker,
-    host: link.host,
-    scope: link.scope,
-    key: link.key,
-    ...(workspace === undefined ? {} : { workspace }),
-  };
+function linkedIssueQuery(
+  environmentId: EnvironmentId,
+  link: ThreadIssueLink,
+  mode: "summary" | "detail",
+  mountScope?: string,
+) {
+  const target = { environmentId, input: linkedIssueRef(link) };
+  return mode === "summary" && link.tracker === "gitlab"
+    ? issueEnvironment.summary(target, mountScope)
+    : issueEnvironment.detail(target, mountScope);
 }
 
-/**
- * A linked issue's live row. A URL can name a renamed workspace's old key, which costs the
- * server a lookup.
- */
-export function useLinkedIssueSummary(
+export function useLinkedIssueDetail(
   environmentId: EnvironmentId,
   link: ThreadIssueLink | undefined,
-  mountScope?: IssueReadScope,
+  mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  return useIssueSummary(
-    environmentId,
-    link === undefined ? null : linkedIssueRef(link),
-    mountScope,
+  const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
+  return useEnvironmentQueryData(
+    link && mode ? linkedIssueQuery(environmentId, link, mode, mountScope) : null,
   );
 }
 
-const emptySidebarIssue = Atom.make<IssueSummary | null>(null);
+const emptySidebarIssueState = Atom.make<IssueState | null>(null);
 
-// A visible row reads each counted issue, so a thread linking dozens costs dozens of reads.
-const SIDEBAR_GROUP_STATUS_LINKS = 10;
-
-/** The summary a sidebar row shows for its first linked issues: an open one first, else a closed one. */
-export function useSidebarLinkedIssue(
+export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const hasConfig = useServerConfig(
-    links?.length ? environmentId : null,
-    (config) => config != null,
-  );
-  const countedLinks = links?.slice(0, SIDEBAR_GROUP_STATUS_LINKS);
+  const mode = useLinkedIssueReadMode(environmentId, Boolean(links?.length));
   const aggregate =
-    countedLinks?.length && hasConfig
-      ? Atom.make((get): IssueSummary | null => {
-          const summaries = countedLinks.map((link) => {
-            const target = { environmentId, input: linkedIssueRef(link) };
-            return selectEnvironmentQueryData(get(issueEnvironment.summary(target, "sidebar")));
-          });
-          const open = summaries.find((summary) => summary?.state.category === "open");
-          if (open) return open;
-          if (summaries.includes(null)) return null;
+    links?.length && mode
+      ? Atom.make((get): IssueState | null => {
+          const states = links.map(
+            (link) =>
+              selectEnvironmentQueryData(
+                get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
+              )?.state,
+          );
+          const open = states.find((state) => state?.category === "open");
+          if (open !== undefined) return open;
+          if (states.includes(undefined)) return null;
           return (
-            summaries.find(
-              (summary) => summary?.state.closeReason && summary.state.closeReason !== "completed",
-            ) ??
-            summaries[0] ??
+            states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
+            states[0] ??
             null
           );
         })
-      : emptySidebarIssue;
+      : emptySidebarIssueState;
   return useAtomValue(aggregate);
 }
 

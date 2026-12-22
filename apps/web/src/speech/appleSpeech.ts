@@ -1,9 +1,9 @@
-import { isMacPlatform } from "@onicode/shared/keybindings";
 import { useSyncExternalStore } from "react";
+
+import { isMacPlatform } from "../lib/utils";
 
 const emptyLocales: readonly string[] = [];
 let locales = emptyLocales;
-let settled = false;
 let probe: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 
@@ -28,33 +28,30 @@ export function resolveAppleSpeechLocale(
   return system.find((locale) => supportsAppleSpeechLocale(available, locale)) ?? system[0];
 }
 
-export function probeAppleSpeechLocales() {
-  if (!isMacHost() || settled || probe || !window.desktopBridge?.appleSpeech) return probe;
+function probeLocales() {
+  if (!isMacHost() || locales.length > 0 || probe || !window.desktopBridge?.appleSpeech) return;
   probe = window.desktopBridge.appleSpeech
     .supportedLocales()
     .then((value) => {
-      if (value === null) return;
-      settled = true;
-      window.removeEventListener("focus", probeAppleSpeechLocales);
       if (value.length === 0) return;
       locales = value;
+      window.removeEventListener("focus", probeLocales);
       listeners.forEach((notify) => notify());
     })
     .catch(() => {})
     .finally(() => {
       probe = undefined;
     });
-  return probe;
 }
 
 function subscribe(listener: () => void) {
-  if (listeners.size === 0 && !settled && isMacHost())
-    window.addEventListener("focus", probeAppleSpeechLocales);
+  if (listeners.size === 0 && locales.length === 0 && isMacHost())
+    window.addEventListener("focus", probeLocales);
   listeners.add(listener);
-  probeAppleSpeechLocales();
+  probeLocales();
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) window.removeEventListener("focus", probeAppleSpeechLocales);
+    if (listeners.size === 0) window.removeEventListener("focus", probeLocales);
   };
 }
 

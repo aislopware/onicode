@@ -5,8 +5,6 @@ import {
   type ThemeColors,
 } from "./themePalettes.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
-import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "./htmlSyntax.ts";
-import { graphemeFloor } from "./String.ts";
 import {
   HOST_CONTEXT_CHANGED_METHOD,
   OPEN_LINK_METHOD,
@@ -27,6 +25,7 @@ import {
   nativeOpenImage,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
+import { graphemeCutIndex } from "./String.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
 export const HTML_RENDER_MIN_HEIGHT = 80;
@@ -373,7 +372,13 @@ function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | und
   if (typeof src !== "string" || !isHtmlRenderImageSource(src)) return undefined;
   const trimmed = typeof name === "string" ? name.trim() : "";
   // The page sends any alt text; never end the label inside a grapheme cluster.
-  const label = trimmed.slice(0, graphemeFloor(trimmed, HTML_RENDER_MAX_TITLE_LENGTH));
+  const characters = Array.from(trimmed);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > HTML_RENDER_MAX_TITLE_LENGTH) break;
+  }
+  const label = characters.slice(0, graphemeCutIndex(characters, end)).join("");
   return { src, name: label || "Image" };
 }
 
@@ -449,17 +454,11 @@ export interface HtmlRenderShortcut {
   readonly altKey: boolean;
 }
 
-/** `layout` maps key codes to the active layout's letters, so macOS Option chords match. */
 export function htmlRenderShortcutsMessage(
   shortcuts: ReadonlyArray<HtmlRenderShortcut>,
   blocked: ReadonlyArray<HtmlRenderShortcut>,
-  layout?: Readonly<Record<string, string>>,
 ) {
-  return {
-    jsonrpc: "2.0",
-    method: SHORTCUTS_METHOD,
-    params: { shortcuts, blocked, layout },
-  } as const;
+  return { jsonrpc: "2.0", method: SHORTCUTS_METHOD, params: { shortcuts, blocked } } as const;
 }
 
 export function htmlRenderResult(id: string | number) {
@@ -494,21 +493,10 @@ function rootRule(theme: HtmlRenderTheme): string {
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
 
-// The `(>?)` after the attributes is empty when the tag never closes.
-const META_TAG = new RegExp(String.raw`<meta(?=[\s/])(${HTML_TAG_ATTRIBUTES})(>?)`, "gi");
-const HEAD_OPEN = new RegExp(String.raw`<head(?=[\s/>])${HTML_TAG_ATTRIBUTES}(>?)`, "i");
-const HTML_OPEN = new RegExp(String.raw`<html(?=[\s/>])${HTML_TAG_ATTRIBUTES}(>?)`, "i");
-const TEMPLATE_TAG = new RegExp(String.raw`<(\/?)template(?=[\s/>])${HTML_TAG_ATTRIBUTES}>?`, "gi");
-
-/** The offset just past the first complete opening tag that `tag` matches. */
-function openingTagEnd(tag: RegExp, scan: string): number | undefined {
-  const match = tag.exec(scan);
-  return match?.[1] ? match.index + match[0].length : undefined;
-}
-
+// The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
+// the length of the document.
 function hasViewportMeta(markup: string): boolean {
-  for (const [, attrs = "", closed] of markup.matchAll(META_TAG)) {
-    if (!closed) continue;
+  for (const [, attrs = ""] of markup.matchAll(/<meta(?=[\s/])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi)) {
     for (const [, attrName, doubleQuoted, singleQuoted, unquoted] of attrs.matchAll(
       /([^\s"'/<=>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
     )) {
@@ -522,43 +510,32 @@ function hasViewportMeta(markup: string): boolean {
   return false;
 }
 
-const BOOTSTRAP = (() => {
+function bootstrapMarkup(markup: string): string {
   const dark = htmlRenderTheme(ONICODE_CODE_DARK_THEME_COLORS, "dark");
   const light = htmlRenderTheme(ONICODE_CODE_LIGHT_THEME_COLORS, "light");
   const defaultCss = `${rootRule(dark)}@media (prefers-color-scheme: light){${rootRule(light)}}`;
-  return `<style id="oni-theme">${defaultCss}</style><style>${baseCss}</style><script>${bootstrap}</script>`;
-})();
-
-function bootstrapMarkup(markup: string): string {
   return [
     /<meta\s[^<>]*charset/i.test(markup.slice(0, 4096)) ? "" : '<meta charset="utf-8">',
     hasViewportMeta(markup)
       ? ""
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    BOOTSTRAP,
+    `<style id="oni-theme">${defaultCss}</style>`,
+    `<style>${baseCss}</style>`,
+    `<script>${bootstrap}</script>`,
   ].join("");
 }
-
-// Comments and raw text are blanked; other tags are kept, minus any `<` in their attribute values,
-// and declarations such as `<!doctype>` end at their first `>`. A self-closed `<title/>` opens no
-// raw text, as in SVG (namespaces are not tracked); the slash of `data-base=/assets/>` is the value's.
-const NON_MARKUP = new RegExp(
-  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)(?<!(?<!=\s*(?:[^\s"'>][^\s"'>]*)?)\/>)[\s\S]*?(?:<\/\1(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)|$)|<plaintext(?![^\s/>])[\s\S]*$|(<\/?[a-z]${HTML_TAG_ATTRIBUTES}(?:>|$)|<[!?/][^>]*(?:>|$))`,
-  "gi",
-);
 
 // Blank inert content without shifting offsets so it cannot receive the bootstrap.
 const blankNonMarkup = (html: string) => {
   const scan = html.replace(
-    NON_MARKUP,
-    (match: string, _raw: string | undefined, tag: string | undefined) =>
-      tag === undefined ? " ".repeat(match.length) : match[0] + match.slice(1).replaceAll("<", " "),
+    /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
+    (match) => " ".repeat(match.length),
   );
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
   let at = 0;
-  for (const match of scan.matchAll(TEMPLATE_TAG)) {
+  for (const match of scan.matchAll(/<(\/?)template(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi)) {
     if (!match[1]) {
       if (depth++ === 0) start = match.index;
     } else if (depth > 0 && --depth === 0) {
@@ -575,34 +552,18 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
-// Every bootstrap since the first (t3-theme before the rebrand) has either the legacy single-style
-// IIFE shape or the bundled two-style `"use strict"` shape, after the same optional metas; none
-// contains `</script>`.
-const STORED_BOOTSTRAP =
-  /((?:<meta charset="utf-8">)?(?:<meta name="viewport" content="width=device-width, initial-scale=1">)?)(<style id="(?:oni|t3)-theme">[^<]*<\/style>(?:<script>\(function\(\)\{var s=document\.getElementById\("(?:oni|t3)-theme"\)|<style>[^<]*<\/style><script>"use strict";)[\s\S]*?<\/script>)/y;
-
-/**
- * Finds an outdated bootstrap where the publisher wrote it, after the first head tag of the render's
- * leading bytes decoded one character per byte, so serving can swap in the current one.
- */
-export function findStoredHtmlRenderBootstrap(head: string) {
-  const headEnd = openingTagEnd(HEAD_OPEN, blankNonMarkup(head));
-  if (headEnd === undefined) return undefined;
-  STORED_BOOTSTRAP.lastIndex = headEnd;
-  const match = STORED_BOOTSTRAP.exec(head);
-  if (match === null || match[2] === BOOTSTRAP) return undefined;
-  const start = match.index + match[1]!.length;
-  return { start, end: start + match[2]!.length, current: BOOTSTRAP };
-}
-
 export function injectHtmlRenderBootstrap(html: string): string {
   const scan = blankNonMarkup(html);
   const markup = bootstrapMarkup(scan);
-  const headEnd = openingTagEnd(HEAD_OPEN, scan);
-  if (headEnd !== undefined) return html.slice(0, headEnd) + markup + html.slice(headEnd);
-  const htmlEnd = openingTagEnd(HTML_OPEN, scan);
-  if (htmlEnd !== undefined) {
-    return `${html.slice(0, htmlEnd)}<head>${markup}</head>${html.slice(htmlEnd)}`;
+  const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
+  if (headOpen) {
+    const at = headOpen.index + headOpen[0].length;
+    return html.slice(0, at) + markup + html.slice(at);
+  }
+  const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
+  if (htmlOpen) {
+    const at = htmlOpen.index + htmlOpen[0].length;
+    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
   }
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   if (doctype) {

@@ -2,7 +2,6 @@
 import type * as Entity from "effect/cluster/Entity"
 import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
-import type { LayerOptions } from "../CloudflareCluster.ts"
 import { makeRegistry } from "./registry.ts"
 
 export interface EntityRegistration {
@@ -17,7 +16,6 @@ export interface EntityRegistration {
   readonly context: Context.Context<never>
   /** Interval of the keep-alive heartbeat alarm, in milliseconds. */
   readonly keepAliveHeartbeat: number
-  readonly durableObjectSqlClient?: LayerOptions["durableObjectSqlClient"]
 }
 
 const registry = makeRegistry<EntityRegistration>()

@@ -6,7 +6,6 @@ import type {
 import { boundedSnapshotProjection } from "@onicode/shared/orchestrationV2BoundedSnapshot";
 
 import {
-  applyOrchestrationV2CodeModeProgress,
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
 } from "./orchestrationV2Projection.ts";
@@ -19,7 +18,7 @@ import {
 
 /**
  * A thread built from its stream alone, for a view with no environment connection of its own to
- * the thread: a linked environment's thread read through the link.
+ * the thread: a guest page, or a linked environment's thread read through the link.
  */
 export interface ThreadStreamState {
   /** The thread as the owner's client holds it, built with the same reducer. */
@@ -61,13 +60,8 @@ export function applyThreadStreamItem(
       historyCursor: item.hasMoreHistory === true ? (item.historyCursor ?? null) : null,
     };
   }
-  if (item.kind === "code-mode-progress") {
-    const projection = applyOrchestrationV2CodeModeProgress(state.projection, item.progress);
-    return projection === null || projection === state.projection
-      ? state
-      : { ...state, projection };
-  }
   if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
+  if (item.kind === "unknown-event") return { ...state, sequence: item.sequence };
   if (item.kind === "text-delta") {
     const projection = applyOrchestrationV2ThreadTextDelta(
       state.projection,

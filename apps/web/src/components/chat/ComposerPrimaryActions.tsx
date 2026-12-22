@@ -16,14 +16,15 @@ import {
   PlayIcon,
   CornerUpRightIcon,
   ListPlusIcon,
-} from "~/icons";
+} from "lucide-react";
+import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
-import type { KeybindingShortcut } from "@onicode/contracts";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
-import { cn } from "~/lib/utils";
-import { formatShortcutModifierLabel, matchesAnyShortcutModifiers } from "../../keybindings";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
+import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -52,7 +53,6 @@ interface ComposerPrimaryActionsProps {
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
-  alternateShortcuts?: ReadonlyArray<KeybindingShortcut> | undefined;
   alternateShortcutLabel?: string | null;
   stopShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
@@ -88,7 +88,7 @@ const formatPendingPrimaryActionLabel = (
   resolve: MessageResolver,
 ) => {
   if (input.isResponding) {
-    return resolve(msg("Submitting…"));
+    return resolve(msg("Submitting..."));
   }
   if (input.compact) {
     return input.isLastQuestion
@@ -106,7 +106,7 @@ const STOP_PENDING_MAX_MS = 10_000;
 const STOP_LANDED_CLICK_GUARD_MS = 500;
 
 const messageActionPillClassName =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:outline-ring-inset [--focus-ring:var(--message-action-foreground)] [--focus-ring-offset:-3px] disabled:pointer-events-none disabled:opacity-55 disabled:shadow-none sm:text-sm";
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
 
 const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
   event.preventDefault();
@@ -184,7 +184,7 @@ function StopGenerationButton({
         <button
           type="button"
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive outline-none focus-visible:outline-ring-inset [--focus-ring:white] [--focus-ring-offset:-3px] active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-55 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
+            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
@@ -269,10 +269,6 @@ export function CollapsedComposerStopAction({
   );
 }
 
-const DEFAULT_ALTERNATE_SHORTCUTS: ReadonlyArray<KeybindingShortcut> = [
-  { key: "enter", modKey: true, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false },
-];
-
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
@@ -283,7 +279,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
-  alternateShortcuts,
   alternateShortcutLabel = null,
   stopShortcutLabel = null,
   voiceInputActive = false,
@@ -319,18 +314,48 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
-  const shortcutModifiers = useShortcutModifierState();
-  const resolvedAlternateShortcuts = alternateShortcuts ?? DEFAULT_ALTERNATE_SHORTCUTS;
+  const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const isMac = isMacPlatform(navigator.platform);
+  const key = isMac ? "metaKey" : "ctrlKey";
+  const keyboard = useShortcutModifierState()[key];
+  const [pointer, setPointer] = useState<boolean | null>(null);
+
+  // Paste clears shortcut hints for dictation. Over Send, preview what a click would do.
+  const syncPointer: PointerEventHandler<HTMLButtonElement> = (event) => {
+    const override = event[key] === keyboard ? null : event[key];
+    if (override !== pointer) setPointer(override);
+  };
+
+  // Send can be replaced by Stop without a pointerleave or a change to the keyboard snapshot.
+  const watchModifier = useStableCallback((button: HTMLButtonElement | null) => {
+    const view = button?.ownerDocument.defaultView;
+    if (!view) return;
+    const controller = new AbortController();
+    const capture = { capture: true, signal: controller.signal };
+    const clear = () => setPointer(null);
+    const onKey = (event: KeyboardEvent) => {
+      setPointer((current) => (event[key] === current ? current : null));
+    };
+    view.addEventListener("keydown", onKey, capture);
+    view.addEventListener("keyup", onKey, capture);
+    view.addEventListener("paste", clear, capture);
+    view.addEventListener("blur", clear, { signal: controller.signal });
+    return () => {
+      controller.abort();
+      clear();
+    };
+  });
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
-      alternateModifier: matchesAnyShortcutModifiers(shortcutModifiers, resolvedAlternateShortcuts),
+      alternateModifier: pointer ?? keyboard,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
+  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <StopGenerationButton
@@ -462,53 +487,61 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               ? gt`Updating queued message`
               : gt`Submitting message`
             : null));
-  let modifier: string | null = null;
-  for (const shortcut of resolvedAlternateShortcuts) {
-    const label = formatShortcutModifierLabel(shortcut);
-    if (label !== null) {
-      modifier = label;
-      break;
-    }
-  }
+  const modifier = isMac ? "⌘" : "Ctrl";
   const dispatchTooltip =
-    modifier === null
-      ? null
-      : alternateAction === "queue"
-        ? alternateShortcutLabel
-          ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
-          : gt`Click to steer, ${{ modifier }}-click to queue`
-        : alternateShortcutLabel
-          ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
-          : gt`Click to queue, ${{ modifier }}-click to steer`;
+    alternateAction === "queue"
+      ? alternateShortcutLabel
+        ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
+        : gt`Click to steer, ${{ modifier }}-click to queue`
+      : alternateShortcutLabel
+        ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
+        : gt`Click to queue, ${{ modifier }}-click to steer`;
   const submitTooltip =
     submitStatus ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer && dispatchTooltip !== null
+      : isRunning && !isEditingQueuedMessage && canSteer
         ? dispatchTooltip
         : submitLabel);
 
-  const sendBlocked = isSendDisabled || isEnvironmentUnavailable;
   const isBusyOrHeld = isSendBusy || isSendHeld;
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
-      className="relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-message-action text-message-action-foreground shadow-xs transition-[background-color,color,box-shadow,scale] duration-150 outline-none focus-visible:outline-ring-inset [--focus-ring:var(--message-action-foreground)] [--focus-ring-offset:-3px] enabled:cursor-pointer enabled:shadow-message-action/24 enabled:inset-shadow-control-highlight hover:bg-message-action-hover active:scale-[0.97] active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none aria-disabled:cursor-not-allowed aria-disabled:bg-foreground/12 aria-disabled:text-muted-foreground aria-disabled:shadow-none aria-disabled:inset-shadow-none aria-disabled:active:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none"
+      className={cn(
+        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+        stageBackdropVariant
+          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+      )}
       {...pointerFocusProps}
+      ref={pointer === null ? undefined : watchModifier}
+      onPointerEnter={syncPointer}
+      onPointerMove={syncPointer}
+      onPointerDownCapture={syncPointer}
+      onPointerLeave={() => setPointer(null)}
       onClick={(event) => {
-        if (sendBlocked || stopPhase === "landed") {
+        if (stopPhase === "landed") {
           event.preventDefault();
           return;
         }
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}
-      // A blocked send stays focusable so its reason reaches the keyboard; empty and busy do not.
-      aria-disabled={sendBlocked || undefined}
-      disabled={!sendBlocked && (isBusyOrHeld || (!hasSendableContent && !showResume))}
+      disabled={
+        isBusyOrHeld ||
+        isSendDisabled ||
+        isEnvironmentUnavailable ||
+        (!hasSendableContent && !showResume)
+      }
       aria-label={submitStatus ?? submitLabel}
       aria-busy={isBusyOrHeld || undefined}
     >
+      {stageBackdropVariant ? (
+        <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
+          <StageBackdropButtonArt variant={stageBackdropVariant} />
+        </span>
+      ) : null}
       {isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
@@ -554,7 +587,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         render={
           <button
             type="button"
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground"
+            className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground"
             {...pointerFocusProps}
             aria-pressed={!keepFullHistory}
             aria-label={gt`Compact ${{ tokens: compactTokens }} tokens of history before sending`}
@@ -563,11 +596,17 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           />
         }
         label={
-          keepFullHistory
-            ? gt`Next send keeps all ${{ tokens: compactTokens }} tokens.`
-            : gt`Next send compacts ${{ tokens: compactTokens }} tokens first.`
+          <>
+            <div>
+              {keepFullHistory
+                ? gt`Next send keeps all ${{ tokens: compactTokens }} tokens.`
+                : gt`Next send compacts ${{ tokens: compactTokens }} tokens first.`}
+            </div>
+            <div>
+              {keepFullHistory ? gt`Click to compact first` : gt`Click to keep full history`}
+            </div>
+          </>
         }
-        description={keepFullHistory ? gt`Click to compact first` : gt`Click to keep full history`}
       >
         <Minimize2Icon aria-hidden="true" />
         <span className="@max-[480px]/composer-surface:hidden">

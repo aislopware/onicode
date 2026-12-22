@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 const DATABASE_NAME = "onicode-client.db";
-const DATABASE_SCHEMA_VERSION = 3;
+const DATABASE_SCHEMA_VERSION = 2;
 
 export const ClientCacheKind = Schema.Literals([
   "shell",
@@ -56,8 +56,6 @@ const MobileDatabaseOperation = Schema.Literals([
   "inspect-caches",
   "load-preferences",
   "save-preferences",
-  "load-profile-client-prefs",
-  "save-profile-client-prefs",
 ]);
 
 export class MobileDatabaseError extends Schema.TaggedError<MobileDatabaseError>()(
@@ -119,14 +117,6 @@ export class MobileDatabase extends Context.Service<
       payload: string,
       updatedAt: number,
     ) => Effect.Effect<void, MobileDatabaseError>;
-    readonly loadProfileClientPrefsState: (
-      profileId: string,
-    ) => Effect.Effect<Option.Option<string>, MobileDatabaseError>;
-    readonly saveProfileClientPrefsState: (
-      profileId: string,
-      payload: string,
-      updatedAt: number,
-    ) => Effect.Effect<void, MobileDatabaseError>;
   }
 >()("@onicode/mobile/persistence/mobile-database/MobileDatabase") {}
 
@@ -184,12 +174,6 @@ const makeLazy = Effect.gen(function* () {
 
                 CREATE TABLE IF NOT EXISTS client_preferences (
                   singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
-                  payload TEXT NOT NULL,
-                  updated_at INTEGER NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS profile_client_prefs_state (
-                  profile_id TEXT PRIMARY KEY NOT NULL,
                   payload TEXT NOT NULL,
                   updated_at INTEGER NOT NULL
                 );
@@ -375,30 +359,6 @@ const makeLazy = Effect.gen(function* () {
             updatedAt,
           ),
         ).pipe(Effect.asVoid),
-      ),
-      loadProfileClientPrefsState: Effect.fn("MobileDatabase.loadProfileClientPrefsState")(
-        (profileId) =>
-          withDatabase("load-profile-client-prefs", (database) =>
-            database.getFirstAsync<{ readonly payload: string }>(
-              `SELECT payload FROM profile_client_prefs_state WHERE profile_id = ?`,
-              profileId,
-            ),
-          ).pipe(Effect.map((row) => (row ? Option.some(row.payload) : Option.none()))),
-      ),
-      saveProfileClientPrefsState: Effect.fn("MobileDatabase.saveProfileClientPrefsState")(
-        (profileId, payload, updatedAt) =>
-          withDatabase("save-profile-client-prefs", (database) =>
-            database.runAsync(
-              `INSERT INTO profile_client_prefs_state (profile_id, payload, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT (profile_id) DO UPDATE SET
-                     payload = excluded.payload,
-                     updated_at = excluded.updated_at`,
-              profileId,
-              payload,
-              updatedAt,
-            ),
-          ).pipe(Effect.asVoid),
       ),
     }),
   };

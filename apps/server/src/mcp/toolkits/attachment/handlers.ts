@@ -1,19 +1,6 @@
 import { type ChatAttachment, MessageId, OrchestratorMcpFailure } from "@onicode/contracts";
+import { stableStringify } from "@onicode/shared/relaySigning";
 import * as Digest from "effect/crypto/Digest";
-
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => (entry === undefined ? "null" : stableStringify(entry))).join(",")}]`;
-  }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entry]) => entry !== undefined)
-      .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`);
-    return `{${entries.join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import type { Tool } from "effect/ai";
@@ -141,7 +128,7 @@ export const layer = McpToolAccess.toLayer(
             yield* assertSendableThread(projection.thread, caller?.id);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
-                code: "conflict",
+                code: "invalid_request",
                 message: "Unarchive the target thread before sending attachments.",
               });
             const attachments = yield* resolveAttachmentReferences(

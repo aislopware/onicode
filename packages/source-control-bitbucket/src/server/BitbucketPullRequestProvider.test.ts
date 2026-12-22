@@ -12,7 +12,6 @@ import { bitbucketViewerPermissions, make } from "./BitbucketPullRequestProvider
 it.effect.each([
   { state: "MERGED", mergedAt: "2025-06-16T23:40:46.222Z", closedAt: null },
   { state: "DECLINED", mergedAt: null, closedAt: "2025-06-16T23:40:46.222Z" },
-  { state: "OPEN", mergedAt: null, closedAt: null },
 ])("reads the $state time from closed_on", ({ state, mergedAt, closedAt }) =>
   Effect.gen(function* () {
     const pullRequest = Result.getOrThrow(
@@ -56,15 +55,15 @@ it.effect.each([
   }),
 );
 
-for (const [operation, optional] of [
-  ["getMergeability", true],
-  ["listChecks", true],
-  ["getRepositoryPermission", true],
-  ["listComments", true],
-  ["listCommits", false],
+for (const operation of [
+  "getMergeability",
+  "listChecks",
+  "getRepositoryPermission",
+  "listComments",
+  "listCommits",
 ] as const) {
-  it.effect.each(["response", "body read", "anonymous"])(
-    `preserves rate limits from ${operation} on %s errors while ${optional ? "recovering" : "failing on"} other read failures`,
+  it.effect.each(["response", "anonymous"])(
+    `preserves rate limits from ${operation} on %s errors while recovering other optional-read failures`,
     (variant) =>
       Effect.gen(function* () {
         const pullRequest = Result.getOrThrow(
@@ -77,7 +76,7 @@ for (const [operation, optional] of [
             "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
           }`),
         );
-        for (const status of variant === "anonymous" ? ([429] as const) : ([429, 403] as const)) {
+        for (const status of variant === "response" ? ([429, 403] as const) : ([429] as const)) {
           const provider = yield* make.pipe(
             Effect.provide(
               Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
@@ -90,31 +89,18 @@ for (const [operation, optional] of [
                 listCommits: () => Effect.succeed([]),
                 [operation]: () =>
                   Effect.fail(
-                    variant === "anonymous"
+                    status === 403 || variant === "anonymous"
                       ? new BitbucketApi.BitbucketAuthenticationError({
                           operation: "request",
                           status,
-                          credentialed: false,
+                          credentialed: status === 403,
                         })
-                      : variant === "body read"
-                        ? new BitbucketApi.BitbucketResponseBodyReadError({
-                            operation: "request",
-                            status,
-                            cause: new Error("response stream failed"),
-                            retryAt: 120_000,
-                          })
-                        : status === 403
-                          ? new BitbucketApi.BitbucketAuthenticationError({
-                              operation: "request",
-                              status,
-                              credentialed: true,
-                            })
-                          : new BitbucketApi.BitbucketResponseError({
-                              operation: "request",
-                              status,
-                              responseBodyLength: 0,
-                              retryAt: 120_000,
-                            }),
+                      : new BitbucketApi.BitbucketResponseError({
+                          operation: "request",
+                          status,
+                          responseBodyLength: 0,
+                          retryAt: 120_000,
+                        }),
                   ),
               }),
             ),
@@ -141,7 +127,7 @@ for (const [operation, optional] of [
                   : { reason: "rate-limited", retryAt: 120_000 },
             });
           } else {
-            expect(result._tag).toBe(optional ? "Success" : "Failure");
+            expect(result._tag).toBe("Success");
           }
         }
       }),

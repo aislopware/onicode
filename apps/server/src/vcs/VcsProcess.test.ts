@@ -160,16 +160,24 @@ describe("VcsProcess.run", () => {
         "win32",
       ),
     ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\onicode;D:\\work" });
+  });
+
+  it("appends server Git config after inherited entries and updates every count spelling", () => {
     expect(
-      VcsProcess.ceilingDirectoriesEnv(
-        { Git_Ceiling_Directories: "D:\\work" },
-        "C:\\onicode",
-        "win32",
-      ),
+      VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
     ).toEqual({
-      Git_Ceiling_Directories: "C:\\onicode;D:\\work",
-      GIT_CEILING_DIRECTORIES: "C:\\onicode;D:\\work",
+      GIT_CONFIG_COUNT: "5",
+      Git_Config_Count: "5",
+      GIT_CONFIG_KEY_1: "safe.bareRepository",
+      GIT_CONFIG_VALUE_1: "explicit",
+      GIT_CONFIG_KEY_2: "maintenance.auto",
+      GIT_CONFIG_VALUE_2: "false",
+      GIT_CONFIG_KEY_3: "gc.auto",
+      GIT_CONFIG_VALUE_3: "0",
+      GIT_CONFIG_KEY_4: "fetch.hideRefs",
+      GIT_CONFIG_VALUE_4: "worktrees",
     });
+    expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
   });
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
@@ -261,28 +269,8 @@ describe("VcsProcess.run", () => {
         "fatal: update_ref failed for ref 'refs/onicode/checkpoints/x': cannot update ref 'refs/onicode/checkpoints/x': couldn't write '/Volumes/share/.git/refs/onicode/checkpoints/x.lock'",
       fsyncMethods: ["batch", "writeout-only"],
     },
-    {
-      stderr: `error: unable to write file .git/objects/pack/pack-${"4".repeat(40)}.pack: No such file or directory\nfatal: unable to rename temporary file to '.git/objects/pack/pack-${"4".repeat(40)}.pack'`,
-      fsyncMethods: ["batch", "fsync"],
-    },
-    {
-      stderr: [
-        `fatal: unable to rename temporary file to '.git/objects/pack/pack-${"4".repeat(40)}.pack'`,
-        "fatal: fsync error on '.git/objects/a5/tmp_obj_Pseg66': Operation not supported",
-      ],
-      fsyncMethods: ["batch", "fsync", "writeout-only"],
-    },
-    {
-      subcommand: "write-tree",
-      stderr: `fatal: unable to rename temporary file to '.git/objects/pack/pack-${"4".repeat(40)}.pack'`,
-      fsyncMethods: ["batch"],
-    },
-    {
-      stderr: `fatal: unable to rename temporary file to '.git/objects/pack/pack-${"4".repeat(40)}.pack'`,
-      fsyncMethods: ["fsync"],
-    },
   ] as const)(
-    "retries a macOS checkpoint's fsync only for known failures ($fsyncMethods): $stderr",
+    "falls back to writeout-only only for unsupported flushes on macOS ($fsyncMethods): $stderr",
     ({ stderr, fsyncMethods, ...scenario }) =>
       Effect.gen(function* () {
         const seen: Array<ReadonlyArray<string>> = [];
@@ -295,15 +283,12 @@ describe("VcsProcess.run", () => {
             run: (input) =>
               Effect.sync(() => {
                 seen.push(input.args);
-                const attemptStderr = typeof stderr === "string" ? stderr : stderr[seen.length - 1];
                 const failed =
-                  typeof stderr === "string"
-                    ? input.args.includes(`core.fsyncMethod=${fsyncMethods[0]}`) ||
-                      ("fallbackFails" in scenario && scenario.fallbackFails)
-                    : attemptStderr !== undefined;
+                  input.args.includes(`core.fsyncMethod=${fsyncMethods[0]}`) ||
+                  ("fallbackFails" in scenario && scenario.fallbackFails);
                 return {
                   stdout: "",
-                  stderr: failed ? (attemptStderr ?? "") : "",
+                  stderr: failed ? stderr : "",
                   code: ChildProcessSpawner.ExitCode(failed ? 128 : 0),
                   timedOut: false,
                   stdoutTruncated: false,
@@ -327,7 +312,7 @@ describe("VcsProcess.run", () => {
               "-c",
               ...(fsyncMethods[0] === "batch" ? ["core.fsyncMethod=fsync", "-c"] : []),
               `core.fsyncMethod=${fsyncMethods[0]}`,
-              "subcommand" in scenario ? scenario.subcommand : "add",
+              "add",
             ],
           })
           .pipe(Effect.exit);
@@ -340,11 +325,11 @@ describe("VcsProcess.run", () => {
               ? [`core.fsyncMethod=${method === "batch" ? "fsync" : method}`, "-c"]
               : []),
             `core.fsyncMethod=${method}`,
-            "subcommand" in scenario ? scenario.subcommand : "add",
+            "add",
           ]),
         );
         expect(Exit.isSuccess(exit)).toBe(
-          fsyncMethods.length > 1 && !("fallbackFails" in scenario && scenario.fallbackFails),
+          fsyncMethods.length === 2 && !("fallbackFails" in scenario && scenario.fallbackFails),
         );
         if (Exit.isFailure(exit)) {
           expect(Cause.findErrorOption(exit.cause)).toMatchObject({

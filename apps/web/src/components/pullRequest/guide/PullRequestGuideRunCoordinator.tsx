@@ -1,11 +1,10 @@
 import { msg } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { PullRequestReviewGuideResult } from "@onicode/contracts";
-import { CircleAlertIcon, CircleCheckIcon } from "~/icons";
+import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import { getClientSettings } from "~/hooks/useSettings";
-import { isWindowsPlatform } from "~/lib/utils";
 import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
 import {
   hasDesktopNotifications,
@@ -33,25 +32,6 @@ export function startGuideRunNotifications(
   m: MessageResolver,
 ): () => void {
   const running = new Map<string, () => void>();
-  const pending = new Map<string, Notification>();
-  let notificationSequence = 0;
-  const clearPending = () => {
-    for (const notification of pending.values()) notification.close();
-    pending.clear();
-  };
-  const track = (runKey: string, notification: Notification) => {
-    pending.get(runKey)?.close();
-    pending.set(runKey, notification);
-  };
-  const nextTag = (runKey: string) =>
-    isWindowsPlatform(navigator.platform)
-      ? `guide:${runKey}-${(notificationSequence += 1)}`
-      : `guide:${runKey}`;
-  const unsubscribeBadgeClear =
-    typeof window !== "undefined"
-      ? window.desktopBridge?.onNotificationBadgeClear(clearPending)
-      : undefined;
-  if (typeof window !== "undefined") window.addEventListener("focus", clearPending);
   const sync = (watches: Readonly<Record<string, GuideRunWatch>>) => {
     for (const [key, stop] of running) {
       if (watches[key] !== undefined) continue;
@@ -60,20 +40,7 @@ export function startGuideRunNotifications(
     }
     for (const [key, watch] of Object.entries(watches)) {
       if (running.has(key)) continue;
-      const stop = watchGuideRun(
-        registry,
-        router,
-        key,
-        watch,
-        {
-          nextTag,
-          track,
-          forget: (notification) => {
-            if (pending.get(key) === notification) pending.delete(key);
-          },
-        },
-        m,
-      );
+      const stop = watchGuideRun(registry, router, key, watch, m);
       // The first read can settle the run before it is recorded as running.
       if (useGuideRunStore.getState().watches[key] === watch) running.set(key, stop);
       else stop();
@@ -85,9 +52,6 @@ export function startGuideRunNotifications(
   });
   return () => {
     unsubscribe();
-    unsubscribeBadgeClear?.();
-    if (typeof window !== "undefined") window.removeEventListener("focus", clearPending);
-    clearPending();
     for (const stop of running.values()) stop();
     running.clear();
   };
@@ -98,11 +62,6 @@ function watchGuideRun(
   router: AnyRouter,
   runKey: string,
   watch: GuideRunWatch,
-  notifications: {
-    readonly nextTag: (runKey: string) => string;
-    readonly track: (runKey: string, notification: Notification) => void;
-    readonly forget: (notification: Notification) => void;
-  },
   m: MessageResolver,
 ): () => void {
   const atom = pullRequestEnvironment.reviewGuide({
@@ -153,14 +112,13 @@ function watchGuideRun(
         },
       });
     };
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const mode = getClientSettings().notificationMode;
     if (hasNotificationSound(mode)) {
       void playNotificationSound(failure === null ? "completion" : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
     if (looking) {
-      if (!inAppNotificationsEnabled) return;
       const toastId = toastManager.add({
         type: failure === null ? "success" : "error",
         title,
@@ -191,17 +149,10 @@ function watchGuideRun(
     )
       return;
     try {
-      const notification = new Notification(title, {
-        body,
-        tag: notifications.nextTag(runKey),
-        silent: true,
-      });
-      notifications.track(runKey, notification);
+      const notification = new Notification(title, { body, tag: `guide:${runKey}`, silent: true });
       notification.addEventListener("click", () => {
         notification.close();
-        notifications.forget(notification);
         window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
         open();
       });
     } catch {

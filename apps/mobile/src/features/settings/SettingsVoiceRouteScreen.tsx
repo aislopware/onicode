@@ -34,7 +34,12 @@ import {
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
-import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
+import {
+  EnvironmentVoiceStatus,
+  LocalModelChoice,
+  ModelMemorySection,
+  VoiceStatusRow,
+} from "./VoiceModelSection";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@onicode/contracts";
@@ -194,7 +199,9 @@ function EnvironmentMethodSections({
   const [cloudOpen, setCloudOpen] = useState(false);
   const id = environment.environmentId;
   const destination = grant?.destination.environmentId === id ? grant.destination : null;
-  const cloudCapable = environment.serverConfig != null || destination?.kind === "cloud";
+  const cloudCapable =
+    environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
+    destination?.kind === "cloud";
   return (
     <>
       <SettingsSection title={gt`Models`}>
@@ -206,6 +213,7 @@ function EnvironmentMethodSections({
           onSelect={() => saveDestination(id, m)}
         />
       </SettingsSection>
+      <ModelMemorySection environmentId={id} label={environment.label} />
       {cloudCapable ? (
         <SettingsSection title={gt`Cloud provider`}>
           <CloudVoiceChoice
@@ -241,9 +249,11 @@ export function SettingsVoiceRouteScreen() {
   const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
-  // A sheet whose environment is no longer loaded is gone, so its pending choice is too.
+  // A sheet whose environment lost cloud transcription is gone, so its pending choice is too.
   const sheetEnvironment = environments.find(
-    (environment) => environment.environmentId === cloudSheet && environment.serverConfig != null,
+    (environment) =>
+      environment.environmentId === cloudSheet &&
+      environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true,
   );
   const insets = useSafeAreaInsets();
   const { permission, request: requestPermission } = useMicrophonePermission();
@@ -437,6 +447,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
     <SettingsScreen title={gt`Advanced`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerClassName="gap-3 px-5 pt-4"

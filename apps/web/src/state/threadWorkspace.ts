@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
-import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
+import { threadCanChangeProject } from "@onicode/client-runtime/state/peerLinks";
 import type {
   EnvironmentId,
   ProjectId,
@@ -22,7 +22,8 @@ import { serverEnvironment } from "./server";
 export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get) =>
-      get(serverEnvironment.configValueAtom(environmentId)) !== null &&
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .threadWorkspaceMoves === true &&
       get(projectEnvironment.moveThreadWorkspace.permissionAtom(environmentId)),
   ),
 );
@@ -82,17 +83,12 @@ export function closeThreadWorkspaceDialog(request: ThreadWorkspaceDialogRequest
   }
 }
 
-export function readCanMoveThreadWorkspace(environmentId: EnvironmentId) {
-  return appAtomRegistry.get(canMoveThreadWorkspaceAtom(environmentId));
-}
-
 /** The limits "Move to project" in the thread menu and a drop on a project folder share. */
 export function canMoveThreadWorkspace(
   thread: Pick<EnvironmentThreadShell, "environmentId" | "lineage" | "handoff">,
 ) {
   return (
-    thread.lineage.relationshipToParent !== "subagent" &&
-    threadCanStartHandoff(thread.handoff) &&
-    readCanMoveThreadWorkspace(thread.environmentId)
+    threadCanChangeProject(thread) &&
+    appAtomRegistry.get(canMoveThreadWorkspaceAtom(thread.environmentId))
   );
 }

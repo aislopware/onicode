@@ -1,7 +1,4 @@
 import type { ChatFileAttachment } from "@onicode/contracts";
-import { translatableError } from "@onicode/client-runtime/errors";
-import { hostPreviewMimeTypeFromExtension } from "@onicode/shared/filePreview";
-import { GENERIC_MIME_TYPES } from "@onicode/shared/image";
 import type { Directory } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
@@ -78,19 +75,6 @@ function removeDownloadDirectory(directory: Directory): void {
 
 type AttachmentFileMetadata = Pick<ChatFileAttachment, "name" | "mimeType">;
 
-// Android chooses the receiving app by type, so a generic upload type falls back to the extension.
-function handoffMimeType(attachment: AttachmentFileMetadata): string {
-  const mime = attachment.mimeType.split(";", 1)[0]?.trim() ?? "";
-  const dot = attachment.name.lastIndexOf(".");
-  const extension = dot > 0 ? attachment.name.slice(dot) : "";
-  // macOS can upload RTF as text/plain, which a viewer would show as raw markup.
-  const plainRtf = mime.toLowerCase() === "text/plain" && extension.toLowerCase() === ".rtf";
-  if (mime && !plainRtf && !GENERIC_MIME_TYPES.has(mime.toLowerCase())) return mime;
-  return (
-    (extension ? hostPreviewMimeTypeFromExtension(extension) : null) ?? "application/octet-stream"
-  );
-}
-
 export interface AttachmentPreviewFile {
   readonly uri: string;
   readonly share: (signal: AbortSignal, sourceIdentifier?: string) => Promise<void>;
@@ -165,7 +149,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
         const endHandoff = beginForegroundHandoff();
         try {
           const options: SharingOptions = {
-            mimeType: handoffMimeType(attachment),
+            mimeType: attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
             dialogTitle: attachment.name,
           };
           if (sourceIdentifier) {
@@ -228,7 +212,10 @@ export async function openAttachmentInViewer(input: {
     try {
       await requireNativeModule<{ openFile(uri: string, mimeType: string): Promise<void> }>(
         "OniNativeControls",
-      ).openFile(cached.file.uri, handoffMimeType(input.attachment));
+      ).openFile(
+        cached.file.uri,
+        input.attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
+      );
       cached.retainAfterHandoff();
     } finally {
       endHandoff();
@@ -282,11 +269,13 @@ export async function downloadAttachmentForPreview(input: {
     // Android may leave a partial file after a failed or interrupted request.
     cached.preview.dispose();
     if (input.signal.aborted) return null;
-    throw Object.assign(
-      translatableError(
+    throw new Error(
+      (await getMessages())(
         msg("Could not download the attachment. Check the connection and try again."),
       ),
-      { cause },
+      {
+        cause,
+      },
     );
   }
 }

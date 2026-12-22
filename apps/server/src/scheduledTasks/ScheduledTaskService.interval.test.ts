@@ -9,6 +9,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -21,7 +22,10 @@ import { afterEach, vi } from "vite-plus/test";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
-import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
+import {
+  makeScheduledTaskServiceLayer,
+  makeStubLaunchResult,
+} from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -101,6 +105,57 @@ it.effect.each([
   ),
 );
 
+it.effect("keeps an interval edited during Run now", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const layer = makeScheduledTaskServiceLayer({
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (request) =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(makeStubLaunchResult(ThreadId.make("thread:manual-interval"), request)),
+          ),
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+    });
+
+    yield* TestClock.setTime(Date.parse("2026-07-01T12:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const original = yield* decodeInput({
+        ...input,
+        schedule: { type: "interval", everyMs: 10 * 60_000 },
+      });
+      const { task } = yield* service.upsert(original);
+      yield* TestClock.adjust("10 seconds");
+      const manual = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+
+      yield* TestClock.adjust("1 minute");
+      const edited = yield* service.upsert({
+        ...original,
+        id: task.id,
+        schedule: { type: "interval", everyMs: 4 * 60_000 },
+      });
+      expect(edited.task.nextRunAt).toBe("2026-07-01T12:05:10.000Z");
+
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.succeed(release, undefined);
+      const completed = yield* Fiber.join(manual);
+      expect(completed.task.lastRunStatus).toBe("succeeded");
+      expect(completed.task.nextRunAt).toBe(edited.task.nextRunAt);
+      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(edited.task.nextRunAt);
+
+      // A regular manual run still starts a fresh interval when no schedule edit intervened.
+      yield* TestClock.adjust("30 seconds");
+      const unchanged = yield* service.runNow({ id: task.id });
+      expect(unchanged.task.nextRunAt).toBe("2026-07-01T12:07:40.000Z");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provideService(ServerActivation, Effect.never)),
+);
+
 it.effect.each([
   { from: "2026-03-07T23:30:00.000Z", expected: "2026-03-08T13:00:00.000Z" },
   { from: "2026-10-31T23:30:00.000Z", expected: "2026-11-01T14:00:00.000Z" },
@@ -161,21 +216,6 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
         .upsert({ ...decoded, commandId: undefined, title: "Late" })
         .pipe(Effect.flip);
       expect(past.message).toBe("The run time has passed. Pick a time in the future.");
-
-      // An editor that loaded the task running hears that it was paused, with what is stored now.
-      const { title, prompt, enabled, schedule } = created.task;
-      const save = {
-        ...decoded,
-        id: created.task.id,
-        requireExisting: true,
-        expected: { title, prompt, enabled, schedule },
-      };
-      const conflict = yield* service.upsert(save).pipe(Effect.flip);
-      expect(conflict.message).toBe("The task changed while saving. Read the task again.");
-      expect(conflict.current).toEqual((yield* service.list()).tasks[0]);
-      yield* service.delete({ id: created.task.id });
-      const gone = yield* service.upsert(save).pipe(Effect.flip);
-      expect(gone.message).toBe("Schedule task not found.");
     }).pipe(Effect.provide(slowLaunchLayer));
   }).pipe(Effect.provideService(ServerActivation, Effect.never)),
 );
@@ -385,6 +425,7 @@ it.effect("a gate that fails after the clock steps back does not reopen its slot
       }),
       // Capture the poll pass so the test drives the tick directly.
       scheduler: {
+        kick: () => Effect.void,
         register: (name, work) =>
           name !== "scheduled-tasks"
             ? Effect.void
@@ -393,7 +434,6 @@ it.effect("a gate that fails after the clock steps back does not reopen its slot
                   Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
                 ),
               ),
-        kick: () => Effect.void,
       },
       // The host clock drops to before the slot while the gate runs.
       processRunner: {

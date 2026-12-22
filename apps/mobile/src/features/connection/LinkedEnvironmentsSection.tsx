@@ -70,24 +70,19 @@ export function LinkedEnvironmentsSection(props: {
           const status =
             health.kind === "expired"
               ? gt`Expired. Link it again with a new pairing code.`
-              : health.kind === "version_mismatch"
-                ? (health.detail ??
-                  (health.peerVersion !== null
-                    ? gt`Version mismatch (peer is on ${{ version: health.peerVersion }}). Update both machines to the same Onicode version.`
-                    : gt`Version mismatch. Update both machines to the same Onicode version.`))
-                : health.kind === "unreachable"
-                  ? (health.detail ?? gt`Not answering right now.`)
-                  : health.kind === "failing"
-                    ? health.detail
-                    : health.expiresInDays !== null
-                      ? gt`${plural(
-                          { count: health.expiresInDays },
-                          {
-                            one: part`Expires in ${{ count: health.expiresInDays }} day`,
-                            other: part`Expires in ${{ count: health.expiresInDays }} days`,
-                          },
-                        )}`
-                      : gt`Reachable`;
+              : health.kind === "unreachable"
+                ? (health.detail ?? gt`Not answering right now.`)
+                : health.kind === "failing"
+                  ? health.detail
+                  : health.expiresInDays !== null
+                    ? gt`${plural(
+                        { count: health.expiresInDays },
+                        {
+                          one: part`Expires in ${{ count: health.expiresInDays }} day`,
+                          other: part`Expires in ${{ count: health.expiresInDays }} days`,
+                        },
+                      )}`
+                    : gt`Reachable`;
           return (
             <View key={link.environmentId} className="gap-0.5 p-4">
               <Text className="text-base font-oni-bold text-foreground">{link.label}</Text>

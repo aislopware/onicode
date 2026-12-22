@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom } from "effect/reactivity";
-import { formatComposerContextReference } from "@onicode/shared/composerContextReferences";
 import {
   ChatAttachmentId,
   ComposerContextId,
@@ -10,15 +9,12 @@ import {
   type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@onicode/contracts";
-
+import { formatComposerContextReference } from "@onicode/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,
-  composerDraftKeyForThread,
-  endQueuedRunEdit,
   getQueuedRunEdit,
   queuedEditDraftKey,
-  removeQueuedRunEditAttachment,
   resolveQueuedEditPayload,
   type QueuedRunEdit,
 } from "./queued-run-edit";
@@ -55,14 +51,6 @@ const image = (id: string): ChatAttachment => ({
   id: ChatAttachmentId.make(id),
   name: `${id}.png`,
   mimeType: "image/png",
-  sizeBytes: 10,
-});
-
-const file = (id: string): ChatAttachment => ({
-  type: "file",
-  id: ChatAttachmentId.make(id),
-  name: `${id}.txt`,
-  mimeType: "text/plain",
   sizeBytes: 10,
 });
 
@@ -104,23 +92,6 @@ describe("resolveQueuedEditPayload", () => {
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept", "uploaded"]);
   });
 
-  it("clears the queued context when the edit removed every chip", () => {
-    // The server keeps a queued message's context when an edit omits it.
-    const gone = record(file("gone"), 0);
-    const payload = resolveQueuedEditPayload({
-      edit: {
-        ...edit([file("gone")]),
-        originalText: formatComposerContextReference(gone),
-        context: { version: 1, records: [gone] },
-      },
-      draftContext: undefined,
-      draftAttachments: [],
-      uploaded: [],
-    });
-
-    expect(payload).toEqual({ attachments: [], context: { version: 1, records: [] } });
-  });
-
   it("rebinds context records from the draft's ids to the uploaded ones", () => {
     const payload = resolveQueuedEditPayload({
       edit: edit([]),
@@ -144,6 +115,21 @@ describe("resolveQueuedEditPayload", () => {
 
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept"]);
     expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
+  });
+
+  it("sends an empty context when the user removed the message's only record", () => {
+    const notes: ChatAttachment = { ...image("notes"), type: "file", mimeType: "text/plain" };
+    const chip = record(notes, 0);
+    const originalText = `Summarize ${formatComposerContextReference(chip)}`;
+    const payload = resolveQueuedEditPayload({
+      edit: { ...edit([notes]), originalText, context: { version: 1, records: [chip] } },
+      draftContext: undefined,
+      draftAttachments: [],
+      uploaded: [],
+    });
+
+    expect(payload.attachments).toEqual([]);
+    expect(payload.context).toEqual({ version: 1, records: [] });
   });
 });
 
@@ -202,68 +188,5 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started, so the edit was discarded.",
     );
-  });
-
-  it("drops a removed screenshot from its annotation's context right away", () => {
-    const threadKey = "env-exit:thread-removed-screenshot";
-    const runId = RunId.make("run-1");
-    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
-      { id: runId, status: "queued" },
-    ]);
-    const screenshot = context(["shot"]).records[0]!;
-    const annotationId = ComposerContextId.make("ctx-annotation");
-    const withAnnotation: OrchestrationMessageContext = {
-      version: 1,
-      records: [
-        screenshot,
-        {
-          version: 1,
-          kind: "preview-annotation",
-          contextId: annotationId,
-          label: "Checkout",
-          annotationId: "ann_1",
-          pageUrl: "http://localhost:3000/checkout",
-          pageTitle: "Checkout",
-          comment: "Make this bigger",
-          targetSummary: "1 selected element",
-          styleChanges: [],
-          screenshotContextId: screenshot.contextId,
-        },
-      ],
-    };
-    const chip = formatComposerContextReference({
-      kind: "preview-annotation",
-      contextId: annotationId,
-      label: "Checkout",
-    });
-    beginQueuedRunEdit(
-      threadKey,
-      { ...edit([image("shot")]), originalText: `fix ${chip}`, context: withAnnotation },
-      runs,
-    );
-
-    removeQueuedRunEditAttachment(threadKey, "shot");
-
-    const draft = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId));
-    const records = draft.context?.records;
-    expect(records?.map((record) => record.contextId)).toEqual([annotationId]);
-    expect(records?.[0]).not.toHaveProperty("screenshotContextId");
-  });
-});
-
-describe("composerDraftKeyForThread", () => {
-  it("targets the queued edit's draft only while an edit is open", () => {
-    const threadKey = "env:thread-outside-insert";
-    const runId = RunId.make("run-1");
-    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
-      { id: runId, status: "queued" },
-    ]);
-    expect(composerDraftKeyForThread(threadKey)).toBe(threadKey);
-
-    beginQueuedRunEdit(threadKey, edit([]), runs);
-    expect(composerDraftKeyForThread(threadKey)).toBe(queuedEditDraftKey(threadKey, runId));
-
-    endQueuedRunEdit(threadKey);
-    expect(composerDraftKeyForThread(threadKey)).toBe(threadKey);
   });
 });

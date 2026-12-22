@@ -142,7 +142,6 @@ const setup = Effect.fn("TestThreadPr.setup")(function* () {
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
-    closed: Effect.never,
   });
   let currentEnvironment = environmentId;
   const environment = {

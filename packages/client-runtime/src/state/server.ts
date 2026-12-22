@@ -4,18 +4,20 @@ import {
   markedTextEnglish,
   resolveMarkedText,
   thrownErrorMessage,
+  withI18nMessage,
 } from "../errors/translatable.ts";
-import { agentMcpServerOffPatch } from "../mcpServers.ts";
 import {
+  type DesktopUpdateChannel,
   type EnvironmentId,
   type ProjectId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
+  type ServerFeatureFlags,
   type ServerLifecycleStreamReadyEvent,
+  ServerSelfUpdateError,
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
-  type ServerSettingsPatch,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
@@ -45,7 +47,6 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   createAtomCommandScheduler,
-  createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcQueryAtomFamily,
@@ -78,7 +79,7 @@ import {
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { mSource, msg } from "gt-i18n";
+import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
@@ -110,6 +111,14 @@ function mapLifecycleResult<A, E>(
       ? AsyncResult.success(value, result)
       : AsyncResult.success(value, { waiting: result.waiting });
   });
+}
+
+/** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */
+export function hasFeatureFlag(
+  config: Pick<ServerConfig, "featureFlags"> | null | undefined,
+  flag: keyof ServerFeatureFlags,
+): boolean {
+  return config?.featureFlags?.[flag] === true;
 }
 
 export function diagnosticsHistorySinceTimestamp(
@@ -574,6 +583,26 @@ export function serverUpdateFailure(error: unknown): {
     : { message: serverUpdateFailureMessage(error), i18nMessage };
 }
 
+/** Marked text for a desktop app whose build track differs from its saved update track. */
+export function desktopTrackMismatchText(mismatch: {
+  readonly buildChannel: DesktopUpdateChannel;
+  readonly savedChannel: DesktopUpdateChannel;
+}): string | Msg {
+  return msg`This ${select({ build: mismatch.buildChannel }, { nightly: "Nightly", other: "Stable" })} build can't update from the ${select({ saved: mismatch.savedChannel }, { nightly: "Nightly", other: "Stable" })} track on its own. Switch the update track back to ${select({ build: mismatch.buildChannel }, { nightly: "Nightly", other: "Stable" })}, or use Review beside Update track to retry the switch to ${select({ saved: mismatch.savedChannel }, { nightly: "Nightly", other: "Stable" })}.`;
+}
+
+const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
+
+/** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
+export function localizeServerSelfUpdateError<E>(error: E): E {
+  if (!isServerSelfUpdateError(error) || error.trackMismatch === undefined) return error;
+  return withI18nMessage(
+    error,
+    msg("Server update failed:"),
+    desktopTrackMismatchText(error.trackMismatch),
+  );
+}
+
 export function serverUpdateFailureText(
   state: Extract<ServerUpdateState, { status: "failed" }>,
   resolve: M = mSource,
@@ -833,7 +862,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
           ...(updateResult.updateId === undefined ? {} : { updateId: updateResult.updateId }),
         });
         return updateResult;
-      }),
+      }).pipe(Effect.mapError(localizeServerSelfUpdateError)),
     );
 
     // A track switch's desktop host already on its track's newest build only saved the
@@ -952,19 +981,29 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
       : baseUsageSummaryPersistence.save(environmentId, key, value),
 };
 
-export type AgentMcpServerOffPatch = Pick<
-  ServerSettingsPatch,
-  "setDisabledAgentMcpServers" | "disabledAgentMcpServers"
->;
+const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
 
-/** Sends an atomic `setDisabledAgentMcpServers` settings patch. */
+/**
+ * Settings arrays are replaced whole and the settings stream lags a write, so each turn-off or
+ * turn-on builds on this client's previous write until it settles. Another device can still race.
+ */
 export async function writeAgentMcpServerOff<A>(
-  _environmentId: EnvironmentId,
-  _current: ReadonlyArray<string>,
+  environmentId: EnvironmentId,
+  current: ReadonlyArray<string>,
   change: { readonly server: string; readonly off: boolean },
-  write: (patch: AgentMcpServerOffPatch) => Promise<A>,
+  write: (disabledAgentMcpServers: ReadonlyArray<string>) => Promise<A>,
 ): Promise<A> {
-  return await write(agentMcpServerOffPatch({ server: change.server, off: change.off }));
+  const base = agentMcpServersOffWriting.get(environmentId) ?? current;
+  const others = base.filter((name) => name !== change.server);
+  const next = change.off ? [...others, change.server] : others;
+  agentMcpServersOffWriting.set(environmentId, next);
+  try {
+    return await write(next);
+  } finally {
+    if (agentMcpServersOffWriting.get(environmentId) === next) {
+      agentMcpServersOffWriting.delete(environmentId);
+    }
+  }
 }
 
 /**
@@ -989,7 +1028,14 @@ export function createServerEnvironmentAtoms<R, E>(
 ) {
   const configScheduler = createAtomCommandScheduler();
   const updateScheduler = createAtomCommandScheduler();
-  const forcedFreshUsageEnvironments = new Set<EnvironmentId>();
+  // A manual Refresh holds its own query's reads until new rates land, then forces them past the
+  // server's scan reuse until it settles. Reads of other windows or registries are untouched.
+  const usageRefreshes = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    Map<string, { readonly ready: Deferred.Deferred<boolean>; readonly done: Promise<void> }>
+  >();
+  const usageRefreshKey = (environmentId: EnvironmentId, input: UsageSummaryInput) =>
+    JSON.stringify([environmentId, input]);
   const configConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -1049,6 +1095,25 @@ export function createServerEnvironmentAtoms<R, E>(
         () => EMPTY_FETCHED_SNAPSHOTS,
       ),
     ).pipe(Atom.withLabel(`environment-data:server:fetched-workspace-snapshots:${environmentId}`)),
+  );
+  const EMPTY_SKILL_MENTIONS: ReadonlyArray<EnvironmentServers.RetainedSkillMentions> = [];
+  const skillMentionsResultAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.skillMentions(environmentId),
+        ),
+      ),
+      { initialValue: EMPTY_SKILL_MENTIONS },
+    ),
+  );
+  const skillMentionsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(
+        get(skillMentionsResultAtom(environmentId)),
+        () => EMPTY_SKILL_MENTIONS,
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:skill-mentions:${environmentId}`)),
   );
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
@@ -1225,7 +1290,9 @@ export function createServerEnvironmentAtoms<R, E>(
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
       return {
+        enabled: settings?.mcpGatewayEnabled ?? false,
         mcpServers: settings?.mcpServers ?? null,
+        secretProviders: settings?.secretProviders ?? null,
         revision: get(mcpGatewayRevision(environmentId)),
       };
     }).pipe(Atom.withEquality(sameData)),
@@ -1255,15 +1322,6 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
-  const secretBrokerGrantsRevision = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(0).pipe(
-      Atom.withLabel(`environment-data:server:secret-broker:grants-revision:${environmentId}`),
-    ),
-  );
-  const bumpSecretBrokerGrants = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-  ) => Effect.sync(() => registry.update(secretBrokerGrantsRevision(environmentId), (n) => n + 1));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(
@@ -1334,8 +1392,9 @@ export function createServerEnvironmentAtoms<R, E>(
   });
   const workflowsLive = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:workflows:live",
+    // Asks for what changed after the first list; a server older than that sends whole lists.
     subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.workflowsSubscribe>) =>
-      subscribe(WS_METHODS.workflowsSubscribe, input).pipe(
+      subscribe(WS_METHODS.workflowsSubscribe, { ...input, changes: true }).pipe(
         Stream.mapAccum(
           (): WorkflowRunsSnapshot | undefined => undefined,
           (snapshot, update) => {
@@ -1435,6 +1494,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,
@@ -1456,74 +1516,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:storage-cleanup-report",
       tag: WS_METHODS.serverGetStorageCleanupReport,
       idleTtlMs: 0,
-    }),
-    publicAccessStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:public-access-status",
-      tag: WS_METHODS.publicAccessSubscribeStatus,
-      idleTtlMs: 0,
-    }),
-    agentSignIns: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:agent-sign-ins",
-      tag: WS_METHODS.agentSignInsSubscribe,
-    }),
-    answerAgentSignIn: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:answer-agent-sign-in",
-      tag: WS_METHODS.agentSignInsAnswer,
-    }),
-    issueAgentToken: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:issue-agent-token",
-      tag: WS_METHODS.agentTokensIssue,
-    }),
-    /** Every skill agents get, with how each provider gets it; live as the store, settings or scans change. */
-    skillsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:skills:live",
-      tag: WS_METHODS.skillsSubscribe,
-    }),
-    skillsRead: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:read",
-      tag: WS_METHODS.skillsRead,
-    }),
-    skillsSearch: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:search",
-      tag: WS_METHODS.skillsSearch,
-    }),
-    skillsPreview: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:preview",
-      tag: WS_METHODS.skillsPreview,
-    }),
-    skillsInstall: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:install",
-      tag: WS_METHODS.skillsInstall,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
-    skillsCheckUpdate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:check-update",
-      tag: WS_METHODS.skillsCheckUpdate,
-    }),
-    skillsApplyUpdate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:apply-update",
-      tag: WS_METHODS.skillsApplyUpdate,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
-    skillsRemove: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:remove",
-      tag: WS_METHODS.skillsRemove,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
-    skillsImport: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:import",
-      tag: WS_METHODS.skillsImport,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
-    skillsSetEnabled: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:skills:set-enabled",
-      tag: WS_METHODS.skillsSetEnabled,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
     }),
     updateStateAtom,
     settingsValueAtom,
@@ -1553,23 +1545,12 @@ export function createServerEnvironmentAtoms<R, E>(
     mcpServerIcons: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-server-icons",
       tag: WS_METHODS.mcpServerIcons,
-      staleTimeMs: 30 * 60_000,
       refreshTrigger: ({ environmentId }) => mcpServerIconInputs(environmentId),
     }),
     /** Servers the environment's agents load from their own configs. */
     agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
-    }),
-    /** Servers a project's `.mcp.json` suggests; trusting saves settings, which re-reads them. */
-    repositoryMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:repository-mcp-servers",
-      tag: WS_METHODS.toolsRepositoryMcpServers,
-      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
-    }),
-    trustRepositoryMcpServer: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:trust-repository-mcp-server",
-      tag: WS_METHODS.toolsRepositoryMcpServerTrust,
     }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",
@@ -1639,6 +1620,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.providerInstallSubscribe,
       idleTtlMs: 0,
     }),
+    publicAccessStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:public-access-status",
+      tag: WS_METHODS.publicAccessSubscribeStatus,
+      idleTtlMs: 0,
+    }),
     startProviderInstall: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:install-start",
       tag: WS_METHODS.providerInstallStart,
@@ -1665,6 +1651,12 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,
     }),
+    npmRelease: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:npm-release",
+      tag: WS_METHODS.serverGetNpmRelease,
+      staleTimeMs: 60_000,
+      refreshIntervalMs: 5 * 60_000,
+    }),
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-diagnostics",
       tag: WS_METHODS.serverGetProcessDiagnostics,
@@ -1675,21 +1667,6 @@ export function createServerEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
         request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
-    }),
-    hostHardware: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:host-hardware",
-      tag: WS_METHODS.serverGetHostHardware,
-      staleTimeMs: 5_000,
-      refreshIntervalMs: 5_000,
-      idleTtlMs: 0,
-    }),
-    // Grades pressure for servers that do not report it; always mounted, so it polls slowly.
-    hostHardwareWatch: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:host-hardware-watch",
-      tag: WS_METHODS.serverGetHostHardware,
-      staleTimeMs: 60_000,
-      refreshIntervalMs: 60_000,
-      idleTtlMs: 0,
     }),
     /** The same snapshot, refreshed while a thread's details card shows machine load. */
     liveHostResources: createEnvironmentQueryAtomFamily(runtime, {
@@ -1724,6 +1701,14 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       },
     }),
+    scheduledTaskWebhookDeliveries: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:scheduled-task:webhook-deliveries",
+      tag: WS_METHODS.scheduledTasksListWebhookDeliveries,
+    }),
+    scheduledTaskWebhookDelivery: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:scheduled-task:webhook-delivery",
+      tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
+    }),
     workflowsLive,
     workflowsLiveAcross,
     workflowRun: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -1746,86 +1731,34 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
-    scheduledTaskWebhookDeliveries: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:scheduled-task:webhook-deliveries",
-      tag: WS_METHODS.scheduledTasksListWebhookDeliveries,
-    }),
-    scheduledTaskWebhookDelivery: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:scheduled-task:webhook-delivery",
-      tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
-    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
-    /** Installed plugins and the providers' own installs, live. */
-    pluginsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:plugins:live",
-      tag: WS_METHODS.pluginsSubscribe,
-    }),
-    /** Fetches a plugin into review without installing it. */
-    inspectPlugin: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:inspect",
-      tag: WS_METHODS.pluginsInspect,
-    }),
-    installPlugin: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:install",
-      tag: WS_METHODS.pluginsInstall,
-    }),
-    checkPluginUpdate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:check-update",
-      tag: WS_METHODS.pluginsCheckUpdate,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => `${environmentId}\n${input.id}`,
-      },
-    }),
-    applyPluginUpdate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:apply-update",
-      tag: WS_METHODS.pluginsApplyUpdate,
-    }),
-    setPluginEnabled: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:set-enabled",
-      tag: WS_METHODS.pluginsSetEnabled,
-    }),
-    setPluginConfig: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:set-config",
-      tag: WS_METHODS.pluginsSetConfig,
-    }),
-    uninstallPlugin: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:uninstall",
-      tag: WS_METHODS.pluginsUninstall,
-    }),
-    discardPluginReview: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:discard-staging",
-      tag: WS_METHODS.pluginsDiscardStaging,
-    }),
-    importNativePlugin: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:import-native",
-      tag: WS_METHODS.pluginsImportNative,
-    }),
-    rescanNativePlugins: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:plugins:rescan-native",
-      tag: WS_METHODS.pluginsRescanNative,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:home-widgets:live",
+      tag: WS_METHODS.homeWidgetsSubscribe,
     }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
-    usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
+    usageSummary: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
-      tag: WS_METHODS.serverGetUsageSummary,
       persistence: usageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
-      refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
+      refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+        usageScanSettingsAtom(environmentId),
       execute: Effect.fn("serverEnvironment.usageSummary")(function* (
         input: UsageSummaryInput,
         emit: (value: UsageSummary) => Effect.Effect<void>,
         previous: Option.Option<UsageSummary>,
       ) {
         const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const forced = forcedFreshUsageEnvironments.delete(target.environmentId);
+        const hold = usageRefreshes
+          .get(yield* AtomRegistry.AtomRegistry)
+          ?.get(usageRefreshKey(target.environmentId, input));
+        const forced = hold === undefined ? false : yield* Deferred.await(hold.ready);
         const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
         const readBaseInput: UsageSummaryInput = forced
           ? baseInput
@@ -2005,10 +1938,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:update-provider",
       tag: WS_METHODS.serverUpdateProvider,
     }),
-    cancelProviderUpdate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:cancel-provider-update",
-      tag: WS_METHODS.serverCancelProviderUpdate,
-    }),
     updateServer,
     stageServerUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:stage-update",
@@ -2179,6 +2108,18 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    applyHomeWidgetEdits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:home-widget:apply-edits",
+      tag: WS_METHODS.homeWidgetsApplyEdits,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:home-widget:delete",
+      tag: WS_METHODS.homeWidgetsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     deleteScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:delete",
       tag: WS_METHODS.scheduledTasksDelete,
@@ -2191,6 +2132,12 @@ export function createServerEnvironmentAtoms<R, E>(
     runScheduledTaskNow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:run-now",
       tag: WS_METHODS.scheduledTasksRunNow,
+    }),
+    rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scheduled-task:rotate-webhook-token",
+      tag: WS_METHODS.scheduledTasksRotateWebhookToken,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
     }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
@@ -2223,11 +2170,9 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
     }),
-    rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:scheduled-task:rotate-webhook-token",
-      tag: WS_METHODS.scheduledTasksRotateWebhookToken,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
+    createGuestShare: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:guest-share:create",
+      tag: WS_METHODS.guestShareCreate,
     }),
     // Off the config lane: answering a card must not queue behind settings
     // edits. One answer per card at a time.
@@ -2239,123 +2184,58 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
-    secretBrokerStatus: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:status",
-      tag: WS_METHODS.secretBrokerStatus,
+    storePastedSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:store-pasted",
+      tag: WS_METHODS.secretsStorePasted,
     }),
-    secretBrokerGrants: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:secret-broker:grants",
-      tag: WS_METHODS.secretBrokerListGrants,
-      staleTimeMs: 60_000,
-      refreshTrigger: ({ environmentId }) => secretBrokerGrantsRevision(environmentId),
+    answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agent-feedback:answer-request",
+      tag: WS_METHODS.agentFeedbackAnswerRequest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
     }),
-    secretBrokerListGrants: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:list-grants",
-      tag: WS_METHODS.secretBrokerListGrants,
-    }),
-    secretBrokerRevokeGrant: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:revoke-grant",
-      tag: WS_METHODS.secretBrokerRevokeGrant,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerRevokeAll: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:revoke-all",
-      tag: WS_METHODS.secretBrokerRevokeAll,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerCreateOvernightPass: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:create-overnight-pass",
-      tag: WS_METHODS.secretBrokerCreateOvernightPass,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerShredOvernightPass: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:shred-overnight-pass",
-      tag: WS_METHODS.secretBrokerShredOvernightPass,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerListDeferred: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:list-deferred",
-      tag: WS_METHODS.secretBrokerListDeferred,
-    }),
-    secretBrokerListCatalog: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:list-catalog",
-      tag: WS_METHODS.secretBrokerListCatalog,
-    }),
-    secretBrokerListApprovers: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:list-approvers",
-      tag: WS_METHODS.secretBrokerListApprovers,
-    }),
-    secretBrokerPairStart: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:pair-start",
-      tag: WS_METHODS.secretBrokerPairStart,
-    }),
-    secretBrokerPairSubmit: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:pair-submit",
-      tag: WS_METHODS.secretBrokerPairSubmit,
-    }),
-    secretBrokerPairConfirm: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:pair-confirm",
-      tag: WS_METHODS.secretBrokerPairConfirm,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerPublishCatalog: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:publish-catalog",
-      tag: WS_METHODS.secretBrokerPublishCatalog,
-    }),
-    secretBrokerCreateOvernightPassSigned: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:create-overnight-pass-signed",
-      tag: WS_METHODS.secretBrokerCreateOvernightPassSigned,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerAdminActionSigned: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:admin-action-signed",
-      tag: WS_METHODS.secretBrokerAdminActionSigned,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerApproverProbe: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-probe",
-      tag: WS_METHODS.secretBrokerApproverProbe,
-    }),
-    secretBrokerApproverPair: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-pair",
-      tag: WS_METHODS.secretBrokerApproverPair,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerApproverSync: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-sync",
-      tag: WS_METHODS.secretBrokerApproverSync,
-    }),
-    secretBrokerApproverListScope: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-list-scope",
-      tag: WS_METHODS.secretBrokerApproverListScope,
-    }),
-    secretBrokerApproverPreview: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-preview",
-      tag: WS_METHODS.secretBrokerApproverPreview,
-    }),
-    secretBrokerApproverApprove: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-approve",
-      tag: WS_METHODS.secretBrokerApproverApprove,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerApproverOvernightPass: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-overnight-pass",
-      tag: WS_METHODS.secretBrokerApproverOvernightPass,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
-    secretBrokerApproverAdminAction: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:secret-broker:approver-admin-action",
-      tag: WS_METHODS.secretBrokerApproverAdminAction,
-      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
-    }),
+    /**
+     * Runs one manual Refresh of a Usage query. Its reads wait until `run` calls `ready`, then
+     * skip provisional and reused scans when `ready(true)` until `run` ends. A Refresh of a held
+     * query joins it.
+     */
+    async holdUsageSummary(
+      registry: AtomRegistry.AtomRegistry,
+      target: { readonly environmentId: EnvironmentId; readonly input: UsageSummaryInput },
+      run: (ready: (forced: boolean) => void) => Promise<void>,
+    ): Promise<void> {
+      let holds = usageRefreshes.get(registry);
+      if (holds === undefined) {
+        holds = new Map();
+        usageRefreshes.set(registry, holds);
+      }
+      const key = usageRefreshKey(target.environmentId, target.input);
+      const existing = holds.get(key);
+      if (existing !== undefined) return existing.done;
+      const ready = Deferred.makeUnsafe<boolean>();
+      let resolveDone = () => {};
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const hold = { ready, done };
+      holds.set(key, hold);
+      try {
+        await run((forced) => {
+          Deferred.doneUnsafe(ready, Exit.succeed(forced));
+        });
+      } finally {
+        if (holds.get(key) === hold) holds.delete(key);
+        Deferred.doneUnsafe(ready, Exit.succeed(false));
+        resolveDone();
+      }
+    },
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,
-      onStart: ({ environmentId }) => {
-        forcedFreshUsageEnvironments.add(environmentId);
-      },
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,
@@ -2365,17 +2245,13 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
     }),
+    checkSecretSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:check-secret-source",
+      tag: WS_METHODS.serverCheckSecretSource,
+    }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",
       tag: WS_METHODS.serverListTextGeneratorModels,
-    }),
-    upsertEnvironmentTheme: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:upsert-environment-theme",
-      tag: WS_METHODS.serverUpsertEnvironmentTheme,
-    }),
-    removeEnvironmentTheme: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:remove-environment-theme",
-      tag: WS_METHODS.serverRemoveEnvironmentTheme,
     }),
     retryResourceTelemetry: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:retry-resource-telemetry",

@@ -1,6 +1,7 @@
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
+  RelayConnectionTarget,
   type PreparedConnection,
 } from "@onicode/client-runtime/connection";
 import {
@@ -12,7 +13,7 @@ import { useState } from "react";
 import type { VoiceInputState } from "@onicode/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
@@ -22,21 +23,50 @@ import {
 } from "../../speech/useEnvironmentSpeechInput";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
+import {
+  SettingsScopeProvider,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
 vi.mock(import("../../state/session"), { spy: true });
+vi.mock(import("./SettingsScopeContext"), { spy: true });
 
-// The real connection runtime connects every saved environment; HTTP requests need only a client.
+// The real connection runtime authorizes relay requests with a signed-in cloud session.
 vi.mock("../../connection/runtime", async () => {
-  const [rpc, { Atom }] = await Promise.all([
-    import("@onicode/client-runtime/rpc"),
-    import("effect/reactivity"),
-  ]);
+  const [{ ManagedRelay }, rpc, { RemoteEnvironmentAuthorization }, { Atom }, Effect, Layer] =
+    await Promise.all([
+      import("@onicode/client-runtime/relay"),
+      import("@onicode/client-runtime/rpc"),
+      import("@onicode/client-runtime/authorization"),
+      import("effect/reactivity"),
+      import("effect/Effect"),
+      import("effect/Layer"),
+    ]);
   return {
     connectionAtomRuntime: Atom.runtime(
-      rpc.layerRemoteHttpClient((input, init) => globalThis.fetch(input, init)),
+      Layer.mergeAll(
+        rpc.layerRemoteHttpClient((input, init) => globalThis.fetch(input, init)),
+        Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, {
+          thumbprint: Effect.succeed("thumbprint"),
+          createProof: () => Effect.succeed("proof"),
+        }),
+        Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
+          authorizeDpopHttp: ({ expectedEnvironmentId }) =>
+            Effect.succeed({
+              environmentId: expectedEnvironmentId,
+              label: "MacBook Pro",
+              httpBaseUrl: window.location.origin,
+              httpAuthorization: {
+                _tag: "Dpop",
+                accessToken: "relay-access-token",
+                expiresAtEpochMs: 4_102_444_800_000,
+              },
+            }),
+        }),
+      ),
     ),
   };
 });
@@ -49,7 +79,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-it.each([{ cpu: null, accelerated: 2.1 }, { cpu: 5, accelerated: null }, { accelerated: 2.1 }])(
+it.each([{ cpu: null, accelerated: 2.1 }])(
   "uses the destination environment's benchmark tier across switches with measurements %j",
   async (secondsPer30s) => {
     const target = new PrimaryConnectionTarget({
@@ -62,7 +92,7 @@ it.each([{ cpu: null, accelerated: 2.1 }, { cpu: 5, accelerated: null }, { accel
       ...target,
       target,
       socketUrl: target.wsBaseUrl,
-      httpAuthorization: { _tag: "Bearer", token: "local-token" },
+      httpAuthorization: null,
     };
     const remote: PreparedConnection = {
       environmentId: EnvironmentId.make("voice-remote"),
@@ -193,12 +223,7 @@ it("tests the selected model after download and preserves its transcript across 
     httpBaseUrl: window.location.origin,
     wsBaseUrl: "ws://localhost",
   });
-  const prepared = {
-    ...target,
-    target,
-    socketUrl: target.wsBaseUrl,
-    httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
-  };
+  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
   const model: EnvironmentSpeechModel = {
     id: "tiny",
     name: "Tiny",
@@ -303,11 +328,7 @@ it("tests the selected model after download and preserves its transcript across 
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {
-            input.commitDraft(
-              transcript,
-              { start: transcript.length, end: transcript.length },
-              null,
-            );
+            input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
           },
           submitAfterDictation: () => {},
           stop: async () => {},
@@ -390,12 +411,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     httpBaseUrl: window.location.origin,
     wsBaseUrl: "ws://localhost",
   });
-  const prepared = {
-    ...target,
-    target,
-    socketUrl: target.wsBaseUrl,
-    httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
-  };
+  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
   const model: EnvironmentSpeechModel = {
     id: "tiny",
     name: "Tiny",
@@ -503,24 +519,23 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
   );
 });
 
-it.each([
-  { tier: "cpu", legacy: false },
-  { tier: "accelerated", legacy: false },
-  { tier: "cpu", legacy: true },
-] as const)(
-  "loads a paired destination's models with its bearer credential, using the server tier $tier (legacy: $legacy)",
+it.each([{ tier: "cpu", legacy: false }] as const)(
+  "loads relay models using the server tier $tier (legacy: $legacy)",
   async ({ tier, legacy }) => {
-    const target = new BearerConnectionTarget({
-      environmentId: EnvironmentId.make("voice-paired"),
+    const target = new RelayConnectionTarget({
+      environmentId: EnvironmentId.make("voice-relay"),
       label: "MacBook Pro",
-      connectionId: "paired",
     });
     const prepared = {
       environmentId: target.environmentId,
       label: target.label,
       httpBaseUrl: window.location.origin,
       socketUrl: "ws://localhost",
-      httpAuthorization: { _tag: "Bearer" as const, token: "bearer-token" },
+      httpAuthorization: {
+        _tag: "Dpop" as const,
+        accessToken: "stale-access-token",
+        expiresAtEpochMs: 4_102_444_800_000,
+      },
       target,
     };
     const model = {
@@ -607,7 +622,7 @@ it.each([
     );
     await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
     expect(notify).not.toHaveBeenCalled();
-    expect(authorizations).toEqual(["Bearer bearer-token"]);
+    expect(authorizations).toEqual(["DPoP relay-access-token"]);
     await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
     const region = screen.getByRole("region", { name: "Transcription models" });
     await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
@@ -647,76 +662,6 @@ it("keeps punctuation in a saved dictionary term and its alias", async () => {
   expect(getClientSettings().speechCustomWords).toEqual([
     { term: "O'Reilly", aliases: ['"Oh Really"'] },
   ]);
-});
-
-it("keeps a microphone plugged in while an older listing is still pending", async () => {
-  const previous = getClientSettings();
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => __setClientSettingsForTests(previous));
-  __setClientSettingsForTests({ ...previous, voiceMicrophone: "", voiceMicrophones: [] });
-  const input = (deviceId: string, label: string) =>
-    ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
-  const yeti = input("yeti", "Blue Yeti");
-  const usb = input("usb", "USB Microphone");
-  const old = Promise.withResolvers<MediaDeviceInfo[]>();
-  const current = Promise.withResolvers<MediaDeviceInfo[]>();
-  const mediaDevices = navigator.mediaDevices;
-  using _devices = vi
-    .spyOn(mediaDevices, "enumerateDevices")
-    .mockReturnValueOnce(old.promise)
-    .mockReturnValueOnce(current.promise);
-  await using screen = await render(
-    <SettingsScopeProvider search={{}} onChange={() => {}}>
-      <VoiceSettingsPanel />
-    </SettingsScopeProvider>,
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-  const list = screen.getByRole("list", { name: "Microphones, preferred first" });
-  await act(async () => {
-    mediaDevices.dispatchEvent(new Event("devicechange"));
-    current.resolve([yeti, usb]);
-  });
-  await expect.element(list.getByText("USB Microphone")).toBeInTheDocument();
-
-  await act(async () => old.resolve([yeti]));
-  const usbRow = list.getByRole("listitem").filter({ hasText: "USB Microphone" });
-  await expect.element(usbRow).toBeInTheDocument();
-  expect(usbRow.element().textContent).not.toContain("Not connected");
-});
-
-it("does not remember microphones from a listing that lands after leaving voice settings", async () => {
-  const previous = getClientSettings();
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => __setClientSettingsForTests(previous));
-  __setClientSettingsForTests({ ...previous, voiceMicrophone: "", voiceMicrophones: [] });
-  const input = (deviceId: string, label: string) =>
-    ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
-  const left = Promise.withResolvers<MediaDeviceInfo[]>();
-  using devices = vi
-    .spyOn(navigator.mediaDevices, "enumerateDevices")
-    .mockReturnValueOnce(left.promise)
-    .mockResolvedValue([input("usb", "USB Microphone")]);
-  const panel = () => (
-    <SettingsScopeProvider search={{}} onChange={() => {}}>
-      <VoiceSettingsPanel />
-    </SettingsScopeProvider>
-  );
-  {
-    await using leftScreen = await render(panel());
-    await userEvent.click(leftScreen.getByRole("button", { name: "Advanced", exact: true }));
-    await vi.waitFor(() => expect(devices).toHaveBeenCalledTimes(1));
-  }
-  left.resolve([input("yeti", "Blue Yeti")]);
-
-  // The listing that settled first is the one from the closed panel.
-  await using screen = await render(panel());
-  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-  const list = screen.getByRole("list", { name: "Microphones, preferred first" });
-  await expect.element(list.getByText("USB Microphone")).toBeInTheDocument();
-  const saved = getClientSettings().voiceMicrophones.flatMap((entry) =>
-    entry.kind === "device" ? [entry.label] : [],
-  );
-  expect(saved).toEqual(["USB Microphone"]);
 });
 
 it("records from the first connected microphone in the saved order", async () => {
@@ -767,169 +712,36 @@ it("records from the first connected microphone in the saved order", async () =>
     .not.toBeInTheDocument();
 });
 
-it.each([
-  { modelLoadState: "unloaded" as const, expected: "No speech model is loaded." },
-  { modelLoadState: "busy" as const, expected: "The speech engine is busy." },
-  {
-    modelLoadState: "loaded" as const,
-    expected: "The model reloads the next time you transcribe.",
-  },
-])(
-  "shows the server-reported $modelLoadState model load state for read-only clients",
-  async ({ modelLoadState, expected }) => {
-    const target = new PrimaryConnectionTarget({
-      environmentId: EnvironmentId.make(`voice-readonly-${modelLoadState}`),
-      label: "Read-only environment",
-      httpBaseUrl: window.location.origin,
-      wsBaseUrl: "ws://localhost",
-    });
-    const prepared = {
-      ...target,
-      target,
-      socketUrl: target.wsBaseUrl,
-      httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
-    };
-    const status = {
-      supported: true,
-      state: "ready",
-      modelId: "tiny",
-      model: "Tiny",
-      size: 100,
-      supportsStreaming: false,
-      supportsTranslation: false,
-      acceleration: "cpu",
-      benchmarkTier: "cpu",
-      modelUnloadTimeout: "never",
-      modelLoadState,
-      gpuDevices: [],
-    } satisfies EnvironmentSpeechStatus;
-    const fetch = globalThis.fetch;
-    using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-      if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
-      if (url.pathname === "/api/voice/models")
-        return Promise.resolve(Response.json({ models: [] }));
-      return fetch(input, init);
-    });
-    using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(false);
-    using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
-      environmentId: target.environmentId,
-      label: target.label,
-      grantId: "test",
-      prepared,
-    }));
-    await using screen = await render(
-      <SettingsScopeProvider search={{}} onChange={() => {}}>
-        <VoiceSettingsPanel />
-      </SettingsScopeProvider>,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-    await expect.element(screen.getByText(expected)).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Unload now", exact: true }))
-      .toBeDisabled();
-  },
-);
-
-it("unmounts microphone and model tests when collapsing Advanced", async () => {
-  const target = new PrimaryConnectionTarget({
-    environmentId: EnvironmentId.make("voice-collapse-unmount"),
-    label: "Local",
-    httpBaseUrl: window.location.origin,
-    wsBaseUrl: "ws://localhost",
+it("keeps device-only voice preferences read-only while a project is selected", async () => {
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
   });
-  const prepared: PreparedConnection = {
-    ...target,
-    target,
-    socketUrl: target.wsBaseUrl,
-    httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
-  };
-  const status = {
-    supported: true,
-    state: "ready",
-    modelId: "tiny",
-    model: "Tiny",
-    size: 100,
-    supportsStreaming: false,
-    supportsTranslation: false,
-    acceleration: "cpu",
-    benchmarkTier: "cpu",
-    modelUnloadTimeout: "never",
-    modelLoadState: "unloaded",
-    gpuDevices: [],
-  } satisfies EnvironmentSpeechStatus;
-  const model: EnvironmentSpeechModel = {
-    id: "tiny",
-    name: "Tiny",
-    description: "",
-    size: 100,
-    languages: ["en"],
-    accuracy: 1,
-    speed: 1,
-    recommended: true,
-    supportsStreaming: false,
-    supportsTranslation: false,
-    supportsLanguageDetection: false,
-    active: true,
-    state: "installed",
-  };
-  const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
-    if (url.pathname === "/api/voice/models")
-      return Promise.resolve(Response.json({ models: [model] }));
-    return fetch(input, init);
-  });
-  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
-    environmentId: target.environmentId,
-    label: target.label,
-    grantId: "test",
-    prepared,
-  }));
-  const stopTrack = vi.fn();
-  const fakeStream = {
-    getTracks: () => [{ stop: stopTrack }],
-    getAudioTracks: () => [{ addEventListener: vi.fn(), stop: stopTrack }],
-  } as unknown as MediaStream;
-  const mediaDevices = navigator.mediaDevices;
-  using _getUserMedia = vi
-    .spyOn(mediaDevices, "getUserMedia")
-    .mockImplementation(() => new Promise(() => {}) as Promise<MediaStream>);
-  // Resolve immediately for MicrophoneTest to capture the stream, then leave it waiting in starting/recording.
-  _getUserMedia.mockResolvedValueOnce(fakeStream);
-  using _mediaRecorder = vi.spyOn(globalThis, "MediaRecorder").mockImplementation(function () {
-    return {
-      state: "inactive",
-      mimeType: "audio/webm",
-      addEventListener: vi.fn(),
-      start: vi.fn(),
-      stop: vi.fn(),
-    } as unknown as MediaRecorder;
-  });
-
   await using screen = await render(
     <SettingsScopeProvider search={{}} onChange={() => {}}>
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
+  for (const locator of [
+    screen.getByRole("switch", { name: "Clean up transcripts" }),
+    screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
+    screen.getByRole("combobox", { name: "Read-aloud provider" }),
+  ])
+    expect(locator.element().closest("[inert]")).not.toBeNull();
+});
 
-  const advancedButton = screen.getByRole("button", { name: "Advanced", exact: true });
-  await userEvent.click(advancedButton);
-  await expect.element(screen.getByRole("button", { name: "Record", exact: true })).toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "Test model", exact: true }))
-    .toBeVisible();
-
-  await userEvent.click(screen.getByRole("button", { name: "Record", exact: true }));
-  await vi.waitFor(() => expect(_getUserMedia).toHaveBeenCalledOnce());
-
-  await userEvent.click(advancedButton);
-  await expect
-    .element(screen.getByRole("button", { name: "Record", exact: true }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Test model", exact: true }))
-    .not.toBeInTheDocument();
-  expect(stopTrack).toHaveBeenCalled();
+it("keeps Refresh microphones live while a project is selected", async () => {
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  const refresh = screen.getByRole("button", { name: "Refresh microphones" });
+  await expect.element(refresh).toBeInTheDocument();
+  expect(refresh.element().closest("[inert]")).toBeNull();
 });

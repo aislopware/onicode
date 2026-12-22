@@ -1,6 +1,6 @@
 import { formatFilePathForClipboard } from "@onicode/client-runtime/media-actions";
 import { useMessages, useGT } from "gt-react";
-import { CheckIcon, CopyIcon } from "~/icons";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useRef } from "react";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { ANCHORED_COPY_TOAST_TIMEOUT_MS, showAnchoredCopyErrorToast } from "./ui/anchoredCopyToast";
@@ -29,7 +29,7 @@ export function DiffFilePathCopyButton({
           ref={ref}
           size="icon-micro"
           variant="ghost-muted"
-          aria-label={gt`Copy file path`}
+          aria-label={isCopied ? gt`Copied` : gt`Copy file path`}
           onClick={() =>
             copyToClipboard(formatFilePathForClipboard(filePath, workspaceRoot), undefined)
           }

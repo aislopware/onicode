@@ -14,7 +14,7 @@ import {
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
-import { getMessages, msg } from "gt-react-native";
+import { type M, msg } from "gt-react-native";
 import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
 import { readEnvironmentScope } from "./session";
@@ -32,6 +32,7 @@ export function selectThreadModel(
     readonly draftKey?: string;
   },
   value: ModelSelection,
+  m: M,
   accountRouting?: ThreadAccountRouting | null,
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
@@ -69,12 +70,11 @@ export function selectThreadModel(
       },
     },
     { label: "change model", reportFailure: true, reportDefect: true },
-  ).then(async (result) => {
+  ).then((result) => {
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
       releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else if (!isAtomCommandInterrupted(result)) {
-      const m = await getMessages();
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         m(msg("Could not apply model selection")),

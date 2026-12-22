@@ -6,22 +6,9 @@ import { textDirection } from "~/textDirection";
 
 const HOVER_CARD_CLASS_NAME = "max-w-80 text-left whitespace-normal";
 
-// Align shifts, not flips: a card that grows under the pointer (Show more, a live status) keeps
-// covering it, so it does not close under a hand that never moved.
-export const HOVER_CARD_COLLISION = { side: "flip", align: "shift" } as const;
-
-export function ThreadHoverCardPopup({
-  className,
-  collisionAvoidance = HOVER_CARD_COLLISION,
-  ...props
-}: ComponentProps<typeof TooltipPopup>) {
+export function ThreadHoverCardPopup({ className, ...props }: ComponentProps<typeof TooltipPopup>) {
   return (
-    <TooltipPopup
-      {...props}
-      collisionAvoidance={collisionAvoidance}
-      variant="glass"
-      className={cn(HOVER_CARD_CLASS_NAME, className)}
-    />
+    <TooltipPopup {...props} variant="glass" className={cn(HOVER_CARD_CLASS_NAME, className)} />
   );
 }
 
@@ -31,7 +18,6 @@ export function ThreadHoverCardTrigger({
   side = "right",
   align = "start",
   sideOffset = 4,
-  collisionAvoidance = HOVER_CARD_COLLISION,
   ...props
 }: Omit<ComponentProps<typeof SharedTooltipTrigger>, "label" | "variant" | "className"> & {
   card: ReactNode;
@@ -43,7 +29,6 @@ export function ThreadHoverCardTrigger({
       side={side}
       align={align}
       sideOffset={sideOffset}
-      collisionAvoidance={collisionAvoidance}
       variant="glass"
       className={HOVER_CARD_CLASS_NAME}
     />
@@ -55,15 +40,15 @@ export function ThreadHoverCard({
   children,
   footer,
 }: {
-  title: ReactNode;
+  title: string;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   return (
     <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
       <div
-        className="line-clamp-3 min-w-0 wrap-break-word text-xs leading-tight font-medium text-foreground"
-        dir={typeof title === "string" ? textDirection(title) : undefined}
+        className="min-w-0 truncate text-xs leading-tight font-medium text-foreground"
+        dir={textDirection(title)}
       >
         {title}
       </div>

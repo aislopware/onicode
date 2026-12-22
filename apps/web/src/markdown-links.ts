@@ -7,13 +7,10 @@ import {
   parseMarkdownFileLink,
   resolveMarkdownFileLink,
 } from "@onicode/shared/markdownLinks";
-import {
-  formatWorkspaceRelativePath,
-  parseFileUrlHref,
-  splitFilePathPosition,
-} from "@onicode/shared/fileLinks";
+import { parseFileUrlHref, splitFilePathPosition } from "@onicode/shared/fileLinks";
 
-import { isTerminalLinkActivation } from "./terminal-links";
+import { formatWorkspaceRelativePath } from "./filePathDisplay";
+import { isTerminalLinkActivation } from "@onicode/terminal-ghostty/links";
 
 export interface MarkdownFileLinkMeta {
   filePath: string;

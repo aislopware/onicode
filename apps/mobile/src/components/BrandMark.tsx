@@ -5,19 +5,20 @@ import { View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { ONICODE_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
-import { OniWordmark } from "./OniMark";
-import { resolveMobileStageLabel } from "../lib/mobileBranding";
 
-const STAGE_LABEL =
-  resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant) === null
-    ? null
-    : msg({ context: "app release stage badge" })`Dev`;
+const appVariant = Constants.expoConfig?.extra?.appVariant;
+const DEFAULT_STAGE_LABEL =
+  appVariant === "development"
+    ? msg({ context: "app release stage badge" })`Dev`
+    : appVariant === "preview"
+      ? msg({ context: "app release stage badge" })`Preview`
+      : null;
 
-export function BrandMark(props: { readonly compact?: boolean }) {
+export function BrandMark(props: { readonly compact?: boolean; readonly stageLabel?: string }) {
   const m = useMessages();
   const compact = props.compact ?? false;
   const iconSize = compact ? 32 : 44;
-  const stageLabel = STAGE_LABEL === null ? null : m(STAGE_LABEL);
+  const stageLabel = props.stageLabel ?? (DEFAULT_STAGE_LABEL ? m(DEFAULT_STAGE_LABEL) : null);
 
   return (
     <View className="flex-row items-center gap-3">
@@ -32,8 +33,8 @@ export function BrandMark(props: { readonly compact?: boolean }) {
       />
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
-          <OniWordmark unit={1} />
-          {stageLabel !== null ? (
+          <Text className="text-lg font-oni-bold tracking-[-0.4px] text-foreground">Onicode</Text>
+          {stageLabel ? (
             <View className="rounded-full bg-subtle px-2 py-1">
               <Text className="text-3xs font-oni-bold tracking-[1.1px] uppercase text-foreground-muted">
                 {stageLabel}

@@ -9,11 +9,9 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
-  type ServerSettings as ServerSettingsValue,
   ThreadId,
 } from "@onicode/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as Context from "effect/Context";
 import * as Mac from "effect/crypto/Mac";
 import * as Base64 from "effect/encoding/Base64";
 import * as Deferred from "effect/Deferred";
@@ -43,33 +41,12 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpWebhookTransport from "../mcp/McpWebhookTransport.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ServerSettingsTestkit from "../serverSettings.testkit.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
 const environmentId = EnvironmentId.make("environment-milestone-events-test");
 const clientToken = "clientTokenWithoutDots";
-const publicToken = "publicTokenWithoutDots";
-const linkedToken = "linkedTokenWithoutDots";
 const threadToken = "threadTokenWithoutDots";
 const hostToken = "hostTokenWithoutDots";
-// Signed in through Funnel.
-const publicScope: McpInvocationContext.McpInvocationScope = {
-  environmentId,
-  requestNamespace: "public-session",
-  thread: undefined,
-  client: { sessionId: "public-session", label: "Cloud app", access: "read-only" },
-  publicRequest: true,
-  capabilities: new Set(["orchestration"]),
-  issuedAt: 1,
-};
-const linkedScope: McpInvocationContext.McpInvocationScope = {
-  environmentId,
-  requestNamespace: "linked-session",
-  thread: undefined,
-  client: { sessionId: "linked-session", label: "Box", access: "read-only", linked: true },
-  capabilities: new Set(["orchestration"]),
-  issuedAt: 1,
-};
 const threadScope: McpInvocationContext.McpThreadInvocationScope = {
   environmentId,
   requestNamespace: "provider-session",
@@ -147,19 +124,11 @@ type JsonRpcResponse = {
   readonly error?: { readonly code: number; readonly data?: unknown };
 };
 
-const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsValue>) {
+const serve = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
   const clientSession = yield* sessions.issue({
     subject: "milestone-events-bot",
     client: { label: "Bot", deviceType: "bot" },
-  });
-  const publicSession = yield* sessions.issue({
-    subject: "milestone-events-public",
-    client: { label: "Public Bot", deviceType: "bot" },
-  });
-  const linkedSession = yield* sessions.issue({
-    subject: "milestone-events-linked",
-    client: { label: "Peer", deviceType: "bot" },
   });
   const clientScope: McpInvocationContext.McpInvocationScope = {
     environmentId,
@@ -168,20 +137,6 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
     client: { sessionId: clientSession.sessionId, label: "Bot", access: "read-only" },
     capabilities: new Set(["orchestration"]),
     issuedAt: 1,
-  };
-  const authScopes: Record<string, McpInvocationContext.McpInvocationScope> = {
-    [clientToken]: clientScope,
-    [publicToken]: {
-      ...publicScope,
-      requestNamespace: publicSession.sessionId,
-      client: { ...publicScope.client!, sessionId: publicSession.sessionId },
-    },
-    [linkedToken]: {
-      ...linkedScope,
-      requestNamespace: linkedSession.sessionId,
-      client: { ...linkedScope.client!, sessionId: linkedSession.sessionId },
-    },
-    [hostToken]: hostScope,
   };
   const deliveries = yield* Queue.unbounded<Delivery>();
   const replies = new Set<Delivery["reply"]>();
@@ -208,7 +163,6 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
         : HttpServerResponse.text(answer.body ?? "", { status: answer.status });
     }, Effect.orDie),
   );
-  const settingsContext = yield* Layer.build(ServerSettingsTestkit.layerLive(settings));
   yield* HttpRouter.serve(
     Layer.merge(McpHttpServer.layerMcpTransport(McpHttpServer.layerMilestoneEvents), receiver).pipe(
       Layer.provide(
@@ -218,14 +172,16 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
           }),
         ),
       ),
-      Layer.provide(Layer.succeedContext(settingsContext)),
+      Layer.provide(ServerSettings.layerTest({ workflowsEnabled: true })),
       Layer.provide(
         Layer.succeed(
           McpHttpServer.McpClientAuthenticator,
           McpHttpServer.McpClientAuthenticator.of({
             authenticate: (request) => {
               const token = parseBearerToken(request);
-              return Effect.succeed(token ? authScopes[token] : undefined);
+              return Effect.succeed(
+                token === clientToken ? clientScope : token === hostToken ? hostScope : undefined,
+              );
             },
           }),
         ),
@@ -248,7 +204,6 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
               }),
             resolve: (presented) =>
               Effect.succeed(presented === threadToken ? threadScope : undefined),
-            issued: Stream.empty,
             touch: () => Effect.void,
             revokeProviderSession: () => Effect.void,
             revokeThread: () => Effect.void,
@@ -342,13 +297,8 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
     ...params,
   });
   // Subscribes; a first subscription to the URL is verified, so this echoes the challenge.
-  const subscribe = Effect.fnUntraced(function* (
-    params: Record<string, unknown> = {},
-    token?: string,
-  ) {
-    const pending = yield* Effect.forkChild(
-      call("events/subscribe", subscribeParams(params), token === undefined ? {} : { token }),
-    );
+  const subscribe = Effect.fnUntraced(function* (params: Record<string, unknown> = {}) {
+    const pending = yield* Effect.forkChild(call("events/subscribe", subscribeParams(params)));
     const verification = yield* Queue.take(deliveries);
     expect(verification.body.type).toBe("verification");
     expect(yield* signedBy(secret, verification.headers, verification.raw)).toBe(true);
@@ -361,15 +311,12 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
     poll,
     stream,
     revoke: sessions.revoke(clientSession.sessionId).pipe(Effect.asVoid),
-    settings: Context.get(settingsContext, ServerSettings.ServerSettingsService),
     deliveries,
     answer,
     subscribeParams,
     subscribe,
   };
 });
-
-const serve = serveWith({ workflowsEnabled: true });
 
 const layerSessionStore = SessionStore.layer.pipe(
   Layer.provide(SqlitePersistence.layerMemory),
@@ -437,7 +384,8 @@ it.effect("rejects a mismatched Mcp-Name, an unknown event and a bad webhook cal
     expect(((yield* missing.json) as JsonRpcResponse).error?.code).toBe(-32020);
     const mismatched = yield* post("events/poll", params, { name: "thread.needs_input" });
     expect(mismatched.status).toBe(400);
-    // Subscribing needs no Mcp-Name for pre-SEP-3415 clients, but one that is sent must match.
+    // TODO(#41158): drop with the bridge for clients predating SEP-3415. Subscribing needs no Mcp-Name,
+    // but one that is sent must match.
     const wrongName = yield* post("events/subscribe", subscribeParams(), {
       name: "thread.needs_input",
     });
@@ -480,20 +428,11 @@ it.effect("rejects a mismatched Mcp-Name, an unknown event and a bad webhook cal
     expect(yield* subscribe({ ...valid, secret: { toString: 1 } })).toMatchObject({
       code: -32602,
     });
-    // Plain http to public hosts, credentials in URLs, non-http(s), metadata and unlisted loopback are refused.
+    // Plain http and private addresses are refused unless allowlisted.
     expect(yield* subscribe({ ...valid, url: "http://example.com/hook" })).toMatchObject({
       code: -32602,
     });
-    expect(yield* subscribe({ ...valid, url: "ftp://example.com/hook" })).toMatchObject({
-      code: -32602,
-    });
-    expect(yield* subscribe({ ...valid, url: "https://user:pass@example.com/hook" })).toMatchObject(
-      { code: -32602 },
-    );
-    expect(yield* subscribe({ ...valid, url: "https://169.254.169.254/hook" })).toMatchObject({
-      code: -32602,
-    });
-    expect(yield* subscribe({ ...valid, url: "https://[::1]/hook" })).toMatchObject({
+    expect(yield* subscribe({ ...valid, url: "https://10.0.0.1/hook" })).toMatchObject({
       code: -32602,
     });
     expect(
@@ -631,6 +570,7 @@ it.effect("delivers one signed event at a time and advances the cursor once each
     yield* hub.publish(settled("b"));
     const first = yield* Queue.take(deliveries);
     expect(first.body).toMatchObject({ data: { id: "a" }, name: "thread.run_settled" });
+    // TODO(#41158): drop with the bridge for clients predating SEP-3415. An event's webhook-id is its eventId.
     expect(first.body.eventId).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(first.headers["webhook-id"]).toBe(first.body.eventId);
     expect(first.headers["x-mcp-subscription-id"]).toBe(subscribed.id);
@@ -689,28 +629,5 @@ it.effect("ends a webhook subscription with terminated when the client's session
     expect(terminated.headers["webhook-id"]).toMatch(/^msg_terminated_/);
     expect(terminated.body).toMatchObject({ type: "terminated", error: { code: -32024 } });
     yield* answer(terminated, 200);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("ends webhook subscriptions made through public agents when it is turned off", () =>
-  Effect.gen(function* () {
-    const hub = yield* MilestoneHub.MilestoneHub;
-    const { deliveries, answer, subscribe, settings } = yield* serveWith({
-      publicAgentsEnabled: true,
-      publicWebhooksEnabled: true,
-    });
-    yield* subscribe({}, publicToken);
-    // Another client's subscription to the same endpoint goes on.
-    yield* subscribe();
-    yield* settings.updateSettings({ publicWebhooksEnabled: false });
-    yield* settings.updateSettings({ publicAgentsEnabled: false });
-    const terminated = yield* Queue.take(deliveries);
-    expect(terminated.body).toMatchObject({ type: "terminated", error: { code: -32024 } });
-    yield* answer(terminated, 200);
-    yield* hub.publish(settled("a"));
-    const kept = yield* Queue.take(deliveries);
-    expect(kept.body.data.id).toBe("a");
-    yield* answer(kept, 200);
-    expect(yield* Queue.size(deliveries)).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

@@ -5,17 +5,13 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@onicode/client-runtime/queued-run-edit";
+import { composerModelMentionsToPlainText } from "@onicode/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import {
-  type QueuedRunSendNow,
-  queuedRunMoves,
-  resolveQueuedRunSendNow,
-} from "@onicode/client-runtime/state/thread-workflows";
-import { isSlashCommand } from "@onicode/shared/composerTrigger";
+import { queuedRunMoves } from "@onicode/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -48,17 +44,23 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { contextChipAccent, contextChipPresentation } from "../../lib/composerChipPresentation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
+import {
+  beginQueuedRunEdit,
+  isQueuedRunEditSaving,
+  useQueuedRunEdit,
+  useQueuedRunEditSaving,
+} from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -145,54 +147,19 @@ function QueuedRunSender(props: {
   );
 }
 
-/** Runs a queued message's Send now, telling the user when it fails. */
-export function useSendQueuedRunNow() {
-  const m = useMessages();
-  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
-  const moveFirst = useAtomCommand(
-    threadEnvironment.moveQueuedRunFirst,
-    "move queued command first",
-  );
-  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
-  return async (target: QueueTarget, runId: RunId, sendNow: QueuedRunSendNow) => {
-    const { threadId } = target;
-    const result =
-      sendNow.type === "start"
-        ? await resume({ ...target, input: { threadId, runId } })
-        : sendNow.type === "move-first"
-          ? await moveFirst({
-              ...target,
-              input: { threadId, runId, beforeRunId: sendNow.beforeRunId },
-            })
-          : await promote({
-              ...target,
-              input: { threadId, queuedRunId: runId, targetRunId: sendNow.targetRunId },
-            });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(
-        m(msg("Could not send queued message")),
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
-      );
-    }
-  };
-}
-
 export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const theme = useUniwindTheme();
-  const citationColor = contextChipAccent(
-    contextChipPresentation("citation").accent,
-    theme,
-    theme["--color-foreground"],
-  );
   const target = route.params;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
-  const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
+  const threadShell = useQuietThreadShell(target);
+  const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
+  const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const editBlockedReason = queuedRunEditBlockedReason(
     {
@@ -200,9 +167,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     },
     m,
   );
-  const sendQueuedRunNow = useSendQueuedRunNow();
+  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
+  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
@@ -212,6 +180,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const mentionedModels = useModelMentions(
+    target.environmentId,
+    queuedRuns.map(({ text }) => text).join("\n"),
+  );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
@@ -230,7 +202,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
@@ -261,28 +233,38 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    const sendNow = workspaceMissing || !workflow ? null : resolveQueuedRunSendNow(workflow, runId);
-    if (action === "steer" && sendNow === null) return;
+    if (action === "steer" && workspaceMissing) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
-    let reorderResult = null;
-    if (beforeRunId !== undefined) {
-      reorderResult = await reorder({
-        ...target,
-        input: { threadId: target.threadId, runId, beforeRunId },
-      });
-    } else if (action === "remove") {
-      await cancel(buildCancelQueuedRunCommand({ ...target, runId }));
-    } else if (sendNow !== null) {
-      await sendQueuedRunNow(target, runId, sendNow);
-    }
+    const result =
+      beforeRunId !== undefined
+        ? await reorder({
+            ...target,
+            input: { threadId: target.threadId, runId, beforeRunId },
+          })
+        : action === "remove"
+          ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
+          : workflow?.canSendNow
+            ? await resume({ ...target, input: { threadId: target.threadId, runId } })
+            : workflow?.activeRun && workflow.canPromoteToSteer
+              ? await promote({
+                  ...target,
+                  input: {
+                    threadId: target.threadId,
+                    queuedRunId: runId,
+                    targetRunId: workflow.activeRun.id,
+                  },
+                })
+              : null;
     busyRef.current = false;
     setBusyRunId(null);
-    if (reorderResult?._tag === "Failure" && !isAtomCommandInterrupted(reorderResult)) {
-      const error = squashAtomCommandFailure(reorderResult);
+    if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        m(msg("Could not save the queued message")),
+        beforeRunId !== undefined
+          ? m(msg("Could not save the queued message"))
+          : m(msg("Could not send queued message")),
         errorDisplayMessage(error, m) ?? m(msg("Try again.")),
       );
     }
@@ -316,13 +298,23 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               busyRef.current = false;
               setResuming(false);
               // A usage limit holds the queue until the composer's Resume thread continues the run.
-              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                const error = squashAtomCommandFailure(result);
-                Dialog.alert(
-                  gt`Could not resume queue`,
-                  errorDisplayMessage(error, m) ?? gt`Try again.`,
-                );
+              if (result._tag === "Failure") {
+                if (!isAtomCommandInterrupted(result)) {
+                  const error = squashAtomCommandFailure(result);
+                  Dialog.alert(
+                    gt`Could not resume queue`,
+                    errorDisplayMessage(error, m) ?? gt`Try again.`,
+                  );
+                }
+                return;
               }
+              armAgentAwarenessLiveActivityForLocalWork({
+                environmentId: target.environmentId,
+                threadTitle: threadShell?.title ?? "",
+                projectTitle:
+                  appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
+                    ?.environment.label ?? "Onicode",
+              });
             }}
           />
         </View>
@@ -335,37 +327,31 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, message, awaitsCompaction }, index) => {
-        // A command waits for the turn to end; Send now only moves it to the front of the queue.
-        const movesFirst =
-          !workflow?.canSendNow &&
-          !workflow?.promoteSkipsCompaction &&
-          isSlashCommand({ text: message?.text ?? text, attachments });
-        const sendNow =
-          workspaceMissing || !workflow ? null : resolveQueuedRunSendNow(workflow, run.id);
-        // A command moves first without steering, so it keeps Send now on a provider that can't steer.
-        const offersSendNow =
-          !workspaceMissing &&
-          (sendNow !== null ||
-            workflow?.canPromoteToSteer === true ||
-            workflow?.canSendNow === true);
+      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
         const controls = resolveThreadQueueRowControls({
-          awaitsCompaction,
-          busy: busyRunId !== null || resuming,
-          canPromoteToSteer: sendNow !== null,
-          canSendNow: !workspaceMissing && (workflow?.canSendNow ?? false),
+          busy: busyRunId !== null,
+          canPromoteToSteer:
+            !workspaceMissing &&
+            (workflow?.canPromoteToSteer ?? false) &&
+            !queuedRuns[index]!.stopBlocksPromotion &&
+            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
+          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
-          text: withoutVoiceReferences(text, message?.context, attachments),
+          isSavingEdit,
+          isGuestMessage: context?.guest !== undefined,
+          text: withoutVoiceReferences(text, context, attachments),
         });
         const title =
-          controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+          composerModelMentionsToPlainText(
+            controls.displayText,
+            (source) => mentionedModels.find((model) => model.source === source)?.label,
+          ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
-              enabled={controls.canDismiss}
-              // The sheet colour is slightly see-through, which would show Remove behind the row.
-              background={theme["--color-sheet-solid"]}
+              enabled={busyRunId === null && controls.canDismiss}
+              background={theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
               <View className="mx-5 flex-row items-center border-b border-border">
@@ -374,25 +360,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(controls.awaitsCompaction
+                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
                       ? [
                           {
-                            id: "waiting",
-                            title: gt`Sends after compaction`,
-                            attributes: { disabled: true },
-                            image: "hourglass",
+                            id: "steer",
+                            title: gt`Send now`,
+                            attributes: { disabled: !controls.canSend },
+                            image: "arrow.up",
                           },
                         ]
-                      : offersSendNow
-                        ? [
-                            {
-                              id: "steer",
-                              title: gt`Send now`,
-                              attributes: { disabled: !controls.canSend },
-                              image: "arrow.up",
-                            },
-                          ]
-                        : []),
+                      : []),
                     ...movesFor(index).map(({ id, title, beforeRunId }) => ({
                       id,
                       title,
@@ -446,17 +423,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         }
                         numberOfLines={1}
                       >
-                        {controls.displaySegments.length > 0
-                          ? controls.displaySegments.map((segment) =>
-                              segment.kind === "text" ? (
-                                segment.text
-                              ) : (
-                                <Text key={segment.key} style={{ color: citationColor }}>
-                                  {segment.label}
-                                </Text>
-                              ),
-                            )
-                          : title}
+                        {context?.guest === undefined ? null : (
+                          <Text className="font-oni-medium text-adaptive-fuchsia-600-300">
+                            {`${context.guest.name}  `}
+                          </Text>
+                        )}
+                        {title}
                       </Text>
                     </View>
                     {controls.isEditing ? (
@@ -468,30 +440,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {controls.awaitsCompaction ? (
-                  <View
-                    accessible
-                    accessibilityRole="text"
-                    accessibilityLabel={gt`Sends after compaction, queued message ${{ number: index + 1 }}`}
-                    className="shrink-0 justify-center self-stretch pl-4"
-                  >
-                    <View className="size-9 items-center justify-center rounded-full bg-subtle">
-                      <SymbolView
-                        name="hourglass"
-                        size={14}
-                        weight="medium"
-                        tintColorClassName="accent-primary-text"
-                      />
-                    </View>
-                  </View>
-                ) : offersSendNow ? (
+                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
-                    {...(movesFirst
-                      ? { accessibilityHint: gt`Move this command to the front of the queue` }
-                      : {})}
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"

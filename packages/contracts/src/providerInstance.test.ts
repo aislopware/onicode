@@ -6,24 +6,14 @@ import { ProviderInstanceEnvironmentVariable } from "./providerInstance.ts";
 const decodeEnvironmentVariable = Schema.decodeUnknownSync(ProviderInstanceEnvironmentVariable);
 
 describe("ProviderInstanceEnvironmentVariable", () => {
-  it("decodes literal string environment variables with default sensitive=false", () => {
-    expect(decodeEnvironmentVariable({ name: "API_KEY", value: "sk-123" })).toEqual({
-      name: "API_KEY",
-      value: "sk-123",
-      sensitive: false,
-    });
-    expect(
-      decodeEnvironmentVariable({
-        name: "API_KEY",
-        value: "",
-        sensitive: true,
-        valueRedacted: true,
-      }),
-    ).toEqual({
-      name: "API_KEY",
-      value: "",
+  it("treats a stored reference as sensitive even when the flag is missing or false", () => {
+    const secret = { provider: "onepassword", reference: "op://Private/item/field" };
+    expect(decodeEnvironmentVariable({ name: "API_KEY", secret })).toMatchObject({
+      value: secret,
       sensitive: true,
-      valueRedacted: true,
     });
+    expect(decodeEnvironmentVariable({ name: "API_KEY", sensitive: false, secret }).sensitive).toBe(
+      true,
+    );
   });
 });

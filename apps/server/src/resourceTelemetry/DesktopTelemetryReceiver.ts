@@ -10,12 +10,13 @@ import {
   type DesktopHostTelemetrySnapshot,
   type DesktopShellEnvironmentSnapshot,
   DesktopTelemetryControlMessage,
+  type DesktopUpdateChannel,
   type DesktopUpdateStatusReport,
   type ResourceTelemetrySourceStatus,
 } from "@onicode/contracts";
 import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { applyShellEnvironment, mergePathValues } from "@onicode/shared/shell";
+import { applyShellEnvironment } from "@onicode/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -30,7 +31,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Ndjson from "effect/encoding/Ndjson";
 
 import { eventVersion as messageVersion } from "./NativeTelemetryClient.ts";
@@ -156,7 +156,9 @@ export interface DesktopTelemetryReceiverHealth {
   readonly lastError: Option.Option<string>;
 }
 
+/** Only an explicit track switch changes the desktop's saved channel. */
 export interface DesktopUpdateTarget {
+  readonly channel?: DesktopUpdateChannel;
   readonly targetVersion: string;
 }
 
@@ -173,11 +175,8 @@ export class DesktopTelemetryReceiver extends Context.Service<
       never,
       Scope.Scope
     >;
-    /**
-     * How many times the desktop app has changed the server's PATH, starting from the current
-     * count. Its login shell answers after the server starts when no earlier answer is cached.
-     */
-    readonly hostPathChanges: Stream.Stream<number>;
+    /** Emits when a desktop shell environment changes this process's PATH; replays the last one. */
+    readonly pathChanges: Stream.Stream<void>;
     readonly health: Effect.Effect<DesktopTelemetryReceiverHealth>;
     readonly subscribeHealth: Effect.Effect<
       {
@@ -229,18 +228,15 @@ class DesktopShellCertificatesUpdateFailed extends Schema.TaggedError<DesktopShe
   }
 }
 
-/** The returned effect answers whether the snapshot changed PATH. */
 export function makeApplyDesktopShellEnvironmentSnapshot(
   environment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
 ) {
   let baseCertificates: Array<string> | undefined;
-  const readPath = () => environment.PATH ?? environment.Path ?? environment.path;
   return Effect.fn("resourceTelemetry.desktopTelemetryReceiver.applyShellEnvironment")(function* (
     message: DesktopShellEnvironmentSnapshot,
   ) {
-    if (message.platform !== platform) return false;
-    const previousPath = readPath();
+    if (message.platform !== platform) return;
     // Node's first default-CA enumeration consults process.env, so capture it before the patch.
     if (message.environment.NODE_EXTRA_CA_CERTS !== undefined && baseCertificates === undefined) {
       // Remove only the startup extras, preserving duplicates from bundled or system trust.
@@ -253,20 +249,6 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
       });
     }
     applyShellEnvironment(environment, message.environment, platform);
-    const prependPath = environment.ONICODE_PREPEND_PATH?.trim();
-    if (prependPath) {
-      const merged = mergePathValues(prependPath, readPath(), platform);
-      if (merged) {
-        if (platform === "win32") {
-          for (const key of Object.keys(environment)) {
-            if (key.toLowerCase() === "path") delete environment[key];
-          }
-          environment.PATH = merged;
-        } else {
-          environment.PATH = merged;
-        }
-      }
-    }
     if (message.environment.NODE_EXTRA_CA_CERTS !== undefined) {
       yield* Effect.gen(function* () {
         const certificates = baseCertificates;
@@ -298,7 +280,6 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
       );
     }
     if (message.discovered) delete environment.ONICODE_DESKTOP_SHELL_DISCOVERY_PENDING;
-    return readPath() !== previousPath;
   });
 }
 
@@ -425,13 +406,31 @@ function requireDesktopTelemetryWriteProgress(
     : Effect.fail(new DesktopTelemetryControlStalled({ fd, remainingBytes }));
 }
 
+export const makeDesktopShellEnvironmentUpdates = Effect.fn(
+  "DesktopTelemetryReceiver.makeDesktopShellEnvironmentUpdates",
+)(function* (environment: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  const applyShellEnvironment = makeApplyDesktopShellEnvironmentSnapshot(environment, platform);
+  // Replayed, because the provider watcher may subscribe after the snapshot arrived.
+  const pathChanges = yield* Effect.acquireRelease(
+    PubSub.sliding<void>({ capacity: 1, replay: 1 }),
+    PubSub.shutdown,
+  );
+  const readPath = () => environment.PATH ?? environment.Path;
+  // Untraced: applyShellEnvironment already carries this operation's span.
+  const apply = Effect.fnUntraced(function* (message: DesktopShellEnvironmentSnapshot) {
+    const before = readPath();
+    yield* applyShellEnvironment(message);
+    if (readPath() !== before) yield* PubSub.publish(pathChanges, undefined);
+  });
+  return { apply, pathChanges: Stream.fromPubSub(pathChanges) };
+});
+
 /** @public */
 export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
-  const applyShellSnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, platform);
-  const hostPathChanges = yield* SubscriptionRef.make(0);
+  const shellEnvironment = yield* makeDesktopShellEnvironmentUpdates(environment, platform);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const latest = yield* Ref.make(Option.none<DesktopHostTelemetrySnapshot>());
   const receiverStartedAt = yield* DateTime.now;
@@ -628,14 +627,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         }
 
         if (message.type === "shellEnvironment") {
-          return recordContact.pipe(
-            Effect.andThen(applyShellSnapshot(message)),
-            Effect.flatMap((pathChanged) =>
-              pathChanged
-                ? SubscriptionRef.update(hostPathChanges, (count) => count + 1)
-                : Effect.void,
-            ),
-          );
+          return recordContact.pipe(Effect.andThen(shellEnvironment.apply(message)));
         }
 
         if (message.type === "desktopUpdateStatus") {
@@ -742,6 +734,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   return DesktopTelemetryReceiver.of({
     latest: Ref.get(latest),
     changes: Stream.fromPubSub(changes),
+    pathChanges: shellEnvironment.pathChanges,
     subscribe: snapshotMutex.withPermits(1)(
       Effect.gen(function* () {
         const initial = yield* Ref.get(latest);
@@ -752,7 +745,6 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         };
       }),
     ),
-    hostPathChanges: SubscriptionRef.changes(hostPathChanges),
     health: Ref.get(health),
     subscribeHealth: subscribeBeforeSnapshotWithoutMutex(healthChanges, Ref.get(health)),
     setDiagnosticsDemand,
@@ -819,6 +811,7 @@ export const layerTest = (
     DesktopTelemetryReceiver.of({
       latest,
       changes,
+      pathChanges: overrides.pathChanges ?? Stream.empty,
       subscribe:
         overrides.subscribe ??
         latest.pipe(
@@ -827,7 +820,6 @@ export const layerTest = (
             changes,
           })),
         ),
-      hostPathChanges: Stream.empty,
       health,
       subscribeHealth:
         overrides.subscribeHealth ??

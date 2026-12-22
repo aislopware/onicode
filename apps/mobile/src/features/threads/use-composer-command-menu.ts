@@ -1,14 +1,11 @@
-import { isProviderPickerReady } from "@onicode/client-runtime/providerPickerReadiness";
 import { threadPullRequestKeyOf } from "@onicode/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
   ProjectId,
   ServerProvider,
-  ServerSettings,
   ThreadId,
   ThreadPullRequestLink,
-  ThreadToolOverrides,
 } from "@onicode/contracts";
 import {
   type ComposerEnvironmentCandidate,
@@ -17,6 +14,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@onicode/client-runtime/composerThreadItems";
+import type { ForkLatest } from "@onicode/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -29,10 +27,10 @@ import {
   isInsideMarkdownCode,
   threadContextRecord,
 } from "@onicode/shared/composerContextReferences";
+import { pullRequestComposerContext } from "@onicode/client-runtime/pull-request-agent-tasks";
 import {
   assistantCitationDraftWithinLimit,
   environmentComposerContext,
-  pullRequestComposerContext,
 } from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
@@ -44,10 +42,6 @@ import {
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
 import { USAGE_LIMITS_COMMAND } from "@onicode/shared/usageLimits";
-import {
-  PROVIDER_SESSION_VIEW_COMMANDS,
-  type ProviderSessionView,
-} from "@onicode/client-runtime/provider-session-views";
 import {
   detectComposerTrigger,
   isTriggerAtPromptStart,
@@ -61,8 +55,8 @@ import {
   scoreQueryMatch,
 } from "@onicode/shared/searchRanking";
 import {
+  providerSkillHasFile,
   providerSkillInstructions,
-  providerSkillInstructionsPath,
   dedupeProviderSkillsByName,
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
@@ -71,27 +65,24 @@ import {
   providerSkillSearchText,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-  withoutDisabledSkills,
 } from "@onicode/client-runtime/providerSkills";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@onicode/client-runtime/composer-model-mentions";
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
-import { serverEnvironment } from "../../state/server";
 import {
-  useComposerFolderSearch,
   useComposerPathSearch,
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
-import { composerFolderParentPath } from "@onicode/client-runtime/composer-folder-mentions";
+import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
@@ -111,18 +102,16 @@ function composerSelectionAtEnd(draftMessage: string): ComposerEditorSelection {
   return { start: draftMessage.length, end: draftMessage.length };
 }
 
-const NO_PROVIDER_SESSION_VIEWS: ReadonlyArray<ProviderSessionView> = [];
-
-export function detectComposerMenuTrigger(text: string, cursor: number) {
-  const trigger = detectComposerTrigger(text, cursor);
-  return trigger && !isInsideMarkdownCode(text, cursor) ? trigger : null;
-}
-
 /**
  * A caret placed by an insertion (chips, pasted context) wins while the draft
  * still has the text it was placed in. Otherwise the composer's own caret is
  * clamped to the draft, and a caret from another owner starts at the end.
  */
+export function detectComposerMenuTrigger(text: string, cursor: number) {
+  const trigger = detectComposerTrigger(text, cursor);
+  return trigger && !isInsideMarkdownCode(text, cursor) ? trigger : null;
+}
+
 export function resolveComposerMenuSelection(input: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -137,28 +126,6 @@ export function resolveComposerMenuSelection(input: {
   if (input.local.ownerKey !== input.ownerKey) return composerSelectionAtEnd(input.draftMessage);
   const length = input.draftMessage.length;
   return { start: Math.min(input.local.start, length), end: Math.min(input.local.end, length) };
-}
-
-interface ComposerMenuTriggerState {
-  readonly ownerKey: string | null;
-  readonly draftMessage: string;
-  readonly trigger: ComposerTrigger | null;
-}
-
-const isSameTrigger = (a: ComposerTrigger | null, b: ComposerTrigger | null) =>
-  a !== null && b !== null && a.kind === b.kind && a.rangeStart === b.rangeStart;
-
-/** An edit or a new draft owner opens the trigger at the caret; a caret move alone only keeps it or closes it. */
-export function resolveComposerMenuTrigger(input: {
-  readonly previous: ComposerMenuTriggerState;
-  readonly ownerKey: string | null;
-  readonly draftMessage: string;
-  readonly candidate: ComposerTrigger | null;
-}): ComposerTrigger | null {
-  const edited =
-    input.previous.ownerKey !== input.ownerKey ||
-    input.previous.draftMessage !== input.draftMessage;
-  return edited || isSameTrigger(input.previous.trigger, input.candidate) ? input.candidate : null;
 }
 
 const PULL_REQUEST_STATE_LABELS = {
@@ -176,18 +143,15 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** Onicode's `/clear` replaces the provider's, which would clear a session Onicode still treats as live. */
     readonly offersFreshSession?: boolean;
-    /** The server starts fresh sessions here, so the provider's `/clear` stays hidden even without Onicode's. */
-    readonly freshSessionSupported?: boolean;
+    readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
-    /** `/instructions` opens the instructions page for the thread's project. */
-    readonly offersInstructions?: boolean;
-    /** Onicode's `/context` and `/mcp` views replace the provider's text output. */
-    readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
+    readonly offersSecret?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
   resolve: MessageResolver = mSource,
 ): ComposerCommandItem[] {
   const query = input.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -200,8 +164,17 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
-  // Providers expand commands only at the start of a message. Onicode commands
-  // change local state and do not have this restriction, except `/clear`.
+  if (input.offersSecret && "secret".includes(query)) {
+    items.push({
+      id: "cmd:secret",
+      type: "slash-command",
+      command: "secret",
+      label: "/secret",
+      description: resolve(msg("Add a key or password, kept out of chat")),
+    });
+  }
+
+  // Only the model picker and /secret work inside a message.
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -218,6 +191,15 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
+  if (input.offersFork && "fork".includes(query)) {
+    items.push({
+      id: "cmd:fork",
+      type: "slash-command",
+      command: "fork",
+      label: "/fork",
+      description: resolve(msg("Fork from the last response")),
+    });
+  }
   if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
       id: "cmd:clear",
@@ -227,32 +209,11 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
-  if (input.offersInstructions && "instructions".includes(query)) {
-    items.push({
-      id: "cmd:instructions",
-      type: "slash-command",
-      command: "instructions",
-      label: "/instructions",
-      description: resolve(msg("Edit the instructions agents get")),
-    });
-  }
-  const sessionViews = input.providerSessionViews ?? [];
-  for (const view of sessionViews) {
-    if (!view.includes(query)) continue;
-    items.push({
-      id: `cmd:${view}`,
-      type: "slash-command",
-      command: view,
-      label: `/${view}`,
-      description: PROVIDER_SESSION_VIEW_COMMANDS[view].description,
-    });
-  }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (!command.name.toLowerCase().includes(query)) continue;
-    if (command.name === "clear" && (input.offersFreshSession || input.freshSessionSupported)) {
-      continue;
-    }
-    if (sessionViews.some((view) => view === command.name)) continue;
+    const name = command.name.toLowerCase();
+    if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+    if (name === "fork") continue;
+    if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
       continue;
@@ -282,7 +243,15 @@ export function buildComposerModelItems(
 ): ComposerCommandItem[] {
   // The picker retains saved selections even when their provider is no longer usable.
   const readyProviderIds = new Set(
-    providers.filter(isProviderPickerReady).map((provider) => provider.instanceId),
+    providers
+      .filter(
+        (provider) =>
+          provider.installed &&
+          provider.status === "ready" &&
+          provider.auth.status !== "unauthenticated" &&
+          provider.availability !== "unavailable",
+      )
+      .map((provider) => provider.instanceId),
   );
   return rankComposerModelMentions(
     modelOptions.filter(
@@ -356,12 +325,9 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
-  freshSessionSupported = false,
+  onForkLatest,
   offersSideChat = false,
-  providerSessionViews = NO_PROVIDER_SESSION_VIEWS,
-  onProviderSessionView,
-  onOpenInstructions,
-  skillSwitches,
+  onAddSecret,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -389,18 +355,10 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
-  readonly freshSessionSupported?: boolean;
+  readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
-  readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
-  readonly onProviderSessionView?: (view: ProviderSessionView) => void;
-  /** `/instructions` opens them; absent where this app cannot edit them. */
-  readonly onOpenInstructions?: () => void;
-  /** The skill switches where the thread runs; a switched-off skill is not offered. */
-  readonly skillSwitches?: {
-    readonly settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides">;
-    readonly projectId: ProjectId | null;
-    readonly toolOverrides?: ThreadToolOverrides | undefined;
-  };
+  /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
+  readonly onAddSecret?: (target: ComposerDraftInsertion) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -420,13 +378,9 @@ export function useComposerCommandMenu({
   const setSelection = (next: ComposerEditorSelection) =>
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
 
-  const providerSkills = selectedProviderStatus
+  const skills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
     : [];
-  const skills =
-    skillSwitches === undefined
-      ? providerSkills
-      : withoutDisabledSkills(providerSkills, skillSwitches.settings, skillSwitches);
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
   const refreshWorkspaceSnapshot = useAtomRefresh(
     environmentId && projectCwd && selectedProviderInstanceId
@@ -451,46 +405,17 @@ export function useComposerCommandMenu({
     setSelection(nextSelection);
   };
 
-  const caretTrigger =
-    enabled && selection.start === selection.end
-      ? detectComposerMenuTrigger(draftMessage, selection.end)
-      : null;
-  // The native editors report an edit's text and caret in one batch, so an unchanged draft means only the caret moved.
-  const [shownTrigger, setShownTrigger] = useState<ComposerMenuTriggerState>(() => ({
-    ownerKey,
-    draftMessage,
-    trigger: caretTrigger,
-  }));
-  const trigger = resolveComposerMenuTrigger({
-    previous: shownTrigger,
-    ownerKey,
-    draftMessage,
-    candidate: caretTrigger,
-  });
-  if (
-    shownTrigger.ownerKey !== ownerKey ||
-    shownTrigger.draftMessage !== draftMessage ||
-    (shownTrigger.trigger === null) !== (trigger === null)
-  ) {
-    setShownTrigger({ ownerKey, draftMessage, trigger });
-  }
+  const trigger = (() => {
+    if (!enabled || selection.start !== selection.end) {
+      return null;
+    }
+    return detectComposerMenuTrigger(draftMessage, selection.end);
+  })();
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,
     query: trigger?.kind === "path" ? trigger.query : null,
   });
-  const findsFolders = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.findDirectories === true,
-  );
-  const folderSearch = useComposerFolderSearch(
-    {
-      environmentId,
-      cwd: trigger?.kind === "path" ? projectCwd : null,
-      query: trigger?.kind === "path" ? trigger.query : null,
-    },
-    trigger?.kind === "path" && findsFolders,
-  );
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -541,11 +466,10 @@ export function useComposerCommandMenu({
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
+          offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
-          freshSessionSupported,
           offersSideChat,
-          offersInstructions: onOpenInstructions !== undefined,
-          providerSessionViews: onProviderSessionView ? providerSessionViews : undefined,
+          offersSecret: onAddSecret !== undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,
@@ -580,11 +504,7 @@ export function useComposerCommandMenu({
     if (trigger.kind === "skill") {
       const enabledSkills = dedupeProviderSkillsByName(
         skills.filter(isProviderSkillUserInvocable),
-      ).filter(
-        (skill) =>
-          draftMessage[trigger.rangeStart] !== ":" ||
-          (Boolean(projectCwd) && providerSkillInstructionsPath(skill) !== undefined),
-      );
+      ).filter((skill) => draftMessage[trigger.rangeStart] !== ":" || providerSkillHasFile(skill));
       const normalizedQuery = providerSkillSearchText(
         normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
       );
@@ -676,6 +596,7 @@ export function useComposerCommandMenu({
               excludeThreadId: currentThreadId,
               query: trigger.query,
               now,
+              threadOpens,
             },
             messages,
           )
@@ -710,14 +631,6 @@ export function useComposerCommandMenu({
             description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
           };
         }),
-        ...folderSearch.entries.map((entry) => ({
-          id: `folder:${entry.fullPath}`,
-          type: "path" as const,
-          path: entry.fullPath,
-          kind: "directory" as const,
-          label: entry.name,
-          description: composerFolderParentPath(entry.fullPath),
-        })),
       ];
     }
 
@@ -784,7 +697,9 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" && item.command !== "model")) &&
+          (item.type === "slash-command" &&
+            item.command !== "model" &&
+            item.command !== "secret")) &&
         !isTriggerAtPromptStart(text, active)
       )
         return;
@@ -923,30 +838,41 @@ export function useComposerCommandMenu({
       return;
     }
 
-    const clearTriggerThen = (action: () => void) => {
+    const clearTrigger = () => {
       const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });
       onChangeDraftMessage(cleared.text);
-      action();
+      return true;
     };
-    const sessionView =
-      item.type === "slash-command"
-        ? providerSessionViews.find((view) => view === item.command)
-        : undefined;
-    if (sessionView !== undefined && onProviderSessionView) {
-      clearTriggerThen(() => onProviderSessionView(sessionView));
+    if (item.type === "slash-command" && item.command === "model") {
+      clearTrigger();
+      onOpenModelPicker();
       return;
     }
-    if (item.type === "slash-command" && item.command === "model") {
-      clearTriggerThen(onOpenModelPicker);
+    if (item.type === "slash-command" && item.command === "secret" && onAddSecret) {
+      const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
+      setSelection({ start: cleared.cursor, end: cleared.cursor });
+      onChangeDraftMessage(cleared.text);
+      onAddSecret({ text: cleared.text, start: cleared.cursor, end: cleared.cursor });
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      void onForkLatest(() => {
+        if (!ownerKey) return false;
+        const draft = getComposerDraftSnapshot(ownerKey);
+        return (
+          draft.text === text &&
+          draft.attachments.length === 0 &&
+          draft.context === undefined &&
+          clearTrigger()
+        );
+      });
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
-      clearTriggerThen(onFreshSession);
-      return;
-    }
-    if (item.type === "slash-command" && item.command === "instructions" && onOpenInstructions) {
-      clearTriggerThen(onOpenInstructions);
+      clearTrigger();
+      onFreshSession();
       return;
     }
     if (
@@ -954,7 +880,8 @@ export function useComposerCommandMenu({
       item.command.name === USAGE_LIMITS_COMMAND.name &&
       onUsageLimits
     ) {
-      clearTriggerThen(onUsageLimits);
+      clearTrigger();
+      onUsageLimits();
       return;
     }
 
@@ -970,9 +897,7 @@ export function useComposerCommandMenu({
     items,
     skills,
     isLoading:
-      trigger?.kind === "pull-request"
-        ? pullRequestSearch.isPending
-        : pathSearch.isPending || folderSearch.isPending,
+      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
     error:
       trigger?.kind === "pull-request"
         ? pullRequestProjectId === null || pullRequestRepository === null

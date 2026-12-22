@@ -73,11 +73,17 @@ export function fileChangeInspectorPaths(
   };
 }
 
-/** The row label is the file's path or its workspace-relative tail, so the row names the file. */
+/** The row label names the file by its path or a tail, optionally wrapped in localized text. */
 export function labelNamesFile(label: string, filePath: string): boolean {
-  const text = label.trim().replaceAll("\\", "/");
+  const text = ` ${label.trim().replaceAll("\\", "/")} `;
   const path = filePath.replaceAll("\\", "/");
-  return text.length > 0 && (path === text || path.endsWith(`/${text}`));
+  for (let start = 0; start < path.length;) {
+    if (text.includes(` ${path.slice(start)} `)) return true;
+    const slash = path.indexOf("/", start);
+    if (slash === -1) break;
+    start = slash + 1;
+  }
+  return false;
 }
 
 export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: string): boolean {
@@ -100,4 +106,18 @@ export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: stri
     default:
       return false;
   }
+}
+
+/** The row label already shows a search pattern unless the provider titled the search itself. */
+export function fileSearchInspectorShowsPattern(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "file_search" }>,
+): boolean {
+  const pattern = item.pattern?.trim();
+  return Boolean(pattern && item.title && !item.title.includes(pattern));
+}
+
+export function inspectorHasDetail(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "file_search"
+    ? Boolean(item.results?.length) || fileSearchInspectorShowsPattern(item)
+    : turnItemHasDetail(item);
 }

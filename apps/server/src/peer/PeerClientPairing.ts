@@ -2,7 +2,6 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionId,
   AuthStandardClientScopes,
-  CLIENT_VERSION_HEADER,
   EnvironmentHttpApi,
   managedCapabilityDenial,
   type PeerLinkClientPairingCredential,
@@ -18,16 +17,13 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /** Long enough for the client to reach the linked environment and redeem it, and no longer. */
@@ -59,7 +55,9 @@ export class PeerClientPairingIssuer extends Context.Service<
       request: PeerLinkClientPairingRequest,
     ) => Effect.Effect<
       PeerLinkClientPairingCredential,
-      PeerClientPairingRefused | EnvironmentAuth.ServerAuthInternalError
+      | PeerClientPairingRefused
+      | EnvironmentAuth.ServerAuthInvalidCredentialError
+      | EnvironmentAuth.ServerAuthInternalError
     >;
   }
 >()("onicode/peer/PeerClientPairing/PeerClientPairingIssuer") {}
@@ -123,11 +121,11 @@ const makeIssuer = Effect.gen(function* () {
       // A link pairing code, as this machine's own Sharing & access would mint: the full-access
       // caller could mint it by running the CLI here, so no access level is more than it holds.
       const issued = yield* auth
-        .issuePairingCredential({
-          access: request.link.access,
-          purpose: "peer-link",
-          label: `Link · via ${via}`,
-        })
+        .issuePairingCredential(
+          { access: request.link.access, purpose: "peer-link", label: `Link · via ${via}` },
+          undefined,
+          caller.sessionId,
+        )
         .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
       return { credential: issued.credential, expiresAt: issued.expiresAt };
     }
@@ -142,6 +140,7 @@ const makeIssuer = Effect.gen(function* () {
     const clientLabel = Array.from(request.clientLabel).slice(0, CLIENT_LABEL_MAX_LENGTH).join("");
     const issued = yield* auth
       .createPairingLink({
+        callerSessionId: caller.sessionId,
         scopes,
         ttl: CLIENT_PAIRING_TTL,
         label: `${clientLabel} · via ${via}`,
@@ -159,7 +158,6 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const httpClient = yield* HttpClient.HttpClient;
-  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
 
   /** What this environment's Connections calls the client that asked. */
   const clientLabelOf = (sessionId: AuthSessionId) =>
@@ -207,20 +205,20 @@ const make = Effect.gen(function* () {
     });
     // The linked environment refuses this too; asking would only spend a round trip.
     if (access !== "full-access") return unsupported("link_access");
-    const resolved = yield* links.resolve(input.environmentId).pipe(Effect.result);
-    if (Result.isFailure(resolved)) {
-      return unsupported(
-        resolved.failure.reason === "version_mismatch" ? "version" : "unreachable",
-      );
-    }
-    const peer = resolved.success;
+    const resolved = yield* links.resolve(input.environmentId).pipe(Effect.option);
+    if (Option.isNone(resolved)) return unsupported("unreachable");
+    const peer = resolved.value;
     const request = payload(yield* clientLabelOf(sessionId));
-    const api = yield* HttpApiClient.make(ClientPairingApi, {
-      baseUrl: peer.url,
-      transformClient: HttpClient.mapRequest(
-        HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, versionPolicy.serverVersion),
-      ),
-    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+    if (
+      peer.capabilities.linkClientPairing !== true ||
+      // One from before this would read the request as a client's and pair the client instead.
+      (request.link !== undefined && peer.capabilities.linkPairingForLink !== true)
+    ) {
+      return unsupported("version", peer.link.label);
+    }
+    const api = yield* HttpApiClient.make(ClientPairingApi, { baseUrl: peer.url }).pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
     return yield* api.peerLink
       .clientPairing({
         headers: { authorization: `Bearer ${peer.token}` },
@@ -238,8 +236,6 @@ const make = Effect.gen(function* () {
         })),
         // No cause is logged or returned: a response this version cannot read may hold the credential.
         Effect.catchTags({
-          EnvironmentVersionIncompatibleError: () =>
-            Effect.succeed(unsupported("version", peer.link.label)),
           HttpClientError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),
           TimeoutError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),
         }),

@@ -33,15 +33,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
-import { hourCycleOption } from "../threads/messageTimestamp";
-import { useSystem24HourClock } from "../threads/useMessageTimeFormatter";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -822,8 +819,6 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     : false;
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
-  const is24Hour = useSystem24HourClock();
-  const locale = useFormattingLocale();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -926,14 +921,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <T>
                     Resets{" "}
                     <Var>
-                      {new Date(window.resetsAt).toLocaleString(locale, {
-                        // Hermes on iOS ignores hourCycle next to dateStyle and timeStyle.
-                        year: "numeric",
-                        month: "short",
-                        day: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                        ...hourCycleOption(is24Hour),
+                      {new Date(window.resetsAt).toLocaleString(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
                       })}
                     </Var>
                   </T>

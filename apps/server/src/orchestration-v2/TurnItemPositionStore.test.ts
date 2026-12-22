@@ -1,6 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { type OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
+import { RunId, ThreadId, TurnItemId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -55,87 +54,5 @@ it.effect("reuses an item's position without attempting another allocation inser
       yield* positions.allocate({ ...input, threadId: ThreadId.make("thread:other") }),
       1,
     );
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("moves a requeued notice into the run that delivers it", () =>
-  Effect.gen(function* () {
-    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-    const threadId = ThreadId.make("thread:requeued-notice");
-    const at = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
-    const notice = {
-      id: TurnItemId.make("item:notice"),
-      threadId,
-      runId: RunId.make("run:1"),
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 0,
-      status: "pending",
-      title: null,
-      startedAt: at,
-      completedAt: null,
-      updatedAt: at,
-      type: "notification",
-      source: { kind: "command" },
-      outcome: "completed",
-      summary: "Command finished",
-    } satisfies OrchestrationV2TurnItem;
-    const steered = yield* positions.normalize(notice, 1);
-    assert.equal(steered.ordinal, 1_000_001);
-    // The unread steer is cancelled in run 1, then starts run 2 under the same item id.
-    const cancelled = { ...notice, status: "cancelled" as const };
-    assert.equal((yield* positions.normalize(cancelled, 1)).ordinal, 1_000_001);
-    const requeued = { ...notice, runId: RunId.make("run:2"), status: "completed" as const };
-    assert.equal((yield* positions.normalize(requeued, 2)).ordinal, 2_000_001);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("reserves a run's unplaced items in order, and none before the run is projected", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-    const threadId = ThreadId.make("thread:reserve");
-    const runId = RunId.make("run:reserve");
-    const reserve = positions.reserve({
-      threadId,
-      runId,
-      turnItemIds: ["item:earlier", "item:placed", "item:later"].map((id) => TurnItemId.make(id)),
-    });
-    const ordinals = sql<{ readonly turn_item_id: string; readonly ordinal: number }>`
-      SELECT turn_item_id, ordinal
-      FROM orchestration_v2_turn_item_positions
-      WHERE thread_id = ${threadId}
-      ORDER BY ordinal
-    `;
-
-    yield* reserve;
-    assert.deepStrictEqual(yield* ordinals, []);
-
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_runs
-        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-      VALUES (${runId}, ${threadId}, 2, 'codex', 'running', '2026-01-01', '{}')
-    `;
-    yield* positions.allocate({ threadId, turnItemId: TurnItemId.make("item:placed"), runId });
-    yield* reserve;
-    assert.deepStrictEqual(yield* ordinals, [
-      { turn_item_id: "item:placed", ordinal: 2_000_001 },
-      { turn_item_id: "item:earlier", ordinal: 2_000_002 },
-      { turn_item_id: "item:later", ordinal: 2_000_003 },
-    ]);
-
-    // A kept position skips the run lookup, but a move to the end still needs the run's range.
-    const moveToEnd = positions.allocate({
-      threadId,
-      turnItemId: TurnItemId.make("item:placed"),
-      runId,
-      keepExisting: true,
-      moveToEnd: true,
-    });
-    assert.equal(yield* moveToEnd, 2_000_004);
-    assert.equal(yield* moveToEnd, 2_000_004);
   }).pipe(Effect.provide(layerTest)),
 );

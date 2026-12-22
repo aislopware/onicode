@@ -42,6 +42,8 @@ export type ModelPickerRailItem =
       readonly members: ReadonlyArray<ProviderInstanceEntry>;
     };
 
+export type ModelPickerPoolItem = Extract<ModelPickerRailItem, { readonly kind: "pool" }>;
+
 function poolTabForId(poolId: ProviderPoolId): `pool:${string}` {
   return `pool:${poolId}`;
 }

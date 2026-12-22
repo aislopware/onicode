@@ -3,17 +3,16 @@
 Agents can browse with Onicode's built-in browser driver (built on `obu`), a
 browser driver designed for agents. It sends an agent less of each page than a
 general automation tool does, keeps working when a page changes under it, and
-gets through sites that block automated browsers. Onicode bundles the driver
-and runs it with the same Bun runtime used for code mode on macOS Apple
-silicon, Linux (x64 and arm64), and Windows (x64 and arm64).
+gets through sites that block automated browsers. Onicode downloads
+it for macOS on Apple silicon, Linux on x64, and Windows on x64.
 
 ## Turn it off or on
 
 Agents browse with the built-in browser driver by default. To change that, open
 **Settings → Browser → Agent access** and switch **Agents browse with obu**.
-Onicode installs the Bun runtime into the Onicode home on first use if needed.
+Onicode installs the driver into the Onicode home on first use.
 A change reaches agent sessions that start after it; restart a session that was
-already open. Where no runtime is available for the server's machine, agents
+already open. Where no driver is available for the server's machine, agents
 keep the Browser panel's own page tools.
 
 A project can override the switch: choose the project in the settings scope
@@ -63,5 +62,5 @@ little.
 - obu dismisses a page's alert and confirm dialogs itself.
 - The first page an agent opens in the Browser panel can take longer while
   Onicode installs the panel's browser.
-- Agents reach the browser only from [code mode](./code-mode.md) scripts
-  (`browser.page()`), so a provider has to accept MCP servers to use it.
+- The driver reaches agents as an MCP server, so a provider has to accept MCP
+  servers to use it.

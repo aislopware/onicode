@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { visibleLinkedThreads } from "@onicode/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope, findThreadIssueLink } from "@onicode/contracts";
-import { issueLinkWorkspace } from "@onicode/client-runtime/issue-links";
+import { AuthOrchestrationOperateScope, threadIssueKeysEqual } from "@onicode/contracts";
 import type {
   EnvironmentId,
   IssueDetail,
@@ -10,7 +9,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@onicode/contracts";
-import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "~/icons";
+import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -21,9 +20,9 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useQuietThreadShellSelector,
-  useServerConfig,
 } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
+import { environmentPresentations } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
@@ -53,48 +52,32 @@ export function IssueThreadLinks({
 }) {
   const m = useMessages();
   const gt = useGT();
-  // Stored under the canonical URL's workspace, as the agent tools store it. After a rename the
-  // reference may still name the old key, which an earlier link may be saved under.
-  const workspace = issueLinkWorkspace(issue.url) ?? reference.workspace;
   const key = {
     tracker: reference.tracker,
     host: reference.host,
     scope: reference.scope,
     key: reference.key,
-    ...(workspace === undefined ? {} : { workspace }),
   };
   const sameEnvThreadRef = threadRef?.environmentId === environmentId ? threadRef : null;
-  const linkSnapshot = useQuietThreadShellSelector(sameEnvThreadRef, (shell) => {
-    if (shell === null) return "missing";
-    const found = findThreadIssueLink(shell.issues ?? [], key, reference.workspace);
-    if (found === undefined) return "unlinked";
-    return JSON.stringify(
-      found.workspace === undefined ? [found.key] : [found.key, found.workspace],
-    );
+  const linkState = useQuietThreadShellSelector(sameEnvThreadRef, (shell) => {
+    if (shell === null) return "missing" as const;
+    return (shell.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key))
+      ? ("linked" as const)
+      : ("unlinked" as const);
   });
-  const threadExists = linkSnapshot !== "missing";
-  const linkedParts = linkSnapshot.startsWith("[")
-    ? (JSON.parse(linkSnapshot) as [string] | [string, string])
-    : null;
-  const hereLink =
-    linkedParts === null
-      ? undefined
-      : {
-          key: linkedParts[0],
-          ...(linkedParts.length > 1 ? { workspace: linkedParts[1]! } : {}),
-        };
-  const linkedHere = hereLink !== undefined;
+  const threadExists = linkState !== "missing";
+  const linkedHere = linkState === "linked";
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const listsThreads = useServerConfig(environmentId, (config) => config != null);
+  const listsThreads = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.issueLinkedThreads === true,
+  );
   const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
-  const relationsAtom = issueEnvironment.linkedThreads({
-    environmentId,
-    input: { ...key, url: issue.url },
-  });
+  const relationsAtom = issueEnvironment.linkedThreads({ environmentId, input: key });
   const relations = useEnvironmentQuery(listsThreads ? relationsAtom : null);
   // Retain the last count while refresh temporarily clears query data.
   const [lastRelations, setLastRelations] = useState(relations.data);
@@ -104,22 +87,12 @@ export function IssueThreadLinks({
   const [pending, setPending] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+
   const changeLink = async (threadId: ThreadId, remove: boolean) => {
     if (pending) return;
     setPending(true);
-    // The stored spelling and workspace: older servers match an unlink's key case-sensitively,
-    // and a link saved before a workspace rename names its old key.
-    const { workspace: _workspace, ...unqualified } = key;
-    const unlinkKey =
-      hereLink === undefined
-        ? key
-        : {
-            ...unqualified,
-            key: hereLink.key,
-            ...(hereLink.workspace === undefined ? {} : { workspace: hereLink.workspace }),
-          };
     const result = await (remove
-      ? unlink({ environmentId, input: { threadId, ...unlinkKey } })
+      ? unlink({ environmentId, input: { threadId, ...key } })
       : link({
           environmentId,
           input: {
@@ -157,29 +130,19 @@ export function IssueThreadLinks({
   );
   const linkedThreadsLabel =
     linkedThreads.length > 0
-      ? gt`${plural({ count: linkedThreads.length }, { one: part`Linked from ${{ count: linkedThreads.length }} thread`, other: part`Linked from ${{ count: linkedThreads.length }} threads` })}`
+      ? gt`${plural(
+          { count: linkedThreads.length },
+          {
+            one: part`Linked from ${{ count: linkedThreads.length }} thread`,
+            other: part`Linked from ${{ count: linkedThreads.length }} threads`,
+          },
+        )}`
       : gt`Linked threads`;
-  // A first read that failed shows "?", which reads again: thread search does not index issue links.
+  // A failed read shows "?" and falls back to searching threads for the issue's link.
   const relationsKnown = (relations.data ?? lastRelations) !== null;
-  const readFailed = !relationsKnown && relations.error !== null;
   return (
     <>
-      {readFailed ? (
-        <SharedTooltipTrigger
-          render={
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-label={gt`Could not load linked threads. Click to try again.`}
-              onClick={relations.refresh}
-            >
-              <MessageSquareIcon aria-hidden className="size-3.5" />
-              <span aria-hidden>?</span>
-            </Button>
-          }
-          label={gt`Could not load linked threads. Click to try again.`}
-        />
-      ) : linkedThreads.length > 0 ? (
+      {linkedThreads.length > 0 || (!relationsKnown && relations.error !== null) ? (
         <SharedTooltipTrigger
           render={
             <Button
@@ -189,12 +152,14 @@ export function IssueThreadLinks({
               onClick={() =>
                 openCommandPalette({
                   query: issue.url,
-                  linkedThreads: { environmentId, threads: linkedThreads },
+                  ...(relationsKnown
+                    ? { linkedThreads: { environmentId, threads: linkedThreads } }
+                    : {}),
                 })
               }
             >
               <MessageSquareIcon aria-hidden className="size-3.5" />
-              <span aria-hidden>{linkedThreads.length}</span>
+              <span aria-hidden>{linkedThreads.length || "?"}</span>
             </Button>
           }
           label={gt`${{ label: linkedThreadsLabel }}. Search in the command palette.`}
@@ -243,7 +208,7 @@ export function IssueThreadLinks({
               environmentId={environmentId}
               pending={pending}
               isLinked={(candidate) =>
-                findThreadIssueLink(candidate.issues ?? [], key, reference.workspace) !== undefined
+                (candidate.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key))
               }
               onSelect={(threadId) => void changeLink(threadId, false)}
             />

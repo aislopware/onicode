@@ -142,7 +142,7 @@ export const make = Effect.gen(function* () {
               NodeFS.linkSync(appImagePath, migration.stablePath);
               NodeFS.unlinkSync(appImagePath);
               appImagePath = migration.stablePath;
-              // Later services and the next update's installer read the AppImage path from here.
+              // oxlint-disable-next-line effecttsgo/process-env-in-effect -- later services and the next update's installer read the AppImage path from here
               process.env.APPIMAGE = appImagePath;
             } catch {}
             if (migration.replacedPath !== null) {
@@ -207,26 +207,6 @@ export const make = Effect.gen(function* () {
             timeout: 1000,
             maxBuffer: 64 * 1024,
           }),
-      });
-      if (disableFeatures !== null) {
-        Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
-      }
-    }
-    if (platform === "darwin") {
-      // A per-app value outranks the system one, so drop ours to read what the user chose.
-      Electron.systemPreferences.removeUserDefault("AppleShowScrollBars");
-      const systemScrollBars = Electron.systemPreferences.getUserDefault(
-        "AppleShowScrollBars",
-        "string",
-      );
-      // "Automatic" with a mouse plugged in shows scrollbars all the time, as lanes beside the
-      // content. Unless the user asked for "Always", overlay them as a trackpad would.
-      if (systemScrollBars !== "Always") {
-        Electron.systemPreferences.setUserDefault("AppleShowScrollBars", "string", "WhenScrolling");
-      }
-      const disableFeatures = DesktopEarlyElectronStartup.resolveMacDisableFeaturesSwitch({
-        enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
-        disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
       });
       if (disableFeatures !== null) {
         Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);

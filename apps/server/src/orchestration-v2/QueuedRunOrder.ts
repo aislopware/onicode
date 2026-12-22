@@ -33,17 +33,20 @@ export function queuedRunsInDeliveryOrder(
   const queued = projection.runs.filter((run) => run.status === "queued");
   if (queued.length < 2) return queued;
 
+  const queuedIds = new Set(queued.map((run) => run.userMessageId));
   const laneByMessageId = new Map<MessageId, (typeof LANES)[number]>();
   for (const message of projection.messages) {
-    laneByMessageId.set(message.id, queueLane(message));
+    if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
   }
   queued.sort(
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
   );
+  const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
+  if (queued.every((run) => laneOf(run) === "message")) return queued;
   const lanes = LANES.map((lane) => ({
-    runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
+    runs: queued.filter((run) => laneOf(run) === lane),
     index: 0,
   }));
   // Each lane keeps its queue order and the lanes interleave by request time, so no kind can
@@ -67,16 +70,4 @@ export function queuedRunsInDeliveryOrder(
     ordered.push(next.run);
     next.lane.index += 1;
   }
-}
-
-/** The run the queue starts by itself: the first one in delivery order that is not held. */
-export function nextQueuedRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
-  isEligible: (run: OrchestrationV2Run) => boolean = () => true,
-): OrchestrationV2Run | undefined {
-  const next = queuedRunsInDeliveryOrder(projection).find(
-    (run) => run.queueHeld !== true && isEligible(run),
-  );
-  // A held steer keeps its place until it is released; the turn end that releases it starts the queue.
-  return next?.steerWhenReadyRunId === undefined ? next : undefined;
 }

@@ -13,8 +13,7 @@ const includeAiDocs = (source) => {
 
 for (const packageJsonPath of Glob.globSync("packages/{*,*/*}/package.json")) {
   const packageJson = JSON.parse(Fs.readFileSync(packageJsonPath, "utf8"))
-  // The dprint plugin ships Wasm, not code that uses Effect.
-  if (packageJson.private || packageJson.name === "@effect/dprint") {
+  if (packageJson.private) {
     continue
   }
 

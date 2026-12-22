@@ -3,7 +3,7 @@ import {
   getTraitSelectChange,
 } from "@onicode/client-runtime/model-traits";
 import { Menu } from "../../components/ui/Menu";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
@@ -140,7 +140,6 @@ import {
   providerSectionIsCollapsed,
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@onicode/client-runtime/providerUpdateRequiredModels";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
@@ -201,7 +200,13 @@ function ProviderHeader(props: {
   if (props.collapsible) {
     return (
       <Pressable
-        accessibilityLabel={gt`${{ provider: props.label }}, ${plural({ count: props.modelCount }, { one: part`${{ count: props.modelCount }} model`, other: part`${{ count: props.modelCount }} models` })}`}
+        accessibilityLabel={gt`${{ provider: props.label }}, ${plural(
+          { count: props.modelCount },
+          {
+            one: part`${{ count: props.modelCount }} model`,
+            other: part`${{ count: props.modelCount }} models`,
+          },
+        )}`}
         accessibilityRole="button"
         accessibilityState={{ expanded: !props.collapsed }}
         className="mx-4 mt-1 flex-row items-center gap-2 rounded-xl px-1 pt-2 active:opacity-60"
@@ -287,13 +292,7 @@ function SwitchRow(props: {
 }) {
   return (
     <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b border-border-subtle pr-3.5 py-2">
-      {/* The switch reads its own label; this one is for sighted users. */}
-      <Text
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        className="shrink text-base text-foreground"
-        numberOfLines={1}
-      >
+      <Text className="shrink text-base text-foreground" numberOfLines={1}>
         {props.label}
       </Text>
       <ThemedSwitch
@@ -1347,7 +1346,7 @@ function ThreadSettingsMainContent(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useLocale();
   const session = useThreadSettingsSession();
   const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -1357,8 +1356,9 @@ function ThreadSettingsMainContent(props: {
   const refreshModelCatalog = useEffectEvent(() => {
     const environmentId = session.environmentId;
     if (!environmentId) return;
+    // An older server drops the field and probes every provider.
     const config = registry.get(environmentServerConfigsAtom).get(environmentId);
-    if (config == null) return;
+    if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
     void refreshProvidersCommand({ environmentId, input: { modelCatalogOnly: true } });
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks the server for newly released models when the model list opens
@@ -1562,7 +1562,7 @@ function ThreadSettingsModelsScreen() {
         hideBarWithBottomSearch
         hideBottomBorder
       />
-      <ScreenContent surface="screen">
+      <ScreenContent surface="screen" avoidsKeyboard>
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
@@ -1593,6 +1593,7 @@ export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
 export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
+  const m = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
   const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
@@ -1633,7 +1634,7 @@ export function ExistingThreadSettingsRouteScreen({
   const updateModelSelection = (
     selection: ModelSelection,
     accountRouting?: ThreadAccountRouting | null,
-  ) => selectThreadModel(route.params, selection, accountRouting);
+  ) => selectThreadModel(route.params, selection, m, accountRouting);
 
   return (
     <ThreadSettingsPickerScreen
@@ -1706,22 +1707,7 @@ export function ExistingThreadSettingsRouteScreen({
             : null;
         updateModelSelection(selection, nextRouting);
       }}
-      restoreSelection={(selection) => {
-        const pool = serverConfig
-          ? findPoolForInstance(
-              resolveEffectiveProviderPools({
-                settings: serverConfig.settings,
-                providers: serverConfig.providers,
-                projectId: selectedThread.projectId,
-              }),
-              selection.instanceId,
-            )
-          : undefined;
-        return withRememberedModelOptions(
-          selection,
-          pool?.members.map((member) => member.instanceId),
-        );
-      }}
+      restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={(options) => {
         rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
         updateModelSelection({ ...modelSelection, options });
@@ -1736,10 +1722,6 @@ export function ExistingThreadSettingsRouteScreen({
 export function NewTaskThreadSettingsRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
-  const configs = useAtomValue(environmentServerConfigsAtom);
-  const serverConfig = flow.selectedEnvironmentId
-    ? configs.get(flow.selectedEnvironmentId)
-    : undefined;
 
   return (
     <ThreadSettingsPickerScreen
@@ -1753,22 +1735,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}
       onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}
-      restoreSelection={(selection) => {
-        const pool = serverConfig
-          ? findPoolForInstance(
-              resolveEffectiveProviderPools({
-                settings: serverConfig.settings,
-                providers: serverConfig.providers,
-                projectId: flow.selectedProject?.id ?? null,
-              }),
-              selection.instanceId,
-            )
-          : undefined;
-        return withRememberedModelOptions(
-          selection,
-          pool?.members.map((member) => member.instanceId),
-        );
-      }}
+      restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}

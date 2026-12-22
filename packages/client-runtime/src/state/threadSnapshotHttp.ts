@@ -1,8 +1,4 @@
-import type {
-  OrchestrationV2ThreadDetailSnapshot,
-  OrchestrationV2ThreadHistoryGap,
-  ThreadId,
-} from "@onicode/contracts";
+import type { OrchestrationV2ThreadDetailSnapshot, ThreadId } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -12,7 +8,6 @@ export type ThreadSnapshotHistoryMeta = {
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
-  readonly historyGaps?: ReadonlyArray<OrchestrationV2ThreadHistoryGap> | undefined;
   readonly historyGapCursor?: string;
 };
 
@@ -26,6 +21,7 @@ export type ThreadSnapshotLoadResult =
   | { readonly _tag: "unavailable" };
 
 export type ThreadSnapshotLoadOptions = {
+  readonly deferTurns?: boolean;
   /** Ask for `historyGapCursor`; see `TimelineHistoryGaps`. */
   readonly historyGap?: boolean;
 };

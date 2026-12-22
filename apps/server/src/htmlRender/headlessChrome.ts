@@ -1,4 +1,4 @@
-import { graphemeFloor } from "@onicode/shared/String";
+import { graphemePrefix } from "@onicode/shared/graphemes";
 import type { ThemeAppearance } from "@onicode/shared/themePalettes";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -106,11 +106,8 @@ const decodeLogEntryAdded = Schema.decodeUnknownOption(
   }),
 );
 
-const clipConsoleText = (text: string) => {
-  if (text.length <= MAX_CONSOLE_TEXT_CHARS) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  return `${text.slice(0, graphemeFloor(text, MAX_CONSOLE_TEXT_CHARS))}…`;
-};
+const clipConsoleText = (text: string) =>
+  text.length <= MAX_CONSOLE_TEXT_CHARS ? text : `${graphemePrefix(text, MAX_CONSOLE_TEXT_CHARS)}…`;
 
 const remoteObjectText = (value: typeof RemoteObject.Type) =>
   typeof value.value === "string"
@@ -138,9 +135,11 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
-    return details
-      ? { level: "error", text: details.exception?.description ?? details.text }
-      : undefined;
+    if (!details) return undefined;
+    const { exception, text } = details;
+    // A thrown string, boolean, null or undefined has no description.
+    const thrown = exception ? `${text} ${remoteObjectText(exception)}` : text;
+    return { level: "error", text: exception?.description ?? thrown };
   }
   if (method === "Log.entryAdded") {
     const entry = Option.getOrUndefined(decodeLogEntryAdded(params))?.entry;
@@ -195,21 +194,6 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
           "--remote-debugging-pipe",
           "--no-first-run",
           "--no-default-browser-check",
-          // Playwright's guards for an installed browser: no Keychain, updater, sync,
-          // extensions or background fetches in a fresh profile.
-          "--use-mock-keychain",
-          "--password-store=basic",
-          "--disable-background-networking",
-          "--disable-component-update",
-          "--disable-updater-scheduler",
-          "--no-service-autorun",
-          "--disable-breakpad",
-          "--disable-sync",
-          "--disable-extensions",
-          "--disable-component-extensions-with-background-pages",
-          "--disable-default-apps",
-          "--disable-search-engine-choice-screen",
-          "--metrics-recording-only",
           "--disable-gpu",
           "--hide-scrollbars",
           "--mute-audio",
@@ -616,31 +600,6 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       Effect.fail(
         new HtmlRenderBrowserError({
           reason: `the page did not finish loading within ${CAPTURE_TIMEOUT}`,
-        }),
-      ),
-  }),
-);
-
-/** Whether a browser starts headless, answers CDP over the pipe and paints a page. */
-export const probeBrowser = Effect.fn("headlessChrome.probeBrowser")(
-  function* (input: { readonly executable: string; readonly noSandbox: boolean }) {
-    const path = yield* Path.Path;
-    const directory = yield* scratchDirectory;
-    const browser = yield* launchBrowser({
-      executable: input.executable,
-      noSandbox: input.noSandbox,
-      profileDirectory: path.join(directory, "profile"),
-    });
-    const page = yield* browser.openPage(400, "light");
-    yield* page.load(pageBody("<!doctype html><p>Onicode</p>"), "");
-  },
-  Effect.scoped,
-  Effect.timeoutOrElse({
-    duration: CAPTURE_TIMEOUT,
-    orElse: () =>
-      Effect.fail(
-        new HtmlRenderBrowserError({
-          reason: `the browser did not paint within ${CAPTURE_TIMEOUT}`,
         }),
       ),
   }),

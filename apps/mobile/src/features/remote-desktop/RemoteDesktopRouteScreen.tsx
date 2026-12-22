@@ -1,3 +1,4 @@
+// oxlint-disable onicode/no-untranslated-copy -- an Onicode-only screen, English for now
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { MenuAction } from "@react-native-menu/menu";

@@ -6,6 +6,7 @@ import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  moveNavigationTab,
   navigationCustomizationAvailable,
   toggleNavigationTabVisibility,
   resolveHiddenNavigationTabs,
@@ -16,7 +17,6 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { workflowsEnabledAtom } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   NAVIGATION_TAB_ICONS,
@@ -26,18 +26,13 @@ import {
 } from "../layout/workspace/navigation-tabs";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import {
-  moveListedTab,
-  resolveWorkspaceTabOrder,
-  unlistedWorkspaceTabs,
-} from "../layout/workspace/workspace-tabs-state";
+import { resolveWorkspaceTabOrder } from "../layout/workspace/workspace-tabs-state";
 
 export function SettingsNavigationRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const unlisted = unlistedWorkspaceTabs(useAtomValue(workflowsEnabledAtom));
-  const order = useNavigationTabOrder().filter((tab) => !unlisted.includes(tab));
+  const order = useNavigationTabOrder();
   const { layout } = useAdaptiveWorkspaceLayout();
   const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : 4;
   const enabled = useEnabledNavigationTabs();
@@ -112,11 +107,10 @@ export function SettingsNavigationRouteScreen() {
                       onPress={() => {
                         void save({
                           transform: (current) => ({
-                            navigationTabOrder: moveListedTab(
+                            navigationTabOrder: moveNavigationTab(
                               resolveWorkspaceTabOrder(current.navigationTabOrder),
-                              unlisted,
                               tab,
-                              -1,
+                              index - 1,
                             ),
                           }),
                         });
@@ -129,11 +123,10 @@ export function SettingsNavigationRouteScreen() {
                       onPress={() => {
                         void save({
                           transform: (current) => ({
-                            navigationTabOrder: moveListedTab(
+                            navigationTabOrder: moveNavigationTab(
                               resolveWorkspaceTabOrder(current.navigationTabOrder),
-                              unlisted,
                               tab,
-                              1,
+                              index + 1,
                             ),
                           }),
                         });

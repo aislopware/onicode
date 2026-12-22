@@ -445,7 +445,7 @@ export const Rpc = {
           descriptor: host.descriptor,
           httpBaseUrl: host.httpBaseUrl,
           socketUrl: `${host.wsBaseUrl}/ws`,
-          httpAuthorization: { _tag: "Bearer", token: "direct-token" },
+          httpAuthorization: null,
         };
 
         let connectEffect = factory.connect(prepared).pipe(Scope.provide(scope));
@@ -532,6 +532,7 @@ export const Rpc = {
     label: string,
     check: (info: {
       readonly inboundFrames: number;
+      readonly awaitingReply: boolean;
       readonly initialConfig: ServerConfigType;
     }) => void,
   ): StoryStep {
@@ -540,6 +541,7 @@ export const Rpc = {
         const session = yield* resolveSession(state, box);
         check({
           inboundFrames: yield* session.inboundFrames,
+          awaitingReply: yield* session.awaitingReply,
           initialConfig: yield* session.initialConfig,
         });
       }),
@@ -933,7 +935,7 @@ export const Rpc = {
 
   Activity: {
     mount(options: {
-      readonly clientKind?: "mobile" | "desktop-renderer" | "unknown";
+      readonly clientKind?: "mobile" | "web" | "desktop-renderer" | "unknown";
       readonly clientId: "counting" | string;
     }): StoryStep {
       return doStep("mount background activity reporter", (state) =>

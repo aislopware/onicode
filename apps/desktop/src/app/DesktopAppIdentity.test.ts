@@ -44,7 +44,7 @@ const layerElectronApp = (calls: ElectronAppCalls) =>
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
-    requestSingleInstanceLock: Effect.succeed(true),
+    requestSingleInstanceLock: () => Effect.succeed(true),
     quit: Effect.void,
     exit: () => Effect.void,
     relaunch: () => Effect.void,
@@ -161,15 +161,15 @@ describe("DesktopAppIdentity", () => {
   );
 
   it.effect.each([
-    { runtimeName: "Onicode", displayName: "Onicode", environment: {} },
+    { name: "Onicode", displayName: "Onicode", environment: {} },
     {
-      runtimeName: "Onicode Dev",
+      name: "Onicode Dev",
       displayName: "Onicode (Dev)",
       environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
     },
   ])(
     "uses a valid native User-Agent product name for $displayName",
-    ({ runtimeName: expectedRuntimeName, displayName, environment }) => {
+    ({ name, displayName, environment }) => {
       const calls: ElectronAppCalls = {
         setAboutPanelOptions: [],
         setDockIcon: [],
@@ -183,7 +183,7 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, expectedRuntimeName);
+          assert.equal(runtimeName, name);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
           assert.equal(calls.setAboutPanelOptions[0]?.applicationName, displayName);
         }),

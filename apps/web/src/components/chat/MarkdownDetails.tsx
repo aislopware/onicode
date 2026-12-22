@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ChevronRightIcon } from "~/icons";
+import { ChevronRightIcon } from "lucide-react";
 import { flushSync } from "react-dom";
 import {
   Children,
@@ -57,13 +57,12 @@ export function MarkdownDetails({
             className="flex w-full cursor-pointer items-center gap-2 py-2 text-start text-sm font-medium text-foreground [&:dir(rtl)_svg]:rotate-180"
             data-slot="collapsible-trigger"
             data-markdown-details-summary=""
-            // Synchronously, so the pointer's next events reach Base UI's trigger. A press that
-            // enters or focuses the button must keep it, though: swapping it drops the click.
-            onPointerEnter={(event) => {
-              if (event.buttons === 0) flushSync(() => setArmed(armMode(event.currentTarget)));
-            }}
+            // Synchronously, so the pointer's next events reach Base UI's trigger.
+            onPointerEnter={(event) => flushSync(() => setArmed(armMode(event.currentTarget)))}
+            // Swapping between mousedown and mouseup drops the click, so only keyboard focus arms.
             onFocus={(event) => {
-              if (event.currentTarget.matches(":focus-visible")) flushSync(() => setArmed("focus"));
+              if (!event.currentTarget.matches(":focus-visible")) return;
+              flushSync(() => setArmed("focus"));
             }}
             onClick={(event) => {
               setArmed(armMode(event.currentTarget));
@@ -82,7 +81,7 @@ export function MarkdownDetails({
   }
 
   return (
-    <div className="my-2 border-y border-border" dir={dir}>
+    <div className="my-2 border-y border-border/60" dir={dir}>
       <Collapsible
         open={expanded}
         onOpenChange={(nextOpen) => {
@@ -104,11 +103,7 @@ export function MarkdownDetails({
           />
           <span>{summary}</span>
         </CollapsibleTrigger>
-        <CollapsiblePanel
-          ref={revealRef}
-          hiddenUntilFound={searching}
-          data-markdown-details-panel=""
-        >
+        <CollapsiblePanel ref={revealRef} hiddenUntilFound={searching}>
           <div
             className="pb-3 ps-6 text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]"
             data-markdown-details-content=""

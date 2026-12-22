@@ -13,9 +13,6 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -47,25 +44,12 @@ const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-workflow-cli-" });
-    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    // A live server creates and migrates its SQLite database before holding the ownership lock.
-    yield* Effect.void.pipe(
-      Effect.provide(
-        SqlitePersistence.layerFromPath(path.join(path.dirname(statePath), "statev2.sqlite")),
-      ),
-    );
-    yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-      Effect.provide(ProcessRunner.layer),
-    );
     yield* persistServerRuntimeState({
-      path: statePath,
-      state: {
-        ...(yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", dev: false },
-          port: 3_773,
-        })),
-        ownerId: "test-owner",
-      },
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
     });
     const calls: Array<Readonly<Record<string, unknown>>> = [];
     const error = yield* Command.runWith(workflowCommand, { version: "0.0.0" })([
@@ -130,30 +114,6 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
       );
       assert.include(errors, said);
     }
-  }),
-);
-
-it.effect("show reads a queue step as one", () =>
-  Effect.gen(function* () {
-    const queued = {
-      name: "build",
-      kind: "queue",
-      status: "running",
-      attempts: 1,
-      detail: "builders",
-      threadId: null,
-      environmentId: null,
-      result: null,
-      said: null,
-      ahead: 2,
-      startedAt: "2026-11-20T00:00:01.000Z",
-      endedAt: null,
-    };
-    const { error } = yield* runCli(["show", "run-1"], () =>
-      Effect.succeed({ structuredContent: { run: makeRun("running"), steps: [queued] } }),
-    );
-    assert.isUndefined(error);
-    assert.include(yield* TestConsole.logLines, "  running    queue  build  builders");
   }),
 );
 

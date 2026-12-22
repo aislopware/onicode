@@ -124,7 +124,8 @@ function TelemetryExportForm() {
   const canEdit = useAtomValue(
     serverEnvironment.checkOtlpEndpoint.permissionAtom(environmentId ?? null),
   );
-  const canCheck = canEdit && environment?.serverConfig != null;
+  const canCheck =
+    canEdit && environment?.serverConfig?.environment.capabilities.otlpEndpointCheck === true;
   const running = environment?.serverConfig?.observability;
   const [checks, setChecks] = useState<Partial<Record<SignalKey, EndpointCheck>>>(() =>
     Object.fromEntries(

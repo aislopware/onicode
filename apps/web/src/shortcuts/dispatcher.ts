@@ -2,8 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@onicode/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
-import { isImeKeyDown } from "../lib/imeKeyDown";
-import { eventDocument, isElementOfAnyWindow, isHtmlElementOfAnyWindow } from "../lib/ownerWindow";
+import { eventDocument } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -46,13 +45,10 @@ interface CommandScope {
   readonly options: CommandScopeOptions;
 }
 
-type SharedShortcutContext = (event: KeyboardEvent) => Partial<ShortcutMatchContext>;
-
 // Within each list the newest scope wins.
 const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
-const sharedContexts = new WeakMap<Window, SharedShortcutContext[]>();
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   const doc = eventDocument(event);
@@ -66,10 +62,9 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
 
 export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
   const { target } = event;
-  if (!isElementOfAnyWindow(target) || !target.closest('[role="alertdialog"]')) return false;
+  if (!(target instanceof Element) || !target.closest('[role="alertdialog"]')) return false;
   const activatesButton =
-    isHtmlElementOfAnyWindow(target) &&
-    target.localName === "button" &&
+    target instanceof HTMLButtonElement &&
     !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) &&
     (event.key === "Enter" || event.key === " ");
   if (!activatesButton) event.preventDefault();
@@ -77,22 +72,18 @@ export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
 }
 
 export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
-  return isElementOfAnyWindow(target) && target.closest("[data-keybinding-capture]") !== null;
+  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
+
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
-  if (isImeKeyDown(event)) return undefined;
+  if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
-  const view = options.view ?? (typeof window === "undefined" ? undefined : window);
   const command = resolveShortcutCommand(
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     {
       matchCommand: (candidate) => commands[candidate] !== undefined,
-      readContext: () => ({
-        ...(view ? sharedContexts.get(view)?.at(-1)?.(event) : undefined),
-        ...readFocusContext(event),
-        ...options.context?.(),
-      }),
+      readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
   return command === null ? undefined : commands[command];
@@ -133,18 +124,13 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent, view: 
   return false;
 }
 
-// A shortcut recorder or a remote desktop picture takes every key typed into it.
-function isCapturedByTarget(event: KeyboardEvent): boolean {
-  return isInsideKeybindingCapture(event.target);
-}
-
 function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
-  if (!isCapturedByTarget(event)) runScopes(captureScopes, event, view);
+  if (isInsideKeybindingCapture(event.target)) return;
+  runScopes(captureScopes, event, view);
 }
 
 function dispatchKeyDown(event: KeyboardEvent, view: Window): void {
-  const consumed =
-    isCapturedByTarget(event) || runScopes(globalScopes, event, view) || event.defaultPrevented;
+  const consumed = runScopes(globalScopes, event, view) || event.defaultPrevented;
   for (const scope of observerScopes.slice()) {
     if (hears(scope, view)) scope.options.observe?.(event, consumed);
   }
@@ -176,26 +162,6 @@ export function registerCommands(
 ): () => void {
   const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
   return pushScope(scopes, { commands, options });
-}
-
-/**
- * When-clause context a mounted view owns (the chat's composerEmpty, turnRunning), seen by
- * every scope in the same window. The newest provider wins; focus keys and a scope's own
- * context override it.
- */
-export function registerShortcutContext(read: SharedShortcutContext, view?: Window): () => void {
-  const target = view ?? (typeof window === "undefined" ? undefined : window);
-  if (!target) return () => {};
-  const contexts = sharedContexts.get(target) ?? [];
-  contexts.push(read);
-  sharedContexts.set(target, contexts);
-  return () => {
-    const index = contexts.lastIndexOf(read);
-    if (index !== -1) contexts.splice(index, 1);
-    if (contexts.length === 0 && sharedContexts.get(target) === contexts) {
-      sharedContexts.delete(target);
-    }
-  };
 }
 
 /**

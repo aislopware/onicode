@@ -5,16 +5,17 @@ import { useState, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { Spinner } from "../ui/spinner";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import {
-  fileMatchesQuery,
   getProjectFilePickerMatches,
   groupMatchRanges,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
@@ -48,6 +49,12 @@ function HighlightedFuzzyText(props: {
   return <span className="text-muted-foreground">{parts}</span>;
 }
 
+function getPendingMessage(query: string, resolve: MessageResolver): string {
+  return query.trim().length > 0
+    ? resolve(msg("Searching workspace files…"))
+    : resolve(msg("Indexing workspace files…"));
+}
+
 function getEmptyStateMessage(
   query: string,
   error: string | null,
@@ -55,12 +62,10 @@ function getEmptyStateMessage(
   resolve: MessageResolver,
 ): string {
   if (error) return error;
-  const isSearching = query.trim().length > 0;
-  if (isPending)
-    return isSearching
-      ? resolve(msg("Searching workspace files…"))
-      : resolve(msg("Indexing workspace files…"));
-  return isSearching ? resolve(msg("No matching files.")) : resolve(msg("No files found."));
+  if (isPending) return getPendingMessage(query, resolve);
+  return query.trim().length > 0
+    ? resolve(msg("No matching files."))
+    : resolve(msg("No files found."));
 }
 
 function EmptyProjectFilePicker() {
@@ -124,16 +129,19 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     },
   }));
 
-  // Rows kept from an earlier search open only while the newer query still matches them.
-  const openable = new Set(
-    matches
-      .filter((match) => !result.isPending || fileMatchesQuery(match.path, query))
-      .map((match) => `file:${match.path}`),
+  const hasPendingKeptRows = result.isPending && items.length > 0;
+  const shownPendingKeptRows = useDelayedStatus(
+    "project-file-picker",
+    hasPendingKeptRows ? true : null,
+    150,
   );
+  const isSearchingKeptRows = hasPendingKeptRows && shownPendingKeptRows !== null;
   // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
-  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
-    ? highlightedItemValue
-    : (items[0]?.value ?? null);
+  const activeItemValue = isSearchingKeptRows
+    ? null
+    : items.some((item) => item.value === highlightedItemValue)
+      ? highlightedItemValue
+      : (items[0]?.value ?? null);
 
   const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending, messages);
 
@@ -142,8 +150,16 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       aria-label={gt`File picker`}
       autoHighlight="always"
       escapeLabel={gt({ context: "button, leaves the file picker" })`Back`}
-      footerActionLabel={gt`Open file`}
-      inputProps={{ placeholder: gt`Search files…` }}
+      footerActionLabel={isSearchingKeptRows ? undefined : gt`Open file`}
+      footerTrailing={
+        isSearchingKeptRows ? (
+          <span className="flex items-center gap-1.5 text-xs">
+            <Spinner size="xs" tone="muted" />
+            {getPendingMessage(query, messages)}
+          </span>
+        ) : null
+      }
+      inputProps={{ dir: "ltr", placeholder: gt`Search files…` }}
       mode="none"
       items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {
@@ -165,7 +181,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         isActionsOnly={false}
         keybindings={keybindings}
         onExecuteItem={(item) => {
-          if (item.kind !== "action" || !openable.has(item.value)) return;
+          if (item.kind !== "action" || result.isPending) return;
           props.setOpen(false);
           void item.run();
         }}

@@ -9,9 +9,8 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as SharedObservability from "@onicode/shared/observability";
 import * as OtelEnvironment from "@onicode/shared/otelEnvironment";
-import { releaseResourceAttributes } from "@onicode/shared/releaseResource";
+import { releaseChannelOf, releaseResourceAttributes } from "@onicode/shared/releaseResource";
 import {
-  noPersistedServerObservabilitySettings,
   parsePersistedServerObservabilitySettings,
   type PersistedServerObservabilitySettings,
 } from "@onicode/shared/serverSettings";
@@ -366,6 +365,13 @@ export const makeRotatingLogFileWriter = Effect.fn("makeRotatingLogFileWriter")(
   } satisfies RotatingLogFileWriter;
 });
 
+const noPersistedObservabilitySettings: PersistedServerObservabilitySettings = {
+  otlpTracesUrl: undefined,
+  otlpMetricsUrl: undefined,
+  otlpLogsUrl: undefined,
+  errorReporting: true,
+};
+
 const readPersistedObservabilitySettings: Effect.Effect<
   PersistedServerObservabilitySettings,
   never,
@@ -375,7 +381,7 @@ const readPersistedObservabilitySettings: Effect.Effect<
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const raw = yield* fileSystem.readFileString(environment.serverSettingsPath).pipe(Effect.option);
   return Option.isNone(raw)
-    ? noPersistedServerObservabilitySettings
+    ? noPersistedObservabilitySettings
     : parsePersistedServerObservabilitySettings(raw.value);
 });
 
@@ -659,7 +665,7 @@ const layerTelemetry = Layer.unwrap(
         "onicode.desktop.mode": environment.isDevelopment ? "development" : "packaged",
         "service.instance.id": processServiceInstanceId(endpoints.resourceAttributes),
         ...releaseResourceAttributes(
-          environment.isDevelopment ? "dev" : "stable",
+          environment.isDevelopment ? "dev" : releaseChannelOf(serviceVersion),
           endpoints.resourceAttributes,
         ),
         "host.name": endpoints.resourceAttributes["host.name"] || (yield* HostProcess.Hostname),
@@ -727,7 +733,6 @@ const layerTelemetry = Layer.unwrap(
           maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
           batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
           sink,
-          sampleRoutineSpans: true,
           ...(sentryDelegate ? { delegate: sentryDelegate } : {}),
         });
 

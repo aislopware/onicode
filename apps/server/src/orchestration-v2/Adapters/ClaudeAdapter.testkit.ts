@@ -1,5 +1,4 @@
 import { ClaudeSettings } from "@onicode/contracts";
-import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import {
   forkSession,
   query,
@@ -838,7 +837,7 @@ function makeReplayQueryRunner(
               type: "query.set_permission_mode",
               mode,
             });
-          }).pipe(Effect.as(undefined)),
+          }),
         // Recorded sessions already hold their title, and no replay asserts rename frames.
         renameSession: () => Effect.void,
         stopTask: (taskId) =>
@@ -849,18 +848,16 @@ function makeReplayQueryRunner(
           replayEffect(() => {
             assertNextOutboundFrame({ type: "query.background_tasks", toolUseId });
           }).pipe(Effect.as(true)),
+        hasListeningServer: Effect.succeed(false),
         // A result looks for servers that need a sign-in; the replay reports none.
         mcpServerStatus: Effect.succeed([]),
         // Recorded CLIs predate MCP Apps capabilities, so replays never reach these.
+        readMcpResource: () => Effect.die("unexpected MCP resource read in replay"),
         mcpAuthenticate: () => Effect.die("unexpected MCP sign-in in replay"),
         mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in in replay"),
         reconnectMcpServer: () => Effect.die("unexpected MCP reconnect in replay"),
-        getContextUsage: Effect.die("unexpected context usage read"),
-        sessionDialog: (subtype) => Effect.die(`unexpected ${subtype} in replay`),
-        initializationResult: Effect.die("unexpected initialization result read"),
-        reloadOutputStyles: Effect.die("unexpected output style reload"),
-        toggleMcpServer: () => Effect.die("unexpected MCP toggle"),
-        clearMcpServerAuth: () => Effect.die("unexpected MCP clear auth"),
+        callMcpTool: () => Effect.die("unexpected MCP tool call in replay"),
+        listPermissionRules: Effect.die("unexpected permission rules read in replay"),
         interrupt: replayEffect(() => {
           assertNextOutboundFrame({ type: "query.interrupt" });
         }),
@@ -1031,6 +1028,38 @@ const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles"
   return tmpRoot;
 });
 
+/** A Claude home holding a saved conversation for each session the replay resumes, as the CLI leaves it. */
+const writeReplayResumedSessions = Effect.fn("ClaudeReplay.writeResumedSessions")(function* (
+  transcript: ClaudeAgentSdkReplayTranscript,
+) {
+  const resumedIds = new Set<string>();
+  for (const entry of transcript.entries) {
+    if (
+      entry.type !== "expect_outbound" ||
+      typeof entry.frame !== "object" ||
+      entry.frame === null
+    ) {
+      continue;
+    }
+    if (Reflect.get(entry.frame, "type") !== "query.open") continue;
+    const resume = (entry.frame as ClaudeQueryOpenFrame).options.resume;
+    if (typeof resume === "string") resumedIds.add(resume);
+  }
+  if (resumedIds.size === 0) return undefined;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-replay-home-" });
+  const projectDir = path.join(configDir, "projects", "replay-project");
+  yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+  for (const sessionId of resumedIds) {
+    yield* fileSystem.writeFileString(
+      path.join(projectDir, `${sessionId}.jsonl`),
+      `{"type":"user","message":{"role":"user","content":"replay"},"sessionId":"${sessionId}"}\n`,
+    );
+  }
+  return configDir;
+});
+
 function layerClaudeProviderAdapterRegistryReplay(
   transcript: ClaudeAgentSdkReplayTranscript,
   options: {
@@ -1043,15 +1072,23 @@ function layerClaudeProviderAdapterRegistryReplay(
     makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   return Layer.unwrap(
-    writeReplayTaskOutputFiles(transcript).pipe(
+    Effect.all([
+      writeReplayTaskOutputFiles(transcript),
+      writeReplayResumedSessions(transcript),
+    ]).pipe(
       Effect.orDie,
-      Effect.map((tmpRoot) =>
+      Effect.map(([tmpRoot, configDir]) =>
         ProviderAdapterRegistry.layerFromAdaptersEffect(
           ClaudeAdapter.createClaudeAdapter(
             {
               instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
               displayName: undefined,
-              environment: [{ name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false }],
+              environment: [
+                { name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false },
+                ...(configDir === undefined
+                  ? []
+                  : [{ name: "CLAUDE_CONFIG_DIR", value: configDir, sensitive: false }]),
+              ],
               enabled: true,
               config: DEFAULT_CLAUDE_SETTINGS,
             },
@@ -1068,7 +1105,6 @@ function layerClaudeProviderAdapterRegistryReplay(
         IdAllocator.layer,
         ProviderInstallationGate.layer,
         layerServerConfig,
-        CodeModeTestkit.driverServicesLayer,
       ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
   );

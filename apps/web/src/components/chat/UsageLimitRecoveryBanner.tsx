@@ -8,16 +8,12 @@ import {
 } from "@onicode/contracts";
 import { type TimestampFormat } from "@onicode/contracts/settings";
 import { deadlineStore } from "@onicode/client-runtime/clock";
-import { isIndefiniteSnooze } from "@onicode/client-runtime/state/thread-settled";
-import {
-  limitRecoveryOwnsSnooze,
-  limitRecoveryResumeTiming,
-} from "@onicode/client-runtime/state/thread-execution";
+import { limitRecoveryOwnsSnooze } from "@onicode/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@onicode/shared/usageLimits";
-import { GaugeIcon, ZapIcon } from "~/icons";
+import { GaugeIcon, ZapIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
@@ -39,8 +35,9 @@ type RecoveryProps = {
   runId: RunId;
   errorCode: string | null;
   resetAt: string | null;
-  /** Optional earliest reset timestamp across the Auto pool for display only; recovery identity stays `resetAt`. */
+  /** Earliest reset across the Auto pool, for display only; recovery identity stays `resetAt`. */
   displayResetAt?: string | null;
+  isRetry: boolean;
   stoppedAt: string;
   settled: boolean;
   requestPending: boolean;
@@ -160,7 +157,7 @@ function usageLimitRecoveryBannerItem(
   const recoveryActions =
     canSwitch || canSchedule ? (
       <RecoveryActions
-        key={`${runId}:${resetAt ?? ""}`}
+        key={`${runId}:${resetAt}`}
         {...props}
         canSchedule={canSchedule}
         canSwitch={canSwitch}
@@ -172,8 +169,8 @@ function usageLimitRecoveryBannerItem(
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
   const baseResetDescription =
-    resumesUpcoming && displayAt !== null && isIndefiniteSnooze(displayAt)
-      ? resolve(msg({ context: "an indefinitely snoozed thread" })`Resumes when woken`)
+    props.isRetry && displayPassed
+      ? resolve(msg("Waiting to retry"))
       : formattedTime !== null
         ? resumesUpcoming
           ? resolve(msg`Resumes ${{ time: formattedTime }}`)
@@ -210,6 +207,9 @@ function usageLimitRecoveryBannerItem(
       : resetDescription,
     actions: (
       <>
+        {workspaceLimit && props.isRetry && resumes ? (
+          <span className="text-muted-foreground">{resetDescription}</span>
+        ) : null}
         {recoveryActions}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
@@ -235,24 +235,19 @@ function RecoveryActions({
 }: RecoveryProps & { readonly canSchedule: boolean; readonly canSwitch: boolean }) {
   const m = useMessages();
   const gt = useGT();
-  const [pending, setPending] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"resume" | "snooze" | "switch" | null>(null);
+  const pending = pendingAction !== null;
 
   const scheduled =
     recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
   // The server leaves snoozedUntil in place after the timer wakes the thread,
   // so a snooze whose reset has passed is no longer active.
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
-  const snoozePassed = useDeadlinePassed(snoozedUntil === null ? null : Date.parse(snoozedUntil));
   const snoozed =
     limitRecoveryOwnsSnooze({ runId, resetAt, recovery, snoozedUntil }) && !resetPassed;
-  const resumeTiming =
-    resetAt === null
-      ? "atReset"
-      : limitRecoveryResumeTiming({ resetAt, snoozedUntil, resetPassed, snoozePassed });
   async function continueOnAlternateAccount() {
-    if (!switchSuggestion || switching || pending) return;
-    setSwitching(true);
+    if (!switchSuggestion || pending) return;
+    setPendingAction("switch");
     try {
       await switchSuggestion.onContinueOnAccount();
     } catch (cause) {
@@ -262,7 +257,7 @@ function RecoveryActions({
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
-    setSwitching(false);
+    setPendingAction(null);
   }
   async function toggle(action: "resume" | "snooze") {
     if (resetAt === null) return;
@@ -276,7 +271,7 @@ function RecoveryActions({
       deadlineStore(Date.parse(resetAt)).refresh();
       return;
     }
-    setPending(true);
+    setPendingAction(action);
     try {
       await onChange({
         runId,
@@ -293,49 +288,50 @@ function RecoveryActions({
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
-    setPending(false);
+    setPendingAction(null);
   }
-  const continueLabel = switchSuggestion
-    ? switchSuggestion.headroomPercent !== null
-      ? gt`Continue on ${{ account: switchSuggestion.targetName }} (${{ percent: Math.round(switchSuggestion.headroomPercent) }}% left)`
-      : gt`Continue on ${{ account: switchSuggestion.targetName }}`
-    : null;
   // Inline errors would widen the actions column and crush the title.
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-      {canSwitch && continueLabel ? (
+      {canSwitch && switchSuggestion ? (
         <Button
           size="xs"
           variant="outline"
-          disabled={switching || pending}
+          disabled={pending}
           onClick={() => void continueOnAlternateAccount()}
         >
-          {switching ? gt`Switching…` : continueLabel}
+          {pendingAction === "switch"
+            ? gt`Switching...`
+            : switchSuggestion.headroomPercent !== null
+              ? gt`Continue on ${{ account: switchSuggestion.targetName }} (${{ percent: Math.round(switchSuggestion.headroomPercent) }}% left)`
+              : gt`Continue on ${{ account: switchSuggestion.targetName }}`}
         </Button>
       ) : null}
       {canSchedule ? (
         <>
           <InlineButton
             touchTarget="padded"
-            disabled={pending || switching}
+            disabled={pending}
             onClick={() => void toggle("resume")}
           >
-            {pending
-              ? gt`Saving…`
+            {pendingAction === "resume"
+              ? gt`Saving...`
               : scheduled
                 ? gt`Cancel auto-resume`
-                : resumeTiming === "afterSnooze"
-                  ? gt`Resume after snooze`
-                  : resumeTiming === "now"
-                    ? gt`Resume now`
-                    : gt`Resume at reset`}
+                : resetPassed
+                  ? gt`Resume now`
+                  : gt`Resume at reset`}
           </InlineButton>
           <InlineButton
             touchTarget="padded"
-            disabled={pending || switching || (!snoozed && resetPassed)}
+            disabled={pending || (!snoozed && resetPassed)}
             onClick={() => void toggle("snooze")}
           >
-            {pending ? gt`Saving…` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
+            {pendingAction === "snooze"
+              ? gt`Saving...`
+              : snoozed
+                ? gt`Wake now`
+                : gt`Snooze until reset`}
           </InlineButton>
         </>
       ) : null}

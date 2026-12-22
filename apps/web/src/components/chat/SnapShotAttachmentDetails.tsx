@@ -1,6 +1,6 @@
 import type { SnapShotSource } from "@onicode/contracts";
 import { useMessages, T, useGT } from "gt-react";
-import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "~/icons";
+import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
@@ -16,7 +16,7 @@ import {
 import { HighlightedTokens } from "./HighlightedTokens";
 
 export const SNAP_SHOT_ATTACHMENT_FRAME_CLASS =
-  "relative h-28 w-52 max-w-full overflow-hidden rounded-lg border border-border";
+  "relative h-28 w-52 max-w-full overflow-hidden rounded-lg border border-border/80";
 
 interface SnapShotAccessibilityDetails {
   content: string;
@@ -45,7 +45,7 @@ export function SnapShotAccessibilityData({
   return (
     <pre
       className={cn(
-        "overflow-auto whitespace-pre-wrap break-words font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "overflow-auto whitespace-pre-wrap break-words font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         className,
       )}
       tabIndex={0}
@@ -78,12 +78,12 @@ function snapShotIncludesAccessibility(source: SnapShotSource): boolean {
 
 export function SnapShotCopyButton({
   onCopy,
+  expanded = false,
   side = "top",
-  variant = "default",
 }: {
   onCopy: () => Promise<void>;
+  expanded?: boolean;
   side?: "top" | "right" | "bottom" | "left";
-  variant?: "default" | "media";
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -96,7 +96,7 @@ export function SnapShotCopyButton({
         render={
           <Button
             ref={ref}
-            aria-label={gt`Copy snapshot`}
+            aria-label={copied ? gt`Copied` : gt`Copy snapshot`}
             disabled={copied}
             onClick={(event) => {
               event.stopPropagation();
@@ -113,18 +113,15 @@ export function SnapShotCopyButton({
                   ),
               );
             }}
-            size={variant === "media" ? "icon-sm" : "xs"}
-            variant={variant === "media" ? "media-ghost" : "ghost-muted"}
+            size={expanded ? "icon" : "xs"}
+            variant={expanded ? "media-action" : "ghost-muted"}
           />
         }
       >
         {copied ? (
-          <CheckIcon
-            className={variant === "media" ? undefined : "size-3 text-primary"}
-            aria-hidden="true"
-          />
+          <CheckIcon className={expanded ? undefined : "size-3 text-primary"} aria-hidden="true" />
         ) : (
-          <CopyIcon className={variant === "media" ? undefined : "size-3"} aria-hidden="true" />
+          <CopyIcon className={expanded ? undefined : "size-3"} aria-hidden="true" />
         )}
       </TooltipTrigger>
       <TooltipPopup side={side}>
@@ -137,14 +134,14 @@ export function SnapShotCopyButton({
 export function SnapShotContentsButton({
   source,
   className,
+  expanded = false,
   side = "top",
-  variant = "default",
   onCopySnapshot,
 }: {
   source: SnapShotSource;
   className?: string;
+  expanded?: boolean;
   side?: "top" | "right" | "bottom" | "left";
-  variant?: "default" | "media";
   onCopySnapshot?: (() => Promise<void>) | undefined;
 }) {
   const gt = useGT();
@@ -166,19 +163,19 @@ export function SnapShotContentsButton({
                   }
                   className={className}
                   onClick={(event) => event.stopPropagation()}
-                  size={variant === "media" ? "icon-sm" : "icon-micro"}
-                  variant={variant === "media" ? "media-ghost" : "overlay"}
+                  size={expanded ? "icon" : "icon-micro"}
+                  variant={expanded ? "media-action" : "overlay"}
                 />
               }
             />
           }
         >
-          <ContentsIcon className={variant === "media" ? undefined : "size-3"} aria-hidden="true" />
+          <ContentsIcon className={expanded ? undefined : "size-3"} aria-hidden="true" />
         </TooltipTrigger>
         <TooltipPopup side={side}>{tooltip}</TooltipPopup>
       </Tooltip>
       <PopoverPopup side={side} align="center" width="md">
-        <div className="max-h-[min(28rem,70vh)] space-y-2 overflow-y-auto overscroll-contain">
+        <div className="max-h-[min(28rem,70vh)] space-y-2 overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
             <PopoverTitle>
               <T>Accessibility data</T>
@@ -192,17 +189,17 @@ export function SnapShotContentsButton({
           {accessibilityDetails ? (
             <SnapShotAccessibilityData
               details={accessibilityDetails}
-              className="max-h-64 rounded-md border border-border p-2.5 text-2xs leading-4"
+              className="max-h-64 rounded-md border border-border/70 bg-muted/45 p-2.5 text-2xs leading-4"
             />
           ) : includesAccessibility ? (
-            <div className="rounded-md border border-border p-2.5 text-muted-foreground text-xs leading-4">
+            <div className="rounded-md border border-border/70 bg-muted/45 p-2.5 text-muted-foreground text-xs leading-4">
               <T>
                 Structured accessibility elements were included, but they have no readable names or
                 values.
               </T>
             </div>
           ) : (
-            <div className="rounded-md border border-border p-2.5 text-muted-foreground text-xs leading-4">
+            <div className="rounded-md border border-border/70 bg-muted/45 p-2.5 text-muted-foreground text-xs leading-4">
               <T>The app or capture backend did not provide verified accessibility data.</T>
             </div>
           )}
@@ -245,7 +242,7 @@ export function SnapShotAttachmentDetails({
             onCopySnapshot={onCopySnapshot}
           />
         </div>
-        <div className="truncate text-3xs leading-3.5 text-white/70">
+        <div dir="auto" className="truncate text-3xs leading-3.5 text-white/70">
           {source.windowTitle || gt`Captured window`}
         </div>
       </div>

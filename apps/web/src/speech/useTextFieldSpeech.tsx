@@ -10,7 +10,6 @@ import {
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { mayRefocusAfterDictation } from "./dictationFocus";
 import { useDictationShortcut } from "./useDictationShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -52,11 +51,11 @@ export function useTextFieldSpeech(input: {
         selection: { start: cursor, end: field?.selectionEnd ?? cursor },
       };
     },
-    commitDraft: (text, selection, startFocus) => {
+    commitDraft: (text, selection) => {
       latest.current.onTextChange(text);
       window.requestAnimationFrame(() => {
         const field = latest.current.textareaRef.current;
-        if (!field || !field.isConnected || !mayRefocusAfterDictation(field, startFocus)) return;
+        if (!field || !field.isConnected) return;
         field.focus({ preventScroll: true });
         field.setSelectionRange(selection.start, selection.end);
       });

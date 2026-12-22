@@ -20,18 +20,14 @@ import {
 import {
   MOBILE_FONT_FAMILIES,
   MOBILE_MONO_FONT_FAMILIES,
-  resolveTerminalFontFamily,
   resolveMobileFontId,
   resolveMobileMonoFontId,
   type MobileFontFamilies,
   type MobileFontId,
   type MobileMonoFontId,
 } from "../../../lib/fontFamilies";
-import type { EnvironmentTheme } from "@onicode/contracts";
-import { resolveEnvironmentThemeColors } from "@onicode/shared/themePalettes";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
-import { publishedEnvironmentThemesAtom } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { Preferences } from "../../../persistence/mobile-preferences";
 import {
@@ -45,7 +41,6 @@ import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
-  createMobileThemeVariables,
   normalizeMobileThemeMode,
   resolveMobileThemeIds,
   type MobileThemeAppearance,
@@ -55,6 +50,7 @@ import {
 } from "../../../lib/mobileTheme";
 import {
   createMobileThemeRuntimeOperations,
+  getMobileUniwindThemeName,
   type MobileThemeRuntimeState,
 } from "../../../lib/mobileThemeRuntime";
 
@@ -73,7 +69,6 @@ interface AppearancePreferencesContextValue {
     Record<MobileThemeAppearance, MobileThemeVariables>
   >;
   readonly systemColorPalettes: ReturnType<typeof readSystemColorPalettes>;
-  readonly publishedEnvironmentThemes: ReadonlyArray<EnvironmentTheme>;
   readonly isReady: boolean;
   readonly setThemeIdForAppearance: (
     appearance: MobileThemeAppearance,
@@ -87,7 +82,6 @@ interface AppearancePreferencesContextValue {
   readonly setFontId: (value: MobileFontId) => void;
   readonly monoFontId: MobileMonoFontId;
   readonly monoFontFamily: string;
-  readonly terminalFontFamily: string;
   readonly setMonoFontId: (value: MobileMonoFontId) => void;
   readonly setTerminalFontSize: (value: number | null) => void;
   readonly setCodeFontSize: (value: number | null) => void;
@@ -130,20 +124,12 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
-  publishedThemes: ReadonlyArray<EnvironmentTheme>,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
-    const base = getMobileThemeRuntimeVariables(appearance, Platform.OS);
-    const selectedId = themeIds[appearance];
-    if (selectedId === "material-you" && palettes) {
-      return materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base);
-    }
-    const syncedTheme = publishedThemes.find((candidate) => candidate.id === selectedId);
-    if (syncedTheme !== undefined) {
-      const palette = resolveEnvironmentThemeColors(syncedTheme, appearance);
-      return createMobileThemeVariables(palette, appearance);
-    }
-    return base;
+    const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
+    return themeIds[appearance] === "material-you" && palettes
+      ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
+      : base;
   };
   return { light: resolve("light"), dark: resolve("dark") };
 }
@@ -235,27 +221,22 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     manufacturer,
     process.env.EXPO_PUBLIC_ONI_FLOATING_TABS === "1",
   );
-  const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
-  const publishedEnvironmentThemes = useAtomValue(publishedEnvironmentThemesAtom);
-  const publishedThemeIds = useMemo(
-    () => new Set(publishedEnvironmentThemes.map((theme) => theme.id)),
-    [publishedEnvironmentThemes],
-  );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {}, publishedThemeIds);
+  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
   );
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
+  const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
-    publishedEnvironmentThemes,
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
+  const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
   const appearance = useMemo(
     () => resolveAppearance({ baseFontSize, codeFontSize, codeWordBreak, terminalFontSize }),
@@ -277,7 +258,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     // the first one's optimistic write.
     const selected = resolveMobileThemeIds(
       storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
-      publishedThemeIds,
     );
     updateThemePreferences(
       createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
@@ -361,7 +341,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeVariables,
       themeVariablesByAppearance,
       systemColorPalettes,
-      publishedEnvironmentThemes,
       isReady,
       setThemeIdForAppearance,
       setThemeIdForBothAppearances,
@@ -372,7 +351,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setFontId,
       monoFontId,
       monoFontFamily: MOBILE_MONO_FONT_FAMILIES[monoFontId],
-      terminalFontFamily: resolveTerminalFontFamily(monoFontId),
       setMonoFontId,
       setTerminalFontSize,
       setCodeFontSize,
@@ -392,7 +370,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeVariables,
       themeVariablesByAppearance,
       systemColorPalettes,
-      publishedEnvironmentThemes,
       isReady,
       setThemeIdForAppearance,
       setThemeIdForBothAppearances,
@@ -412,7 +389,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
 
   return (
     <AppearancePreferencesContext.Provider value={value}>
-      <ScopedTheme theme={themeAppearance}>
+      <ScopedTheme theme={activeThemeName}>
         <ScopedVariables variables={themeVariables}>{props.children}</ScopedVariables>
       </ScopedTheme>
     </AppearancePreferencesContext.Provider>

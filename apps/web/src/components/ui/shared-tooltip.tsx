@@ -23,8 +23,6 @@ import {
 } from "~/lib/safePolygon";
 
 import {
-  TOOLTIP_DELAY_MS,
-  TOOLTIP_WARM_MS,
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
@@ -33,8 +31,9 @@ import {
   useTooltipScrollTracker,
 } from "./tooltip";
 
-// The app's tooltip timing (open after a rest, reopen at once right after another closed) is read
-// where it is used: ./tooltip is still loading here when lib/utils' imports reach this module.
+// Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
+const OPEN_DELAY_MS = 600;
+const REOPEN_WINDOW_MS = 400;
 // Time to travel from the trigger into a hoverable popup.
 const CLOSE_GRACE_MS = 100;
 
@@ -44,13 +43,11 @@ interface SharedTooltipContent {
   readonly contentKey?: unknown;
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly align?: "start" | "center" | "end";
-  readonly collisionAvoidance?: ComponentProps<typeof TooltipPopup>["collisionAvoidance"];
   readonly sideOffset?: number;
+  readonly collisionAvoidance?: ComponentProps<typeof TooltipPopup>["collisionAvoidance"];
   readonly holdPositionOnExit?: boolean;
   readonly variant?: TooltipVariant;
   readonly className?: string;
-  readonly shortcut?: string | null | undefined;
-  readonly description?: ReactNode;
 }
 
 interface SharedTooltipState extends SharedTooltipContent {
@@ -78,6 +75,7 @@ interface SharedTooltipApi {
   show(anchor: HTMLElement, content: SharedTooltipContent, immediate: boolean): void;
   refresh(anchor: HTMLElement, content: SharedTooltipContent): void;
   hide(anchor: HTMLElement): void;
+  blur(anchor: HTMLElement, next: EventTarget | null): void;
   /** A press closes it at once, as Base UI's closeOnClick does. */
   dismiss(anchor: HTMLElement): void;
   /** An unmounting trigger drops its own pending open and closes the popup only if it is its. */
@@ -130,20 +128,6 @@ function createPositionAnchor(anchor: HTMLElement) {
 }
 
 const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
-
-type CollisionAvoidance = SharedTooltipContent["collisionAvoidance"];
-
-// Triggers pass inline objects, so compare by value.
-function sameCollisionAvoidance(a: CollisionAvoidance, b: CollisionAvoidance) {
-  return (
-    a === b ||
-    (a !== undefined &&
-      b !== undefined &&
-      a.side === b.side &&
-      a.align === b.align &&
-      a.fallbackAxisSide === b.fallbackAxisSide)
-  );
-}
 
 /**
  * One tooltip for many triggers: a long message would otherwise mount a Base UI tooltip per
@@ -210,7 +194,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
       const open = current.current?.open === true;
-      const reopen = performance.now() - lastClosedAt.current < TOOLTIP_WARM_MS;
+      const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
       if (immediate || open || reopen) {
         commit(next);
         return;
@@ -220,7 +204,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const next = pending.current;
         pending.current = null;
         if (next) commit(next);
-      }, TOOLTIP_DELAY_MS);
+      }, OPEN_DELAY_MS);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
       hovered.current.set(anchor, { content, onHover });
@@ -327,14 +311,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const existingHover = hovered.current.get(anchor);
         if (existingHover) hovered.current.set(anchor, { ...existingHover, content });
         if (pending.current?.anchor === anchor) {
-          // Content replaces the old, so a slot the trigger dropped does not linger.
-          pending.current = {
-            ...content,
-            anchor,
-            positionAnchor: pending.current.positionAnchor,
-            open: pending.current.open,
-            instant: pending.current.instant,
-          };
+          pending.current = { ...pending.current, ...content };
         }
         const active = current.current;
         if (!active || active.anchor !== anchor) return;
@@ -342,24 +319,28 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           active.contentKey === content.contentKey &&
           active.side === content.side &&
           active.align === content.align &&
-          sameCollisionAvoidance(active.collisionAvoidance, content.collisionAvoidance) &&
           active.sideOffset === content.sideOffset &&
+          active.collisionAvoidance === content.collisionAvoidance &&
           active.variant === content.variant &&
-          active.className === content.className &&
-          active.shortcut === content.shortcut &&
-          active.description === content.description
+          active.className === content.className
         ) {
           return;
         }
-        commit({
-          ...content,
-          anchor,
-          positionAnchor: active.positionAnchor,
-          open: active.open,
-          instant: active.instant,
-        });
+        commit({ ...active, ...content });
       },
       hide,
+      blur(anchor, next) {
+        // A menu moves focus to the item under the pointer, which blurs the trigger it just left.
+        const guard = safePolygon.current;
+        if (
+          guard?.anchor === anchor &&
+          next instanceof Node &&
+          (guard.pending?.contains(next) || popupRef.current?.contains(next))
+        ) {
+          return;
+        }
+        hide(anchor);
+      },
       dismiss(anchor) {
         clearTimer();
         if (safePolygon.current) {
@@ -378,17 +359,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       },
       release(anchor) {
         hovered.current.delete(anchor);
-        const guard = safePolygon.current;
-        if (guard?.anchor === anchor) {
-          stopSafePolygon();
-          // The trigger the pointer reached while the guard ran takes over, as when the guard closes.
-          const next = guard.pending?.isConnected ? guard.pending : null;
-          const nextEntry = next ? hovered.current.get(next) : undefined;
-          if (next && nextEntry) {
-            hover(next, nextEntry.content, nextEntry.onHover);
-            return;
-          }
-        } else if (guard?.pending === anchor) guard.pending = null;
+        if (safePolygon.current?.anchor === anchor) stopSafePolygon();
+        else if (safePolygon.current?.pending === anchor) safePolygon.current.pending = null;
         if (pending.current?.anchor === anchor) clearTimer();
         if (current.current?.anchor === anchor && current.current.open) {
           current.current.positionAnchor?.freeze();
@@ -430,13 +402,11 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             anchor={state.positionAnchor ?? state.anchor}
             side={state.side ?? "top"}
             align={state.align ?? "center"}
-            {...(state.collisionAvoidance ? { collisionAvoidance: state.collisionAvoidance } : {})}
             sideOffset={state.sideOffset ?? 4}
+            collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
             className={cn("pointer-events-auto", state.className)}
-            shortcut={state.shortcut}
-            description={state.description}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
               const next = event.relatedTarget;
@@ -454,6 +424,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
 
 export interface SharedTooltipTriggerProps {
   onPointerEnter: (event: PointerEvent<HTMLElement>) => void;
+  onPointerMoveCapture: (event: PointerEvent<HTMLElement>) => void;
   onPointerLeave: (event: PointerEvent<HTMLElement>) => void;
   onFocus: (event: FocusEvent<HTMLElement>) => void;
   onBlur: (event: FocusEvent<HTMLElement>) => void;
@@ -478,12 +449,14 @@ export function useSharedTooltip(
   const anchorRef = useRef<HTMLElement | null>(null);
   // A trigger enabled by the layout its own hover causes (a truncation check) gets no new pointerenter.
   const hoveredWhileDisabled = useRef(false);
+  // A trigger that appears under a resting pointer (Save in a popover that opens beneath it) gets
+  // pointerenter without any pointermove; it opens only once the pointer moves over it.
+  const awaitingPointerMove = useRef(false);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
   useEffect(() => {
     const anchor = anchorRef.current;
     if (!api || !anchor) return;
     if (!enabled) {
-      hoveredWhileDisabled.current = anchor.matches(":hover");
       // Only this trigger's own pending open or popup; another trigger's must survive.
       api.release(anchor);
       return;
@@ -510,6 +483,13 @@ export function useSharedTooltip(
     // Touch never opens it, as Base UI's mouseOnly trigger; taps also send compatibility mouse events.
     onPointerEnter: (event) => {
       if (event.pointerType === "touch") return;
+      anchorRef.current = event.currentTarget;
+      awaitingPointerMove.current = true;
+    },
+    // Capture runs outer triggers first, so a nested trigger still wins as it did on pointerenter.
+    onPointerMoveCapture: (event) => {
+      if (!awaitingPointerMove.current || event.pointerType === "touch") return;
+      awaitingPointerMove.current = false;
       const trigger = event.currentTarget;
       anchorRef.current = trigger;
       hoveredWhileDisabled.current = !enabled;
@@ -520,6 +500,7 @@ export function useSharedTooltip(
       );
     },
     onPointerLeave: (event) => {
+      awaitingPointerMove.current = false;
       hoveredWhileDisabled.current = false;
       api.leave(event.currentTarget, {
         type: event.type,
@@ -538,7 +519,7 @@ export function useSharedTooltip(
         api.show(event.currentTarget, content, true);
       }
     },
-    onBlur: (event) => api.hide(event.currentTarget),
+    onBlur: (event) => api.blur(event.currentTarget, event.relatedTarget),
     onPointerDown: (event) => api.dismiss(event.currentTarget),
   };
 }
@@ -584,13 +565,11 @@ export function SharedTooltipTrigger({
   label,
   side = "top",
   align,
-  collisionAvoidance,
   sideOffset,
+  collisionAvoidance,
   holdPositionOnExit = false,
   variant,
   className,
-  shortcut,
-  description,
   disabled,
 }: {
   render: ReactElement;
@@ -598,13 +577,11 @@ export function SharedTooltipTrigger({
   label: ReactNode;
   side?: SharedTooltipContent["side"];
   align?: SharedTooltipContent["align"];
-  collisionAvoidance?: SharedTooltipContent["collisionAvoidance"];
   sideOffset?: SharedTooltipContent["sideOffset"];
+  collisionAvoidance?: SharedTooltipContent["collisionAvoidance"];
   holdPositionOnExit?: boolean;
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
-  shortcut?: SharedTooltipContent["shortcut"];
-  description?: SharedTooltipContent["description"];
   disabled?: boolean | undefined;
 }) {
   const inactive = disabled ?? renderedDisabled(render);
@@ -613,14 +590,12 @@ export function SharedTooltipTrigger({
       render: () => label,
       contentKey: label,
       side,
+      collisionAvoidance,
       holdPositionOnExit,
       ...(align ? { align } : {}),
-      ...(collisionAvoidance ? { collisionAvoidance } : {}),
       ...(sideOffset === undefined ? {} : { sideOffset }),
       ...(variant ? { variant } : {}),
       ...(className ? { className } : {}),
-      ...(shortcut ? { shortcut } : {}),
-      ...(description === undefined ? {} : { description }),
     },
     !inactive,
   );
@@ -630,13 +605,11 @@ export function SharedTooltipTrigger({
       <TooltipTrigger render={render}>{children}</TooltipTrigger>
       <TooltipPopup
         side={side}
+        collisionAvoidance={collisionAvoidance}
         {...(align ? { align } : {})}
-        {...(collisionAvoidance ? { collisionAvoidance } : {})}
         {...(sideOffset === undefined ? {} : { sideOffset })}
         {...(variant ? { variant } : {})}
         {...(className ? { className } : {})}
-        shortcut={shortcut}
-        description={description}
       >
         {label}
       </TooltipPopup>

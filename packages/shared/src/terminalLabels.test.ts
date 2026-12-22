@@ -1,35 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_TERMINAL_ID, type TerminalSummary } from "@onicode/contracts";
-import { mSource } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { DEFAULT_TERMINAL_ID } from "@onicode/contracts";
 
 import { nextTerminalId } from "./terminalLabels.ts";
-import { resolveTerminalSessionLabel } from "./terminalLabelsCopy.ts";
-
-const japanese: M = (encodedMsg, options) => {
-  const english = mSource(encodedMsg, options);
-  return (
-    typeof english === "string" ? english.replace("Terminal", "ターミナル") : english
-  ) as typeof english;
-};
-
-describe("resolveTerminalSessionLabel", () => {
-  it("translates the default and keeps process names", () => {
-    const resolve = (label: string, hasRunningSubprocess: boolean) => {
-      const summary: Pick<TerminalSummary, "label" | "hasRunningSubprocess"> = {
-        label,
-        hasRunningSubprocess,
-      };
-      return resolveTerminalSessionLabel("term-2", summary, japanese);
-    };
-    expect(resolve("Terminal 2", false)).toBe("ターミナル 2");
-    expect(resolve(" ", false)).toBe("ターミナル 2");
-    expect(resolve("sleep", true)).toBe("sleep");
-    // Busy before the server reads the command name, it still sends the default.
-    expect(resolve("Terminal 2", true)).toBe("ターミナル 2");
-  });
-});
 
 describe("nextTerminalId", () => {
   it("skips over taken term-N slots", () => {

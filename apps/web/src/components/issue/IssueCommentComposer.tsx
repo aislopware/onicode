@@ -8,7 +8,7 @@ import {
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@onicode/contracts";
 import { useMessages, msg, useGT } from "gt-react";
-import { ArrowUpIcon, ChevronDownIcon } from "~/icons";
+import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";
 import { flushSync } from "react-dom";
 
@@ -28,7 +28,6 @@ import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 /** The thread composer's card, floating over the issue's timeline, with a comment as its message. */
 export function IssueCommentComposer({
@@ -103,11 +102,7 @@ export function IssueCommentComposer({
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3">
       <ComposerSurface.Shell className="pointer-events-auto">
         <ComposerSurface.Host
-          className={
-            audiences && blocked === null && audience === "internal"
-              ? "bg-warning-surface"
-              : undefined
-          }
+          className={audiences && audience === "internal" ? "bg-warning-surface" : undefined}
         >
           <form
             tabIndex={-1}
@@ -123,7 +118,7 @@ export function IssueCommentComposer({
                 dir={markdownProseDirection(body)}
                 rows={2}
                 className={cn(
-                  "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground disabled:opacity-55 sm:text-sm",
+                  "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
                   // Two full lines above the audience row; the padding counts against min-height.
                   audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
                 )}
@@ -135,7 +130,7 @@ export function IssueCommentComposer({
                 readOnly={speech.freezesEditor}
                 onChange={(event) => setBody(event.target.value)}
                 onKeyDown={(event) => {
-                  if (isImeKeyDown(event.nativeEvent)) return;
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (
                     event.key === "Enter" &&
                     (event.metaKey || event.ctrlKey) &&
@@ -185,7 +180,7 @@ export function IssueCommentComposer({
               <TextFieldSpeechControls speech={speech} disabled={locked} />
               <button
                 type="submit"
-                className="flex size-8 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition-[background-color,color,box-shadow,scale] duration-150 enabled:cursor-pointer enabled:shadow-message-action/24 enabled:inset-shadow-control-highlight hover:bg-message-action-hover active:scale-[0.97] active:shadow-none active:inset-shadow-control-pressed disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
+                className="flex size-8 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:shadow-message-action/24 enabled:inset-shadow-control-highlight hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
                 disabled={submitDisabled}
                 aria-label={
                   submitting

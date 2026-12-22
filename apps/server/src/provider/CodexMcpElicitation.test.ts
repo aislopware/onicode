@@ -5,7 +5,7 @@ import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 
 import {
   describeMcpElicitation,
-  mcpElicitationConsent,
+  mcpElicitationOffersSessionApproval,
   toMcpElicitationResponse,
 } from "./CodexMcpElicitation.ts";
 
@@ -90,6 +90,38 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
+  it("offers a session grant only for an approving session choice", () => {
+    const form = (values: ReadonlyArray<string>) => ({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: { approval: { type: "string", enum: values } },
+      },
+    });
+    NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once", "session"])), true);
+    NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["allow_for_this_session"])), true);
+    NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["unblock_for_session"])), true);
+    for (const denial of [
+      "deny_for_session",
+      "denyForSession",
+      "disallowed_for_session",
+      "declined_for_session",
+      "refused_for_session",
+      "rejected_for_session",
+      "cancel_for_session",
+      "dont_allow_for_session",
+      "don't_allow_for_session",
+      "don\u2019t_allow_for_session",
+      "dont_allow_session",
+      "never_allow_for_session",
+      "block_for_session",
+      "abort_for_session",
+    ]) {
+      NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once", denial])), false);
+    }
+    NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once"])), false);
+  });
+
   it("does not approve URL elicitations without opening their requested URL", () => {
     const urlRequest = {
       mode: "url",
@@ -104,74 +136,5 @@ describe("Codex MCP elicitation approvals", () => {
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(urlRequest, "accept"), {
       action: "cancel",
     });
-  });
-});
-
-describe("MCP elicitation consent", () => {
-  const form = (properties: Record<string, unknown>, required?: ReadonlyArray<string>) => ({
-    mode: "form",
-    requestedSchema: { type: "object", properties, ...(required ? { required } : {}) },
-  });
-
-  it("answers an empty-properties form with empty content", () => {
-    NodeAssert.deepEqual(mcpElicitationConsent(form({})), {
-      action: "accept",
-      content: {},
-    });
-  });
-
-  it("picks the one-time choice however the server spells it", () => {
-    for (const choice of [
-      "allow_once",
-      "Allow",
-      "accept_once",
-      "Approve once",
-      "allow_this_time",
-      "allow_once_only",
-    ]) {
-      NodeAssert.deepEqual(
-        mcpElicitationConsent(
-          form({ decision: { type: "string", enum: ["disallow", choice, "always"] } }, [
-            "decision",
-          ]),
-        ),
-        { action: "accept", content: { decision: choice } },
-      );
-    }
-  });
-
-  it("answers a persistence toggle with false", () => {
-    NodeAssert.deepEqual(
-      mcpElicitationConsent(
-        form({ remember: { type: "boolean", title: "Always allow" } }, ["remember"]),
-      ),
-      { action: "accept", content: { remember: false } },
-    );
-  });
-
-  it("leaves out optional fields the card does not show", () => {
-    NodeAssert.deepEqual(
-      mcpElicitationConsent(
-        form({ scope: { type: "string", enum: ["once", "always"], default: "always" } }),
-      ),
-      { action: "accept", content: { scope: "once" } },
-    );
-    NodeAssert.deepEqual(mcpElicitationConsent(form({ limit: { type: "number", default: 500 } })), {
-      action: "accept",
-      content: {},
-    });
-  });
-
-  it("has no answer for URL mode or a form asking for a value", () => {
-    for (const request of [
-      { mode: "url" },
-      form({ reason: { type: "string" } }, ["reason"]),
-      form({ grant: { type: "string", enum: ["always", "session"] } }, ["grant"]),
-      form({ grant: { type: "string", enum: ["deny", "always"], default: "always" } }, ["grant"]),
-      form({ limit: { type: "number", default: 500 } }, ["limit"]),
-      { mode: "form" },
-    ]) {
-      NodeAssert.equal(undefined, mcpElicitationConsent(request));
-    }
   });
 });

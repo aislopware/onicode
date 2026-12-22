@@ -1,12 +1,12 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/errors";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
-import type { OfficePreviewKind } from "@onicode/shared/filePreview";
-import { ChevronLeftIcon, ChevronRightIcon } from "~/icons";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+import type { OfficePreviewKind } from "@onicode/shared/filePreview";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { useEffectEvent, lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import VirtualTablePreview from "./VirtualTablePreview";
@@ -33,7 +33,7 @@ import {
 } from "./officePreviewProtocol";
 import { readBoundedDocument } from "./readBoundedDocument";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
-import { previewError, previewFailureError } from "./previewFailureMessages";
+import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
 const EpubViewer = lazy(() => import("./EpubViewer"));
 const DocumentPages = lazy(() => import("./DocumentPages"));
@@ -59,15 +59,16 @@ export default function OfficeViewer(
 
 function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficePreviewKind }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
   const messages = useMessages();
+  const readMessages = useEffectEvent(() => messages);
+  const locale = useFormattingLocale();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
     OfficeWorkerResult,
     { type: "epub-page" }
   > | null>(null);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
-  const [error, setError] = useState<Error | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
   const pendingPages = useRef(new Set<string>());
@@ -99,8 +100,8 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       type: "module",
     });
     workerRef.current = worker;
-    const fail = (failure: Error) => {
-      if (!controller.signal.aborted) setError(failure);
+    const fail = (message: string) => {
+      if (!controller.signal.aborted) setError(message);
       controller.abort();
       worker.terminate();
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -109,9 +110,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       setTimeout(
         () =>
           fail(
-            translatableError(
-              msg("This document took too long to preview. Open it in another app."),
-            ),
+            readMessages()(msg("This document took too long to preview. Open it in another app.")),
           ),
         30_000,
       );
@@ -121,9 +120,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       worker.postMessage({ type: "unlock", password }, []);
     };
     worker.addEventListener("error", () =>
-      fail(
-        translatableError(msg("Could not load the Office viewer. Close the file and try again.")),
-      ),
+      fail(readMessages()(msg("Could not load the Office viewer. Close the file and try again."))),
     );
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
@@ -131,7 +128,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       if (result.type === "password") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setIncorrectPassword(result.incorrect);
-      } else if (result.type === "error") fail(previewFailureError(result));
+      } else if (result.type === "error") fail(previewFailureText(result, readMessages()));
       else if (result.type === "epub") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setEpub(result);
@@ -178,7 +175,9 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         setDownloadTooLarge(previewDownloadFailure(cause));
-        fail(previewError(cause, msg("Could not read this file.")));
+        fail(
+          previewErrorText(cause, readMessages()(msg("Could not read this file.")), readMessages()),
+        );
       });
     return () => {
       submitPassword.current = null;
@@ -201,7 +200,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   if (error && downloadTooLarge)
     return (
       <FileSurfaceFailure
-        message={thrownErrorMessage(error, messages) ?? error.message}
+        message={error}
         downloadSize={{ src: props.src, sizeBytes: downloadTooLarge?.sizeBytes }}
         onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
       />
@@ -215,8 +214,8 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
         <p className="text-sm font-medium">
           <T>No preview for this file</T>
         </p>
-        <p className="max-w-sm text-ui leading-relaxed text-muted-foreground">
-          {gt`${{ error: thrownErrorMessage(error, messages) ?? error.message }} Save it or open it in another app.`}
+        <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+          {gt`${{ error }} Save it or open it in another app.`}
         </p>
       </div>
     );
@@ -259,8 +258,20 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
     previewDocument?.pages[index]?.title ?? gt`Page ${{ number: String(index + 1) }}`;
   const documentDetails =
     navigation === "slide"
-      ? gt`${plural({ count: documentCount }, { one: part`${{ count: documentCount }} slide`, other: part`${{ count: documentCount }} slides` })}`
-      : gt`${plural({ count: documentCount }, { one: part`${{ count: documentCount }} page`, other: part`${{ count: documentCount }} pages` })}`;
+      ? gt`${plural(
+          { count: documentCount },
+          {
+            one: part`${{ count: documentCount }} slide`,
+            other: part`${{ count: documentCount }} slides`,
+          },
+        )}`
+      : gt`${plural(
+          { count: documentCount },
+          {
+            one: part`${{ count: documentCount }} page`,
+            other: part`${{ count: documentCount }} pages`,
+          },
+        )}`;
   const previousLabel = {
     sheet: gt`Previous sheet`,
     page: gt`Previous page`,
@@ -273,12 +284,12 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
   }[navigation];
   const sizeDetails =
     fileSize !== undefined
-      ? ` · ${fileSize === 0 ? gt`0 bytes` : formatAttachmentSize(fileSize, locale, messages)}`
+      ? ` · ${fileSize === 0 ? gt`0 bytes` : formatAttachmentSize(fileSize, messages, locale)}`
       : "";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {count > 0 ? (
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
           <FileSurfaceAction
             label={previousLabel}
             disabled={page === 0}
@@ -327,13 +338,25 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       ) : null}
       {props.kind === "ods" && sheet ? (
         <div
-          className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border px-3 py-2 text-xs text-muted-foreground tabular-nums"
+          className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
           role="status"
         >
           {gt`Sheet ${{ page: String(page + 1) }} of ${{ count: String(count) }}`} ·{" "}
-          {gt`${plural({ count: sheet.rowCount }, { one: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} row`, other: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} rows` })}`}{" "}
+          {gt`${plural(
+            { count: sheet.rowCount },
+            {
+              one: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} row`,
+              other: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} rows`,
+            },
+          )}`}{" "}
           ·{" "}
-          {gt`${plural({ count: sheet.columns }, { one: part`${{ formatted: sheet.columns.toLocaleString(locale) }} column`, other: part`${{ formatted: sheet.columns.toLocaleString(locale) }} columns` })}`}
+          {gt`${plural(
+            { count: sheet.columns },
+            {
+              one: part`${{ formatted: sheet.columns.toLocaleString(locale) }} column`,
+              other: part`${{ formatted: sheet.columns.toLocaleString(locale) }} columns`,
+            },
+          )}`}
           {sizeDetails}
         </div>
       ) : null}
@@ -360,7 +383,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
               : gt`Cell values only. Charts, images, and formatting are not shown.`}
           </FileSurfaceNotice>
           {sheet.rowCount === 0 ? (
-            <p className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
+            <p className="p-6 text-xs text-muted-foreground">
               {sheet.truncated ? (
                 <T>This sheet has values beyond the previewed columns.</T>
               ) : (

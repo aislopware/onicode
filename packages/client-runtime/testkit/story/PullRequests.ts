@@ -10,11 +10,12 @@ import {
   PullRequestListStatsResult,
   PullRequestOperationError,
   PullRequestPreview,
-  PullRequestRefreshEvent,
+  PullRequestRefreshSignal,
   PullRequestRoutingIdentityResult,
   PullRequestRoutingResult,
   PullRequestStack,
   PullRequestSummary,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
   WS_METHODS,
   type EnvironmentId,
@@ -24,6 +25,7 @@ import {
   type PullRequestListInput,
   type PullRequestListStatsInput,
   type PullRequestRef,
+  type PullRequestRefreshSignal as PullRequestRefreshSignalType,
   type PullRequestUpdateInput,
 } from "@onicode/contracts";
 import { expect } from "@effect/vitest";
@@ -92,10 +94,6 @@ import {
   type StoryStep,
 } from "./Runner.ts";
 
-type PullRequestRefreshSignalType = number | PullRequestRefreshEvent;
-
-const encodePullRequestRefreshEvent = Schema.encodeSync(PullRequestRefreshEvent);
-
 const enc = {
   routing: Schema.encodeSync(PullRequestRoutingResult),
   routingIdentity: Schema.encodeSync(PullRequestRoutingIdentityResult),
@@ -110,9 +108,9 @@ const enc = {
   labelCandidates: Schema.encodeSync(PullRequestLabelCandidateList),
   linkedThreads: Schema.encodeSync(PullRequestLinkedThreadsResult),
   issueLinkedThreads: Schema.encodeSync(IssueLinkedThreadsResult),
-  refreshSignal: (signal: number | PullRequestRefreshEvent) =>
-    encodePullRequestRefreshEvent(typeof signal === "number" ? { revision: signal } : signal),
+  refreshSignal: Schema.encodeSync(PullRequestRefreshSignal),
   prError: Schema.encodeSync(PullRequestOperationError),
+  prUnavailable: Schema.encodeSync(PullRequestUnavailableError),
 };
 const decodeJsonUnknown = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -323,6 +321,7 @@ const defaultHostConfig = (traceLabel: string) => {
     stack: null as PullRequestStack | null,
     labelCandidates: { candidates: [], truncated: false } as PullRequestLabelCandidateList,
     unsupportedRouting: false,
+    providerUnsupportedRouting: false,
     failSummary: null as PullRequestOperationError | null,
     failMutation: null as PullRequestOperationError | null,
     failRunActionOnExpectedAccountId: null as {
@@ -647,6 +646,15 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
             socket.sendExitDie(
               request.id,
               `Unknown request tag: ${WS_METHODS.pullRequestsRouting}`,
+            );
+            return;
+          }
+          if (cfg.providerUnsupportedRouting) {
+            socket.sendExitFail(
+              request.id,
+              enc.prUnavailable(
+                new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+              ),
             );
             return;
           }
@@ -1250,6 +1258,17 @@ export const PullRequests = {
         yield* Effect.addFinalizer(() => closeClientSession(ctx.clients, clientName, scope));
         const session = yield* makeClientSession(state, scope, options.trackHeld);
         ctx.clients.set(clientName, session);
+
+        if (options.awaitCapability !== undefined) {
+          const [hostRef, capability] = options.awaitCapability;
+          const configAtom = session.sessions.initialConfigValueAtom(hostRef.environmentId);
+          yield* Scope.addFinalizer(scope, Effect.sync(session.registry.mount(configAtom)));
+          yield* awaitAtom(
+            session.registry,
+            configAtom,
+            (config) => config?.environment.capabilities[capability] === true,
+          );
+        }
       }),
     );
   },

@@ -1,17 +1,23 @@
-import { foldSearchText } from "@onicode/shared/path";
-import { type DisplayedPlan, planCodeFenceOpenAfterLine } from "@onicode/shared/proposedPlanText";
+import { foldLatinLowercase } from "@onicode/shared/path";
+import {
+  displayedPlanMarkdown,
+  planCodeFenceOpenAfterLine,
+  proposedPlanTitle,
+  proposedPlanTitleMarkdown,
+} from "@onicode/shared/proposedPlanText";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
-  { titleMarkdown, markdown, separatorLine }: DisplayedPlan,
+  planMarkdown: string,
   options?: {
     maxLines?: number;
   },
   resolve: MessageResolver = mSource,
 ): string {
   const maxLines = options?.maxLines ?? 8;
+  const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
   const lines = markdown.split(/\r?\n/);
   const previewLines: string[] = [];
   let visibleLineCount = 0;
@@ -34,7 +40,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   }
 
   if (previewLines.length === 0) {
-    return titleMarkdown ?? resolve(msg("Plan preview unavailable."));
+    return proposedPlanTitleMarkdown(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
   }
 
   if (hasMoreContent) {
@@ -64,7 +70,7 @@ function truncateUtf8(input: string, maxBytes: number): string {
 }
 
 function sanitizePlanFileSegment(input: string): string {
-  const slug = foldSearchText(input)
+  const slug = foldLatinLowercase(input)
     .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
     .replace(/^-+/, "");
@@ -74,7 +80,10 @@ function sanitizePlanFileSegment(input: string): string {
   return sanitized.length > 0 ? sanitized : "plan";
 }
 
-export function buildProposedPlanMarkdownFilename(title: string | null): string {
+export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
+
+export function buildProposedPlanMarkdownFilename(planMarkdown: string): string {
+  const title = proposedPlanTitle(planMarkdown);
   return `${sanitizePlanFileSegment(title ?? "plan")}.md`;
 }
 

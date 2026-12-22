@@ -17,27 +17,18 @@ import {
   type ServerSettingsPatch,
   type SshDeviceHostConfig,
 } from "@onicode/contracts";
-import { ChevronDownIcon, MoreVerticalIcon as MoreVertical, PlusIcon } from "~/icons";
+import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import {
-  Popover,
-  PopoverDescription,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from "../ui/popover";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { incompleteListings } from "../device/DeviceSetup";
@@ -346,7 +337,13 @@ export function DeviceSourcesSettings(props: {
     toastManager.add({
       type: failed.length ? "error" : "success",
       title: failed.length
-        ? gt`${plural({ count: failed.length }, { one: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`, other: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed` })}`
+        ? gt`${plural(
+            { count: failed.length },
+            {
+              one: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`,
+              other: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`,
+            },
+          )}`
         : gt`${{ host: host.label }}: connection checks passed`,
       description: failed.length
         ? failed
@@ -638,6 +635,11 @@ export function DeviceSourcesSettings(props: {
 
   return (
     <SettingsSection id="device-sources" title={gt`Device sources`} headerAction={addMenu}>
+      {projectScope ? (
+        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          <T>Environment-wide setting. Select All projects to change it.</T>
+        </p>
+      ) : null}
       {rows.map((row) => (
         <DeviceSourceRow key={row.key} row={row} />
       ))}
@@ -759,7 +761,7 @@ function PlatformIcon(props: {
             }
             className={cn(
               "relative grid size-6 shrink-0 place-items-center rounded-md focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              available ? "text-foreground" : "text-muted-foreground",
+              available ? "text-foreground" : "text-muted-foreground/45",
             )}
           />
         }
@@ -773,17 +775,17 @@ function PlatformIcon(props: {
         ) : null}
       </PopoverTrigger>
       <PopoverPopup side="top" align="end" width="sm">
-        <PopoverTitle>
+        <p className="text-sm font-medium">
           {available
             ? partial
               ? gt`${{ platform: props.label }} available on some`
               : gt`${{ platform: props.label }} available`
             : gt`${{ platform: props.label }} not available`}
-        </PopoverTitle>
+        </p>
         {props.row.shared ? (
           <>
             {uniform && !available && sharedAnswer?.reason ? (
-              <PopoverDescription>{sharedAnswer.reason}</PopoverDescription>
+              <p className="mt-1 text-xs text-muted-foreground">{sharedAnswer.reason}</p>
             ) : null}
             {several ? (
               <dl className="mt-2 space-y-1.5 text-xs">
@@ -808,7 +810,9 @@ function PlatformIcon(props: {
                             : undefined;
                         return (
                           <dd key={environment.environmentId}>
-                            <span className="block truncate">{environment.label}</span>
+                            <span dir="auto" className="block truncate">
+                              {environment.label}
+                            </span>
                             {reason ? (
                               <span className="block text-muted-foreground">{reason}</span>
                             ) : null}
@@ -838,9 +842,9 @@ function PlatformIcon(props: {
             })}
           </dl>
         ) : !available ? (
-          <PopoverDescription>
+          <p className="mt-1 text-xs text-muted-foreground">
             {availability(props.known[0]!)?.reason ?? gt`Not set up on this machine.`}
-          </PopoverDescription>
+          </p>
         ) : null}
       </PopoverPopup>
     </Popover>
@@ -857,12 +861,12 @@ function DeviceSourceRow(props: { row: SourceRow }) {
   const problems = issues.filter((environment) => environment.status.tone !== "pending");
   const pending = issues.find((environment) => environment.status.tone === "pending");
   return (
-    <div className="flex items-center gap-3 border-t border-border px-3 py-3 first:border-t-0 sm:px-4">
+    <div className="flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4">
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <p className="truncate text-sm font-medium">{row.title}</p>
           {row.kind ? (
-            <span className="shrink-0 rounded-sm border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
+            <span className="shrink-0 rounded border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
               {row.kind}
             </span>
           ) : null}

@@ -83,6 +83,11 @@ const operationOf = (
   if (method === "POST" && path === "/api/session") return { type: "session.create", input: body };
   if (method === "GET" && path === "/api/session/active") return { type: "session.active" };
   if (method === "GET" && path === "/api/command") return { type: "command.list", input: query };
+  if (method === "GET" && path === "/api/mcp") return { type: "mcp.list", input: query };
+  const connectMcp = /^\/api\/experimental\/mcp\/([^/]+)\/connect$/.exec(path);
+  if (method === "POST" && connectMcp !== null) {
+    return { type: "mcp.connect", input: { server: connectMcp[1], ...query } };
+  }
   const mcp = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
   if (mcp !== null && method === "PUT") {
     return { type: "mcp.add", input: { server: mcp[1], ...query, ...(body as object) } };
@@ -156,33 +161,8 @@ const operationOf = (
   return { type: `${method} ${path}`, input: { ...query, body } };
 };
 
-/** OpenCode keeps a prompt's client-sent ID, but recordings hold the IDs their recorder was given. */
-const promptIds = (entries: ReadonlyArray<ProviderReplayEntry>) => {
-  const recorded = entries.flatMap((entry) => {
-    if (entry.type !== "emit_inbound" || entry.label !== "session.prompt.response") return [];
-    const { data } = entry.frame as {
-      readonly data?: { readonly data?: { readonly id?: string } };
-    };
-    return [data?.data?.id];
-  });
-  const sent = new Map<string, string>();
-  return {
-    onPrompt: (input: unknown) => {
-      const id = recorded.shift();
-      const own = (input as { readonly id?: string } | undefined)?.id;
-      if (id !== undefined && own !== undefined) sent.set(id, own);
-    },
-    encode: (value: unknown) => {
-      let text = encodeJson(value);
-      for (const [id, own] of sent) text = text.replaceAll(encodeJson(id), encodeJson(own));
-      return text;
-    },
-  };
-};
-
 const replayHttpClient = (
   controller: OpenCodeReplayController,
-  ids: ReturnType<typeof promptIds>,
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
   beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
@@ -205,12 +185,13 @@ const replayHttpClient = (
           raw === undefined ? undefined : decodeJson(raw),
         );
         // HTTP streams and requests use separate connections; deliver prior recorded inbound data before matching requests.
-        if (operation.type !== "event.subscribe") await controller.untilInboundDelivered();
         if (operation.type === "session.prompt") {
-          ids.onPrompt(operation.input);
+          await controller.untilInboundDelivered();
           onPrompt?.(operation.input);
         }
-        await controller.expectOutbound(operation);
+        await controller.expectOutbound(operation, {
+          waitForInbound: operation.type !== "event.subscribe",
+        });
         if (operation.type === "event.subscribe") {
           controller.exited = false;
           const encoder = new TextEncoder();
@@ -220,7 +201,7 @@ const replayHttpClient = (
             async pull(stream) {
               const next = await frames.next();
               if (next.done === true) stream.close();
-              else stream.enqueue(encoder.encode(`data: ${ids.encode(next.value)}\n\n`));
+              else stream.enqueue(encoder.encode(`data: ${encodeJson(next.value)}\n\n`));
             },
           });
           return new Response(body, { headers: { "content-type": "text/event-stream" } });
@@ -234,14 +215,14 @@ const replayHttpClient = (
         }
         if (body === "<hang>") return new Promise<Response>(() => {});
         if (typeof body === "object" && body !== null && "status" in body && "body" in body) {
-          return new Response(ids.encode(body.body), {
+          return new Response(encodeJson(body.body), {
             status: Number(body.status),
             headers: { "content-type": "application/json" },
           });
         }
         return body === null
           ? new Response(null, { status: 204 })
-          : new Response(ids.encode(body), { headers: { "content-type": "application/json" } });
+          : new Response(encodeJson(body), { headers: { "content-type": "application/json" } });
       },
       catch: (cause) =>
         new HttpClientError.HttpClientError({
@@ -277,7 +258,6 @@ export const replayServer = (
         HttpClient.HttpClient,
         replayHttpClient(
           controller,
-          promptIds(transcript.entries),
           options?.replayGate,
           options?.onPrompt,
           options?.beforeResponse,
@@ -308,6 +288,7 @@ export const replayServer = (
             ),
       forget: Effect.void,
       closeIdle: Effect.void,
+      isRunning: Effect.succeed(true),
       connections: Stream.never,
     });
   });

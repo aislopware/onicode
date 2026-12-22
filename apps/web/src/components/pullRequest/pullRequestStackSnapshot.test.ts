@@ -1,7 +1,8 @@
 import type { ThreadPullRequestLink } from "@onicode/contracts";
 import { ProjectId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { savedPullRequestStack, pullRequestStackView } from "./pullRequestStackSnapshot";
+import { savedPullRequestStack } from "@onicode/client-runtime/pull-request-stack";
+import { pullRequestStackView } from "./pullRequestStackSnapshot";
 
 const reference = {
   projectId: ProjectId.make("project"),

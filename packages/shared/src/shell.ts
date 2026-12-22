@@ -14,7 +14,6 @@ import * as Path from "effect/Path";
 
 import type { ShellEnvironmentPatch } from "@onicode/contracts";
 import * as HostProcess from "./HostProcess.ts";
-import { windowsSystem32Path } from "./windowsSystem.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
 const SHELL_ENV_NAME_PATTERN = /^[A-Z0-9_]+$/;
@@ -83,6 +82,16 @@ function isExplicitCommandPath(command: string, platform: NodeJS.Platform): bool
   return command.includes("/") || (platform === "win32" && command.includes("\\"));
 }
 
+export async function isExecutableFileWithNode(filePath: string): Promise<boolean> {
+  try {
+    if (!(await NodeFS.promises.stat(filePath)).isFile()) return false;
+    await NodeFS.promises.access(filePath, NodeFS.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveSpawnExecutableWithNode(
   command: string,
   platform: NodeJS.Platform,
@@ -97,13 +106,10 @@ async function resolveSpawnExecutableWithNode(
     path.extname,
   );
   const isExecutable = async (candidate: string) => {
+    if (platform !== "win32") return isExecutableFileWithNode(candidate);
     try {
       if (!(await NodeFS.promises.stat(candidate)).isFile()) return false;
-      if (platform === "win32") {
-        return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
-      }
-      await NodeFS.promises.access(candidate, NodeFS.constants.X_OK);
-      return true;
+      return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
     } catch {
       return false;
     }
@@ -116,8 +122,8 @@ async function resolveSpawnExecutableWithNode(
       if (await isExecutable(candidate)) return candidate;
       if (prefix === undefined || !endsSpellingGroup(candidates, index)) continue;
       listing ??= listResolverPathDirectory(path.dirname(command), path.isAbsolute);
-      const casedNames = (await listing)?.casedNames;
-      for (const listed of listedExplicitSpellings(prefix, candidates, index, casedNames)) {
+      const listedByLower = (await listing)?.listedByLower;
+      for (const listed of listedExplicitSpellings(prefix, candidates, index, listedByLower)) {
         if (await isExecutable(listed)) return listed;
       }
     }
@@ -130,14 +136,13 @@ async function resolveSpawnExecutableWithNode(
     const emptyComponent = pathEntry === "" && pathValue !== "" && platform !== "win32";
     const normalizedPathEntry = emptyComponent ? "." : normalizePathEntry(pathEntry, platform);
     if (normalizedPathEntry.length === 0) continue;
-    const directory = probedPathDirectory(normalizedPathEntry, path.join);
     const listing =
       platform === "win32"
-        ? await listResolverPathDirectory(directory, path.isAbsolute)
+        ? await listResolverPathDirectory(normalizedPathEntry, path.isAbsolute)
         : undefined;
-    for (const candidate of candidateProbeOrder(candidates, listing?.casedNames)) {
+    for (const candidate of candidateProbeOrder(candidates, listing?.listedByLower)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
-      const candidatePath = path.join(directory, candidate);
+      const candidatePath = path.join(normalizedPathEntry, candidate);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
       // and the cwd can change while the probe waits.
       let probePath = candidatePath;
@@ -149,8 +154,8 @@ async function resolveSpawnExecutableWithNode(
         }
       }
       if (await isExecutable(probePath)) {
-        const cased = listedCandidateName(listing?.casedNames, candidate);
-        return cased === candidate ? probePath : path.join(directory, cased);
+        const cased = listedCandidateName(listing, candidate);
+        return cased === candidate ? probePath : path.join(normalizedPathEntry, cased);
       }
     }
   }
@@ -380,10 +385,11 @@ export function windowsEnvironmentValueCommand(name: string): string {
   );
 }
 
-/** Pairs with `extractWindowsEnvironmentValues`; unset or empty names are omitted. */
-export function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<string>): string {
+function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<string>): string {
   return [
     "$ErrorActionPreference = 'Stop'",
+    // Redirected PowerShell output uses the console code page, which mangles non-ASCII paths.
+    "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}",
     ...names.flatMap((name) => {
       if (!SHELL_ENV_NAME_PATTERN.test(name)) {
         throw new Error(`Unsupported environment variable name: ${name}`);
@@ -392,8 +398,7 @@ export function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<strin
       return [
         `Write-Output '${envCaptureStart(name)}'`,
         windowsEnvironmentValueCommand(name),
-        // Base64: redirected output uses the console code page, which PowerShell 5.1 can fail to switch.
-        "if ($null -ne $value -and $value.Length -gt 0) { Write-Output ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$value))) }",
+        "if ($null -ne $value -and $value.Length -gt 0) { Write-Output $value }",
         `Write-Output '${envCaptureEnd(name)}'`,
       ];
     }),
@@ -418,38 +423,19 @@ function extractEnvironmentValue(output: string, name: string): string | undefin
   return value.length > 0 ? value : undefined;
 }
 
-function collectEnvironmentValues(
-  output: string,
-  names: ReadonlyArray<string>,
-  decode: (raw: string) => string,
-): Partial<Record<string, string>> {
-  const environment: Partial<Record<string, string>> = {};
-  for (const name of names) {
-    const raw = extractEnvironmentValue(output, name);
-    const value = raw === undefined ? undefined : decode(raw);
-    if (value !== undefined && value.length > 0) {
-      environment[name] = value;
-    }
-  }
-  return environment;
-}
-
 /** Reads the values `buildEnvironmentCaptureCommand` printed; unset or empty names are omitted. */
 export function extractEnvironmentValues(
   output: string,
   names: ReadonlyArray<string>,
 ): Partial<Record<string, string>> {
-  return collectEnvironmentValues(output, names, (raw) => raw);
-}
-
-/** Reads the base64 values `buildWindowsEnvironmentCaptureCommand` printed. */
-export function extractWindowsEnvironmentValues(
-  output: string,
-  names: ReadonlyArray<string>,
-): Partial<Record<string, string>> {
-  return collectEnvironmentValues(output, names, (raw) =>
-    Buffer.from(raw.trim(), "base64").toString("utf8"),
-  );
+  const environment: Partial<Record<string, string>> = {};
+  for (const name of names) {
+    const value = extractEnvironmentValue(output, name);
+    if (value !== undefined) {
+      environment[name] = value;
+    }
+  }
+  return environment;
 }
 
 export type ShellEnvironmentReader = (
@@ -502,7 +488,7 @@ export const CommandAvailability = Context.Reference<CommandAvailabilityChecker>
 const execWindowsEnvironmentProbe = (
   file: string,
   args: ReadonlyArray<string>,
-  options: { cwd: string; encoding: "utf8"; timeout: number },
+  options: { encoding: "utf8"; timeout: number },
 ) =>
   Effect.callback<Option.Option<string>>((resume) => {
     let child: NodeChildProcess.ChildProcess;
@@ -655,17 +641,19 @@ export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentF
       "-Command",
       command,
     ];
-    // Windows looks for a bare name in the working directory before PATH.
-    const cwd = windowsSystem32Path(yield* HostProcess.Environment, "");
     for (const shell of WINDOWS_SHELL_CANDIDATES) {
       const output = yield* execFile(shell, args, {
-        cwd,
         encoding: "utf8",
         timeout: WINDOWS_SHELL_PROBE_TIMEOUT_MS,
       }).pipe(Effect.timeoutOption(WINDOWS_SHELL_PROBE_DEADLINE), Effect.map(Option.flatten));
       if (Option.isNone(output)) continue;
 
-      return extractWindowsEnvironmentValues(output.value, names);
+      const environment: Partial<Record<string, string>> = {};
+      for (const name of names) {
+        const value = extractEnvironmentValue(output.value, name);
+        if (value !== undefined) environment[name] = value;
+      }
+      return environment;
     }
 
     return {};
@@ -793,12 +781,17 @@ export const CommandResolutionCache = Context.Reference<Map<string, CommandResol
   },
 );
 
-interface PathDirectoryListing {
-  readonly modified: number | null | undefined;
+interface DirectoryNameIndex {
   /** Lowercased entry names; undefined when the directory cannot be listed. */
   readonly names: ReadonlySet<string> | undefined;
   /** Entry names as the directory spells them; undefined with `names`. */
   readonly casedNames: ReadonlySet<string> | undefined;
+  /** Lowercased entry names to exact spellings matching `LISTED_NAME_PATTERN`. */
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
+}
+
+interface PathDirectoryListing extends DirectoryNameIndex {
+  readonly modified: number | null | undefined;
   readonly reusable: boolean;
 }
 
@@ -807,10 +800,35 @@ const PATH_DIRECTORY_LISTINGS_MAX_ENTRIES = 1024;
 // without moving its mtime, so its listing serves the lookups waiting on it but is not kept.
 const PATH_DIRECTORY_SETTLE_MS = 2_000;
 const NO_DIRECTORY_NAMES: ReadonlySet<string> = new Set();
+const NO_LISTED_BY_LOWER: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
 
 // A listing only speaks for names Windows matches by ASCII case folding. It omits 8.3 aliases
 // (`~`), Windows trims a trailing dot or space, and other characters fold differently than in JS.
 const LISTED_NAME_PATTERN = /^[\w.+ ()-]*[\w+()-]$/;
+
+function buildDirectoryNameIndex(entries: ReadonlyArray<string>): {
+  readonly names: ReadonlySet<string>;
+  readonly casedNames: ReadonlySet<string>;
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>>;
+} {
+  const names = new Set<string>();
+  const casedNames = new Set<string>();
+  const listedByLower = new Map<string, string[]>();
+  for (const entry of entries) {
+    const lower = entry.toLowerCase();
+    names.add(lower);
+    casedNames.add(entry);
+    if (LISTED_NAME_PATTERN.test(entry)) {
+      const group = listedByLower.get(lower);
+      if (group === undefined) {
+        listedByLower.set(lower, [entry]);
+      } else {
+        group.push(entry);
+      }
+    }
+  }
+  return { names, casedNames, listedByLower };
+}
 
 function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: string): boolean {
   return (
@@ -820,57 +838,53 @@ function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: 
   );
 }
 
-// A bare drive `C:` names that drive's working directory, but joins a candidate at the drive root
-// (`C:\codex.cmd`), so list and probe the joined directory.
-function probedPathDirectory(entry: string, join: (...segments: Array<string>) => string): string {
-  return join(entry, ".");
-}
-
 // A case-folded probe can succeed under a spelling the directory does not hold.
-function listedCandidateName(
-  casedNames: ReadonlySet<string> | undefined,
-  candidate: string,
-): string {
-  if (!casedNames || casedNames.has(candidate) || !LISTED_NAME_PATTERN.test(candidate)) {
+function listedCandidateName(listing: DirectoryNameIndex | undefined, candidate: string): string {
+  if (
+    !listing?.casedNames ||
+    !listing.listedByLower ||
+    listing.casedNames.has(candidate) ||
+    !LISTED_NAME_PATTERN.test(candidate)
+  ) {
     return candidate;
   }
-  for (const entry of casedNames) {
-    if (LISTED_NAME_PATTERN.test(entry) && entry.toLowerCase() === candidate.toLowerCase()) {
-      return entry;
-    }
-  }
-  return candidate;
+  return listing.listedByLower.get(candidate.toLowerCase())?.[0] ?? candidate;
 }
 
 // A case-sensitive directory holds only its own spelling, such as `code.Cmd`. After the generated
 // spellings of a name, also probe the listed ones.
 function candidateProbeOrder(
   candidates: ReadonlyArray<string>,
-  casedNames: ReadonlySet<string> | undefined,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined,
 ): ReadonlyArray<string> {
-  if (!casedNames) return candidates;
-  return candidates.flatMap((candidate, index) => [
-    candidate,
-    ...listedSpellings(candidates, index, casedNames),
-  ]);
+  if (!listedByLower || listedByLower.size === 0) return candidates;
+  let result: string[] | undefined;
+  for (let index = 0; index < candidates.length; index++) {
+    const candidate = candidates[index]!;
+    const extra = listedSpellings(candidates, index, listedByLower);
+    if (extra.length > 0) {
+      result ??= candidates.slice(0, index);
+      result.push(candidate, ...extra);
+    } else if (result !== undefined) {
+      result.push(candidate);
+    }
+  }
+  return result ?? candidates;
 }
 
 // The listed spellings of a candidate the generated ones miss, once its last generated one is probed.
 function listedSpellings(
   candidates: ReadonlyArray<string>,
   index: number,
-  casedNames: ReadonlySet<string>,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>>,
 ): ReadonlyArray<string> {
   const candidate = candidates[index]!;
   const folded = candidate.toLowerCase();
   if (candidates[index + 1]?.toLowerCase() === folded) return [];
   if (!LISTED_NAME_PATTERN.test(candidate)) return [];
-  return [...casedNames].filter(
-    (entry) =>
-      LISTED_NAME_PATTERN.test(entry) &&
-      entry.toLowerCase() === folded &&
-      !candidates.includes(entry),
-  );
+  const entries = listedByLower.get(folded);
+  if (entries === undefined) return [];
+  return entries.filter((entry) => !candidates.includes(entry));
 }
 
 // An explicit Windows path's candidates share its directory, which may be case-sensitive. The
@@ -884,11 +898,11 @@ function listedExplicitSpellings(
   prefix: string,
   candidates: ReadonlyArray<string>,
   index: number,
-  casedNames: ReadonlySet<string> | undefined,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined,
 ): ReadonlyArray<string> {
-  if (!casedNames) return [];
+  if (!listedByLower || listedByLower.size === 0) return [];
   const names = candidates.map((candidate) => candidate.slice(prefix.length));
-  return listedSpellings(names, index, casedNames).map((name) => `${prefix}${name}`);
+  return listedSpellings(names, index, listedByLower).map((name) => `${prefix}${name}`);
 }
 
 function endsSpellingGroup(candidates: ReadonlyArray<string>, index: number): boolean {
@@ -925,20 +939,29 @@ const listPathDirectory = Effect.fnUntraced(function* (
       modified,
       names: NO_DIRECTORY_NAMES,
       casedNames: NO_DIRECTORY_NAMES,
+      listedByLower: NO_LISTED_BY_LOWER,
       reusable: path.isAbsolute(directory),
     };
   }
   if (modified === undefined) {
-    return { modified, names: undefined, casedNames: undefined, reusable: false };
+    return {
+      modified,
+      names: undefined,
+      casedNames: undefined,
+      listedByLower: undefined,
+      reusable: false,
+    };
   }
   const listedAtMs = yield* Clock.currentTimeMillis;
   const entries = yield* FileSystem.FileSystem.use((fileSystem) =>
     fileSystem.readDirectory(directory),
   ).pipe(Effect.orElseSucceed(() => undefined));
+  const index = entries === undefined ? undefined : buildDirectoryNameIndex(entries);
   return {
     modified,
-    names: entries && new Set(entries.map((entry) => entry.toLowerCase())),
-    casedNames: entries && new Set(entries),
+    names: index?.names,
+    casedNames: index?.casedNames,
+    listedByLower: index?.listedByLower,
     reusable:
       entries !== undefined && isReusableListing(directory, modified, listedAtMs, path.isAbsolute),
   };
@@ -960,6 +983,7 @@ export const PathDirectoryListings = Context.Reference(
 interface ResolverPathDirectoryListing {
   readonly names: ReadonlySet<string>;
   readonly casedNames: ReadonlySet<string>;
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
 const resolverPathDirectoryListings = new Map<
@@ -967,27 +991,8 @@ const resolverPathDirectoryListings = new Map<
   { readonly modified: number; readonly listing: ResolverPathDirectoryListing }
 >();
 
-const resolverPathDirectoryReads = new Map<
-  string,
-  Promise<ResolverPathDirectoryListing | undefined>
->();
-
-// The spawn resolver's counterpart of `PathDirectoryListings`, under the same rules. Concurrent
-// cold lookups share one read, so parallel startup probes do not each list every PATH directory.
-function listResolverPathDirectory(
-  directory: string,
-  isAbsolute: (path: string) => boolean,
-): Promise<ResolverPathDirectoryListing | undefined> {
-  const inFlight = resolverPathDirectoryReads.get(directory);
-  if (inFlight) return inFlight;
-  const read = readResolverPathDirectory(directory, isAbsolute).finally(() => {
-    resolverPathDirectoryReads.delete(directory);
-  });
-  resolverPathDirectoryReads.set(directory, read);
-  return read;
-}
-
-async function readResolverPathDirectory(
+// The spawn resolver's counterpart of `PathDirectoryListings`, under the same rules.
+async function listResolverPathDirectory(
   directory: string,
   isAbsolute: (path: string) => boolean,
 ): Promise<ResolverPathDirectoryListing | undefined> {
@@ -998,7 +1003,11 @@ async function readResolverPathDirectory(
     modified = stats.mtimeMs;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? { names: NO_DIRECTORY_NAMES, casedNames: NO_DIRECTORY_NAMES }
+      ? {
+          names: NO_DIRECTORY_NAMES,
+          casedNames: NO_DIRECTORY_NAMES,
+          listedByLower: NO_LISTED_BY_LOWER,
+        }
       : undefined;
   }
   const cached = resolverPathDirectoryListings.get(directory);
@@ -1010,10 +1019,7 @@ async function readResolverPathDirectory(
   let listing: ResolverPathDirectoryListing;
   try {
     const entries = await NodeFS.promises.readdir(directory);
-    listing = {
-      names: new Set(entries.map((entry) => entry.toLowerCase())),
-      casedNames: new Set(entries),
-    };
+    listing = buildDirectoryNameIndex(entries);
   } catch {
     return undefined;
   }
@@ -1146,24 +1152,23 @@ const findOnPath = Effect.fnUntraced(function* (
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
-    const directory = probedPathDirectory(pathEntry, path.join);
-    const listing = listings && (yield* currentPathListing(listings, directory));
-    for (const candidate of candidateProbeOrder(commandCandidates, listing?.casedNames)) {
+    const listing = listings && (yield* currentPathListing(listings, pathEntry));
+    for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
       const match =
         anchorsCwd && pathEntry === "."
           ? path.join(cwd, candidate)
-          : path.join(directory, candidate);
+          : path.join(pathEntry, candidate);
       if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
-        const cased = listedCandidateName(listing?.casedNames, candidate);
+        const cased = listedCandidateName(listing, candidate);
         const returned =
           cased === candidate
             ? match
             : anchorsCwd && pathEntry === "."
               ? path.join(cwd, cased)
-              : path.join(directory, cased);
+              : path.join(pathEntry, cased);
         matches.push(returned);
         if (isLast(returned)) return matches;
         break;
@@ -1192,7 +1197,7 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
 
   if (isExplicitCommandPath(command, platform)) {
     const prefix = platform === "win32" ? explicitPathPrefix(command) : undefined;
-    let casedNames: ReadonlySet<string> | undefined;
+    let listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
     let listed = false;
     for (const [index, candidate] of commandCandidates.entries()) {
       if (yield* isExecutableFile(candidate, platform, windowsPathExtensions)) {
@@ -1202,14 +1207,14 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
       if (!listed) {
         listed = true;
         const listings = yield* PathDirectoryListings;
-        casedNames = (yield* currentPathListing(listings, NodePath.win32.dirname(command)))
-          .casedNames;
+        listedByLower = (yield* currentPathListing(listings, NodePath.win32.dirname(command)))
+          .listedByLower;
       }
       for (const spelling of listedExplicitSpellings(
         prefix,
         commandCandidates,
         index,
-        casedNames,
+        listedByLower,
       )) {
         if (yield* isExecutableFile(spelling, platform, windowsPathExtensions)) return spelling;
       }

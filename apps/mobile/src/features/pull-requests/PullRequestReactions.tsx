@@ -1,13 +1,13 @@
 import { useNavigation } from "@react-navigation/native";
 import {
   applyPendingPullRequestReactions,
-  type PendingPullRequestReaction,
+  EMPTY_PENDING_REACTIONS,
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
   pullRequestReactionTooltip,
-  pullRequestReactionsSignature,
   retainPendingPullRequestReactions,
+  togglePullRequestReaction,
 } from "@onicode/client-runtime/pull-request-reactions";
 import type {
   PullRequestComment,
@@ -15,14 +15,13 @@ import type {
   PullRequestReactionContent,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -30,8 +29,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 
-const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
-  new Map();
 const PILL = "min-h-8 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-70";
 
 /** Reaction pills for any subject; `onReact` resolves false when the host refused the change. */
@@ -41,29 +38,21 @@ export function ReactionPills(props: {
   readonly onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>;
   readonly onChanged?: () => void;
 }) {
-  // Keyed by what the host last reported, so a refresh that lands the change drops the overlay.
   const gt = useGT();
   const messages = useMessages();
-  const locale = useFormattingLocale();
-  const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
-  const signature = pullRequestReactionsSignature(props.reactions);
-  let values = pending.values;
-  if (pending.signature !== signature && values.size > 0) {
-    values = retainPendingPullRequestReactions(props.reactions, values);
-    setPending({ signature, values });
-  }
+  const locale = useLocale();
+  const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
+  const values = retainPendingPullRequestReactions(props.reactions, pending);
+  if (values.size !== pending.size) setPending(values);
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const entry: PendingPullRequestReaction = { reacted };
-    setPending({ signature, values: new Map([...values, [content, entry]]) });
-    const saved = await props.onReact(content, reacted);
-    setPending((current) => {
-      if (current.values.get(content) !== entry) return current;
-      const next = new Map(current.values);
-      if (saved) next.set(content, { ...entry, saved });
-      else next.delete(content);
-      return { signature: current.signature, values: next };
-    });
+    const saved = await togglePullRequestReaction(
+      content,
+      reacted,
+      props.reactions,
+      props.onReact,
+      setPending,
+    );
     if (!saved) {
       Dialog.alert(gt`Couldn't save the reaction`, gt`Try again in a moment.`);
       return;

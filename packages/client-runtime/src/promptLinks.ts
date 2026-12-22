@@ -11,7 +11,6 @@ import {
 } from "@onicode/contracts";
 import { canonicalRepositoryPath } from "@onicode/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@onicode/shared/model";
-import { isProviderPickerReady } from "./providerPickerReadiness.ts";
 import type { AsyncResult } from "effect/reactivity";
 import type {
   NewThreadLink,
@@ -138,7 +137,7 @@ const repositoryKey = (key: string) =>
   sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
 
 /**
- * The repository's open projects, in the order given. Callers pass projects most recently active
+ * The repository's projects in the order given. Callers pass projects most recently active
  * first and open the first, so the user lands where they last worked.
  */
 export function findPromptLinkProjects<
@@ -154,22 +153,6 @@ export function findPromptLinkProjects<
       project.archivedAt == null &&
       project.repositoryIdentity != null &&
       keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
-  );
-}
-
-/**
- * A project its server has not looked up yet may still be the repository, so "you don't have it"
- * waits, with no time limit: the server always sends the lookup's end. Pass only projects of live
- * environments: an offline one never finishes its lookup.
- */
-export function hasPendingPromptLinkProject(
-  projects: ReadonlyArray<{
-    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
-    readonly repositoryIdentityPending?: boolean | undefined;
-  }>,
-): boolean {
-  return projects.some(
-    (project) => project.repositoryIdentity == null && project.repositoryIdentityPending === true,
   );
 }
 
@@ -230,23 +213,9 @@ const PROVIDER_ALIASES: Record<string, string> = { claude: "claudeagent" };
  */
 export function resolvePromptLinkModelSelection(
   providers: ReadonlyArray<
-    Pick<
-      ServerProvider,
-      | "instanceId"
-      | "driver"
-      | "enabled"
-      | "availability"
-      | "status"
-      | "installed"
-      | "auth"
-      | "subProviders"
-      | "modelsRetained"
-    > & {
+    Pick<ServerProvider, "instanceId" | "driver" | "enabled" | "availability" | "status"> & {
       readonly models: ReadonlyArray<
-        SelectableModelOption & {
-          readonly isDefault?: boolean | undefined;
-          readonly subProvider?: string | undefined;
-        }
+        SelectableModelOption & { readonly isDefault?: boolean | undefined }
       >;
     }
   >,
@@ -261,20 +230,9 @@ export function resolvePromptLinkModelSelection(
   );
   const candidates = [
     ...usable.filter((provider) => provider.status === "ready"),
-    // The pickers offer neither a signed-out warning instance nor its models.
-    ...usable.filter(
-      (provider) => provider.status === "warning" && isProviderPickerReady(provider),
-    ),
-    // Last, instances whose check failed but whose models the pickers still offer.
-    ...usable.filter(
-      (provider) =>
-        provider.status !== "ready" &&
-        provider.status !== "warning" &&
-        isProviderPickerReady(provider),
-    ),
+    ...usable.filter((provider) => provider.status === "warning"),
   ];
-  // An instance that lists no models has none to fall back to; a later one may.
-  const fallback = candidates.find((candidate) => candidate.models.length > 0);
+  const fallback = candidates[0];
   if (fallback === undefined) return null;
   if (request.model !== null) {
     for (const candidate of candidates) {

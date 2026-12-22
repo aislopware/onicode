@@ -1,4 +1,3 @@
-import { formatDecimal } from "@onicode/client-runtime/byteSize";
 import { useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
@@ -19,7 +18,10 @@ export function DatabaseStorageNotice({
   readonly targets: readonly SettingsTarget[];
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const gib = new Intl.NumberFormat(useFormattingLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const recommendations = useAtomValue(
     serverEnvironment.databaseCompactionRecommendations(
       JSON.stringify(targets.map((target) => target.environmentId)),
@@ -45,7 +47,7 @@ export function DatabaseStorageNotice({
           icon="doc.on.doc"
           label={targets.find((target) => target.environmentId === environmentId)?.label ?? ""}
           description={status.compactCommand}
-          detail={gt`${{ size: formatDecimal(status.reclaimableBytes / 1024 ** 3, locale, 1) }} GiB`}
+          detail={gt`${{ size: gib.format(status.reclaimableBytes / 1024 ** 3) }} GiB`}
           onPress={() => copyTextWithHaptic(status.compactCommand, { target: "command" })}
         />
       ))}

@@ -10,8 +10,6 @@ interface FilePreviewMetadata {
   readonly sourceIdentifier?: string;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
-  /** The viewer offers Draw for this image when its modal takes `onDraw`. */
-  readonly drawable?: boolean;
 }
 
 export type FilePreviewItem = FilePreviewMetadata &
@@ -46,13 +44,10 @@ export interface FilePreviewImages {
 export type ResolvedFilePreviewSource = ResolvedFilePreviewDocument | FilePreviewImages;
 
 export interface FilePreviewModalProps {
-  /** A new object for the item whose viewer just closed opens it again, so keep it across renders. */
   readonly source: FilePreviewSource | null;
   readonly onRequestClose: () => void;
   readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: AttachPreviewFile | undefined;
-  /** Draw on a `drawable` image. The viewer has closed, in place of calling `onRequestClose`. */
-  readonly onDraw?: (item: FilePreviewItem) => void;
 }
 
 /** A platform's viewer for one presentation, once FilePreviewSession has resolved it. */
@@ -63,6 +58,4 @@ export interface FilePreviewViewerProps {
   readonly onAttachFile?: AttachPreviewFile | undefined;
   /** Called once the viewer hands its file to a native presentation, with a check for its close. */
   readonly onPresent?: (isFinished: () => boolean) => void;
-  /** Draws on the image at this index of `source.images`, in place of calling `onRequestClose`. */
-  readonly onDraw?: (index: number) => void;
 }

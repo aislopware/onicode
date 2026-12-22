@@ -1,18 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentPresentation } from "@onicode/client-runtime/connection";
+import type {
+  EnvironmentConnectionPresentation,
+  EnvironmentPresentation,
+} from "@onicode/client-runtime/connection";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
-  createHostPressuresAtom,
 } from "@onicode/client-runtime/state/presentation";
-import type { EnvironmentId, ServerConfig } from "@onicode/contracts";
-import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools";
+import type { EnvironmentId, HostPressure, ServerConfig } from "@onicode/contracts";
+import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";
-import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import {
+  environmentServerConfigsAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "./server";
 import { expectsPrimaryEnvironment } from "./shell";
 
 const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -33,7 +39,7 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
 
 export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
   const presentations = get(environmentPresentations.presentationsAtom);
-  return [...get(environmentPresentations.providersByEnvironmentAtom)].flatMap(
+  return [...get(providersByEnvironmentIgnoringCheckedAtAtom)].flatMap(
     ([environmentId, providers]) => {
       const environment = presentations.get(environmentId);
       if (environment?.connection.phase !== "connected") return [];
@@ -43,12 +49,7 @@ export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
         !provider.enabled
           ? []
           : (provider.mcpStartupFailures ?? [])
-              .filter(
-                ({ name, definedBy, projectId }) =>
-                  definedBy !== "agent" ||
-                  (!isAgentMcpServerOff(settings, name) &&
-                    !isOniMcpServer(settings, name, projectId)),
-              )
+              .filter(({ name }) => !isAgentMcpServerOff(settings, name))
               .map((failure) => ({
                 ...failure,
                 instanceId: provider.instanceId,
@@ -62,15 +63,19 @@ export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("web-mcp-startup-failures"));
 
 export const hasMcpFailuresAtom = Atom.make((get) => get(mcpFailuresByEnvironmentAtom).length > 0);
+
+// Host telemetry replaces the config on every sample. Only pressure widgets read the samples.
+export const environmentHostPressureAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, HostPressure>();
+  for (const [environmentId, config] of get(environmentServerConfigsAtom)) {
+    if (config.hostPressure !== undefined) next.set(environmentId, config.hostPressure);
+  }
+  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
+  return previous !== null && shallow(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-environment-host-pressure"));
+
 export const environmentSummaries = createEnvironmentSummaryAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  presentationAtom: environmentPresentations.presentationAtom,
-});
-
-// Host pressure sampling replaces the raw config on every tick; presentationConfigAtom strips it
-// while hostPressuresAtom reads environmentServerConfigsAtom directly for pressure widgets.
-export const hostPressuresAtom = createHostPressuresAtom({
-  serverConfigsAtom: environmentServerConfigsAtom,
   presentationAtom: environmentPresentations.presentationAtom,
 });
 
@@ -98,13 +103,29 @@ export const environmentUnreachableAtom = Atom.family((environmentId: Environmen
   }),
 );
 
+const EMPTY_ENVIRONMENT_CONNECTION_ATOM = Atom.make<EnvironmentConnectionPresentation | null>(
+  null,
+).pipe(Atom.withLabel("web-environment-connection:empty"));
+
 export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
-  // Select the flag: rows call this, and the catalog changes whenever any environment does.
-  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const presentation = useAtomValue(
     environmentId === null
       ? EMPTY_ENVIRONMENT_PRESENTATION_ATOM
       : environmentPresentations.presentationAtom(environmentId),
   );
-  return { isReady, presentation };
+  return {
+    isReady: catalog.isReady,
+    presentation,
+  };
+}
+
+export function useEnvironmentConnection(environmentId: EnvironmentId | null) {
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const connection = useAtomValue(
+    environmentId === null
+      ? EMPTY_ENVIRONMENT_CONNECTION_ATOM
+      : environmentPresentations.connectionAtom(environmentId),
+  );
+  return { isReady, connection };
 }

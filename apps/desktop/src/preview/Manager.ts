@@ -11,7 +11,6 @@ import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceState,
-  DesktopPreviewAuthRequest,
   DesktopPreviewColorScheme,
   DesktopPreviewFavicon,
   DesktopPreviewFindResultEvent,
@@ -25,16 +24,11 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewScreenshotArtifact,
   DesktopPreviewTabDefaults,
-  KeyboardLayoutLetters,
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import {
-  matchesKeybindingShortcut,
-  resolveEventKeys,
-  shortcutKeyMatchRank,
-} from "@onicode/shared/keybindings";
+import { matchesKeybindingShortcut, resolveEventKeys } from "@onicode/shared/keybindings";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
 import {
   BrowserWindow,
@@ -105,6 +99,7 @@ import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
+import pictureInPictureHtml from "./pictureInPicture.html?raw";
 
 export type PreviewNavStatus =
   | { kind: "Idle" }
@@ -179,34 +174,7 @@ const DEFAULT_ANNOTATION_THEME: DesktopPreviewAnnotationTheme = {
   fontMono: "ui-monospace, monospace",
 };
 
-const buildPreviewPictureInPictureDataUrl = (): string => {
-  const html = `<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8">
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
-    >
-    <meta name="color-scheme" content="dark">
-    <style>
-      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #111; }
-      body { display: grid; place-items: center; }
-      img { width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
-    </style>
-  </head>
-  <body>
-    <img id="preview-frame" alt="Live browser preview">
-    <script>
-      const frame = document.getElementById("preview-frame");
-      window.previewPictureInPicture.onFrame((next) => {
-        frame.src = "data:image/jpeg;base64," + next.data;
-      });
-    </script>
-  </body>
-</html>`;
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
-};
+const pictureInPictureDataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(pictureInPictureHtml)}`;
 
 const fitPictureInPictureContentSize = (
   current: ReadonlyArray<number>,
@@ -473,21 +441,6 @@ type OpenLinkListener = (event: DesktopPreviewOpenLinkEvent) => Effect.Effect<vo
 
 type FindResultListener = (event: DesktopPreviewFindResultEvent) => Effect.Effect<void>;
 
-type AuthRequestsListener = (
-  requests: ReadonlyArray<DesktopPreviewAuthRequest>,
-) => Effect.Effect<void>;
-
-interface PendingAuth {
-  readonly request: DesktopPreviewAuthRequest;
-  readonly webContentsId: number;
-  readonly answer: (username?: string, password?: string) => void;
-}
-
-interface AuthCredentials {
-  readonly username: string;
-  readonly password: string;
-}
-
 const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["command"]> = new Set([
   "preview.find",
   "preview.zoomIn",
@@ -585,6 +538,13 @@ const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   );
 };
 
+// The app menu's Settings accelerator ("CmdOrCtrl+,") stays live from a focused page on every layout.
+const isPreviewSettingsShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
+  (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
+  !input.shift &&
+  !input.alt &&
+  input.key === ",";
+
 const isPreviewInputSignal = (value: unknown): value is PreviewInputSignal => {
   if (typeof value !== "object" || value === null || !("kind" in value)) return false;
   if (value.kind === "pointer") {
@@ -662,7 +622,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
 
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
-  let forwardedKeyboardLayout: ReadonlyMap<string, string> | undefined;
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
   const annotationSendEnabled = new Map<string, boolean>();
   const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
@@ -672,10 +631,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const pointerEventListenersRef = yield* Ref.make<ReadonlySet<PointerEventListener>>(new Set());
   const openLinkListenersRef = yield* Ref.make<ReadonlySet<OpenLinkListener>>(new Set());
   const findResultListenersRef = yield* Ref.make<ReadonlySet<FindResultListener>>(new Set());
-  const authRequestsListenersRef = yield* Ref.make<ReadonlySet<AuthRequestsListener>>(new Set());
-  // Electron calls login handlers on the main thread, so a plain map needs no lock.
-  const pendingAuth = new Map<string, PendingAuth>();
-  let nextAuthRequestId = 0;
   const recordingInputListenersRef = yield* Ref.make<ReadonlySet<RecordingInputListener>>(
     new Set(),
   );
@@ -945,13 +900,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
 
   const deliverEvent = (
-    eventKind:
-      | "state-change"
-      | "recording-input"
-      | "pointer-event"
-      | "open-link"
-      | "find-result"
-      | "auth-requests",
+    eventKind: "state-change" | "recording-input" | "pointer-event" | "open-link" | "find-result",
     tabId: string,
     delivery: () => Effect.Effect<void>,
   ) =>
@@ -966,60 +915,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-
-  const listAuthRequests = Effect.sync(() =>
-    Array.from(pendingAuth.values(), ({ request }) => request),
-  );
-  const publishAuthRequests = Effect.fn("PreviewManager.publishAuthRequests")(function* (
-    tabId: string,
-  ) {
-    const requests = yield* listAuthRequests;
-    const listeners = yield* Ref.get(authRequestsListenersRef);
-    yield* Effect.forEach(
-      listeners,
-      (listener) => deliverEvent("auth-requests", tabId, () => listener(requests)),
-      { discard: true },
-    );
-  });
-  /** Answers every pending challenge that matches; null cancels. */
-  const settleAuth = (
-    matches: (pending: PendingAuth) => boolean,
-    credentials: AuthCredentials | null,
-  ): boolean => {
-    let settled = false;
-    for (const [requestId, pending] of pendingAuth) {
-      if (!matches(pending)) continue;
-      pendingAuth.delete(requestId);
-      settled = true;
-      try {
-        if (credentials === null) pending.answer();
-        else pending.answer(credentials.username, credentials.password);
-      } catch (cause) {
-        runFork(
-          Effect.logWarning("Could not answer a preview HTTP auth challenge.", {
-            requestId,
-            cause,
-          }),
-        );
-      }
-    }
-    return settled;
-  };
-  const resolveAuthRequest = Effect.fn("PreviewManager.resolveAuthRequest")(function* (
-    requestId: string,
-    credentials: AuthCredentials | null,
-  ) {
-    const pending = pendingAuth.get(requestId);
-    if (pending === undefined) return;
-    const { tabId, origin, realm } = pending.request;
-    // As in Chrome, one answer serves every challenge of the tab for the same realm.
-    settleAuth(
-      ({ request }) =>
-        request.tabId === tabId && request.origin === origin && request.realm === realm,
-      credentials,
-    );
-    yield* publishAuthRequests(tabId);
-  });
 
   const emit = Effect.fn("PreviewManager.emit")(function* (tabId: string, state: PreviewTabState) {
     const listeners = yield* Ref.get(listenersRef);
@@ -1337,6 +1232,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
   });
 
+  // A new tab's webview starts on about:blank; going back there shows a blank page under the old URL.
+  const canGoBack = (wc: Electron.WebContents) => {
+    const history = wc.navigationHistory;
+    return (
+      history.canGoBack() &&
+      !(history.getActiveIndex() === 1 && history.getEntryAtIndex(0)?.url === "about:blank")
+    );
+  };
+
   const computeNavStatus = (wc: Electron.WebContents): PreviewNavStatus => {
     const url = wc.getURL();
     const title = wc.getTitle();
@@ -1372,7 +1276,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     ) {
       if (wc.isDestroyed()) return;
       const computedNavStatus = computeNavStatus(wc);
-      const canGoBack = wc.navigationHistory.canGoBack();
+      const canGoBackNow = canGoBack(wc);
       const canGoForward = wc.navigationHistory.canGoForward();
       const updatedAt = yield* currentIso;
       const next = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
@@ -1396,7 +1300,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const state: PreviewTabState = {
           ...(clearFavicon ? currentWithoutFavicon : current),
           navStatus,
-          canGoBack,
+          canGoBack: canGoBackNow,
           canGoForward,
           // Guest zoom inherits app zoom; mirroring it would overwrite the tab's own setting.
           updatedAt,
@@ -1428,27 +1332,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
         }),
       );
-    /** Detaches each open popup's listeners, by its webContents id. */
-    const popups = new Map<number, () => void>();
-    const dropAuthRequests = (contentsId?: number) =>
-      settleAuth(
-        ({ webContentsId }) =>
-          contentsId === undefined
-            ? webContentsId === wc.id || popups.has(webContentsId)
-            : webContentsId === contentsId,
-        null,
-      )
-        ? publishAuthRequests(tabId)
-        : Effect.void;
     const navigationStarted = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
       if (event.isMainFrame) leavingGuests.delete(wc.id);
-      if (event.isMainFrame && !event.isSameDocument) {
-        cancelFaviconCapture();
-        // A challenge never follows its own navigation's start, so a pending one is abandoned.
-        runFork(dropAuthRequests(wc.id));
-      }
+      if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
     };
     // Electron drops a blocked unload unless this prevents the default before it returns, so the
     // box is synchronous. Only for this window's own toolbar: a viewer or agent is asked by the server.
@@ -1478,32 +1366,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
       if (leave) event.preventDefault();
     };
-    // A popup's challenges are shown on the tab that opened it.
-    const loginFor =
-      (contents: Electron.WebContents) =>
-      (
-        event: Electron.Event,
-        details: Electron.AuthenticationResponseDetails,
-        authInfo: Electron.AuthInfo,
-        callback: (username?: string, password?: string) => void,
-      ) => {
-        // Proxy challenges stay with LoopbackTunnel and Electron's default.
-        if (authInfo.isProxy) return;
-        event.preventDefault();
-        const requestId = `preview-auth-${nextAuthRequestId++}`;
-        pendingAuth.set(requestId, {
-          request: {
-            requestId,
-            tabId,
-            origin: safeHttpOrigin(details.url) ?? `${authInfo.host}:${authInfo.port}`,
-            realm: authInfo.realm,
-          },
-          webContentsId: contents.id,
-          answer: callback,
-        });
-        runFork(publishAuthRequests(tabId));
-      };
-    const login = loginFor(wc);
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
     ) => runFork(syncTabAudible(tabId, wc, event.audible));
@@ -1766,7 +1628,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       runFork(
         attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () => {
           const history = wc.navigationHistory;
-          if (!(button === "back" ? history.canGoBack() : history.canGoForward())) return;
+          if (!(button === "back" ? canGoBack(wc) : history.canGoForward())) return;
           leavingGuests.add(wc.id);
           if (button === "back") history.goBack();
           else history.goForward();
@@ -1779,32 +1641,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const syncMenuShortcuts = (contents: Electron.WebContents, input: Electron.Input): void => {
       if (input.type !== "keyDown") return;
       contents.setIgnoreMenuShortcuts(
-        !isPreviewEditingShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
+        !(
+          isPreviewEditingShortcut(input, hostPlatform) ||
+          isPreviewSettingsShortcut(input, hostPlatform)
+        ) || !holdsKeyboardFocus(contents),
       );
     };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
     const windowCreated = (window: Electron.BrowserWindow): void => {
-      const popup = window.webContents;
-      const popupId = popup.id;
-      const popupLogin = loginFor(popup);
-      const popupNavigationStarted = (
-        event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
-      ) => {
-        if (event.isMainFrame && !event.isSameDocument) runFork(dropAuthRequests(popupId));
-      };
-      const popupDestroyed = () => {
-        popups.delete(popupId);
-        runFork(dropAuthRequests(popupId));
-      };
-      popup.on("login", popupLogin);
-      popup.on("did-start-navigation", popupNavigationStarted);
-      popup.once("destroyed", popupDestroyed);
-      // A popup can outlive its opener; it stops asking on the closed tab's behalf.
-      popups.set(popupId, () => {
-        popup.off("login", popupLogin);
-        popup.off("did-start-navigation", popupNavigationStarted);
-        popup.off("destroyed", popupDestroyed);
-      });
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("before-input-event", (_event, input) => {
@@ -1814,38 +1658,22 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const matchForwardedShortcut = (
       keys: Parameters<typeof matchesKeybindingShortcut>[0],
       allowDottedIFallback: boolean,
-    ): PreviewForwardedShortcut | undefined => {
-      if (
+    ) =>
+      !(
         hostPlatform !== "darwin" &&
         keys.ctrlKey &&
         keys.altKey &&
         /^(?:[^a-zA-Z0-9]|Dead)$/u.test(keys.key)
-      ) {
-        return undefined;
-      }
-      const platform = hostPlatform === "darwin" ? "MacIntel" : hostPlatform;
-      let best: PreviewForwardedShortcut | undefined;
-      let bestRank = -1;
-      for (const candidate of forwardedShortcuts) {
-        if (
-          !matchesKeybindingShortcut(
-            keys,
-            candidate.shortcut,
-            platform,
-            forwardedKeyboardLayout,
-            allowDottedIFallback,
-          )
-        ) {
-          continue;
-        }
-        const rank = shortcutKeyMatchRank(keys, candidate.shortcut.key);
-        if (rank > bestRank) {
-          best = candidate;
-          bestRank = rank;
-        }
-      }
-      return best;
-    };
+      ) &&
+      forwardedShortcuts.find(({ shortcut }) =>
+        matchesKeybindingShortcut(
+          keys,
+          shortcut,
+          hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
+          undefined,
+          allowDottedIFallback,
+        ),
+      );
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
@@ -1927,7 +1755,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.off("did-fail-load", failed as never);
         wc.off("audio-state-changed", audioStateChanged);
         wc.off("found-in-page", foundInPage as never);
-        wc.off("login", login);
         wc.off("did-create-window", windowCreated);
         wc.off("before-input-event", beforeInput);
         wc.off("before-mouse-event", beforeMouse);
@@ -1936,20 +1763,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.off(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys();
       }).pipe(Effect.ignore),
-    );
-    yield* Scope.addFinalizer(
-      scope,
-      Effect.gen(function* () {
-        const dropped = dropAuthRequests();
-        for (const [popupId, detach] of popups) {
-          yield* attempt(
-            { operation: "detachPopupListeners", tabId, webContentsId: popupId },
-            detach,
-          ).pipe(Effect.ignore);
-        }
-        popups.clear();
-        yield* dropped;
-      }),
     );
     const install = Effect.fn("PreviewManager.installWebContentsListeners")(function* () {
       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
@@ -1966,7 +1779,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.on("did-fail-load", failed as never);
         wc.on("audio-state-changed", audioStateChanged);
         wc.on("found-in-page", foundInPage as never);
-        wc.on("login", login);
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
@@ -2284,7 +2096,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               : pendingUrl === null
                 ? computeNavStatus(wc)
                 : current.navStatus,
-          canGoBack: wc.navigationHistory.canGoBack(),
+          canGoBack: canGoBack(wc),
           canGoForward: wc.navigationHistory.canGoForward(),
           audible: attachedAudible,
           updatedAt: registeredAt,
@@ -2541,7 +2353,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const goBack = (tabId: string) =>
     leavePage("goBack", tabId, (wc) => {
-      if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      if (canGoBack(wc)) wc.navigationHistory.goBack();
       else leavingGuests.delete(wc.id);
     });
   const goForward = (tabId: string) =>
@@ -3610,7 +3422,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           tabId,
           webContentsId: pictureInPictureSession.webContentsId,
         },
-        () => pictureInPictureSession.window.loadURL(buildPreviewPictureInPictureDataUrl()),
+        () => pictureInPictureSession.window.loadURL(pictureInPictureDataUrl),
       );
       const currentWebContents = yield* requireWebContents(tabId);
       if (
@@ -4096,7 +3908,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         Ref.set(pointerEventListenersRef, new Set()),
         Ref.set(openLinkListenersRef, new Set()),
         Ref.set(findResultListenersRef, new Set()),
-        Ref.set(authRequestsListenersRef, new Set()),
         Ref.set(recordingInputListenersRef, new Set()),
       ],
       { discard: true },
@@ -4138,13 +3949,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setCaptureDrawn,
     setColorScheme,
     setMainWindow,
-    setForwardedShortcuts: (
-      shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
-      keyboardLayout?: KeyboardLayoutLetters,
-    ) =>
+    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
       Effect.sync(() => {
         forwardedShortcuts = shortcuts;
-        forwardedKeyboardLayout = keyboardLayout && new Map(Object.entries(keyboardLayout));
       }),
     startRecording,
     closePictureInPicture,
@@ -4155,10 +3962,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     subscribeOpenLinks: (listener: OpenLinkListener) => subscribe(openLinkListenersRef, listener),
     subscribeFindResults: (listener: FindResultListener) =>
       subscribe(findResultListenersRef, listener),
-    subscribeAuthRequests: (listener: AuthRequestsListener) =>
-      subscribe(authRequestsListenersRef, listener),
-    listAuthRequests,
-    resolveAuthRequest,
     subscribeRecordingInputs: (listener: RecordingInputListener) =>
       subscribe(recordingInputListenersRef, listener),
     subscribeStateChanges: (listener: Listener) => subscribe(listenersRef, listener),
@@ -4334,7 +4137,6 @@ export class PreviewManager extends Context.Service<
     readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
-      keyboardLayout?: KeyboardLayoutLetters,
     ) => Effect.Effect<void>;
     readonly getBrowserSession: (
       scope?: string,
@@ -4440,15 +4242,6 @@ export class PreviewManager extends Context.Service<
     readonly subscribeFindResults: (
       listener: FindResultListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    /** Every pending HTTP auth challenge, on each change. */
-    readonly subscribeAuthRequests: (
-      listener: AuthRequestsListener,
-    ) => Effect.Effect<void, never, Scope.Scope>;
-    readonly listAuthRequests: Effect.Effect<ReadonlyArray<DesktopPreviewAuthRequest>>;
-    readonly resolveAuthRequest: (
-      requestId: string,
-      credentials: AuthCredentials | null,
-    ) => Effect.Effect<void>;
     readonly subscribeRecordingInputs: (
       listener: RecordingInputListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
@@ -4602,9 +4395,6 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     subscribePointerEvents: operations.subscribePointerEvents,
     subscribeOpenLinks: operations.subscribeOpenLinks,
     subscribeFindResults: operations.subscribeFindResults,
-    subscribeAuthRequests: operations.subscribeAuthRequests,
-    listAuthRequests: operations.listAuthRequests,
-    resolveAuthRequest: operations.resolveAuthRequest,
     subscribeRecordingInputs: operations.subscribeRecordingInputs,
   });
 }).pipe(Effect.withSpan("PreviewManager.make"));

@@ -1,3 +1,4 @@
+import { getMessages, msg, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
@@ -9,14 +10,11 @@ import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-const NO_PANE_HINT =
-  "If Privacy & Security has no Developer Tools entry, run `spctl developer-mode enable-terminal` in Terminal first.";
-
 /**
  * Whether macOS lists Onicode under Developer Tools. Only agents this desktop app runs inherit
  * the grant, so it is offered only while the app hosts this computer's environment.
  */
-export function useDeveloperToolsAccess() {
+function useDeveloperToolsAccess() {
   const supported =
     window.desktopBridge !== undefined &&
     isMacPlatform(navigator.platform) &&
@@ -56,11 +54,16 @@ export function useDeveloperToolsAccess() {
   const openSettings = () =>
     void readLocalApi()
       ?.shell.openSystemSettings("developer-tools")
-      .catch(() => {
+      .catch(async () => {
+        const m = await getMessages();
         toastManager.add({
           type: "error",
-          title: "Could not open System Settings",
-          description: `Open Privacy & Security → Developer Tools manually. ${NO_PANE_HINT}`,
+          title: m(msg("Could not open System Settings")),
+          description: m(
+            msg(
+              "Open Privacy & Security → Developer Tools manually. If it has no Developer Tools entry, run `spctl developer-mode enable-terminal` in Terminal first.",
+            ),
+          ),
         });
       });
 
@@ -68,6 +71,7 @@ export function useDeveloperToolsAccess() {
 }
 
 export function DeveloperToolsSettingsRow() {
+  const gt = useGT();
   const setting = useSearchableSetting();
   const { granted, openSettings } = useDeveloperToolsAccess();
   if (granted === null) return null;
@@ -76,12 +80,12 @@ export function DeveloperToolsSettingsRow() {
       {...setting("developer-tools")}
       description={
         granted
-          ? "Programs that agents on this Mac build or download start without waiting for macOS security scans."
-          : `macOS scans each new program that agents build or download, which can use a lot of CPU. Add Onicode to Developer Tools to skip those scans. ${NO_PANE_HINT}`
+          ? gt`Programs that agents on this Mac build or download start without waiting for macOS security scans.`
+          : gt`macOS scans each new program that agents build or download, which can use a lot of CPU. Add Onicode to Developer Tools to skip those scans. If Privacy & Security has no Developer Tools entry, run ${{ command: "spctl developer-mode enable-terminal" }} in Terminal first.`
       }
       control={
         <Button size="sm" variant="outline" onClick={openSettings}>
-          {granted ? "Open Settings" : "Allow"}
+          {granted ? gt`Open Settings` : gt({ context: "verb, grant a macOS permission" })`Allow`}
         </Button>
       }
     />

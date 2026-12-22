@@ -1,14 +1,13 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   connectLinkedEnvironment,
-  linkedPairingOutcome,
   type LinkedThreadTarget,
 } from "@onicode/client-runtime/linked-thread";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
-import { connectPairingUrl, connectTailnet, reachesEnvironment } from "../connection/onboarding";
+import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
 import { buildPairingUrl } from "../features/connection/pairing";
 import { environmentPresentations } from "./presentation";
@@ -71,7 +70,6 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairingUrl, quiet);
-  const tailnetSignIn = useAtomCommand(connectTailnet, quiet);
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
   const connect = async () => {
     setState({ phase: "connecting" });
@@ -93,13 +91,6 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
       pair: async ({ host, pairingCode }) => {
         const result = await pair({
           pairingUrl: buildPairingUrl(host, pairingCode),
-          expectedEnvironmentId: target.environmentId,
-        });
-        return linkedPairingOutcome(result);
-      },
-      signIn: async (host) => {
-        const result = await tailnetSignIn({
-          httpBaseUrl: host,
           expectedEnvironmentId: target.environmentId,
         });
         return result._tag === "Success";

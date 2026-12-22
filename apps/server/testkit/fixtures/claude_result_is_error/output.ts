@@ -11,6 +11,7 @@ import {
   projectionFor,
 } from "../shared.ts";
 
+const AUTH_ERROR_TEXT = "Failed to authenticate. API Error: 401 Invalid authentication credentials";
 const AUTH_FAILURE_TEXT =
   "Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run `claude auth login` on this environment's machine, then start a new thread. For API-key authentication, check this instance's configured credentials.";
 
@@ -51,11 +52,10 @@ export function assertClaudeResultIsErrorOutput(
   assert.equal(errorItem.failure.code, "api_error_401");
   assert.equal(errorItem.failure.class, "provider_error");
 
-  // Synthetic CLI API error frames are surfaced via the error item above, not as assistant progress.
   const run1AssistantTexts = projection.turnItems.flatMap((item) =>
     item.runId === failedRun?.id && item.type === "assistant_message" ? [item.text] : [],
   );
-  assert.deepEqual(run1AssistantTexts, []);
+  assert.deepEqual(run1AssistantTexts, [AUTH_ERROR_TEXT]);
 
   const recoveredRun = projection.runs.find((run) => run.ordinal === 2);
   assert.isDefined(recoveredRun);

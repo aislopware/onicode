@@ -1,6 +1,6 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import type { DevicePlatform, DeviceServiceState, EnvironmentId } from "@onicode/contracts";
-import { CheckIcon as Check, CircleAlertIcon as CircleAlert } from "~/icons";
+import { Check, CircleAlert } from "lucide-react";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
 import { useAtomMount } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
@@ -432,7 +432,7 @@ function PlatformStatus(props: {
   const gt = useGT();
   return (
     <div
-      className={cn("flex gap-2", !props.compact && "rounded-md border border-border px-3 py-2")}
+      className={cn("flex gap-2", !props.compact && "rounded-md border border-border/60 px-3 py-2")}
     >
       {props.status.ready ? (
         <Check className="mt-0.5 size-4 shrink-0 text-success" />

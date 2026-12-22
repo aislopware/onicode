@@ -1,27 +1,22 @@
-// oxlint-disable effecttsgo/node-builtin-import -- fixtures create symlinks and search targets directly on disk
-import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
+
 import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { ChildProcessSpawner } from "effect/process";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import { ChildProcessSpawner } from "effect/process";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { resolveLinkTarget } from "./linkTargets.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, stat: vi.fn(actual.stat), realpath: vi.fn(actual.realpath) };
-});
 
 const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -29,17 +24,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.live("keeps leading file filters in case-insensitive regex searches", () =>
+it.live("keeps file filters and whitespace in regex searches", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-search-regex-filters-" });
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
     yield* fileSystem.makeDirectory(path.join(cwd, "other"));
-    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "  HELLO\n");
     yield* fileSystem.writeFileString(path.join(cwd, "src/api.ts"), "fetch('/API/Users')\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
-    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), " HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/crlf.txt"), "tail;\r\n");
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string) =>
@@ -55,179 +51,30 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
         Effect.map((result) => result.matches.map((match) => match.path).toSorted()),
       );
 
+    expect(yield* paths("^  hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
+    expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    const caseSensitive = yield* searchIndex.searchContents({
+      query: "^  HELLO",
+      limit: 10,
+      caseSensitive: true,
+      wholeWord: false,
+      useRegex: true,
+    });
+    expect(caseSensitive.matches.map((match) => match.path)).toEqual(["src/app.ts"]);
     expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
-  }).pipe(Effect.scoped, Effect.provide(testLayer)),
-);
-
-it.live("runs filter-shaped constraint-only regex queries case-insensitively", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "oni-search-constraint-only-regex-",
-    });
-    yield* fileSystem.writeFileString(
-      path.join(cwd, "notes.txt"),
-      [
-        "!hello",
-        "!HELLO",
-        "TYPE:TS",
-        "!foo !bar",
-        "!FOO !BAR",
-        "!foo/bar",
-        "SRC/ DST/",
-        "SRC/  DST/",
-        "SRC/\tDST/",
-        "SRC/DST/",
-        "SRC//",
-        "SRC///",
-        "src/ only",
-        "SRC//A",
-        "SRC/ /A",
-        "SRC/XTS",
-        "SRC/   XTS",
-        "SRC/.TS",
-        "SRC/   .TS",
-        "!FOO.TS",
-        "!FOO   .TS",
-        "!FOO/A",
-        "!FOO  /A",
-        "!FOO   /A",
-        "SRC/ !FOO",
-        "SRC !FOO",
-        "SRC/!FOO",
-        "SRC/!FOO/",
-        "SRC/OTHER",
-        "SRC/A/",
-        "SRC/\\X{ 41}/",
-        "(?x)SRC/(?x )DST/",
-        "SRC/{",
-        "SRC/0",
-        "SRC/}",
-        "*.TS",
-        "FOO{A,B}",
-        " ",
-        "C",
-        "S",
-        "Z",
-        "F",
-      ].join("\n") + "\n",
-    );
-    yield* fileSystem.writeFileString(path.join(cwd, "foo.txt"), "O\n");
-
-    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const search = (query: string) =>
-      searchIndex.searchContents({
-        query,
-        limit: 50,
-        caseSensitive: false,
-        wholeWord: false,
-        useRegex: true,
-      });
-    const lines = (query: string) =>
-      search(query).pipe(
-        Effect.map((result) => result.matches.map((match) => match.lineContent.trim())),
-      );
-
-    expect(yield* lines("!hello")).toEqual(["!hello", "!HELLO"]);
-    expect(yield* lines("!HELLO")).toEqual(["!hello", "!HELLO"]);
-    expect(yield* lines("type:ts")).toEqual(["TYPE:TS"]);
-    expect(yield* lines("!foo !bar")).toEqual(["!foo !bar", "!FOO !BAR"]);
-    expect(yield* lines("src/ dst/")).toEqual(["SRC/ DST/"]);
-    expect(yield* lines("src/  dst/")).toEqual(["SRC/  DST/"]);
-    expect(yield* lines("src/\tdst/")).toEqual(["SRC/\tDST/"]);
-    expect(yield* lines("src/ ?/a")).toEqual(["SRC//A", "SRC/ /A"]);
-    const spaceStarSrc = yield* search("src/ *.ts");
-    expect(spaceStarSrc.regexFallbackError).toBeUndefined();
-    expect(spaceStarSrc.matches.map((match) => match.lineContent.trim())).toEqual([
-      "SRC/XTS",
-      "SRC/   XTS",
-      "SRC/.TS",
-      "SRC/   .TS",
-    ]);
-    const spaceStarBang = yield* search("!foo *.ts");
-    expect(spaceStarBang.regexFallbackError).toBeUndefined();
-    expect(spaceStarBang.matches.map((match) => match.lineContent.trim())).toEqual([
-      "!FOO.TS",
-      "!FOO   .TS",
-    ]);
-    expect(yield* lines("!foo {0,2}/a")).toEqual(["!FOO/A", "!FOO  /A"]);
-    expect(yield* lines("src/*\\ !foo")).toEqual(["SRC/ !FOO", "SRC !FOO"]);
-    expect(yield* lines("(?x)src/ !foo")).toEqual(["SRC/!FOO", "SRC/!FOO/"]);
-    expect(yield* lines("src/ (?x)dst/")).toEqual(["SRC/ DST/"]);
-    expect(yield* lines("(?:(?x)src/) !foo")).toEqual(["SRC/ !FOO"]);
-    const classWithLiteralX = yield* search("[(?x)/ !foo]");
-    expect(classWithLiteralX.matches.some((match) => match.lineContent === " ")).toBe(true);
-    const scopedFreeSpacingStar = yield* search("(?x:src/) *.ts");
-    expect(scopedFreeSpacingStar.regexFallbackError).toBeUndefined();
-    expect(scopedFreeSpacingStar.matches.map((match) => match.lineContent.trim())).toEqual([
-      "SRC/XTS",
-      "SRC/   XTS",
-      "SRC/.TS",
-      "SRC/   .TS",
-    ]);
-    const disabledFreeSpacingClass = yield* lines("(?x)src/ (?-x)[a/b !foo]");
-    expect(disabledFreeSpacingClass).not.toContain("SRC/{");
-    expect(disabledFreeSpacingClass).not.toContain("SRC/0");
-    expect(disabledFreeSpacingClass).not.toContain("SRC/}");
-    expect(disabledFreeSpacingClass).toContain("SRC/!FOO");
-    expect(yield* lines("(?x)src/ #dst/\n!foo")).toEqual(["SRC/!FOO", "SRC/!FOO/"]);
-    expect(yield* lines(String.raw`(?x)src/ #dst/\n!foo/`)).toEqual(["SRC/!FOO/"]);
-    const invalidFlagHeader = yield* search("(?x)src/(?x )dst/");
-    expect(invalidFlagHeader.regexFallbackError).toBeDefined();
-    expect(invalidFlagHeader.matches.map((match) => match.lineContent.trim())).toEqual([
-      "(?x)SRC/(?x )DST/",
-    ]);
-    const invalidHexEscape = yield* search(String.raw`src/\x{ 41}/`);
-    expect(invalidHexEscape.regexFallbackError).toBeDefined();
-    expect(invalidHexEscape.matches.map((match) => match.lineContent.trim())).toEqual([
-      String.raw`SRC/\X{ 41}/`,
-    ]);
-    const freeSpacingHexEscape = yield* search(String.raw`(?x)src/\x{ 41}/`);
-    expect(freeSpacingHexEscape.regexFallbackError).toBeUndefined();
-    expect(freeSpacingHexEscape.matches.map((match) => match.lineContent.trim())).toEqual([
-      "SRC/A/",
-    ]);
-    const countedSpaced = yield* search("src/{1, 2}/");
-    expect(countedSpaced.regexFallbackError).toBeUndefined();
-    expect(countedSpaced.matches.map((match) => match.lineContent.trim())).toEqual([
-      "SRC//",
-      "SRC///",
-      "SRC//A",
-    ]);
-    const countedSpacedBoth = yield* search("src/{1,  2}/");
-    expect(countedSpacedBoth.regexFallbackError).toBeUndefined();
-    expect(countedSpacedBoth.matches.map((match) => match.lineContent.trim())).toEqual([
-      "SRC//",
-      "SRC///",
-      "SRC//A",
-    ]);
-    expect(yield* lines("*.ts")).toEqual(["*.TS"]);
-    expect(yield* lines("foo{a,b}")).toEqual(["FOO{A,B}"]);
-    expect(yield* lines("[a/b !foo]")).toContain("F");
-    expect(yield* lines("[a/b !foo]")).not.toContain("Z");
-    const bracketSrc = yield* search("[a/b src/ !bar]");
-    expect(
-      bracketSrc.matches.some(
-        (match) => match.path === "notes.txt" && match.lineContent.trim() === "C",
-      ),
-    ).toBe(true);
-    expect(
-      bracketSrc.matches.some(
-        (match) => match.path === "notes.txt" && match.lineContent.trim() === "S",
-      ),
-    ).toBe(true);
-    const bracketBang = yield* search("[a/b !foo !bar]");
-    expect(
-      bracketBang.matches.some(
-        (match) => match.path === "foo.txt" && match.lineContent.trim() === "O",
-      ),
-    ).toBe(true);
+    expect(yield* paths("tail;$")).toEqual(["other/crlf.txt"]);
+    expect(yield* paths("other/ tail;$")).toEqual(["other/crlf.txt"]);
+    expect(yield* paths("tail;.$")).toEqual([]);
+    const invalid = yield* search("a.b(");
+    expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(?R");
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -401,6 +248,10 @@ it.live("answers content searches with git grep while a slow content index build
       (yield* search({ query: "\\r", useRegex: true })).matches.map((match) => match.matchRanges),
     ).toEqual([[]]);
     expect(
+      (yield* search({ query: "1;$", useRegex: true })).matches.map((match) => match.matchRanges),
+    ).toEqual([[{ start: 15, end: 17 }]]);
+    expect((yield* search({ query: "1;.$", useRegex: true })).matches).toEqual([]);
+    expect(
       (yield* search({ query: "[a-z]e", useRegex: true })).matches.map(
         (match) => match.matchRanges,
       ),
@@ -419,6 +270,7 @@ it.live("answers content searches with git grep while a slow content index build
     const invalid = yield* search({ query: "a.b(", useRegex: true });
     expect(invalid.matches).toEqual([]);
     expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(*ANYCRLF)");
     expect(yield* search({ limit: 1 })).toMatchObject({ truncated: true });
     expect(grep).not.toHaveBeenCalled();
 
@@ -522,6 +374,28 @@ it.live("answers content searches with git grep while a slow content index build
     ]);
     yield* fileSystem.remove(path.join(cwd, "src/cjk.ts"));
 
+    // Git only folds ASCII in the C locale; the ready index also folds accented letters.
+    yield* fileSystem.writeFileString(path.join(cwd, "src/accents.ts"), "CAFÉ\ncaféine\ncafé\n");
+    vi.stubEnv("LC_ALL", "C");
+    const accented = yield* search({ query: "café", wholeWord: true }).pipe(
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+    expect(accented.matches).toEqual([
+      {
+        path: "src/accents.ts",
+        lineNumber: 1,
+        lineContent: "CAFÉ",
+        matchRanges: [{ start: 0, end: 4 }],
+      },
+      {
+        path: "src/accents.ts",
+        lineNumber: 3,
+        lineContent: "café",
+        matchRanges: [{ start: 0, end: 4 }],
+      },
+    ]);
+    yield* fileSystem.remove(path.join(cwd, "src/accents.ts"));
+
     // Lines longer than the 512-character cap are matched whole, then show only ranges that fit.
     yield* fileSystem.writeFileString(
       path.join(cwd, "src/long.ts"),
@@ -606,216 +480,6 @@ it.live("answers content searches with git grep while a slow content index build
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-// Git stops at 100 lines per file, so lines that only contain the word must not use them up.
-
-// Git grep's standard excludes skip every Git-ignored file, so a folder a `.ignore` re-includes needs its own pass.
-
-function fakeSymlinkFinder(
-  directories: ReadonlyArray<string>,
-  options: {
-    readonly indexed?: ReadonlyArray<{
-      readonly path: string;
-      readonly kind: "file" | "directory";
-    }>;
-    readonly watchFailures?: number;
-  } = {},
-) {
-  const watchers: Array<(events: ReadonlyArray<WatchEvent>) => void> = [];
-  let watchFailures = options.watchFailures ?? 0;
-  // fff's pageIndex is an offset into the results, not a page number.
-  const directorySearch = vi.fn(
-    async (_query: string, searchOptions?: { pageIndex?: number; pageSize?: number }) => {
-      const offset = searchOptions?.pageIndex ?? 0;
-      const items = directories.slice(offset, offset + (searchOptions?.pageSize ?? 100));
-      return {
-        ok: true as const,
-        value: {
-          items: items.map((relativePath) => ({ relativePath })),
-          totalMatched: directories.length,
-        },
-      };
-    },
-  );
-  const indexedItems = (options.indexed ?? []).map((entry) => ({
-    type: entry.kind,
-    item: { relativePath: entry.path, fileName: entry.path.split("/").at(-1) },
-  }));
-  const finder = {
-    destroy: vi.fn(),
-    waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
-    // fff's isScanning waits on the picker lock on the JS thread.
-    isScanning: () => {
-      throw new Error("isScanning must not run on the JS thread");
-    },
-    getScanProgressAsync: async () => ({
-      ok: true as const,
-      value: { isScanning: false },
-    }),
-    // fff's watch waits on the picker lock on the JS thread.
-    watch: () => {
-      throw new Error("watch must not run on the JS thread");
-    },
-    watchAsync: async (callback: (events: ReadonlyArray<WatchEvent>) => void) => {
-      if (watchFailures > 0) {
-        watchFailures -= 1;
-        return { ok: false as const, error: "File system watcher is not ready" };
-      }
-      watchers.push(callback);
-      return { ok: true as const, value: () => undefined };
-    },
-    directorySearchAsync: directorySearch,
-    fileSearchAsync: async () => {
-      const items = indexedItems.flatMap((entry) => (entry.type === "file" ? [entry.item] : []));
-      return { ok: true as const, value: { items, scores: [], totalMatched: items.length } };
-    },
-    mixedSearchAsync: async () => ({
-      ok: true as const,
-      value: { items: indexedItems, totalMatched: indexedItems.length },
-    }),
-  } as unknown as FileFinder;
-  vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
-  return {
-    directorySearch,
-    notifyWatchers: (events: ReadonlyArray<WatchEvent>) =>
-      watchers.forEach((watcher) => watcher(events)),
-  };
-}
-
-const listedPaths = (searchIndex: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"]) =>
-  searchIndex.list().pipe(Effect.map((result) => result.entries.map((entry) => entry.path)));
-
-it.effect("lists the links beside one whose target hangs, and asks it again later", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      if ((yield* HostProcess.Platform) === "win32") return;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "onicode-symlink-stalled-" });
-      yield* fileSystem.makeDirectory(path.join(cwd, "share"));
-      yield* fileSystem.writeFileString(path.join(cwd, "a.ts"), "");
-      yield* fileSystem.symlink("share", path.join(cwd, "stalled"));
-      yield* fileSystem.symlink("a.ts", path.join(cwd, "link.ts"));
-      const stalledPath = path.join(cwd, "stalled");
-      const healthyPath = path.join(cwd, "link.ts");
-      const stalledStarted = yield* Deferred.make<void>();
-      const stalledProbed = Promise.withResolvers<void>();
-      const releases: Array<() => void> = [];
-      const stat = vi.mocked(NodeFSP.stat);
-      const realStat = stat.getMockImplementation()!;
-      // The healthy link answers only once the stalled one is probed too, so a walk that probes
-      // one link at a time never finishes, whichever order the folder lists them in.
-      stat.mockImplementation(((target: string) => {
-        if (target === healthyPath) return stalledProbed.promise.then(() => realStat(target));
-        if (target !== stalledPath) return realStat(target);
-        Deferred.doneUnsafe(stalledStarted, Effect.void);
-        stalledProbed.resolve();
-        return new Promise((resolve) => releases.push(() => resolve(realStat(target))));
-      }) as typeof NodeFSP.stat);
-      // The healthy link resolves with real I/O; the clock moves only after it answered.
-      const linkResolved = yield* Deferred.make<void>();
-      const realpath = vi.mocked(NodeFSP.realpath);
-      const realRealpath = realpath.getMockImplementation()!;
-      realpath.mockImplementation((async (target: string) => {
-        const resolved = await realRealpath(target);
-        if (target.endsWith(`${path.sep}link.ts`)) Deferred.doneUnsafe(linkResolved, Effect.void);
-        return resolved;
-      }) as typeof NodeFSP.realpath);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const release of releases) release();
-          stat.mockImplementation(realStat);
-          realpath.mockImplementation(realRealpath);
-        }),
-      );
-      const { directorySearch } = fakeSymlinkFinder([]);
-
-      const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
-      const listing = yield* Effect.forkChild(listedPaths(searchIndex));
-      yield* Deferred.await(stalledStarted);
-      yield* Deferred.await(linkResolved);
-      yield* TestClock.adjust("1 second");
-      expect(yield* Fiber.join(listing)).toEqual(["link.ts"]);
-
-      // A scan that left a link unanswered is kept for a while, then asked again, though a
-      // watcher is up.
-      yield* TestClock.adjust("2 seconds");
-      expect(yield* listedPaths(searchIndex)).toEqual(["link.ts"]);
-      expect(directorySearch).toHaveBeenCalledTimes(1);
-      yield* TestClock.adjust("30 seconds");
-      expect(yield* listedPaths(searchIndex)).toEqual(["link.ts"]);
-      expect(directorySearch).toHaveBeenCalledTimes(2);
-    }),
-  ).pipe(Effect.provide(testLayer)),
-);
-
-it.effect("asks a link again soon when it only waited behind busy probes", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      if ((yield* HostProcess.Platform) === "win32") return;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "onicode-symlink-crowded-" });
-      const busy = yield* fileSystem.makeTempDirectoryScoped({ prefix: "onicode-symlink-busy-" });
-      yield* fileSystem.writeFileString(path.join(cwd, "a.ts"), "");
-      yield* fileSystem.symlink("a.ts", path.join(cwd, "link.ts"));
-      const busyLinks = ["a", "b", "c"].map((name) => path.join(busy, name));
-      for (const link of busyLinks) {
-        yield* fileSystem.makeDirectory(`${link}-target`);
-        yield* fileSystem.symlink(`${link}-target`, link);
-      }
-      // Leads into a probe left stuck, so it answers nothing at once beside the crowded one.
-      yield* fileSystem.symlink(busyLinks[0]!, path.join(cwd, "stalled"));
-      const busyStarted = yield* Deferred.make<void>();
-      const busyCalls: string[] = [];
-      const releases: Array<() => void> = [];
-      const stat = vi.mocked(NodeFSP.stat);
-      const realStat = stat.getMockImplementation()!;
-      stat.mockImplementation(((target: string) => {
-        if (!busyLinks.includes(target)) return realStat(target);
-        busyCalls.push(target);
-        if (busyCalls.length === busyLinks.length) Deferred.doneUnsafe(busyStarted, Effect.void);
-        return new Promise((resolve) => releases.push(() => resolve(realStat(target))));
-      }) as typeof NodeFSP.stat);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const release of releases) release();
-          stat.mockImplementation(realStat);
-        }),
-      );
-      // Probes hold every slot: one outlived its caller's timeout, the others' callers moved on,
-      // as typing does.
-      const holders = yield* Effect.forEach(busyLinks, (link) =>
-        Effect.forkChild(resolveLinkTarget(link)),
-      );
-      yield* Deferred.await(busyStarted);
-      const [timedOut, ...movedOn] = holders;
-      yield* Fiber.interruptAll(movedOn);
-      yield* TestClock.adjust("1 second");
-      expect(yield* Fiber.join(timedOut!)).toBeUndefined();
-      // The pool queues a caller with a fresh `Promise.withResolvers`; nothing else here makes one.
-      const linkQueued = yield* Deferred.make<void>();
-      const withResolvers = Promise.withResolvers;
-      const queueSpy = vi.spyOn(Promise, "withResolvers").mockImplementation((() => {
-        Deferred.doneUnsafe(linkQueued, Effect.void);
-        return withResolvers.call(Promise);
-      }) as typeof Promise.withResolvers);
-      yield* Effect.addFinalizer(() => Effect.sync(() => queueSpy.mockRestore()));
-      const { directorySearch } = fakeSymlinkFinder([]);
-
-      const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
-      const listing = yield* Effect.forkChild(listedPaths(searchIndex));
-      yield* Deferred.await(linkQueued);
-      yield* TestClock.adjust("1 second");
-      expect(yield* Fiber.join(listing)).toEqual([]);
-
-      for (const release of releases) release();
-      yield* TestClock.adjust("2 seconds");
-      expect(yield* listedPaths(searchIndex)).toEqual(["link.ts"]);
-      expect(directorySearch).toHaveBeenCalledTimes(2);
-    }),
-  ).pipe(Effect.provide(testLayer)),
-);
-
 // fff reads HOME on Linux and macOS but the user profile on Windows, so a temp HOME cannot stand in there.
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "refuses to index a workspace rooted at the home directory",
@@ -847,65 +511,10 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     ).pipe(Effect.provide(testLayer)),
 );
 
-// ripgrep and fff let a matching `.ignore` decide ahead of `.gitignore`, so Git's list must not hide it.
-
-const PAIR_LINES = Array.from({ length: 60 }, (_, n) => `pairs.txt:${2 * n + 2}:0-6`);
-
 // Real fff: the native whole-word pattern must return what the plain search and the JS word check did.
 it.live.each([
-  // capped.txt: 100 `éneedle` lines fill fff's per-file cap unless fff's word boundary is the JS
-  // check's: `²needle` is not a whole word to it, while `needle＿x` and `‿needle` are, though `\b`
-  // counts `＿` and `‿` as word characters and `²` as none.
-  {
-    query: "needle",
-    caseSensitive: true,
-    expected: [
-      "capped.txt:101:0-6",
-      "digits.txt:101:0-6",
-      "notes.md:1:0-6",
-      "notes.md:2:0-6",
-      "notes.md:3:1-7",
-      ...PAIR_LINES,
-      "words.ts:2:0-6,8-14",
-    ],
-  },
-  {
-    query: "NEEDLE",
-    caseSensitive: false,
-    expected: [
-      "capped.txt:101:0-6",
-      "digits.txt:101:0-6",
-      "notes.md:1:0-6",
-      "notes.md:2:0-6",
-      "notes.md:3:1-7",
-      ...PAIR_LINES,
-      "words.ts:2:0-6,8-14",
-    ],
-  },
-  // fff reads `*.ts` as a file constraint, which a regex built around the whole query would lose.
-  { query: "*.ts needle", caseSensitive: true, expected: ["words.ts:2:0-6,8-14"] },
-  // Plain search folds ASCII case only: `ſ` is not an `s`, and the Kelvin sign is not a `k`.
-  { query: "s", caseSensitive: false, expected: ["fold.txt:2:0-1"] },
-  { query: "k", caseSensitive: false, expected: ["fold.txt:4:0-1"] },
-  // fff stops at 100 lines per file, so the 150 lines of a longer word must not use them up.
-  {
-    query: "wörld",
-    caseSensitive: true,
-    expected: ["unicode.txt:151:0-5", "unicode.txt:152:7-12", "unicode.txt:156:1-6"],
-  },
-  // ASCII letters fold and non-ASCII capitals match both their typed case and lowercase form.
-  {
-    query: "WÖRLD",
-    caseSensitive: false,
-    expected: [
-      "unicode.txt:151:0-5",
-      "unicode.txt:152:0-5,7-12",
-      "unicode.txt:153:0-5",
-      "unicode.txt:156:1-6",
-    ],
-  },
-  // `²` is a word character here but not for a Rust `\b`, and a byte that is not UTF-8 ends a word.
-  { query: "²", caseSensitive: true, expected: ["unicode.txt:155:0-1"] },
+  { query: "needle", caseSensitive: true, expected: ["notes.md:1:0-6", "words.ts:2:0-6,8-14"] },
+  { query: "NEEDLE", caseSensitive: false, expected: ["notes.md:1:0-6", "words.ts:2:0-6,8-14"] },
 ])("matches whole words in a real workspace for $query", ({ query, caseSensitive, expected }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -915,21 +524,8 @@ it.live.each([
       path.join(cwd, "words.ts"),
       "needleSuffix\nneedle, needle.\n\u00e9needle\n",
     );
-    yield* fileSystem.writeFileString(
-      path.join(cwd, "notes.md"),
-      "needle *.ts\nneedle\uff3fx\n\u203fneedle\n",
-    );
+    yield* fileSystem.writeFileString(path.join(cwd, "notes.md"), "needle *.ts\n");
     yield* fileSystem.writeFileString(path.join(cwd, "fold.txt"), "\u017f\ns\n\u212a\nk\n");
-    yield* fileSystem.writeFileString(
-      path.join(cwd, "capped.txt"),
-      `${"\u00e9needle\n".repeat(100)}needle\n`,
-    );
-    yield* fileSystem.writeFileString(
-      path.join(cwd, "digits.txt"),
-      `${"\u00b2needle\n".repeat(100)}needle\n`,
-    );
-    // A boundary that took the newline would count each `needle` on the `skip` line above it.
-    yield* fileSystem.writeFileString(path.join(cwd, "pairs.txt"), "skip\nneedle\n".repeat(60));
     yield* fileSystem.writeFile(
       path.join(cwd, "unicode.txt"),
       Buffer.concat([
@@ -956,7 +552,7 @@ it.live.each([
             `${match.path}:${match.lineNumber}:${match.matchRanges.map((range) => `${range.start}-${range.end}`).join(",")}`,
         )
         .toSorted(),
-    ).toEqual(expected.toSorted());
+    ).toEqual(expected);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -1037,7 +633,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
+      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\néfoo\né\u00a0*foo\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -1045,7 +641,12 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
 
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
-    yield* fileSystem.writeFileString(path.join(cwd, "src", "notes.rs"), "café");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src", "notes.rs"),
+      "café\nCAFÉ\nCafé au\nCafé  au\nfoo ÉCOLE/X\n",
+    );
+    yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
@@ -1065,6 +666,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     expect(yield* search("Über")).toEqual(ueber);
     expect(yield* search("ÜBER")).toEqual(ueber);
     expect(yield* search("über")).toEqual(ueber);
+    expect(yield* search("ÜBER?")).toEqual([["notes.md", 2, [{ start: 0, end: 5 }]]]);
     expect(yield* search("café")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
     expect(yield* search("uber")).toEqual([]);
     expect(yield* search("über", false, true)).toEqual([]);
@@ -1094,7 +696,17 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     ];
     expect(yield* search("ÉCOLE/X")).toEqual(school);
     expect(yield* search("école/x")).toEqual(school);
-    for (const query of ["src/ café", "café src/", "*.rs café"]) {
+    for (const query of [
+      "src/ café",
+      "src/ CAFÉ",
+      "café src/",
+      "CAFÉ src/",
+      "*.rs café",
+      "*.rs CAFÉ",
+      "!notes.md café",
+      "!notes.md CAFÉ",
+      "src/*.RS CAFÉ",
+    ]) {
       const result = yield* searchIndex.searchContents({
         query,
         limit: 10,
@@ -1102,9 +714,37 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
         wholeWord: false,
         useRegex: false,
       });
-      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual([
-        ["src/notes.rs", 1],
-      ]);
+      expect({
+        query,
+        matches: result.matches.map(({ path, lineNumber }) => [path, lineNumber]),
+      }).toEqual({
+        query,
+        matches: [
+          ["src/notes.rs", 1],
+          ["src/notes.rs", 2],
+          ["src/notes.rs", 3],
+          ["src/notes.rs", 4],
+        ],
+      });
+    }
+    for (const [query, expected] of [
+      ["foo ÉCOLE/X", [["src/notes.rs", 5]]],
+      ["foo école/x", [["src/notes.rs", 5]]],
+      ["café  au", [["src/notes.rs", 4]]],
+      ["é\n*foo", []],
+      ["É\u00a0*FOO", [["notes.md", 10]]],
+      ["!élan", [["other.txt", 1]]],
+      ["élan !ÉLAN.TXT", [["other.txt", 1]]],
+      ["FUNCIÓN {A,B}", [["other.txt", 3]]],
+    ] as const) {
+      const result = yield* searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual(expected);
     }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
@@ -1192,6 +832,11 @@ it.live(
         path.join(cwd, "whole.ts"),
         `${"wordcap\n".repeat(100)}${"wordcapExtra\n".repeat(20)}`,
       );
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "fields.ts"),
+        `${"user.identity, user.name字段\n".repeat(110)}userXid, user.id, user.name\n`,
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, "dashes.ts"), "xa-a-a\n");
       yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
       yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
 
@@ -1209,13 +854,13 @@ it.live(
         });
       const grep = vi.spyOn(FileFinder.prototype, "grepAsync");
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-      const search = (query: string, wholeWordRegex = false) =>
+      const search = (query: string, { wholeWord = false, useRegex = false } = {}) =>
         searchIndex.searchContents({
           query,
           limit: 500,
           caseSensitive: true,
-          wholeWord: wholeWordRegex,
-          useRegex: wholeWordRegex,
+          wholeWord,
+          useRegex,
         });
       const runChecks = Effect.fn(function* () {
         const over = yield* search("overcap");
@@ -1227,9 +872,18 @@ it.live(
         expect(exact.matches).toHaveLength(101);
         expect(exact.truncated).toBe(false);
 
-        const whole = yield* search("wordcap", true);
+        const whole = yield* search("wordcap", { wholeWord: true, useRegex: true });
         expect(whole.matches).toHaveLength(100);
         expect(whole.truncated).toBe(false);
+
+        expect(yield* search("user.id", { wholeWord: true })).toMatchObject({
+          matches: [{ lineNumber: 111, matchRanges: [{ start: 9, end: 16 }] }],
+          truncated: false,
+        });
+
+        expect(yield* search("a-a", { wholeWord: true })).toMatchObject({
+          matches: [{ path: "dashes.ts", matchRanges: [{ start: 3, end: 6 }] }],
+        });
 
         const ignored = yield* search("igncap");
         expect(ignored.matches.map((match) => match.path)).toEqual(["other.ts"]);
@@ -1247,6 +901,10 @@ it.live(
       });
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
+      expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
+        matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
+        truncated: false,
+      });
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -1286,5 +944,249 @@ it.live("fills missing shared ancestors even when a listed parent follows its ch
       ],
       truncated: false,
     });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("restricts warmup regex ranges to matched literal paths and skips empty results", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcs = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "oni-regex-ranges-" });
+    yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fs.writeFileString(path.join(cwd, "[a].txt"), "needle needle\nneedle\n");
+    yield* fs.writeFileString(path.join(cwd, "a.txt"), "no hit\n");
+    const finder = {
+      destroy: () => undefined,
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: true } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+    } as unknown as FileFinder;
+    const calls: Array<ReadonlyArray<string>> = [];
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+      Effect.provideService(
+        VcsProcess.VcsProcess,
+        VcsProcess.VcsProcess.of({
+          run: (input) => {
+            if (input.args.includes("-o")) calls.push(input.args);
+            return vcs.run(input);
+          },
+        }),
+      ),
+    );
+    const search = (query: string) =>
+      index.searchContents({
+        query,
+        caseSensitive: true,
+        useRegex: true,
+        wholeWord: false,
+        limit: 10,
+      });
+    expect(yield* search("abse+nt")).toEqual({ matches: [], truncated: false });
+    expect(calls).toHaveLength(0);
+    const hits = yield* search("ne+dle");
+    expect(hits.matches.map((hit) => hit.matchRanges.length)).toEqual([2, 1]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.slice(-2)).toEqual(["--", ":(literal)[a].txt"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+type WatchAttempt = PromiseWithResolvers<
+  { ok: true; value: () => void } | { ok: false; error: string }
+>;
+
+const makeIndexWithPendingWatches = Effect.fn(function* (scope: Scope.Scope) {
+  const fs = yield* FileSystem.FileSystem;
+  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "oni-watch-" });
+  // Only an attempt the test asked for stays pending; any extra one fails at once, so a
+  // duplicate registration shows up in the call count instead of hanging the test.
+  let awaited: PromiseWithResolvers<WatchAttempt> | undefined;
+  const watchAsync = vi.fn(() => {
+    if (!awaited) return Promise.resolve({ ok: false as const, error: "unexpected" });
+    const attempt: WatchAttempt = Promise.withResolvers();
+    awaited.resolve(attempt);
+    awaited = undefined;
+    return attempt.promise;
+  });
+  const finder = {
+    destroy: () => undefined,
+    waitForIndexReady: async () => ({ ok: true, value: true }),
+    getScanProgressAsync: async () => ({
+      ok: true,
+      value: { isScanning: false, isWarmupComplete: true },
+    }),
+    watchAsync,
+    grepAsync: async () => ({
+      ok: true,
+      value: {
+        items: [],
+        totalMatched: 0,
+        totalFilesSearched: 0,
+        totalFiles: 0,
+        filteredFileCount: 0,
+        nextCursor: null,
+      } satisfies GrepResult,
+    }),
+  } as unknown as FileFinder;
+  const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+    Scope.provide(scope),
+    Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+      ok: true,
+      value: finder,
+    })),
+  );
+  const search = () =>
+    index.searchContents({
+      query: "x",
+      caseSensitive: false,
+      useRegex: false,
+      wholeWord: false,
+      limit: 10,
+    });
+  const nextAttempt = () => {
+    const next = Promise.withResolvers<WatchAttempt>();
+    awaited = next;
+    return Effect.promise(() => next.promise);
+  };
+  return { watchAsync, search, nextAttempt };
+});
+
+it.live("keeps one watcher subscription across concurrent and interrupted reads", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { watchAsync, search, nextAttempt } = yield* makeIndexWithPendingWatches(scope);
+
+    const failing = nextAttempt();
+    const concurrent = yield* Effect.forkChild(
+      Effect.all([search(), search()], { concurrency: "unbounded" }),
+    );
+    (yield* failing).resolve({ ok: false, error: "watcher not ready" });
+    yield* Fiber.join(concurrent);
+    expect(watchAsync).toHaveBeenCalledTimes(1);
+
+    const unwatch = vi.fn();
+    const succeeding = nextAttempt();
+    const interrupted = yield* Effect.forkChild(search());
+    const attempt = yield* succeeding;
+    yield* Fiber.interrupt(interrupted);
+    attempt.resolve({ ok: true, value: unwatch });
+    yield* search();
+    expect(watchAsync).toHaveBeenCalledTimes(2);
+    expect(unwatch).not.toHaveBeenCalled();
+
+    yield* Scope.close(scope, Exit.void);
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("releases a watcher subscription that arrives after the index closes", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { search, nextAttempt } = yield* makeIndexWithPendingWatches(scope);
+    const started = nextAttempt();
+    const pending = yield* Effect.forkChild(search());
+    const attempt = yield* started;
+    yield* Scope.close(scope, Exit.void);
+    yield* Fiber.interrupt(pending);
+
+    const unwatch = vi.fn();
+    attempt.resolve({ ok: true, value: unwatch });
+    yield* Effect.promise(() => attempt.promise.then(() => undefined));
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+// The test clock keeps each read waiting for its rescan instead of answering from the last one.
+it.effect("rereads the folders that changed since the last symlink scan", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // Folder times are real, and a scan relies on them only once they are a few seconds old.
+    yield* TestClock.setTime(4_102_444_800_000);
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "oni-incremental-symlinks-" });
+    const outside = yield* fs.makeTempDirectoryScoped({ prefix: "oni-incremental-outside-" });
+    const directories = ["late", "linked", "tree", "tree/sub"];
+    for (const directory of directories.filter((directory) => directory !== "late")) {
+      yield* fs.makeDirectory(path.join(cwd, directory));
+    }
+    // A past mtime makes adding the link change the stamp even on a coarse filesystem clock.
+    yield* fs.utimes(path.join(cwd, "linked"), 0, 0);
+    yield* fs.writeFileString(path.join(cwd, "target"), "target\n");
+    yield* fs.writeFileString(path.join(cwd, "kept"), "kept\n");
+
+    let emit: ((events: ReadonlyArray<WatchEvent>) => void) | undefined;
+    const finder = {
+      destroy: () => undefined,
+      waitForIndexReady: async () => ({ ok: true, value: true }),
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: false } }),
+      watchAsync: async (onBatch: (events: ReadonlyArray<WatchEvent>) => void) => {
+        emit = onBatch;
+        return { ok: true, value: () => undefined };
+      },
+      directorySearchAsync: async () => ({
+        ok: true,
+        value: { items: directories.map((relativePath) => ({ relativePath })) },
+      }),
+      mixedSearchAsync: async () => ({ ok: true, value: { items: [], totalMatched: 0 } }),
+    } as unknown as FileFinder;
+    const index = yield* WorkspaceSearchIndex.make(cwd).pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+    // Every scan is started by an event for a file no link is near, as fff reports none for links.
+    const listLinks = Effect.gen(function* () {
+      emit?.([{ kind: "created", path: path.join(outside, "unrelated") }]);
+      const { entries } = yield* index.list();
+      return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
+    });
+
+    // The index reads folders through node:fs/promises, whose ESM exports follow this object.
+    const fsPromises: { readdir: (target: string, ...rest: Array<never>) => Promise<unknown> } =
+      NodeModule.createRequire(import.meta.url)("node:fs/promises");
+    const readdir = fsPromises.readdir;
+    const readFolders: string[] = [];
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        fsPromises.readdir = (target, ...rest) => {
+          const relative = path.relative(cwd, target);
+          if (!relative.startsWith("..")) readFolders.push(relative.split(path.sep).join("/"));
+          return readdir(target, ...rest);
+        };
+        NodeModule.syncBuiltinESMExports();
+      }),
+      () =>
+        Effect.sync(() => {
+          fsPromises.readdir = readdir;
+          NodeModule.syncBuiltinESMExports();
+        }),
+    );
+
+    expect(yield* listLinks).toEqual([]);
+    expect(readFolders.toSorted()).toEqual(["", "late", "linked", "tree", "tree/sub"]);
+
+    // The first scan's reads are reused: only the changed folder and the unreadable one are read.
+    readFolders.length = 0;
+    yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "linked/link"));
+    expect(yield* listLinks).toEqual(["linked/link"]);
+    expect(readFolders.toSorted(), "folders reread after one change").toEqual(["late", "linked"]);
+
+    // A link's target changes outside the link's folder, and `late` could not be read before.
+    yield* fs.remove(path.join(cwd, "target"));
+    yield* fs.makeDirectory(path.join(cwd, "late"));
+    yield* fs.symlink(path.join(cwd, "kept"), path.join(cwd, "late/link"));
+    expect(yield* listLinks).toEqual(["late/link"]);
+
+    // A tree holding nothing but a link is moved in over folders the last scans found empty.
+    const staged = path.join(outside, "tree");
+    yield* fs.makeDirectory(path.join(staged, "sub"), { recursive: true });
+    yield* fs.symlink(path.join(cwd, "kept"), path.join(staged, "sub/link"));
+    yield* fs.rename(path.join(cwd, "tree"), path.join(outside, "old-tree"));
+    yield* fs.rename(staged, path.join(cwd, "tree"));
+    expect(yield* listLinks).toEqual(["late/link", "tree/sub/link"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

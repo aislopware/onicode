@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -11,6 +12,7 @@ import {
   sanitizeLinkedPrompt,
   withoutPromptLinkParams,
 } from "./promptLinks.ts";
+import { hostedThreadLink } from "./threadLinks.ts";
 
 describe("sanitizeLinkedPrompt", () => {
   it("removes characters a reader cannot see and counts them", () => {
@@ -63,18 +65,22 @@ describe("parseNewThreadLink", () => {
     };
     for (const search of [
       "?prompt=x&repo=octocat/Hello-World.git",
+      "?prompt=x&repo=mona_acme/tool",
       "?prompt=x&repo=https://bitbucket.org/a/b",
       "?pr=octocat/Hello-World/4",
       "?pr=octocat/Hello-World%234",
+      "?pr=mona_acme/tool%2342",
       "?pr=https://bitbucket.org/a/b/pull-requests/4",
     ]) {
       parseNewThreadLink(search, recording);
     }
     expect(seen).toEqual([
       "https://github.com/octocat/Hello-World",
+      "https://github.com/mona_acme/tool",
       "https://bitbucket.org/a/b",
       "https://github.com/octocat/Hello-World/pull/4",
       "https://github.com/octocat/Hello-World/pull/4",
+      "https://github.com/mona_acme/tool/pull/42",
       "https://bitbucket.org/a/b/pull-requests/4",
     ]);
   });
@@ -86,6 +92,13 @@ describe("parseNewThreadLink", () => {
     expect(parseNewThreadLink("?prompt=x&repo=a/b", noSourceControl).ok).toBe(false);
     expect(parseNewThreadLink("?pr=a/b/1", noSourceControl).ok).toBe(false);
     expect(parseNewThreadLink(`?prompt=${"x".repeat(8_001)}`, noSourceControl).ok).toBe(false);
+    const acceptAll: PromptLinkSourceControl = {
+      ...noSourceControl,
+      repository: (url) => ({ host: "github.com", path: "a/b", url }),
+    };
+    for (const owner of ["_foo", "foo_", "a".repeat(40)]) {
+      expect(parseNewThreadLink(`?prompt=x&repo=${owner}/tool`, acceptAll).ok, owner).toBe(false);
+    }
   });
 });
 
@@ -109,7 +122,7 @@ describe("thread links", () => {
 });
 
 describe("link round trips", () => {
-  it("builds an app link that parses back to the same prompt", () => {
+  it("builds a link that parses back to the same prompt", () => {
     const link = buildNewThreadLink({
       prompt: "Swear count & rating?",
       repository: {
@@ -120,7 +133,6 @@ describe("link round trips", () => {
       provider: "claudeAgent",
       model: "opus",
     });
-    expect(link.startsWith("onicode://new?")).toBe(true);
     const path = promptLinkAppPath(link);
     expect(path).toBe(`/new${new URL(link).search}`);
     expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/aislopware/onicode");
@@ -133,32 +145,35 @@ describe("link round trips", () => {
     );
   });
 
-  it("builds a web link on the origin it is given", () => {
-    const link = buildNewThreadLink({ prompt: "hi", origin: "http://box.tailnet.ts.net:3773" });
-    expect(link).toBe("http://box.tailnet.ts.net:3773/new?prompt=hi");
-    expect(promptLinkAppPath(link, "http://box.tailnet.ts.net:3773")).toBe("/new?prompt=hi");
-    expect(promptLinkAppPath(link)).toBeNull();
-  });
-
-  it("round trips a thread path through the app scheme", () => {
-    const deepLink = promptLinkDeepLink("/env-1/mcp%3A1");
+  it("opens a copied thread link in the app at that thread", () => {
+    const link = hostedThreadLink({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("mcp:1"),
+    });
+    const path = promptLinkAppPath(link);
+    expect(path).toBe("/env-1/mcp%3A1");
+    const deepLink = promptLinkDeepLink(path!);
     expect(deepLink).toBe("onicode://threads/env-1/mcp%3A1");
-    expect(promptLinkAppPath(deepLink)).toBe("/env-1/mcp%3A1");
+    expect(promptLinkAppPath(deepLink)).toBe(path);
   });
 
-  it("maps app scheme links and the given web app's links to in-app paths, and nothing else", () => {
-    const web = "https://box.tailnet.ts.net";
+  it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("onicode://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("onicode-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
-    expect(promptLinkAppPath(`${web}/env-1/thread-1?prompt=go`, web)).toBe(
+    const hostedApp = "https://app.onicode.test";
+    expect(promptLinkAppPath(`${hostedApp}/env-1/thread-1?prompt=go`, hostedApp)).toBe(
       "/env-1/thread-1?prompt=go",
     );
-    expect(promptLinkAppPath(`${web}/threads/env-1/thread-1`, web)).toBe("/env-1/thread-1");
+    expect(promptLinkAppPath(`${hostedApp}/env-1/thread-1?prompt=go`)).toBeNull();
+    expect(promptLinkAppPath("onicode://threads/env-1/thread-1")).toBe("/env-1/thread-1");
+    expect(promptLinkAppPath("onicode://threads/env-1/thread-1?prompt=go")).toBe(
+      "/env-1/thread-1?prompt=go",
+    );
     // The web app's own thread route, reloaded, is no link.
-    expect(promptLinkAppPath(`${web}/env-1/thread-1`, web)).toBeNull();
-    expect(promptLinkAppPath(`${web}/threads/env-1`, web)).toBeNull();
-    expect(promptLinkAppPath(`${web}/settings/general`, web)).toBeNull();
-    expect(promptLinkAppPath("https://evil.test/new?prompt=hi", web)).toBeNull();
+    expect(promptLinkAppPath(`${hostedApp}/env-1/thread-1`, hostedApp)).toBeNull();
+    expect(promptLinkAppPath("onicode://threads/env-1")).toBeNull();
+    expect(promptLinkAppPath(`${hostedApp}/settings/general`, hostedApp)).toBeNull();
+    expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("onicode://app/index.html")).toBeNull();
   });
 
@@ -166,10 +181,8 @@ describe("link round trips", () => {
     const canParse = URL.canParse;
     Reflect.deleteProperty(URL, "canParse");
     try {
-      const web = "https://box.tailnet.ts.net";
-      expect(promptLinkAppPath(`${web}/new?prompt=hi`, web)).toBe("/new?prompt=hi");
       expect(promptLinkAppPath("onicode://new?prompt=hi")).toBe("/new?prompt=hi");
-      expect(promptLinkAppPath(`${web}/`, web)).toBeNull();
+      expect(promptLinkAppPath("https://app.onicode.test/")).toBeNull();
       expect(promptLinkAppPath("not a url")).toBeNull();
     } finally {
       URL.canParse = canParse;

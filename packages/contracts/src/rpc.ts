@@ -14,32 +14,10 @@ import {
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
-  RepositoryMcpServerError,
-  RepositoryMcpServers,
-  RepositoryMcpServersInput,
-  RepositoryMcpServerTrustInput,
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
 } from "./agentTools.ts";
-import {
-  SkillApplyUpdateInput,
-  SkillFileRead,
-  SkillImportInput,
-  SkillInstallInput,
-  SkillInstallResult,
-  SkillPreview,
-  SkillReadInput,
-  SkillSearchInput,
-  SkillSetEnabledInput,
-  SkillSearchResult,
-  SkillSlugInput,
-  SkillSourceInput,
-  SkillsError,
-  SkillsList,
-  SkillsListInput,
-  SkillUpdateCheck,
-} from "./skills.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -89,115 +67,8 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { TailnetDevicesResult } from "./tailnet.ts";
-import {
-  PluginApplyUpdateInput,
-  PluginError,
-  PluginIdInput,
-  PluginImportNativeInput,
-  PluginInspectInput,
-  PluginInspection,
-  PluginInstallInput,
-  PluginList,
-  PluginSetConfigInput,
-  PluginSetEnabledInput,
-  PluginStagingInput,
-  PluginSummary,
-} from "./plugins.ts";
-import {
-  InstructionsChange,
-  InstructionsError,
-  InstructionsReadInput,
-  InstructionsReadResult,
-  InstructionsWriteInput,
-  InstructionsWriteResult,
-  SyncedInstructionsWriteInput,
-  SyncedInstructionsWriteResult,
-} from "./instructions.ts";
-import {
-  InstructionsReadSharedInput,
-  InstructionsReadSharedResult,
-  ProfileJoinAdmitInput,
-  ProfileJoinBundle,
-  ProfileJoinPrepareResult,
-  ProfileSyncApproveBatchInput,
-  ProfileSyncApproveBatchResult,
-  ProfileSyncApproveInput,
-  ProfileSyncApproveResult,
-  ProfileSyncAttentionResult,
-  ProfileSyncClientPrefsEvent,
-  ProfileSyncCompleteJoinInput,
-  ProfileSyncConfigureRelayInput,
-  ProfileSyncConfigureRelayResult,
-  ProfileSyncCreateInput,
-  ProfileSyncDiscardFutureEntryInput,
-  ProfileSyncDiscardFutureEntryResult,
-  ProfileSyncError,
-  ProfileSyncExportBackupInput,
-  ProfileSyncExportBackupResult,
-  ProfileSyncHistoryInput,
-  ProfileSyncHistoryResult,
-  ProfileSyncImportBackupInput,
-  ProfileSyncImportBackupResult,
-  ProfileSyncLeaveInput,
-  ProfileSyncLeaveResult,
-  ProfileSyncListMachineInstructionsResult,
-  ProfileSyncListMachineOverridesResult,
-  ProfileSyncListMemberDigestsResult,
-  ProfileSyncListMemberExecTrustResult,
-  ProfileSyncMachineOverrideResult,
-  ProfileSyncMembersResult,
-  ProfileSyncOfferRouteInput,
-  ProfileSyncOfferRouteResult,
-  ProfileSyncPendingApprovalsResult,
-  ProfileSyncReadClientPrefsInput,
-  ProfileSyncReadClientPrefsResult,
-  ProfileSyncReconcileInput,
-  ProfileSyncReconcileResult,
-  ProfileSyncRejectApprovalInput,
-  ProfileSyncRejectApprovalResult,
-  ProfileSyncRejectBatchInput,
-  ProfileSyncRejectBatchResult,
-  ProfileSyncRemoveMemberInput,
-  ProfileSyncRemoveMemberResult,
-  ProfileSyncResetToSharedInput,
-  ProfileSyncResetAllToSharedInput,
-  ProfileSyncResetAllToSharedResult,
-  ProfileSyncRevertEntryInput,
-  ProfileSyncRevertEntryResult,
-  ProfileSyncSetAlwaysOnInput,
-  ProfileSyncSetAlwaysOnResult,
-  ProfileSyncSetCredentialSyncInput,
-  ProfileSyncSetCredentialSyncResult,
-  ProfileSyncSetMemberExecTrustInput,
-  ProfileSyncSetMemberExecTrustResult,
-  ProfileSyncResolveDisputeInput,
-  ProfileSyncResolveDisputeResult,
-  ProfileSyncRollbackSkillInput,
-  ProfileSyncRollbackSkillResult,
-  ProfileSyncSetMachineOverrideInput,
-  ProfileSyncStartCleanEpochInput,
-  ProfileSyncStartCleanEpochResult,
-  ProfileSyncStatus,
-  ProfileSyncSubscribeClientPrefsInput,
-  ProfileSyncTrustSkillOriginInput,
-  ProfileSyncTrustSkillOriginResult,
-  ProfileSyncVouchClientSessionInput,
-  ProfileSyncVouchClientSessionResult,
-  ProfileSyncWriteClientPrefsInput,
-  ProfileSyncWriteClientPrefsResult,
-  RepoBindingBindInput,
-  RepoBindingError,
-  RepoBindingRecord,
-  RepoBindingUnlinkInput,
-  RepoBindingsListResult,
-  ScheduledTasksListRemoteResult,
-  WorkflowClearTriggerQuarantineInput,
-  WorkflowClearTriggerQuarantineResult,
-  WorkflowGetControlStateInput,
-  WorkflowLocalControlStateResult,
-  WorkflowSetTriggersEnabledInput,
-} from "./profileSync.ts";
+import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
@@ -249,8 +120,6 @@ import {
   FilesystemBrowseInput,
   FilesystemBrowseResult,
   FilesystemBrowseError,
-  FilesystemFindDirectoriesInput,
-  FilesystemFindDirectoriesResult,
 } from "./filesystem.ts";
 import {
   WorkspaceFoldersError,
@@ -355,19 +224,6 @@ import {
   ProviderUploadFeedbackInput,
   ProviderUploadFeedbackResult,
 } from "./provider.ts";
-import {
-  ProviderContextUsage,
-  ProviderMcpOAuthCallbackInput,
-  ProviderMcpServerActionInput,
-  ProviderMcpServerActionResult,
-  ProviderMcpServerList,
-  ProviderMemoryFile,
-  ProviderMemoryFileInput,
-  ProviderSessionInfo,
-  ProviderSessionInfoInput,
-  ProviderSessionRequestError,
-  ProviderSessionThreadInput,
-} from "./providerSession.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
   IssueCandidates,
@@ -378,19 +234,17 @@ import {
   IssueCreateInput,
   IssueCreateResult,
   IssueDetail,
-  IssueLinkedThreadsInput,
   IssueLinkedThreadsResult,
   IssueDetailInput,
-  IssueSummary,
   IssueListInput,
   IssueListResult,
   IssueOperationError,
   IssueReactionInput,
-  IssueRef,
+  IssueScopeRef,
   IssueSetStateInput,
   IssueSummariesInput,
+  IssueSummary,
   IssueTemplateList,
-  IssueTemplatesInput,
   IssueTrackerBindProjectInput,
   IssueTrackerConnectInput,
   IssueTrackerConnection,
@@ -398,12 +252,21 @@ import {
   IssueTrackerConnectionList,
   IssueUnavailableError,
   IssueUpdateInput,
+  ThreadIssueKey,
 } from "./issue.ts";
+import {
+  GuestShareCreateError,
+  GuestShareCreateInput,
+  GuestShareCreateResult,
+} from "./guestShare.ts";
 import { PublicAccessStatus } from "./publicAccess.ts";
+import { TailnetDevicesResult } from "./tailnet.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
   PullRequestActivity,
+  PullRequestArtifacts,
+  PullRequestArtifactsInput,
   PullRequestChangeBreakdown,
   PullRequestCommentInput,
   PullRequestCommentUpdateInput,
@@ -414,7 +277,7 @@ import {
   PullRequestDiffFileContentsResult,
   PullRequestFilesViewedResult,
   PullRequestInvalidateInput,
-  PullRequestRefreshEvent,
+  PullRequestRefreshSignal,
   PullRequestReportStateInput,
   PullRequestSubscribeRefreshesInput,
   PullRequestListInput,
@@ -446,6 +309,11 @@ import {
   PullRequestUnavailableError,
   PullRequestUpdateInput,
 } from "./pullRequest.ts";
+import {
+  RelayClientInstallFailedError,
+  RelayClientInstallProgressEventSchema,
+  RelayClientStatusSchema,
+} from "./relayClient.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationGetWorkflowScriptError,
@@ -560,7 +428,6 @@ import {
   ServerPrepareTriageResult,
   OtlpEndpointCheckResult,
   ServerConfig,
-  ServerProviderCancelUpdateInput,
   ServerProviderUpdateError,
   ServerProviderUpdateInput,
   ServerLifecycleStreamEvent,
@@ -570,6 +437,9 @@ import {
   ProviderRuntimeModeLimitsInput,
   ProviderRuntimeModeLimitsResult,
   ServerSelfUpdateError,
+  ServerNpmRelease,
+  ServerNpmReleaseError,
+  ServerNpmReleaseInput,
   ServerSelfUpdateInput,
   ServerSelfUpdateProgressEvent,
   ServerSelfUpdateResult,
@@ -579,16 +449,10 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
-  ServerEnvironmentThemeError,
-  ServerUpsertEnvironmentThemeInput,
-  ServerUpsertEnvironmentThemeResult,
-  ServerRemoveEnvironmentThemeInput,
-  ServerRemoveEnvironmentThemeResult,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
 import {
-  HostHardwareSnapshot,
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
@@ -605,6 +469,7 @@ import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
+  ServerSettings,
   ServerSettingsError,
   ServerSettingsUpdateResult,
   ClientServerSettingsPatch,
@@ -627,8 +492,8 @@ import {
   WorkflowRunsAbout,
   WorkflowRunsAboutInput,
   WorkflowCounts,
-  WorkflowRunsSubscribeInput,
   WorkflowRunsUpdate,
+  WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
   ScheduledTaskDeleteInput,
@@ -648,68 +513,21 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
-  MemoryConfirmInput,
-  MemoryError,
-  MemoryListInput,
-  MemoryListResult,
-  MemoryMutationResult,
-  MemoryNoteRef,
-  MemoryPromoteInput,
-  MemoryReadInput,
-  MemoryReadResult,
-  MemoryRestoreInput,
-  MemorySetConsolidationInput,
-  MemorySetConsolidationResult,
-  MemoryTidyInput,
-  MemoryTidyResult,
-  MemoryUndoInput,
-  MemoryWriteInput,
-} from "./memory.ts";
+  HomeWidgetApplyEditsInput,
+  HomeWidgetApplyEditsResult,
+  HomeWidgetDeleteInput,
+  HomeWidgetDeleteResult,
+  HomeWidgetError,
+  HomeWidgetListInput,
+  HomeWidgetListResult,
+} from "./homeWidget.ts";
 import {
-  DeferredSecretRequestListResult,
-  SecretBrokerAdminActionResult,
-  SecretBrokerAdminActionSignedInput,
-  SecretBrokerApproverAdminActionInput,
-  SecretBrokerApproverApproveInput,
-  SecretBrokerApproverApproveResult,
-  SecretBrokerApproverOvernightPassInput,
-  SecretBrokerApproverPairInput,
-  SecretBrokerApproverPairResult,
-  SecretBrokerApproverPreviewInput,
-  SecretBrokerApproverPreviewResult,
-  SecretBrokerApproverProbeResult,
-  SecretBrokerApproversListResult,
-  SecretBrokerApproverSyncInput,
-  SecretBrokerApproverSyncResult,
-  SecretBrokerCatalogListResult,
-  SecretBrokerCatalogSearchInput,
-  SecretBrokerCreateOvernightPassInput,
-  SecretBrokerCreateOvernightPassSignedInput,
-  SecretBrokerGrantsListResult,
-  SecretBrokerOvernightPassResult,
-  SecretBrokerPairConfirmInput,
-  SecretBrokerPairConfirmResult,
-  SecretBrokerPairStartResult,
-  SecretBrokerPairSubmitInput,
-  SecretBrokerPairSubmitResult,
-  SecretBrokerPublishCatalogInput,
-  SecretBrokerPublishCatalogResult,
-  SecretBrokerRevokeAllResult,
-  SecretBrokerRevokeGrantInput,
-  SecretBrokerRevokeGrantResult,
-  SecretBrokerRpcError,
-  SecretBrokerShredOvernightPassInput,
-  SecretBrokerShredOvernightPassResult,
-  SecretBrokerStatusResult,
-} from "./secretBroker.ts";
-import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
-import {
-  AgentSignInAnswerInput,
-  AgentSignInError,
-  AgentSignInRequest,
-  AgentTokenIssueInput,
-  AgentTokenIssueResult,
-} from "./agentSignIn.ts";
+  SecretRequestAnswerInput,
+  SecretRequestError,
+  SecretStorePastedInput,
+  SecretStorePastedResult,
+} from "./secretRequest.ts";
+import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
@@ -756,7 +574,6 @@ export const WS_METHODS = {
   shellOpenInEditor: "shell.openInEditor",
 
   filesystemBrowse: "filesystem.browse",
-  filesystemFindDirectories: "filesystem.findDirectories",
   workspaceListFolders: "workspace.listFolders",
   workspaceScanFolders: "workspace.scanFolders",
   workspaceTaskFolder: "workspace.taskFolder",
@@ -777,35 +594,15 @@ export const WS_METHODS = {
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
 
   providerUploadFeedback: "provider.uploadFeedback",
-  providerSessionContextUsage: "providerSession.contextUsage",
-  providerSessionMcpServers: "providerSession.mcpServers",
-  providerSessionMcpServerAction: "providerSession.mcpServerAction",
-  providerSessionMcpOAuthCallback: "providerSession.mcpOAuthCallback",
-  providerSessionInfo: "providerSession.info",
-  providerSessionMemoryFile: "providerSession.memoryFile",
-  providerSessionDraftActivity: "providerSession.draftActivity",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   mcpGatewayServers: "mcpGateway.servers",
   mcpServerIcons: "mcpGateway.serverIcons",
   mcpGatewaySignInStart: "mcpGateway.signIn.start",
   mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
   mcpGatewaySignOut: "mcpGateway.signOut",
-  pluginsSubscribe: "plugins.subscribe",
-  pluginsInspect: "plugins.inspect",
-  pluginsInstall: "plugins.install",
-  pluginsCheckUpdate: "plugins.checkUpdate",
-  pluginsApplyUpdate: "plugins.applyUpdate",
-  pluginsSetEnabled: "plugins.setEnabled",
-  pluginsSetConfig: "plugins.setConfig",
-  pluginsUninstall: "plugins.uninstall",
-  pluginsDiscardStaging: "plugins.discardStaging",
-  pluginsImportNative: "plugins.importNative",
-  pluginsRescanNative: "plugins.rescanNative",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
-  providerSyncManagedClaudePools: "provider.syncManagedClaudePools",
-  providerMutatePool: "provider.mutatePool",
   providerAuthComplete: "provider.auth.complete",
   chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
   chatGptImportProfile: "provider.chatgpt.import-profile",
@@ -872,25 +669,12 @@ export const WS_METHODS = {
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
+  serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
-  toolsRepositoryMcpServers: "tools.repositoryMcpServers",
-  toolsRepositoryMcpServerTrust: "tools.repositoryMcpServerTrust",
-  skillsList: "skills.list",
-  skillsSubscribe: "skills.subscribe",
-  skillsRead: "skills.read",
-  skillsSearch: "skills.search",
-  skillsPreview: "skills.preview",
-  skillsInstall: "skills.install",
-  skillsCheckUpdate: "skills.checkUpdate",
-  skillsApplyUpdate: "skills.applyUpdate",
-  skillsRemove: "skills.remove",
-  skillsImport: "skills.import",
-  skillsSetEnabled: "skills.setEnabled",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
-  serverCancelProviderUpdate: "server.cancelProviderUpdate",
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
@@ -906,24 +690,22 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
-  instructionsRead: "instructions.read",
-  instructionsWrite: "instructions.write",
-  instructionsSubscribe: "instructions.subscribe",
-  instructionsReadShared: "instructions.readShared",
-  instructionsWriteShared: "instructions.writeShared",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
   tailnetListDevices: "tailnet.listDevices",
+  publicAccessSubscribeStatus: "publicAccess.subscribeStatus",
+  providerMutatePool: "provider.mutatePool",
+  providerSyncManagedClaudePools: "provider.syncManagedClaudePools",
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
   peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
-  serverUpsertEnvironmentTheme: "server.upsertEnvironmentTheme",
-  serverRemoveEnvironmentTheme: "server.removeEnvironmentTheme",
   serverDiscoverSourceControl: "server.discoverSourceControl",
+  serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -938,7 +720,6 @@ export const WS_METHODS = {
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
-  serverGetHostHardware: "server.getHostHardware",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -960,105 +741,25 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
-  workflowsSetTriggersEnabled: "workflows.setTriggersEnabled",
-  workflowsGetControlState: "workflows.getControlState",
-  workflowsClearTriggerQuarantine: "workflows.clearTriggerQuarantine",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  homeWidgetsSubscribe: "homeWidgets.subscribe",
+  homeWidgetsDelete: "homeWidgets.delete",
+  homeWidgetsApplyEdits: "homeWidgets.applyEdits",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
-  scheduledTasksListRemote: "scheduledTasks.listRemote",
-
-  profileSyncStatus: "profileSync.status",
-  profileSyncMembers: "profileSync.members",
-  profileSyncPendingApprovals: "profileSync.pendingApprovals",
-  profileSyncAttention: "profileSync.attention",
-  profileSyncHistory: "profileSync.history",
-  profileSyncReconcile: "profileSync.reconcile",
-  profileSyncOfferRoute: "profileSync.offerRoute",
-  profileSyncCreate: "profileSync.create",
-  profileSyncPrepareJoin: "profileSync.prepareJoin",
-  profileSyncAdmit: "profileSync.admit",
-  profileSyncCompleteJoin: "profileSync.completeJoin",
-  profileSyncRemoveMember: "profileSync.removeMember",
-  profileSyncLeave: "profileSync.leave",
-  profileSyncResolveDispute: "profileSync.resolveDispute",
-  profileSyncStartCleanEpoch: "profileSync.startCleanEpoch",
-  profileSyncApprove: "profileSync.approve",
-  profileSyncApproveBatch: "profileSync.approveBatch",
-  profileSyncRejectApproval: "profileSync.rejectApproval",
-  profileSyncRejectBatch: "profileSync.rejectBatch",
-  profileSyncTrustSkillOrigin: "profileSync.trustSkillOrigin",
-  profileSyncRollbackSkill: "profileSync.rollbackSkill",
-  profileSyncRevertEntry: "profileSync.revertEntry",
-  profileSyncDiscardFutureEntry: "profileSync.discardFutureEntry",
-  profileSyncSetMachineOverride: "profileSync.setMachineOverride",
-  profileSyncResetToShared: "profileSync.resetToShared",
-  profileSyncResetAllToShared: "profileSync.resetAllToShared",
-  profileSyncSetCredentialSync: "profileSync.setCredentialSync",
-  profileSyncSetAlwaysOn: "profileSync.setAlwaysOn",
-  profileSyncListMachineOverrides: "profileSync.listMachineOverrides",
-  profileSyncReadClientPrefs: "profileSync.readClientPrefs",
-  profileSyncWriteClientPrefs: "profileSync.writeClientPrefs",
-  profileSyncSubscribeClientPrefs: "profileSync.subscribeClientPrefs",
-  profileSyncListMemberDigests: "profileSync.listMemberDigests",
-  profileSyncListMemberExecTrust: "profileSync.listMemberExecTrust",
-  profileSyncSetMemberExecTrust: "profileSync.setMemberExecTrust",
-  profileSyncListMachineInstructions: "profileSync.listMachineInstructions",
-  profileSyncVouchClientSession: "profileSync.vouchClientSession",
-  profileSyncConfigureRelay: "profileSync.configureRelay",
-  profileSyncExportBackup: "profileSync.exportBackup",
-  profileSyncImportBackup: "profileSync.importBackup",
-
-  repoBindingsList: "repoBindings.list",
-  repoBindingsBind: "repoBindings.bind",
-  repoBindingsUnlink: "repoBindings.unlink",
-
-  secretBrokerStatus: "secretBroker.status",
-  secretBrokerListGrants: "secretBroker.listGrants",
-  secretBrokerListApprovers: "secretBroker.listApprovers",
-  secretBrokerPairStart: "secretBroker.pairStart",
-  secretBrokerPairSubmit: "secretBroker.pairSubmit",
-  secretBrokerPairConfirm: "secretBroker.pairConfirm",
-  secretBrokerPublishCatalog: "secretBroker.publishCatalog",
-  secretBrokerRevokeGrant: "secretBroker.revokeGrant",
-  secretBrokerRevokeAll: "secretBroker.revokeAll",
-  secretBrokerCreateOvernightPass: "secretBroker.createOvernightPass",
-  secretBrokerCreateOvernightPassSigned: "secretBroker.createOvernightPassSigned",
-  secretBrokerAdminActionSigned: "secretBroker.adminActionSigned",
-  secretBrokerShredOvernightPass: "secretBroker.shredOvernightPass",
-  secretBrokerListDeferred: "secretBroker.listDeferred",
-  secretBrokerListCatalog: "secretBroker.listCatalog",
-  secretBrokerApproverProbe: "secretBroker.approverProbe",
-  secretBrokerApproverPair: "secretBroker.approverPair",
-  secretBrokerApproverSync: "secretBroker.approverSync",
-  secretBrokerApproverListScope: "secretBroker.approverListScope",
-  secretBrokerApproverPreview: "secretBroker.approverPreview",
-  secretBrokerApproverApprove: "secretBroker.approverApprove",
-  secretBrokerApproverOvernightPass: "secretBroker.approverOvernightPass",
-  secretBrokerApproverAdminAction: "secretBroker.approverAdminAction",
   secretsAnswerRequest: "secrets.answerRequest",
-  publicAccessSubscribeStatus: "publicAccess.subscribeStatus",
-  agentSignInsSubscribe: "agentSignIns.subscribe",
-  agentSignInsAnswer: "agentSignIns.answer",
-  agentTokensIssue: "agentTokens.issue",
+  secretsStorePasted: "secrets.storePasted",
+  agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
+  guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
-  memoryList: "memory.list",
-  memoryRead: "memory.read",
-  memoryWrite: "memory.write",
-  memoryDelete: "memory.delete",
-  memoryRestore: "memory.restore",
-  memoryUndo: "memory.undo",
-  memoryPurge: "memory.purge",
-  memoryConfirm: "memory.confirm",
-  memoryPromote: "memory.promote",
-  memorySetConsolidation: "memory.setConsolidation",
-  memoryTidy: "memory.tidy",
+  cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
+  cloudInstallRelayClient: "cloud.installRelayClient",
 
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
@@ -1072,6 +773,7 @@ export const WS_METHODS = {
   pullRequestsPreview: "pullRequests.preview",
   pullRequestsChecks: "pullRequests.checks",
   pullRequestsActivity: "pullRequests.activity",
+  pullRequestsArtifacts: "pullRequests.artifacts",
   pullRequestsReviewGuide: "pullRequests.reviewGuide",
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
   pullRequestsThreadComments: "pullRequests.threadComments",
@@ -1099,7 +801,6 @@ export const WS_METHODS = {
   // Issue tracking methods
   issuesList: "issues.list",
   issuesDetail: "issues.detail",
-  issuesSummary: "issues.summary",
   issuesSummaries: "issues.summaries",
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
@@ -1194,6 +895,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * that read limits at most once per interval, such as Antigravity, read again now.
      */
     limitsOnly: Schema.optional(Schema.Boolean),
+    /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
+    reloadSecrets: Schema.optional(Schema.Boolean),
     /**
      * Reply without snapshots, or with only the requested instance's cwd snapshot. Snapshots then
      * reach the client only through these replies, so another client's scan shows on its next
@@ -1232,12 +935,6 @@ const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   payload: ServerProviderUpdateInput,
   success: ServerProviderUpdatedPayload,
   error: Schema.Union([ServerProviderUpdateError, EnvironmentAuthorizationError]),
-});
-
-const WsServerCancelProviderUpdateRpc = Rpc.make(WS_METHODS.serverCancelProviderUpdate, {
-  payload: ServerProviderCancelUpdateInput,
-  success: ServerProviderUpdatedPayload,
-  error: EnvironmentAuthorizationError,
 });
 
 const ProviderSetupRpcError = Schema.Union([ProviderSetupError, EnvironmentAuthorizationError]);
@@ -1345,6 +1042,12 @@ const WsProviderInstallRemoveRpc = Rpc.make(WS_METHODS.providerInstallRemove, {
   error: ProviderSetupRpcError,
 });
 
+const WsServerGetNpmReleaseRpc = Rpc.make(WS_METHODS.serverGetNpmRelease, {
+  payload: ServerNpmReleaseInput,
+  success: Schema.NullOr(ServerNpmRelease),
+  error: Schema.Union([ServerNpmReleaseError, EnvironmentAuthorizationError]),
+});
+
 const WsServerUpdateServerRpc = Rpc.make(WS_METHODS.serverUpdateServer, {
   payload: ServerSelfUpdateInput,
   success: ServerSelfUpdateResult,
@@ -1375,78 +1078,6 @@ const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   payload: Schema.Struct({}),
   success: AgentMcpServers,
   error: EnvironmentAuthorizationError,
-});
-
-/** Servers the project's `.mcp.json` suggests, which Onicode starts only once trusted. */
-const WsToolsRepositoryMcpServersRpc = Rpc.make(WS_METHODS.toolsRepositoryMcpServers, {
-  payload: RepositoryMcpServersInput,
-  success: RepositoryMcpServers,
-  error: Schema.Union([RepositoryMcpServerError, EnvironmentAuthorizationError]),
-});
-
-const WsToolsRepositoryMcpServerTrustRpc = Rpc.make(WS_METHODS.toolsRepositoryMcpServerTrust, {
-  payload: RepositoryMcpServerTrustInput,
-  success: Schema.Void,
-  error: Schema.Union([RepositoryMcpServerError, EnvironmentAuthorizationError]),
-});
-
-const skillsErrors = Schema.Union([SkillsError, EnvironmentAuthorizationError]);
-const WsSkillsListRpc = Rpc.make(WS_METHODS.skillsList, {
-  payload: SkillsListInput,
-  success: SkillsList,
-  error: skillsErrors,
-});
-/** The list again whenever the store, the skill switches or a provider's skills change. */
-const WsSkillsSubscribeRpc = Rpc.make(WS_METHODS.skillsSubscribe, {
-  payload: SkillsListInput,
-  success: SkillsList,
-  stream: true,
-  error: skillsErrors,
-});
-const WsSkillsReadRpc = Rpc.make(WS_METHODS.skillsRead, {
-  payload: SkillReadInput,
-  success: SkillFileRead,
-  error: skillsErrors,
-});
-const WsSkillsSearchRpc = Rpc.make(WS_METHODS.skillsSearch, {
-  payload: SkillSearchInput,
-  success: SkillSearchResult,
-  error: skillsErrors,
-});
-const WsSkillsPreviewRpc = Rpc.make(WS_METHODS.skillsPreview, {
-  payload: SkillSourceInput,
-  success: SkillPreview,
-  error: skillsErrors,
-});
-const WsSkillsInstallRpc = Rpc.make(WS_METHODS.skillsInstall, {
-  payload: SkillInstallInput,
-  success: SkillInstallResult,
-  error: skillsErrors,
-});
-const WsSkillsCheckUpdateRpc = Rpc.make(WS_METHODS.skillsCheckUpdate, {
-  payload: SkillSlugInput,
-  success: SkillUpdateCheck,
-  error: skillsErrors,
-});
-const WsSkillsApplyUpdateRpc = Rpc.make(WS_METHODS.skillsApplyUpdate, {
-  payload: SkillApplyUpdateInput,
-  success: Schema.Struct({}),
-  error: skillsErrors,
-});
-const WsSkillsRemoveRpc = Rpc.make(WS_METHODS.skillsRemove, {
-  payload: SkillSlugInput,
-  success: Schema.Struct({}),
-  error: skillsErrors,
-});
-const WsSkillsImportRpc = Rpc.make(WS_METHODS.skillsImport, {
-  payload: SkillImportInput,
-  success: SkillInstallResult,
-  error: skillsErrors,
-});
-const WsSkillsSetEnabledRpc = Rpc.make(WS_METHODS.skillsSetEnabled, {
-  payload: SkillSetEnabledInput,
-  success: Schema.Struct({}),
-  error: skillsErrors,
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -1487,40 +1118,11 @@ export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
 const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   payload: Schema.Struct({ threadId: ThreadId }),
-  success: Schema.Struct({ options: Schema.Array(ThreadHandoffOption) }),
+  success: Schema.Struct({
+    options: Schema.Array(ThreadHandoffOption),
+    scratch: Schema.optionalKey(Schema.Boolean),
+  }),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
-});
-
-const WsInstructionsReadRpc = Rpc.make(WS_METHODS.instructionsRead, {
-  payload: InstructionsReadInput,
-  success: InstructionsReadResult,
-  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
-});
-
-const WsInstructionsWriteRpc = Rpc.make(WS_METHODS.instructionsWrite, {
-  payload: InstructionsWriteInput,
-  success: InstructionsWriteResult,
-  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
-});
-
-/** A scope each time its instructions are saved, from Settings, an approved proposal or a promote. */
-const WsInstructionsSubscribeRpc = Rpc.make(WS_METHODS.instructionsSubscribe, {
-  payload: Schema.Struct({}),
-  success: InstructionsChange,
-  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
-  stream: true,
-});
-
-const WsInstructionsReadSharedRpc = Rpc.make(WS_METHODS.instructionsReadShared, {
-  payload: InstructionsReadSharedInput,
-  success: InstructionsReadSharedResult,
-  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
-});
-
-const WsInstructionsWriteSharedRpc = Rpc.make(WS_METHODS.instructionsWriteShared, {
-  payload: SyncedInstructionsWriteInput,
-  success: SyncedInstructionsWriteResult,
-  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
@@ -1566,6 +1168,13 @@ const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
   payload: Schema.Struct({}),
   success: Schema.Struct({ links: Schema.Array(PeerLinkSummary) }),
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsPublicAccessSubscribeStatusRpc = Rpc.make(WS_METHODS.publicAccessSubscribeStatus, {
+  payload: Schema.Struct({}),
+  success: PublicAccessStatus,
+  stream: true,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsTailnetListDevicesRpc = Rpc.make(WS_METHODS.tailnetListDevices, {
@@ -1630,6 +1239,13 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
 });
 
+// No in-tree caller; installed Swift TestFlight builds still request it.
+const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
+  payload: Schema.Struct({}),
+  success: ServerSettings,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
 const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
     patch: ClientServerSettingsPatch,
@@ -1643,21 +1259,15 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
-const WsServerUpsertEnvironmentThemeRpc = Rpc.make(WS_METHODS.serverUpsertEnvironmentTheme, {
-  payload: ServerUpsertEnvironmentThemeInput,
-  success: ServerUpsertEnvironmentThemeResult,
-  error: Schema.Union([ServerEnvironmentThemeError, EnvironmentAuthorizationError]),
-});
-
-const WsServerRemoveEnvironmentThemeRpc = Rpc.make(WS_METHODS.serverRemoveEnvironmentTheme, {
-  payload: ServerRemoveEnvironmentThemeInput,
-  success: ServerRemoveEnvironmentThemeResult,
-  error: Schema.Union([ServerEnvironmentThemeError, EnvironmentAuthorizationError]),
-});
-
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
   payload: Schema.Struct({}),
   success: SourceControlDiscoveryResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource, {
+  payload: Schema.Struct({ source: SecretReference }),
+  success: SecretSourceCheckResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -1751,12 +1361,6 @@ const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, 
   error: EnvironmentAuthorizationError,
 });
 
-const WsServerGetHostHardwareRpc = Rpc.make(WS_METHODS.serverGetHostHardware, {
-  payload: Schema.Struct({}),
-  success: HostHardwareSnapshot,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsServerGetProcessResourceHistoryRpc = Rpc.make(WS_METHODS.serverGetProcessResourceHistory, {
   payload: ServerProcessResourceHistoryInput,
   success: ServerProcessResourceHistoryResult,
@@ -1812,6 +1416,19 @@ const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
   success: ServerSignalProcessResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsCloudGetRelayClientStatusRpc = Rpc.make(WS_METHODS.cloudGetRelayClientStatus, {
+  payload: Schema.Struct({}),
+  success: RelayClientStatusSchema,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient, {
+  payload: Schema.Struct({}),
+  success: RelayClientInstallProgressEventSchema,
+  error: Schema.Union([RelayClientInstallFailedError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
@@ -1898,6 +1515,12 @@ const WsPullRequestsActivityRpc = Rpc.make(WS_METHODS.pullRequestsActivity, {
   error: PullRequestRpcError,
 });
 
+const WsPullRequestsArtifactsRpc = Rpc.make(WS_METHODS.pullRequestsArtifacts, {
+  payload: PullRequestArtifactsInput,
+  success: PullRequestArtifacts,
+  error: PullRequestRpcError,
+});
+
 const WsPullRequestsReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsReviewGuide, {
   payload: PullRequestRef,
   success: PullRequestReviewGuideResult,
@@ -1942,7 +1565,7 @@ const WsPullRequestsSetFilesViewedRpc = Rpc.make(WS_METHODS.pullRequestsSetFiles
 
 const WsPullRequestsRunActionRpc = Rpc.make(WS_METHODS.pullRequestsRunAction, {
   payload: PullRequestActionInput,
-  // Undefined when the host's reply lacked a summary.
+  // Undefined unless asked for with replyWithSummary, or when the host's reply lacked it.
   success: Schema.UndefinedOr(PullRequestSummary),
   error: PullRequestRpcError,
 });
@@ -2003,7 +1626,7 @@ const WsPullRequestsReportStateRpc = Rpc.make(WS_METHODS.pullRequestsReportState
 
 const WsPullRequestsSubscribeRefreshesRpc = Rpc.make(WS_METHODS.pullRequestsSubscribeRefreshes, {
   payload: PullRequestSubscribeRefreshesInput,
-  success: PullRequestRefreshEvent,
+  success: PullRequestRefreshSignal,
   error: EnvironmentAuthorizationError,
   stream: true,
 });
@@ -2068,20 +1691,13 @@ const WsIssuesDetailRpc = Rpc.make(WS_METHODS.issuesDetail, {
   error: IssueRpcError,
 });
 
-/** The issue without its conversation, for a link's hover card. */
-const WsIssuesSummaryRpc = Rpc.make(WS_METHODS.issuesSummary, {
-  payload: IssueRef,
-  success: IssueSummary,
-  error: IssueRpcError,
-});
-
+/** Older comments, one page at a time, past the cursor the detail handed over. */
 const WsIssuesLinkedThreadsRpc = Rpc.make(WS_METHODS.issuesLinkedThreads, {
-  payload: IssueLinkedThreadsInput,
+  payload: ThreadIssueKey,
   success: IssueLinkedThreadsResult,
   error: IssueRpcError,
 });
 
-/** Older comments, one page at a time, past the cursor the detail handed over. */
 const WsIssuesCommentsRpc = Rpc.make(WS_METHODS.issuesComments, {
   payload: IssueCommentsPageInput,
   success: IssueCommentsPage,
@@ -2089,7 +1705,7 @@ const WsIssuesCommentsRpc = Rpc.make(WS_METHODS.issuesComments, {
 });
 
 const WsIssuesTemplatesRpc = Rpc.make(WS_METHODS.issuesTemplates, {
-  payload: IssueTemplatesInput,
+  payload: IssueScopeRef,
   success: IssueTemplateList,
   error: IssueRpcError,
 });
@@ -2348,12 +1964,6 @@ const WsFilesystemBrowseRpc = Rpc.make(WS_METHODS.filesystemBrowse, {
   error: Schema.Union([FilesystemBrowseError, EnvironmentAuthorizationError]),
 });
 
-const WsFilesystemFindDirectoriesRpc = Rpc.make(WS_METHODS.filesystemFindDirectories, {
-  payload: FilesystemFindDirectoriesInput,
-  success: FilesystemFindDirectoriesResult,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsWorkspaceListFoldersRpc = Rpc.make(WS_METHODS.workspaceListFolders, {
   payload: WorkspaceListFoldersInput,
   success: WorkspaceListFoldersResult,
@@ -2456,46 +2066,6 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
-const WsProviderSessionContextUsageRpc = Rpc.make(WS_METHODS.providerSessionContextUsage, {
-  payload: ProviderSessionThreadInput,
-  success: ProviderContextUsage,
-  error: Schema.Union([ProviderSessionRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsProviderSessionMcpServersRpc = Rpc.make(WS_METHODS.providerSessionMcpServers, {
-  payload: ProviderSessionThreadInput,
-  success: ProviderMcpServerList,
-  error: Schema.Union([ProviderSessionRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsProviderSessionMcpServerActionRpc = Rpc.make(WS_METHODS.providerSessionMcpServerAction, {
-  payload: ProviderMcpServerActionInput,
-  success: ProviderMcpServerActionResult,
-  error: Schema.Union([ProviderSessionRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsProviderSessionMcpOAuthCallbackRpc = Rpc.make(WS_METHODS.providerSessionMcpOAuthCallback, {
-  payload: ProviderMcpOAuthCallbackInput,
-  error: Schema.Union([ProviderSessionRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsProviderSessionInfoRpc = Rpc.make(WS_METHODS.providerSessionInfo, {
-  payload: ProviderSessionInfoInput,
-  success: ProviderSessionInfo,
-  error: Schema.Union([ProviderSessionRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsProviderSessionMemoryFileRpc = Rpc.make(WS_METHODS.providerSessionMemoryFile, {
-  payload: ProviderMemoryFileInput,
-  success: ProviderMemoryFile,
-  error: Schema.Union([ProviderSessionRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsProviderSessionDraftActivityRpc = Rpc.make(WS_METHODS.providerSessionDraftActivity, {
-  payload: ProviderSessionThreadInput,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -2542,75 +2112,6 @@ const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
   payload: McpGatewaySignOutInput,
   success: Schema.Void,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
-});
-
-const PluginRpcError = Schema.Union([PluginError, EnvironmentAuthorizationError]);
-
-const WsPluginsSubscribeRpc = Rpc.make(WS_METHODS.pluginsSubscribe, {
-  payload: Schema.Struct({}),
-  success: PluginList,
-  error: PluginRpcError,
-  stream: true,
-});
-
-const WsPluginsInspectRpc = Rpc.make(WS_METHODS.pluginsInspect, {
-  payload: PluginInspectInput,
-  success: PluginInspection,
-  error: PluginRpcError,
-});
-
-const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
-  payload: PluginInstallInput,
-  success: PluginSummary,
-  error: PluginRpcError,
-});
-
-const WsPluginsCheckUpdateRpc = Rpc.make(WS_METHODS.pluginsCheckUpdate, {
-  payload: PluginIdInput,
-  success: PluginInspection,
-  error: PluginRpcError,
-});
-
-const WsPluginsApplyUpdateRpc = Rpc.make(WS_METHODS.pluginsApplyUpdate, {
-  payload: PluginApplyUpdateInput,
-  success: PluginSummary,
-  error: PluginRpcError,
-});
-
-const WsPluginsSetEnabledRpc = Rpc.make(WS_METHODS.pluginsSetEnabled, {
-  payload: PluginSetEnabledInput,
-  success: PluginSummary,
-  error: PluginRpcError,
-});
-
-const WsPluginsSetConfigRpc = Rpc.make(WS_METHODS.pluginsSetConfig, {
-  payload: PluginSetConfigInput,
-  success: PluginSummary,
-  error: PluginRpcError,
-});
-
-const WsPluginsUninstallRpc = Rpc.make(WS_METHODS.pluginsUninstall, {
-  payload: PluginIdInput,
-  success: Schema.Void,
-  error: PluginRpcError,
-});
-
-const WsPluginsDiscardStagingRpc = Rpc.make(WS_METHODS.pluginsDiscardStaging, {
-  payload: PluginStagingInput,
-  success: Schema.Void,
-  error: PluginRpcError,
-});
-
-const WsPluginsImportNativeRpc = Rpc.make(WS_METHODS.pluginsImportNative, {
-  payload: PluginImportNativeInput,
-  success: PluginSummary,
-  error: PluginRpcError,
-});
-
-const WsPluginsRescanNativeRpc = Rpc.make(WS_METHODS.pluginsRescanNative, {
-  payload: Schema.Struct({}),
-  success: PluginList,
-  error: PluginRpcError,
 });
 
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
@@ -3154,6 +2655,7 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     sparseSettings: Schema.optional(Schema.Boolean),
     /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
     settingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
+    /** Opt-in protects older clients that reject unknown theme event types. */
     environmentThemes: Schema.optional(Schema.Boolean),
     usageLimitSources: Schema.optional(Schema.Boolean),
     hostPressure: Schema.optional(Schema.Boolean),
@@ -3170,8 +2672,6 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerCatalogDigests: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
-    /** Send late editor discovery as `editorsUpdated` instead of a second full snapshot; older clients reject the event type. */
-    editorUpdates: Schema.optional(Schema.Boolean),
     /**
      * Send model option descriptors that repeat once, in `modelCapabilityProfiles`, with the models
      * pointing at them by `optionProfileId`. A snapshot that uses it arrives as `compactSnapshot`.
@@ -3181,6 +2681,12 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     discoveryDeltas: Schema.optional(Schema.Boolean),
     /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
     checkStampDeltas: Schema.optional(Schema.Boolean),
+    /**
+     * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds.
+     * When it matches, the server replies with `snapshotUnchanged` instead of resending the
+     * snapshot; older servers ignore it and send the full snapshot.
+     */
+    knownConfigDigest: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
@@ -3253,439 +2759,6 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
-const WsWorkflowsSetTriggersEnabledRpc = Rpc.make(WS_METHODS.workflowsSetTriggersEnabled, {
-  payload: WorkflowSetTriggersEnabledInput,
-  success: WorkflowLocalControlStateResult,
-  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsWorkflowsGetControlStateRpc = Rpc.make(WS_METHODS.workflowsGetControlState, {
-  payload: WorkflowGetControlStateInput,
-  success: WorkflowLocalControlStateResult,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsWorkflowsClearTriggerQuarantineRpc = Rpc.make(WS_METHODS.workflowsClearTriggerQuarantine, {
-  payload: WorkflowClearTriggerQuarantineInput,
-  success: WorkflowClearTriggerQuarantineResult,
-  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
-});
-
-const WsScheduledTasksListRemoteRpc = Rpc.make(WS_METHODS.scheduledTasksListRemote, {
-  payload: Schema.Struct({}),
-  success: ScheduledTasksListRemoteResult,
-  error: EnvironmentAuthorizationError,
-});
-
-const ProfileSyncRpcError = Schema.Union([ProfileSyncError, EnvironmentAuthorizationError]);
-const RepoBindingRpcError = Schema.Union([RepoBindingError, EnvironmentAuthorizationError]);
-
-const WsProfileSyncStatusRpc = Rpc.make(WS_METHODS.profileSyncStatus, {
-  payload: Schema.Struct({}),
-  success: ProfileSyncStatus,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncMembersRpc = Rpc.make(WS_METHODS.profileSyncMembers, {
-  payload: Schema.Struct({}),
-  success: ProfileSyncMembersResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncPendingApprovalsRpc = Rpc.make(WS_METHODS.profileSyncPendingApprovals, {
-  payload: Schema.Struct({}),
-  success: ProfileSyncPendingApprovalsResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncAttentionRpc = Rpc.make(WS_METHODS.profileSyncAttention, {
-  payload: Schema.Struct({}),
-  success: ProfileSyncAttentionResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncHistoryRpc = Rpc.make(WS_METHODS.profileSyncHistory, {
-  payload: ProfileSyncHistoryInput,
-  success: ProfileSyncHistoryResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncReconcileRpc = Rpc.make(WS_METHODS.profileSyncReconcile, {
-  payload: ProfileSyncReconcileInput,
-  success: ProfileSyncReconcileResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncOfferRouteRpc = Rpc.make(WS_METHODS.profileSyncOfferRoute, {
-  payload: ProfileSyncOfferRouteInput,
-  success: ProfileSyncOfferRouteResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncCreateRpc = Rpc.make(WS_METHODS.profileSyncCreate, {
-  payload: ProfileSyncCreateInput,
-  success: ProfileSyncStatus,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncPrepareJoinRpc = Rpc.make(WS_METHODS.profileSyncPrepareJoin, {
-  payload: Schema.Struct({}),
-  success: ProfileJoinPrepareResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncAdmitRpc = Rpc.make(WS_METHODS.profileSyncAdmit, {
-  payload: ProfileJoinAdmitInput,
-  success: ProfileJoinBundle,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncCompleteJoinRpc = Rpc.make(WS_METHODS.profileSyncCompleteJoin, {
-  payload: ProfileSyncCompleteJoinInput,
-  success: ProfileSyncStatus,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncRemoveMemberRpc = Rpc.make(WS_METHODS.profileSyncRemoveMember, {
-  payload: ProfileSyncRemoveMemberInput,
-  success: ProfileSyncRemoveMemberResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncLeaveRpc = Rpc.make(WS_METHODS.profileSyncLeave, {
-  payload: ProfileSyncLeaveInput,
-  success: ProfileSyncLeaveResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncResolveDisputeRpc = Rpc.make(WS_METHODS.profileSyncResolveDispute, {
-  payload: ProfileSyncResolveDisputeInput,
-  success: ProfileSyncResolveDisputeResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncStartCleanEpochRpc = Rpc.make(WS_METHODS.profileSyncStartCleanEpoch, {
-  payload: ProfileSyncStartCleanEpochInput,
-  success: ProfileSyncStartCleanEpochResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncApproveRpc = Rpc.make(WS_METHODS.profileSyncApprove, {
-  payload: ProfileSyncApproveInput,
-  success: ProfileSyncApproveResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncApproveBatchRpc = Rpc.make(WS_METHODS.profileSyncApproveBatch, {
-  payload: ProfileSyncApproveBatchInput,
-  success: ProfileSyncApproveBatchResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncRejectApprovalRpc = Rpc.make(WS_METHODS.profileSyncRejectApproval, {
-  payload: ProfileSyncRejectApprovalInput,
-  success: ProfileSyncRejectApprovalResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncRejectBatchRpc = Rpc.make(WS_METHODS.profileSyncRejectBatch, {
-  payload: ProfileSyncRejectBatchInput,
-  success: ProfileSyncRejectBatchResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncTrustSkillOriginRpc = Rpc.make(WS_METHODS.profileSyncTrustSkillOrigin, {
-  payload: ProfileSyncTrustSkillOriginInput,
-  success: ProfileSyncTrustSkillOriginResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncRollbackSkillRpc = Rpc.make(WS_METHODS.profileSyncRollbackSkill, {
-  payload: ProfileSyncRollbackSkillInput,
-  success: ProfileSyncRollbackSkillResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncRevertEntryRpc = Rpc.make(WS_METHODS.profileSyncRevertEntry, {
-  payload: ProfileSyncRevertEntryInput,
-  success: ProfileSyncRevertEntryResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncDiscardFutureEntryRpc = Rpc.make(WS_METHODS.profileSyncDiscardFutureEntry, {
-  payload: ProfileSyncDiscardFutureEntryInput,
-  success: ProfileSyncDiscardFutureEntryResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncSetMachineOverrideRpc = Rpc.make(WS_METHODS.profileSyncSetMachineOverride, {
-  payload: ProfileSyncSetMachineOverrideInput,
-  success: ProfileSyncMachineOverrideResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncResetToSharedRpc = Rpc.make(WS_METHODS.profileSyncResetToShared, {
-  payload: ProfileSyncResetToSharedInput,
-  success: ProfileSyncMachineOverrideResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncResetAllToSharedRpc = Rpc.make(WS_METHODS.profileSyncResetAllToShared, {
-  payload: ProfileSyncResetAllToSharedInput,
-  success: ProfileSyncResetAllToSharedResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncSetCredentialSyncRpc = Rpc.make(WS_METHODS.profileSyncSetCredentialSync, {
-  payload: ProfileSyncSetCredentialSyncInput,
-  success: ProfileSyncSetCredentialSyncResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncSetAlwaysOnRpc = Rpc.make(WS_METHODS.profileSyncSetAlwaysOn, {
-  payload: ProfileSyncSetAlwaysOnInput,
-  success: ProfileSyncSetAlwaysOnResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncListMachineOverridesRpc = Rpc.make(WS_METHODS.profileSyncListMachineOverrides, {
-  payload: Schema.Struct({}),
-  success: ProfileSyncListMachineOverridesResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncReadClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncReadClientPrefs, {
-  payload: ProfileSyncReadClientPrefsInput,
-  success: ProfileSyncReadClientPrefsResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncWriteClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncWriteClientPrefs, {
-  payload: ProfileSyncWriteClientPrefsInput,
-  success: ProfileSyncWriteClientPrefsResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncSubscribeClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncSubscribeClientPrefs, {
-  payload: ProfileSyncSubscribeClientPrefsInput,
-  success: ProfileSyncClientPrefsEvent,
-  error: ProfileSyncRpcError,
-  stream: true,
-});
-
-const WsProfileSyncListMemberDigestsRpc = Rpc.make(WS_METHODS.profileSyncListMemberDigests, {
-  payload: Schema.Struct({}),
-  success: ProfileSyncListMemberDigestsResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncListMemberExecTrustRpc = Rpc.make(WS_METHODS.profileSyncListMemberExecTrust, {
-  payload: Schema.Struct({}),
-  success: ProfileSyncListMemberExecTrustResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncSetMemberExecTrustRpc = Rpc.make(WS_METHODS.profileSyncSetMemberExecTrust, {
-  payload: ProfileSyncSetMemberExecTrustInput,
-  success: ProfileSyncSetMemberExecTrustResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncListMachineInstructionsRpc = Rpc.make(
-  WS_METHODS.profileSyncListMachineInstructions,
-  {
-    payload: Schema.Struct({}),
-    success: ProfileSyncListMachineInstructionsResult,
-    error: ProfileSyncRpcError,
-  },
-);
-
-const WsProfileSyncVouchClientSessionRpc = Rpc.make(WS_METHODS.profileSyncVouchClientSession, {
-  payload: ProfileSyncVouchClientSessionInput,
-  success: ProfileSyncVouchClientSessionResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncConfigureRelayRpc = Rpc.make(WS_METHODS.profileSyncConfigureRelay, {
-  payload: ProfileSyncConfigureRelayInput,
-  success: ProfileSyncConfigureRelayResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncExportBackupRpc = Rpc.make(WS_METHODS.profileSyncExportBackup, {
-  payload: ProfileSyncExportBackupInput,
-  success: ProfileSyncExportBackupResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncImportBackupRpc = Rpc.make(WS_METHODS.profileSyncImportBackup, {
-  payload: ProfileSyncImportBackupInput,
-  success: ProfileSyncImportBackupResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsRepoBindingsListRpc = Rpc.make(WS_METHODS.repoBindingsList, {
-  payload: Schema.Struct({}),
-  success: RepoBindingsListResult,
-  error: RepoBindingRpcError,
-});
-
-const WsRepoBindingsBindRpc = Rpc.make(WS_METHODS.repoBindingsBind, {
-  payload: RepoBindingBindInput,
-  success: RepoBindingRecord,
-  error: RepoBindingRpcError,
-});
-
-const WsRepoBindingsUnlinkRpc = Rpc.make(WS_METHODS.repoBindingsUnlink, {
-  payload: RepoBindingUnlinkInput,
-  success: RepoBindingRecord,
-  error: RepoBindingRpcError,
-});
-
-const WsSecretBrokerStatusRpc = Rpc.make(WS_METHODS.secretBrokerStatus, {
-  payload: Schema.Struct({}),
-  success: SecretBrokerStatusResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerListGrantsRpc = Rpc.make(WS_METHODS.secretBrokerListGrants, {
-  payload: Schema.Struct({}),
-  success: SecretBrokerGrantsListResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerRevokeGrantRpc = Rpc.make(WS_METHODS.secretBrokerRevokeGrant, {
-  payload: SecretBrokerRevokeGrantInput,
-  success: SecretBrokerRevokeGrantResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerRevokeAllRpc = Rpc.make(WS_METHODS.secretBrokerRevokeAll, {
-  payload: Schema.Struct({}),
-  success: SecretBrokerRevokeAllResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerCreateOvernightPassRpc = Rpc.make(WS_METHODS.secretBrokerCreateOvernightPass, {
-  payload: SecretBrokerCreateOvernightPassInput,
-  success: SecretBrokerOvernightPassResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerShredOvernightPassRpc = Rpc.make(WS_METHODS.secretBrokerShredOvernightPass, {
-  payload: SecretBrokerShredOvernightPassInput,
-  success: SecretBrokerShredOvernightPassResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerListDeferredRpc = Rpc.make(WS_METHODS.secretBrokerListDeferred, {
-  payload: Schema.Struct({}),
-  success: DeferredSecretRequestListResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerListCatalogRpc = Rpc.make(WS_METHODS.secretBrokerListCatalog, {
-  payload: SecretBrokerCatalogSearchInput,
-  success: SecretBrokerCatalogListResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerListApproversRpc = Rpc.make(WS_METHODS.secretBrokerListApprovers, {
-  payload: Schema.Struct({}),
-  success: SecretBrokerApproversListResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerPairStartRpc = Rpc.make(WS_METHODS.secretBrokerPairStart, {
-  payload: Schema.Struct({}),
-  success: SecretBrokerPairStartResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerPairSubmitRpc = Rpc.make(WS_METHODS.secretBrokerPairSubmit, {
-  payload: SecretBrokerPairSubmitInput,
-  success: SecretBrokerPairSubmitResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerPairConfirmRpc = Rpc.make(WS_METHODS.secretBrokerPairConfirm, {
-  payload: SecretBrokerPairConfirmInput,
-  success: SecretBrokerPairConfirmResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerPublishCatalogRpc = Rpc.make(WS_METHODS.secretBrokerPublishCatalog, {
-  payload: SecretBrokerPublishCatalogInput,
-  success: SecretBrokerPublishCatalogResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerCreateOvernightPassSignedRpc = Rpc.make(
-  WS_METHODS.secretBrokerCreateOvernightPassSigned,
-  {
-    payload: SecretBrokerCreateOvernightPassSignedInput,
-    success: SecretBrokerOvernightPassResult,
-    error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-  },
-);
-
-const WsSecretBrokerAdminActionSignedRpc = Rpc.make(WS_METHODS.secretBrokerAdminActionSigned, {
-  payload: SecretBrokerAdminActionSignedInput,
-  success: SecretBrokerAdminActionResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerApproverProbeRpc = Rpc.make(WS_METHODS.secretBrokerApproverProbe, {
-  payload: Schema.Struct({}),
-  success: SecretBrokerApproverProbeResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerApproverPairRpc = Rpc.make(WS_METHODS.secretBrokerApproverPair, {
-  payload: SecretBrokerApproverPairInput,
-  success: SecretBrokerApproverPairResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerApproverSyncRpc = Rpc.make(WS_METHODS.secretBrokerApproverSync, {
-  payload: SecretBrokerApproverSyncInput,
-  success: SecretBrokerApproverSyncResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerApproverListScopeRpc = Rpc.make(WS_METHODS.secretBrokerApproverListScope, {
-  payload: Schema.Struct({}),
-  success: SecretBrokerCatalogListResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerApproverPreviewRpc = Rpc.make(WS_METHODS.secretBrokerApproverPreview, {
-  payload: SecretBrokerApproverPreviewInput,
-  success: SecretBrokerApproverPreviewResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerApproverApproveRpc = Rpc.make(WS_METHODS.secretBrokerApproverApprove, {
-  payload: SecretBrokerApproverApproveInput,
-  success: SecretBrokerApproverApproveResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
-const WsSecretBrokerApproverOvernightPassRpc = Rpc.make(
-  WS_METHODS.secretBrokerApproverOvernightPass,
-  {
-    payload: SecretBrokerApproverOvernightPassInput,
-    success: SecretBrokerOvernightPassResult,
-    error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-  },
-);
-
-const WsSecretBrokerApproverAdminActionRpc = Rpc.make(WS_METHODS.secretBrokerApproverAdminAction, {
-  payload: SecretBrokerApproverAdminActionInput,
-  success: SecretBrokerAdminActionResult,
-  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
-});
-
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3726,74 +2799,45 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
-const memoryRpc = <const Tag extends string, P extends Schema.Top, S extends Schema.Top>(
-  tag: Tag,
-  payload: P,
-  success: S,
-) =>
-  Rpc.make(tag, {
-    payload,
-    success,
-    error: Schema.Union([MemoryError, EnvironmentAuthorizationError]),
-  });
-
-const WsMemoryListRpc = memoryRpc(WS_METHODS.memoryList, MemoryListInput, MemoryListResult);
-const WsMemoryReadRpc = memoryRpc(WS_METHODS.memoryRead, MemoryReadInput, MemoryReadResult);
-const WsMemoryWriteRpc = memoryRpc(WS_METHODS.memoryWrite, MemoryWriteInput, MemoryMutationResult);
-const WsMemoryDeleteRpc = memoryRpc(WS_METHODS.memoryDelete, MemoryNoteRef, MemoryMutationResult);
-const WsMemoryRestoreRpc = memoryRpc(
-  WS_METHODS.memoryRestore,
-  MemoryRestoreInput,
-  MemoryMutationResult,
-);
-const WsMemoryUndoRpc = memoryRpc(WS_METHODS.memoryUndo, MemoryUndoInput, MemoryMutationResult);
-const WsMemoryPurgeRpc = memoryRpc(WS_METHODS.memoryPurge, MemoryNoteRef, MemoryMutationResult);
-const WsMemoryConfirmRpc = memoryRpc(
-  WS_METHODS.memoryConfirm,
-  MemoryConfirmInput,
-  MemoryMutationResult,
-);
-const WsMemoryPromoteRpc = memoryRpc(
-  WS_METHODS.memoryPromote,
-  MemoryPromoteInput,
-  MemoryMutationResult,
-);
-const WsMemorySetConsolidationRpc = memoryRpc(
-  WS_METHODS.memorySetConsolidation,
-  MemorySetConsolidationInput,
-  MemorySetConsolidationResult,
-);
-const WsMemoryTidyRpc = memoryRpc(WS_METHODS.memoryTidy, MemoryTidyInput, MemoryTidyResult);
-
-const WsPublicAccessSubscribeStatusRpc = Rpc.make(WS_METHODS.publicAccessSubscribeStatus, {
-  payload: Schema.Struct({}),
-  success: PublicAccessStatus,
+const WsHomeWidgetsSubscribeRpc = Rpc.make(WS_METHODS.homeWidgetsSubscribe, {
+  payload: HomeWidgetListInput,
+  success: HomeWidgetListResult,
+  error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
   stream: true,
-  error: EnvironmentAuthorizationError,
 });
 
-/** Pending outside-agent sign-ins, the whole list on each change. Needs access:write. */
-const WsAgentSignInsSubscribeRpc = Rpc.make(WS_METHODS.agentSignInsSubscribe, {
-  payload: Schema.Struct({}),
-  success: Schema.Array(AgentSignInRequest),
-  stream: true,
-  error: EnvironmentAuthorizationError,
+const WsHomeWidgetsDeleteRpc = Rpc.make(WS_METHODS.homeWidgetsDelete, {
+  payload: HomeWidgetDeleteInput,
+  success: HomeWidgetDeleteResult,
+  error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
-const WsAgentSignInsAnswerRpc = Rpc.make(WS_METHODS.agentSignInsAnswer, {
-  payload: AgentSignInAnswerInput,
-  error: Schema.Union([AgentSignInError, EnvironmentAuthorizationError]),
+const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
+  payload: HomeWidgetApplyEditsInput,
+  success: HomeWidgetApplyEditsResult,
+  error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
-const WsAgentTokensIssueRpc = Rpc.make(WS_METHODS.agentTokensIssue, {
-  payload: AgentTokenIssueInput,
-  success: AgentTokenIssueResult,
-  error: Schema.Union([AgentSignInError, EnvironmentAuthorizationError]),
+const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
+  payload: GuestShareCreateInput,
+  success: GuestShareCreateResult,
+  error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSecretsStorePastedRpc = Rpc.make(WS_METHODS.secretsStorePasted, {
+  payload: SecretStorePastedInput,
+  success: SecretStorePastedResult,
+  error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
+  payload: AgentFeedbackAnswerInput,
+  error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
 });
 
 const WsScheduledTasksListWebhookDeliveriesRpc = Rpc.make(
@@ -3837,7 +2881,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
-  WsIssuesSummaryRpc,
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,
@@ -3850,33 +2893,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
+  WsGuestShareCreateRpc,
   WsPublicAccessSubscribeStatusRpc,
-  WsAgentSignInsSubscribeRpc,
-  WsAgentSignInsAnswerRpc,
-  WsAgentTokensIssueRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
-  WsToolsRepositoryMcpServersRpc,
-  WsToolsRepositoryMcpServerTrustRpc,
-  WsSkillsListRpc,
-  WsSkillsSubscribeRpc,
-  WsSkillsReadRpc,
-  WsSkillsSearchRpc,
-  WsSkillsPreviewRpc,
-  WsSkillsInstallRpc,
-  WsSkillsCheckUpdateRpc,
-  WsSkillsApplyUpdateRpc,
-  WsSkillsRemoveRpc,
-  WsSkillsImportRpc,
-  WsSkillsSetEnabledRpc,
   WsServerUpdateProviderRpc,
-  WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,
-  WsProviderSyncManagedClaudePoolsRpc,
   WsProviderMutatePoolRpc,
+  WsProviderSyncManagedClaudePoolsRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,
@@ -3892,6 +2919,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderInstallSubscribeRpc,
   WsProviderInstallRemoveRpc,
   WsServerUpdateServerRpc,
+  WsServerGetNpmReleaseRpc,
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsServerUpsertKeybindingRpc,
@@ -3899,10 +2927,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
+  WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
-  WsServerUpsertEnvironmentThemeRpc,
-  WsServerRemoveEnvironmentThemeRpc,
   WsPeerLinksListRpc,
   WsTailnetListDevicesRpc,
   WsPeerLinksNamesRpc,
@@ -3910,11 +2937,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
-  WsInstructionsReadRpc,
-  WsInstructionsWriteRpc,
-  WsInstructionsSubscribeRpc,
-  WsInstructionsReadSharedRpc,
-  WsInstructionsWriteSharedRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,
@@ -3924,6 +2946,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
+  WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
@@ -3939,7 +2962,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
-  WsServerGetHostHardwareRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
@@ -3959,97 +2981,23 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
-  WsWorkflowsSetTriggersEnabledRpc,
-  WsWorkflowsGetControlStateRpc,
-  WsWorkflowsClearTriggerQuarantineRpc,
   WsScheduledTasksSubscribeRpc,
+  WsHomeWidgetsSubscribeRpc,
+  WsHomeWidgetsDeleteRpc,
+  WsHomeWidgetsApplyEditsRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
-  WsScheduledTasksListRemoteRpc,
-  WsProfileSyncStatusRpc,
-  WsProfileSyncMembersRpc,
-  WsProfileSyncPendingApprovalsRpc,
-  WsProfileSyncAttentionRpc,
-  WsProfileSyncHistoryRpc,
-  WsProfileSyncReconcileRpc,
-  WsProfileSyncOfferRouteRpc,
-  WsProfileSyncCreateRpc,
-  WsProfileSyncPrepareJoinRpc,
-  WsProfileSyncAdmitRpc,
-  WsProfileSyncCompleteJoinRpc,
-  WsProfileSyncRemoveMemberRpc,
-  WsProfileSyncLeaveRpc,
-  WsProfileSyncResolveDisputeRpc,
-  WsProfileSyncStartCleanEpochRpc,
-  WsProfileSyncApproveRpc,
-  WsProfileSyncApproveBatchRpc,
-  WsProfileSyncRejectApprovalRpc,
-  WsProfileSyncRejectBatchRpc,
-  WsProfileSyncTrustSkillOriginRpc,
-  WsProfileSyncRollbackSkillRpc,
-  WsProfileSyncRevertEntryRpc,
-  WsProfileSyncDiscardFutureEntryRpc,
-  WsProfileSyncSetMachineOverrideRpc,
-  WsProfileSyncResetToSharedRpc,
-  WsProfileSyncResetAllToSharedRpc,
-  WsProfileSyncSetCredentialSyncRpc,
-  WsProfileSyncSetAlwaysOnRpc,
-  WsProfileSyncListMachineOverridesRpc,
-  WsProfileSyncReadClientPrefsRpc,
-  WsProfileSyncWriteClientPrefsRpc,
-  WsProfileSyncSubscribeClientPrefsRpc,
-  WsProfileSyncListMemberDigestsRpc,
-  WsProfileSyncListMemberExecTrustRpc,
-  WsProfileSyncSetMemberExecTrustRpc,
-  WsProfileSyncListMachineInstructionsRpc,
-  WsProfileSyncVouchClientSessionRpc,
-  WsProfileSyncConfigureRelayRpc,
-  WsProfileSyncExportBackupRpc,
-  WsProfileSyncImportBackupRpc,
-  WsRepoBindingsListRpc,
-  WsRepoBindingsBindRpc,
-  WsRepoBindingsUnlinkRpc,
-  WsSecretBrokerStatusRpc,
-  WsSecretBrokerListGrantsRpc,
-  WsSecretBrokerRevokeGrantRpc,
-  WsSecretBrokerRevokeAllRpc,
-  WsSecretBrokerCreateOvernightPassRpc,
-  WsSecretBrokerShredOvernightPassRpc,
-  WsSecretBrokerListDeferredRpc,
-  WsSecretBrokerListCatalogRpc,
-  WsSecretBrokerListApproversRpc,
-  WsSecretBrokerPairStartRpc,
-  WsSecretBrokerPairSubmitRpc,
-  WsSecretBrokerPairConfirmRpc,
-  WsSecretBrokerPublishCatalogRpc,
-  WsSecretBrokerCreateOvernightPassSignedRpc,
-  WsSecretBrokerAdminActionSignedRpc,
-  WsSecretBrokerApproverProbeRpc,
-  WsSecretBrokerApproverPairRpc,
-  WsSecretBrokerApproverSyncRpc,
-  WsSecretBrokerApproverListScopeRpc,
-  WsSecretBrokerApproverPreviewRpc,
-  WsSecretBrokerApproverApproveRpc,
-  WsSecretBrokerApproverOvernightPassRpc,
-  WsSecretBrokerApproverAdminActionRpc,
   WsSecretsAnswerRequestRpc,
+  WsSecretsStorePastedRpc,
+  WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
-  WsMemoryListRpc,
-  WsMemoryReadRpc,
-  WsMemoryWriteRpc,
-  WsMemoryDeleteRpc,
-  WsMemoryRestoreRpc,
-  WsMemoryUndoRpc,
-  WsMemoryPurgeRpc,
-  WsMemoryConfirmRpc,
-  WsMemoryPromoteRpc,
-  WsMemorySetConsolidationRpc,
-  WsMemoryTidyRpc,
   WsServerReportClientActivityRpc,
+  WsCloudGetRelayClientStatusRpc,
+  WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,
@@ -4062,6 +3010,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsPreviewRpc,
   WsPullRequestsChecksRpc,
   WsPullRequestsActivityRpc,
+  WsPullRequestsArtifactsRpc,
   WsPullRequestsReviewGuideRpc,
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsThreadCommentsRpc,
@@ -4112,7 +3061,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
-  WsFilesystemFindDirectoriesRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,
   WsWorkspaceTaskFolderRpc,
@@ -4131,13 +3079,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsReadResourceRpc,
   WsMcpAppsUpdateModelContextRpc,
   WsProviderUploadFeedbackRpc,
-  WsProviderSessionContextUsageRpc,
-  WsProviderSessionMcpServersRpc,
-  WsProviderSessionMcpServerActionRpc,
-  WsProviderSessionMcpOAuthCallbackRpc,
-  WsProviderSessionInfoRpc,
-  WsProviderSessionMemoryFileRpc,
-  WsProviderSessionDraftActivityRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
   WsMcpGatewayServersRpc,
@@ -4145,17 +3086,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpGatewaySignInStartRpc,
   WsMcpGatewaySignInCompleteRpc,
   WsMcpGatewaySignOutRpc,
-  WsPluginsSubscribeRpc,
-  WsPluginsInspectRpc,
-  WsPluginsInstallRpc,
-  WsPluginsCheckUpdateRpc,
-  WsPluginsApplyUpdateRpc,
-  WsPluginsSetEnabledRpc,
-  WsPluginsSetConfigRpc,
-  WsPluginsUninstallRpc,
-  WsPluginsDiscardStagingRpc,
-  WsPluginsImportNativeRpc,
-  WsPluginsRescanNativeRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
@@ -4240,14 +3170,4 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
-
-/**
- * Minimal RPC group mounted on `/ws?updateOnly=1` when a newer client connects to an older
- * server solely to upgrade it to match versions. Every other RPC is refused.
- */
-export const UpdateOnlyWsRpcGroup = RpcGroup.make(
-  WsServerUpdateServerRpc,
-  WsServerUpdateServerWithProgressRpc,
-  WsServerCommitDesktopUpdateRpc,
 ).middleware(RpcScopeAuthorization);

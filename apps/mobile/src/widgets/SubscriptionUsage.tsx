@@ -304,14 +304,11 @@ function SubscriptionUsage(
           {props.checkedAt
             ? text.asOf.replace(
                 "{time}",
-                new Date(props.checkedAt).toLocaleString(props.locale, {
+                new Date(props.checkedAt).toLocaleString(undefined, {
                   hour: "numeric",
                   minute: "2-digit",
                   month: "short",
                   day: "numeric",
-                  ...(props.is24Hour === undefined
-                    ? {}
-                    : { hourCycle: props.is24Hour ? "h23" : "h12" }),
                 }),
               )
             : text.tapToConnect}

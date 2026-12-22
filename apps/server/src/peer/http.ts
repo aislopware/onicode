@@ -3,7 +3,6 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-  managedCapabilityDenial,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -12,8 +11,6 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as PushNotifications from "../push/PushNotifications.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 
 // The response is a credential.
@@ -34,19 +31,15 @@ export const layer = HttpApiBuilder.group(
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const issuer = yield* PeerClientPairing.PeerClientPairingIssuer;
     const push = yield* PushNotifications.PushNotifications;
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
     /** A linked environment's own session, as `/mcp` admits one. */
     const linkCaller = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      // A browser never holds a link's token; refuse one before reading credentials, as `/mcp` does.
       if (request.headers.origin !== undefined) {
         return yield* new EnvironmentHttpForbiddenError({
           message: "This route does not accept browser requests.",
         });
       }
-      yield* versionPolicy.checkClientRequest({ request, surface: "peer_in", mode: "normal" });
-      return yield* auth.authenticateMcpClient(request).pipe(
+      const caller = yield* auth.authenticateMcpClient(request).pipe(
         Effect.mapError((error) =>
           EnvironmentAuth.isServerAuthCredentialError(error)
             ? new EnvironmentHttpUnauthorizedError({
@@ -57,18 +50,18 @@ export const layer = HttpApiBuilder.group(
               }),
         ),
       );
+      if (!caller.peerLink) {
+        return yield* new EnvironmentHttpForbiddenError({
+          message: "Only a linked environment's session is accepted here.",
+        });
+      }
+      return caller;
     });
     return handlers
       .handle(
         "pushActivity",
         Effect.fn("environment.peerLink.pushActivity")(function* (args) {
           const caller = yield* linkCaller;
-          const disabled = managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments");
-          if (!caller.peerLink || disabled !== undefined) {
-            return yield* new EnvironmentHttpForbiddenError({
-              message: disabled ?? "Only a linked environment's session is accepted here.",
-            });
-          }
           const covered = yield* push
             .acceptRelay({ sender: caller.sessionId, request: args.payload })
             .pipe(
@@ -86,9 +79,30 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "clientPairing",
         Effect.fn("environment.peerLink.clientPairing")(function* (args) {
+          const request = yield* HttpServerRequest.HttpServerRequest;
           yield* noStore;
-          const caller = yield* linkCaller;
-          return yield* issuer.issue(caller, args.payload).pipe(
+          // A browser never holds a link's token; refuse one before reading credentials, as `/mcp` does.
+          if (request.headers.origin !== undefined) {
+            return yield* new EnvironmentHttpForbiddenError({
+              message: "This route does not accept browser requests.",
+            });
+          }
+          return yield* auth.authenticateMcpClient(request).pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, () =>
+              Effect.fail(
+                new EnvironmentHttpInternalServerError({
+                  message: "The session could not be checked.",
+                }),
+              ),
+            ),
+            Effect.flatMap((caller) => issuer.issue(caller, args.payload)),
+            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, () =>
+              Effect.fail(
+                new EnvironmentHttpUnauthorizedError({
+                  message: "Only a linked environment's session is accepted here.",
+                }),
+              ),
+            ),
             Effect.catchTags({
               PeerClientPairingRefused: (error) =>
                 Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),

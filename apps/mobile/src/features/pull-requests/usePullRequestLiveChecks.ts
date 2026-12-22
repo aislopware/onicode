@@ -20,7 +20,9 @@ export function usePullRequestLiveChecks(
 ): PullRequestDetail | null {
   const target = pullRequestTarget(params);
   const connected = usePullRequestConnected(target.environmentId);
-  const supported = useEnvironmentServerConfig(target.environmentId) != null;
+  const supported =
+    useEnvironmentServerConfig(target.environmentId)?.environment.capabilities.pullRequestChecks ===
+    true;
   const checks = useEnvironmentQuery(
     supported && detail !== null ? composerPullRequests.checks(target) : null,
   );

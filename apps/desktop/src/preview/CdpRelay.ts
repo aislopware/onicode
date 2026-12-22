@@ -53,25 +53,32 @@ const isCommand = (value: unknown): value is CdpCommand =>
   typeof (value as { id?: unknown }).id === "number" &&
   typeof (value as { method?: unknown }).method === "string";
 
-// CDP values are plain JSON data, so their serialized size can be bounded before
-// JSON.stringify allocates it. A string counts at its length unless it holds a
-// character JSON may escape, which can take six code units.
+// Bounds JSON size before stringify allocates it: a string costs its length, or six
+// code units per char if JSON may escape it. Strings are charged the worst case and
+// scanned only once that overflows, so multi-MB screencast frames skip the scan.
 const MAX_CDP_PAYLOAD_SIZE = 64 * 1024 * 1024;
 const MAY_ESCAPE = /[^\x20\x21\x23-\x5b\x5d-\ud7ff\ue000-\uffff]/;
-const serializedSize = (text: string) =>
-  (MAY_ESCAPE.test(text) ? text.length * 6 : text.length) + 3;
 
 const fitsPayloadBudget = (message: unknown) => {
   let remaining = MAX_CDP_PAYLOAD_SIZE;
+  const unscanned: Array<string> = [];
+  const charge = (size: number) => {
+    remaining -= size;
+    while (remaining < 0 && unscanned.length > 0) {
+      const text = unscanned.pop()!;
+      if (!MAY_ESCAPE.test(text)) remaining += text.length * 5;
+    }
+    return remaining >= 0;
+  };
+  const chargeString = (text: string) => {
+    unscanned.push(text);
+    return charge(text.length * 6 + 3);
+  };
   const visit = (value: unknown): boolean => {
-    remaining -= typeof value === "string" ? serializedSize(value) : 26;
-    if (remaining < 0) return false;
+    if (!(typeof value === "string" ? chargeString(value) : charge(26))) return false;
     if (typeof value !== "object" || value === null) return true;
     if (Array.isArray(value)) return value.every(visit);
-    return Object.entries(value).every(([key, item]) => {
-      remaining -= serializedSize(key);
-      return visit(item);
-    });
+    return Object.entries(value).every(([key, item]) => chargeString(key) && visit(item));
   };
   return visit(message);
 };
@@ -86,19 +93,6 @@ const ACKNOWLEDGED = new Set([
   "Browser.resetPermissions",
   "Browser.cancelDownload",
 ]);
-
-type SharedDomain = "Runtime" | "Log";
-const isSharedDomain = (domain: string): domain is SharedDomain =>
-  domain === "Runtime" || domain === "Log";
-// What Chromium replays to a session that enables the domain late.
-const REPLAYED: Record<string, SharedDomain | undefined> = {
-  "Runtime.consoleAPICalled": "Runtime",
-  "Runtime.exceptionThrown": "Runtime",
-  "Log.entryAdded": "Log",
-};
-const MAX_REPLAYED = 500;
-const field = (value: unknown, key: string) =>
-  typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
 export function createCdpRelayConnection(
   target: CdpRelayTarget,
@@ -186,31 +180,6 @@ export function createCdpRelayConnection(
     unackedFrames.set(sessionId, params["sessionId"] as number);
     send({ method: "Page.screencastFrame", params, sessionId });
   };
-  // Chromium keeps these domains per session; the one debugger has them on or off for all. A
-  // real disable drops the object handles and context events another session depends on, so
-  // the debugger stays on while any session holds it and the relay replays for a late enable.
-  const holders: Record<SharedDomain, Set<string>> = { Runtime: new Set(), Log: new Set() };
-  const replayed: Record<SharedDomain, Array<{ method: string; params: unknown }>> = {
-    Runtime: [],
-    Log: [],
-  };
-  const contexts = new Map<unknown, unknown>();
-  const remember = (method: string, params: unknown) => {
-    if (method === "Runtime.executionContextCreated") {
-      contexts.set(field(field(params, "context"), "id"), params);
-    } else if (method === "Runtime.executionContextDestroyed") {
-      contexts.delete(field(params, "executionContextId"));
-    } else if (method === "Runtime.executionContextsCleared") {
-      // A new document: Chromium drops its console record here too.
-      contexts.clear();
-      replayed.Runtime.length = 0;
-      replayed.Log.length = 0;
-    } else {
-      const domain = REPLAYED[method];
-      if (domain !== undefined && replayed[domain].push({ method, params }) > MAX_REPLAYED)
-        replayed[domain].shift();
-    }
-  };
   let sessionSequence = 0;
   const newSession = (kind: "browser" | "page") => {
     const sessionId = `oni-preview-${kind}-${++sessionSequence}`;
@@ -278,8 +247,6 @@ export function createCdpRelayConnection(
         const sessionId = command.params?.["sessionId"];
         if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
           sessions.delete(sessionId);
-          holders.Runtime.delete(sessionId);
-          holders.Log.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
           bindingsBySession.delete(sessionId);
@@ -352,33 +319,6 @@ export function createCdpRelayConnection(
     if (command.method === "Page.stopScreencast" && child === undefined) {
       skippedFrames.delete(command.sessionId!);
       releaseHeldFramesWithoutHolders();
-    }
-    const [domain = "", action] = command.method.split(".");
-    if (child === undefined && isSharedDomain(domain)) {
-      const sessionId = command.sessionId!;
-      const held = holders[domain];
-      if (action === "disable") {
-        held.delete(sessionId);
-        if (held.size > 0) return Promise.resolve({});
-      } else if (action === "enable" && !held.has(sessionId)) {
-        const late = held.size > 0;
-        held.add(sessionId);
-        if (late) {
-          if (domain === "Runtime")
-            for (const params of contexts.values())
-              send({ method: "Runtime.executionContextCreated", params, sessionId });
-          for (const event of replayed[domain]) send({ ...event, sessionId });
-          return Promise.resolve({});
-        }
-        // The debugger replays its own record to the first holder.
-        replayed[domain].length = 0;
-        if (domain === "Runtime") contexts.clear();
-      } else if (
-        command.method === "Runtime.discardConsoleEntries" ||
-        command.method === "Log.clear"
-      ) {
-        replayed[domain].length = 0;
-      }
     }
     // A frame can load after the snapshot while Playwright's empty world script waits for the reply.
     if (
@@ -510,7 +450,6 @@ export function createCdpRelayConnection(
         else target.ackScreencastFrame(frameId);
         return;
       }
-      remember(method, params);
       if (method === "Page.frameResized") {
         // Buffered frames belong to the previous viewport. Keep the consumer ack slots.
         skippedFrames.clear();

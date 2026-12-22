@@ -220,9 +220,12 @@ export function applyServerConfigProjection(
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
-      const carriedPressure = Option.isSome(current)
-        ? current.value.config.hostPressure
-        : undefined;
+      // A server without the event would never clear carried pressure.
+      const heldPressure = Option.isSome(current) ? current.value.config.hostPressure : undefined;
+      const carriedPressure =
+        heldPressure !== undefined && event.config.environment.capabilities.hostPressure === true
+          ? heldPressure
+          : undefined;
       const config: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(
@@ -308,40 +311,25 @@ export function applyServerConfigProjection(
         });
       });
     case "usageLimitSourcesUpdated":
-      return Option.map(current, (projection) => ({
-        config: {
-          ...projection.config,
-          usageLimitSources: event.payload.sources.length > 0 ? event.payload.sources : undefined,
-        },
-        latestEvent: event,
-        source: "live",
-      }));
-    case "editorsUpdated":
-      return Option.map(current, (projection) => {
-        const {
-          availableEditors: _editors,
-          shellRevealInFileManager: _reveal,
-          shellRevealInFileManagerKind: _revealKind,
-          ...rest
-        } = projection.config;
-        const nextConfig: ServerConfig = {
-          ...rest,
-          availableEditors: event.payload.availableEditors,
-          ...(event.payload.shellRevealInFileManager === undefined
-            ? {}
-            : { shellRevealInFileManager: event.payload.shellRevealInFileManager }),
-          ...(event.payload.shellRevealInFileManagerKind === undefined
-            ? {}
-            : { shellRevealInFileManagerKind: event.payload.shellRevealInFileManagerKind }),
-        };
-        return {
-          config: reuseUnchanged(projection.config, nextConfig),
+      return Option.flatMap(current, (projection) => {
+        const previous = projection.config.usageLimitSources;
+        if (event.payload.sources.length === 0) {
+          // Omit rather than set undefined, so a reconnect snapshot still reuses this config.
+          if (!Object.hasOwn(projection.config, "usageLimitSources")) return current;
+          const { usageLimitSources: _previous, ...config } = projection.config;
+          return Option.some({ config, latestEvent: event, source: "live" });
+        }
+        const usageLimitSources = reuseUnchanged(previous, event.payload.sources);
+        if (usageLimitSources === previous) return current;
+        return Option.some({
+          config: { ...projection.config, usageLimitSources },
           latestEvent: event,
           source: "live",
-        };
+        });
       });
-    // Callers expand compact wire events first.
+    // Callers expand compact and unchanged wire events first.
     case "compactSnapshot":
+    case "snapshotUnchanged":
     case "settingsPatched":
       return current;
     case "discoveryUpdated":

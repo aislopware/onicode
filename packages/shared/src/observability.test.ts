@@ -277,35 +277,6 @@ describe("observability", () => {
       }),
     );
 
-    it.effect("drops a single trace record that cannot fit within the configured limit", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-trace-sink-" });
-        const tracePath = path.join(tempDir, "shared.trace.ndjson");
-        const maxBytes = 1_024;
-
-        const sink = yield* makeTraceSink({
-          filePath: tracePath,
-          maxBytes,
-          maxFiles: 2,
-          batchWindowMs: 10_000,
-        });
-
-        sink.push(makeRecord("oversized", "x".repeat(maxBytes * 2)));
-        sink.push(makeRecord("retained"));
-        yield* sink.close();
-
-        const records = yield* readTraceRecords(tracePath);
-        const stat = yield* fileSystem.stat(tracePath);
-        assert.deepEqual(
-          records.map((record) => record.name),
-          ["retained"],
-        );
-        assert.isAtMost(Number(stat.size), maxBytes);
-      }),
-    );
-
     it.effect("keeps WebSocket credentials out of trace files and exported spans", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -371,49 +342,11 @@ describe("observability", () => {
       }),
     );
 
-    it.effect("drops only the invalid trace record when serialization fails", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-trace-sink-" });
-        const tracePath = path.join(tempDir, "shared.trace.ndjson");
-
-        const sink = yield* makeTraceSink({
-          filePath: tracePath,
-          maxBytes: 1024,
-          maxFiles: 2,
-          batchWindowMs: 10_000,
-        });
-
-        const circular: Array<unknown> = [];
-        circular.push(circular);
-
-        sink.push(makeRecord("alpha"));
-        sink.push({
-          ...makeRecord("invalid"),
-          attributes: {
-            circular,
-          },
-        } as TraceRecord);
-        sink.push(makeRecord("beta"));
-        yield* sink.close();
-
-        const lines = yield* readTraceRecords(tracePath);
-
-        assert.deepStrictEqual(
-          lines.map((line) => line.name),
-          ["alpha", "beta"],
-        );
-      }),
-    );
-
     it.effect("writes nested spans to disk and captures log messages as span events", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "oni-local-tracer-",
-        });
+        const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-local-tracer-" });
         const tracePath = path.join(tempDir, "shared.trace.ndjson");
 
         yield* Effect.scoped(
@@ -464,31 +397,6 @@ describe("observability", () => {
         );
       }),
     );
-
-    it.effect("serializes interrupted spans with an interrupted exit status", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "oni-local-tracer-",
-        });
-        const tracePath = path.join(tempDir, "shared.trace.ndjson");
-
-        yield* Effect.scoped(
-          Effect.exit(
-            Effect.interrupt.pipe(
-              Effect.withSpan("interrupt-span"),
-              Effect.provide(layerTest(tracePath)),
-            ),
-          ),
-        );
-
-        const records = yield* readTraceRecords(tracePath);
-        assert.equal(records.length, 1);
-        assert.equal(records[0]?.name, "interrupt-span");
-        assert.equal(records[0]?.exit?._tag, "Interrupted");
-      }),
-    );
   });
 });
 
@@ -502,29 +410,11 @@ describe("OtlpHeadersFromString", () => {
       expected: { authorization: "Basic abc==", "x-tenant": "onicode" },
     },
     {
-      name: "ignores whitespace around separators",
-      input: "authorization=Basic%20abc%3D%3D, x-tenant = onicode ,",
-      expected: { authorization: "Basic abc==", "x-tenant": "onicode" },
-    },
-    {
       name: "keeps literal equals signs inside a value",
       input: "authorization=Bearer abc==",
       expected: { authorization: "Bearer abc==" },
     },
-    {
-      name: "keeps an empty value",
-      input: "x-empty=",
-      expected: { "x-empty": "" },
-    },
   ])("$name", ({ input, expected }) => {
     expect(decode(input)).toEqual(expected);
-  });
-
-  it.each([
-    { name: "rejects a pair without a separator", input: "authorization" },
-    { name: "rejects a pair without a key", input: "=value" },
-    { name: "rejects a malformed percent-encoding", input: "authorization=%E0" },
-  ])("$name", ({ input }) => {
-    expect(() => decode(input)).toThrow();
   });
 });

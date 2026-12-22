@@ -1,5 +1,4 @@
 import {
-  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   EnvironmentId,
   type AuthSessionState,
@@ -45,6 +44,8 @@ const session = (canOperate: boolean): AuthSessionState => ({
   auth: {
     policy: "remote-reachable",
     bootstrapMethods: [],
+    sessionMethods: [],
+    sessionCookieName: "session",
   },
 });
 const source = (id: EnvironmentId) =>
@@ -68,10 +69,6 @@ it("keeps pending and denied environments out of worker grants while retaining v
   expect(useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope)).toEqual(
     new Set([primary]),
   );
-  // Each scope of a list is needed.
-  expect(
-    useEnvironmentsWithScope(environments, [AuthOrchestrationOperateScope, AuthAccessWriteScope]),
-  ).toEqual(new Set());
   appAtomRegistry.set(source(secondary), AsyncResult.waiting(AsyncResult.success(session(true))));
   expect(readEnvironmentScope(secondary, AuthOrchestrationOperateScope)).toBe(true);
   expect(useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope)).toEqual(
@@ -102,13 +99,13 @@ it("reacts to grant revocation, failure, and regrant without a connection list c
   expect(changes).not.toHaveLength(0);
 });
 
-it("uses exact server scopes for environment permissions", () => {
-  appAtomRegistry.set(source(primary), AsyncResult.success({ ...session(true), scopes: [] }));
+it("uses exact new-server permissions and keeps old-server grants usable", () => {
+  appAtomRegistry.set(source(primary), AsyncResult.success({ ...session(true), permissions: [] }));
   expect(useEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(false);
   expect(readEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(false);
   appAtomRegistry.set(
     source(primary),
-    AsyncResult.success({ ...session(false), scopes: [AuthOrchestrationOperateScope] }),
+    AsyncResult.success({ ...session(false), permissions: [AuthOrchestrationOperateScope] }),
   );
   expect(useEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(true);
   expect(readEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(true);

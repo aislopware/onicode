@@ -4,8 +4,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-// Release builds run in scripts/release/linux.Dockerfile (Debian 13); a build ceiling, not a support promise.
-const GLIBC_BUILD_CEILING = "2.41";
+// Both Linux release jobs build on Ubuntu 24.04; this is a build ceiling, not a distro support promise.
+const GLIBC_BUILD_CEILING = "2.39";
 const readelf = NodeUtil.promisify(NodeChildProcess.execFile);
 
 function compareVersions(left: string, right: string): number {

@@ -26,17 +26,24 @@ import {
   FX_EFFORT_CONFIG_ID,
   FX_FULL_ACCESS_MODE_ID,
   FX_MODE_CONFIG_ID,
+  FX_SUPPORTED_RUNTIME_MODES,
   type FxModelChoice,
 } from "./constants.ts";
 
-export { FX_DRIVER_KIND, FX_FULL_ACCESS_MODE_ID, FX_MODE_CONFIG_ID, type FxModelChoice };
+export {
+  FX_DRIVER_KIND,
+  FX_FULL_ACCESS_MODE_ID,
+  FX_MODE_CONFIG_ID,
+  FX_SUPPORTED_RUNTIME_MODES,
+  type FxModelChoice,
+};
 
 const FX_PROVIDER_CONFIG_ID = "provider";
 const FX_MODEL_CONFIG_ID = "model";
 /** fx 0.0.13 answers a cancelled prompt with `stopReason: cancelled`. */
 export const FX_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
-/** fx starts `~/.fx/mcp.json` servers only when asked; Onicode's hub runs its imported copies. */
-export const FX_SESSION_META = { fx: { profileMcpServers: false } };
+/** fx inherits the user's `~/.fx/mcp.json` servers only when session setup asks for them. */
+export const FX_SESSION_META = { fx: { profileMcpServers: true } };
 
 const isCancelledFxCommand = Schema.is(
   Schema.Struct({

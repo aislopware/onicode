@@ -25,7 +25,7 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
 
   try {
     await NodeFSP.mkdir(NodePath.join(root, "src/lib"), { recursive: true });
-    await NodeFSP.mkdir(NodePath.join(root, "src/observability"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(root, "src/observability"));
     await NodeFSP.writeFile(NodePath.join(root, "package.json"), '{"type":"module"}');
     for (const file of [
       "index.html",
@@ -39,7 +39,6 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
       NodePath.join(root, "src/observability/crashReportingStartup.ts"),
       "export function startCrashReportingIfEnabled() {}",
     );
-    await NodeFSP.writeFile(NodePath.join(root, "src/bootSplash.ts"), "export {};");
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),
       "export function Shared() { return <div>ready</div>; }",
@@ -53,7 +52,7 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
     server = await createServer({
       configFile: false,
       root,
-      publicDir: false,
+      publicDir: NodeURL.fileURLToPath(new URL("../public", import.meta.url)),
       logLevel: "silent",
       resolve: {
         alias: { react: NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve("react"))) },

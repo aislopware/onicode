@@ -14,10 +14,8 @@ import {
   collectLimitPools,
   collectProviderUsageLimits,
   displayLimitWindows,
-  hubAccountLogins,
   hubRoutes,
   instanceHubs,
-  overlayPoolHealthOnUsageLimits,
   sortUsageWindows,
   type LimitPoolWindow,
 } from "@onicode/shared/usageLimits";
@@ -103,14 +101,11 @@ export function resolveThreadDetailsLimits(
   const fallbackWindows = fallbackOwn
     ? sortUsageWindows(provider.driver, fallbackOwn.windows)
     : undefined;
-  const rawOwn =
+  const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
     (fallbackOwn && fallbackWindows !== fallbackOwn.windows
       ? { ...fallbackOwn, windows: fallbackWindows! }
       : fallbackOwn);
-  const own = rawOwn
-    ? overlayPoolHealthOnUsageLimits(provider.driver, rawOwn, provider.poolHealth, now)
-    : undefined;
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
@@ -162,7 +157,15 @@ function hubPool(
     .filter((account) => limitsNotice(account.usageLimits) === null);
   if (readable.length === 0) return null;
   // A signed-in login joins the pool only as a fresher reading of an account the hub routes to.
-  const signedIn = hubAccountLogins(providers, readable);
+  const signedIn = providers.filter((provider) =>
+    readable.some(
+      (account) =>
+        account.driver === provider.driver &&
+        account.workspaceId === provider.auth.workspaceId &&
+        account.email !== undefined &&
+        account.email.toLowerCase() === provider.auth.email?.toLowerCase(),
+    ),
+  );
   const presentations = new Map([
     [
       CARD_ENVIRONMENT,
@@ -172,7 +175,7 @@ function hubPool(
       },
     ],
   ]);
-  const pools = collectLimitPools(collectLimitAccounts(presentations, now), now);
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 

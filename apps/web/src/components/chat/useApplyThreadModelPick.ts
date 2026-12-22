@@ -42,7 +42,7 @@ export function useApplyThreadModelPick() {
       },
     });
     if (result._tag === "Success") {
-      useComposerDraftStore.getState().releaseModelSelection(target, pick, submittedRouting);
+      useComposerDraftStore.getState().releaseModelSelection(target, pick);
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(

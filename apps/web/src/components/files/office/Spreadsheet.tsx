@@ -1,9 +1,9 @@
 import * as Schema from "effect/Schema";
-import { panelTabVariants } from "~/components/ui/panel-tab";
+import { resolveEventKeys } from "@onicode/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
-import { cn } from "~/lib/utils";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
+
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -11,7 +11,6 @@ import {
   normalizeRange,
   selectionKeyReducer,
   extendTo,
-  hyperlinkAtCell,
   safeExternalHyperlink,
   parseHyperlinkLocation,
   type Selection,
@@ -41,6 +40,7 @@ import {
 } from "./sheet-paint";
 import { externalUrl } from "./links";
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
+import { isPressMove } from "~/lib/pressPointer";
 
 const isSupersededError = Schema.is(SupersededError);
 
@@ -51,6 +51,7 @@ type Opened = {
   layout: SheetLayout;
   target?: CellAddr | undefined;
   selection?: Selection | undefined;
+  focusGrid?: boolean | undefined;
 };
 export default function Spreadsheet(props: {
   bytes: ArrayBuffer;
@@ -128,10 +129,17 @@ export default function Spreadsheet(props: {
               },
             },
           };
-        setPreview({ opened, error });
+        const focusGrid = opened.target !== undefined && root?.ownerDocument.activeElement === root;
+        setPreview({ opened: { ...opened, focusGrid }, error });
         onDetails(
           readMessages()(
-            msg`${plural({ count: value.tabs.length }, { one: part`${{ count: value.tabs.length }} sheet`, other: part`${{ count: value.tabs.length }} sheets` })}`,
+            msg`${plural(
+              { count: value.tabs.length },
+              {
+                one: part`${{ count: value.tabs.length }} sheet`,
+                other: part`${{ count: value.tabs.length }} sheets`,
+              },
+            )}`,
           ),
         );
       })
@@ -159,8 +167,11 @@ export default function Spreadsheet(props: {
     void opened.engine
       .call("show", { sheet }, { signal: controller.signal })
       .then((layout) => {
-        if (!controller.signal.aborted)
-          setPreview({ opened: { ...opened, layout, target, selection: undefined } });
+        if (!controller.signal.aborted) {
+          const root = sheetView.current;
+          const focusGrid = target !== undefined && root?.ownerDocument.activeElement === root;
+          setPreview({ opened: { ...opened, layout, target, selection: undefined, focusGrid } });
+        }
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -182,6 +193,7 @@ export default function Spreadsheet(props: {
         layout={opened.layout}
         initialCell={opened.target}
         initialSelection={opened.selection}
+        initialFocus={opened.focusGrid}
         selectedRef={selectedRef}
         onNavigate={(name, cell) => {
           const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
@@ -230,10 +242,7 @@ export default function Spreadsheet(props: {
             tabIndex={tab.index === opened.layout.info.activeSheet ? 0 : -1}
             onClick={() => show(tab.index)}
             dir={textDirection(tab.name)}
-            className={cn(
-              panelTabVariants({ active: tab.index === opened.layout.info.activeSheet }),
-              "px-2.5 forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4",
-            )}
+            className="h-7 shrink-0 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4"
           >
             {tab.name}
           </button>
@@ -249,13 +258,22 @@ function SpreadsheetGrid(props: {
   layout: SheetLayout;
   initialCell: CellAddr | undefined;
   initialSelection: Selection | undefined;
+  initialFocus: boolean | undefined;
   selectedRef: RefObject<{ sheet: number; selection: Selection } | undefined>;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
-  const { onNavigate, layout, engine, initialCell, initialSelection, selectedRef, scroller } =
-    props;
+  const {
+    onNavigate,
+    layout,
+    engine,
+    initialCell,
+    initialSelection,
+    initialFocus,
+    selectedRef,
+    scroller,
+  } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -296,6 +314,7 @@ function SpreadsheetGrid(props: {
       | {
           axis: "row" | "column";
           pointerId: number;
+          pointerType: string;
           index: number;
           start: number;
           edge: number;
@@ -577,6 +596,7 @@ function SpreadsheetGrid(props: {
           return {
             axis,
             pointerId: event.pointerId,
+            pointerType: event.pointerType,
             index: indices?.[i - 1] ?? start + i - 1,
             start: axis === "column" ? event.clientX : event.clientY,
             delta: 0,
@@ -626,7 +646,7 @@ function SpreadsheetGrid(props: {
     };
     const pointerMove = (event: PointerEvent) => {
       if (resizing) {
-        if (event.pointerId !== resizing.pointerId) return;
+        if (!isPressMove(resizing, event)) return;
         const point = resizing.axis === "column" ? event.clientX : event.clientY;
         resizing.delta = Math.round(point - resizing.start);
         schedule();
@@ -644,6 +664,32 @@ function SpreadsheetGrid(props: {
           }),
         );
     };
+    const followLink = (selected: CellAddr) => {
+      const merge = layout.merges.find((item) => contains(item, selected));
+      const cell = merge ? { row: merge.top, col: merge.left } : selected;
+      // A keyboard selection can be off the painted frame or ahead of its repaint,
+      // so fall back to the sheet's metadata.
+      const link =
+        painted?.frame.hyperlinks.find((item) => contains(item, cell)) ??
+        layout.hyperlinks.find((item) => contains(item, cell));
+      if (!link) return;
+      const url = safeExternalHyperlink(link);
+      const safe = url && externalUrl(url);
+      if (safe) {
+        window.open(safe, "_blank", "noopener,noreferrer");
+        return true;
+      }
+      const internal =
+        link.location && parseHyperlinkLocation(link.location, info.sheetNames[sheet] ?? "");
+      if (!internal) return;
+      if (internal.sheetName.toLowerCase() !== (info.sheetNames[sheet] ?? "").toLowerCase())
+        navigate.current(internal.sheetName, { row: internal.row, col: internal.col });
+      else {
+        select(at({ row: internal.row, col: internal.col }));
+        reveal();
+      }
+      return true;
+    };
     const pointerUp = (event: PointerEvent) => {
       if (resizing) {
         if (event.pointerId !== resizing.pointerId) return;
@@ -654,7 +700,7 @@ function SpreadsheetGrid(props: {
         schedule();
         if (track.delta === 0) return;
         resizingPending = true;
-        setNotice(readMessages()(msg("Resizing preview…")));
+        setNotice(readMessages()(msg("Resizing preview...")));
         void engine
           .call(
             "resize",
@@ -689,31 +735,7 @@ function SpreadsheetGrid(props: {
       pressed = undefined;
       const found = hit(event);
       if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
-      const merge = layout.merges.find((item) => contains(item, found.cell));
-      const cell = merge ? { row: merge.top, col: merge.left } : found.cell;
-      const list = painted?.frame;
-      if (!list) return;
-      const link = hyperlinkAtCell(
-        { width: 0, height: 0, commands: [], hyperlinks: [...list.hyperlinks] },
-        cell.row,
-        cell.col,
-      );
-      if (!link) return;
-      const url = safeExternalHyperlink(link);
-      const safe = url && externalUrl(url);
-      if (safe) {
-        window.open(safe, "_blank", "noopener,noreferrer");
-        return;
-      }
-      const internal =
-        link.location && parseHyperlinkLocation(link.location, info.sheetNames[sheet] ?? "");
-      if (!internal) return;
-      if (internal.sheetName.toLowerCase() !== (info.sheetNames[sheet] ?? "").toLowerCase())
-        navigate.current(internal.sheetName, { row: internal.row, col: internal.col });
-      else {
-        select(at({ row: internal.row, col: internal.col }));
-        reveal();
-      }
+      followLink(found.cell);
     };
     const copy = () => {
       const used = layout.used;
@@ -731,7 +753,7 @@ function SpreadsheetGrid(props: {
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then((text) => {
           if (text === undefined) throw new Error("No cells");
-          return writeTextToClipboard(text, undefined, undefined, { allowEmpty: true });
+          return writeTextToClipboard(text);
         })
         .catch(() => {
           if (!controller.signal.aborted)
@@ -751,24 +773,40 @@ function SpreadsheetGrid(props: {
       }
       if (event.key === "Tab" || event.altKey || event.isComposing) return;
       const command = event.ctrlKey || event.metaKey;
-      if (command && !event.shiftKey && event.key.toLowerCase() === "c") {
+      if (
+        event.key === "Enter" &&
+        !command &&
+        !event.shiftKey &&
+        !event.repeat &&
+        selection.anchor.row === selection.focus.row &&
+        selection.anchor.col === selection.focus.col &&
+        followLink(selection.focus)
+      ) {
+        event.preventDefault();
+        return;
+      }
+      if (command && !event.shiftKey && resolveEventKeys(event).has("c")) {
         event.preventDefault();
         copy();
         return;
       }
-      const action = selectionKeyReducer(selection, event, {
+      const limits = {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
-      });
+      };
+      const action = selectionKeyReducer(selection, event, limits);
       if (action.type !== "move") return;
       event.preventDefault();
+      const jump =
+        command && event.key !== "Enter" && event.key !== "PageDown" && event.key !== "PageUp";
       select(
         skipHidden(
           selection.focus,
-          settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
+          settleMerges(selection, action.selection, layout.merges, layout.hidden, !jump),
           layout.hidden,
           layout.merges,
+          jump ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined,
         ),
       );
       reveal();
@@ -797,6 +835,7 @@ function SpreadsheetGrid(props: {
     resizeArea();
     root.scrollTo({ left, top });
     if (initialCell) reveal();
+    if (initialFocus) root.focus({ preventScroll: true });
     read();
     schedule();
     return () => {
@@ -816,7 +855,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell, initialSelection, selectedRef, scroller]);
+  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
@@ -868,7 +907,7 @@ function SpreadsheetGrid(props: {
       {notice ? (
         <div
           role="status"
-          className="absolute inset-x-3 bottom-3 rounded-md bg-background p-2 text-xs text-foreground shadow-popup dark:shadow-popup-dark"
+          className="absolute inset-x-3 bottom-3 rounded-md bg-background p-2 text-xs text-foreground shadow-md"
         >
           {notice}
         </div>

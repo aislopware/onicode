@@ -1,16 +1,45 @@
-import { GitCommandError, type ProjectId, type ProjectTrackedFolder } from "@onicode/contracts";
-import * as Context from "effect/Context";
+import {
+  GitCommandError,
+  type OrchestrationV2ThreadShell,
+  type ProjectId,
+} from "@onicode/contracts";
+import { isNetworkPath, workspaceRelativeFilePath } from "@onicode/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import { canonicalize, contains } from "../workspace/workspaceLease.ts";
+import * as GitWorkflowService from "./GitWorkflowService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { projectFolders } from "../workspace/WorkspaceFolders.ts";
+
+type CheckoutThread = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "title" | "projectId" | "worktreePath" | "activityRunStatus"
+>;
+
+const samePath = (left: string, right: string) => workspaceRelativeFilePath(left, right) === ".";
+
+const isStrictlyInside = (candidate: string, parent: string) => {
+  const relative = workspaceRelativeFilePath(candidate, parent);
+  return relative !== null && relative !== ".";
+};
+
+/** Threads with an active run whose working directory is one of `checkoutPaths`. */
+export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
+  readonly checkoutPaths: ReadonlyArray<string>;
+  readonly projectIds: ReadonlySet<ProjectId>;
+  readonly threads: ReadonlyArray<T>;
+}): ReadonlyArray<T> {
+  return input.threads.filter((thread) => {
+    if ((thread.activityRunStatus ?? null) === null) return false;
+    const { worktreePath } = thread;
+    return worktreePath === null
+      ? input.projectIds.has(thread.projectId)
+      : input.checkoutPaths.some((checkoutPath) => samePath(worktreePath, checkoutPath));
+  });
+}
 
 function describeBusyCheckout(titles: ReadonlyArray<string>): string {
   const quoted = titles.map((title) => `'${title}'`);
@@ -21,194 +50,144 @@ function describeBusyCheckout(titles: ReadonlyArray<string>): string {
   return `${names} ${quoted.length === 1 ? "is" : "are"} still working in this checkout. Wait for ${quoted.length === 1 ? "it" : "them"} to finish, or use a worktree for a separate branch.`;
 }
 
+// Every realPath call shares Node's 4 libuv workers; cap probes so guards never starve other I/O.
+const realPathPermits = Semaphore.makeUnsafe(2);
+const PROJECT_PROBE_CONCURRENCY = 4;
+
 /** Switching a shared checkout's ref moves every thread working in it, mid-turn included. */
-export class SharedCheckoutGuard extends Context.Service<
-  SharedCheckoutGuard,
-  {
-    /** Fails while a thread with a run in progress works in the checkout at `root`. */
-    readonly assertIdle: (input: {
-      readonly operation: string;
-      readonly cwd: string;
-      readonly root: string;
-    }) => Effect.Effect<void, GitCommandError>;
-    /**
-     * The titles of the threads with a run in progress in the checkout at `root`; fails only
-     * when that cannot be checked.
-     */
-    readonly busyThreads: (input: {
-      readonly operation: string;
-      readonly cwd: string;
-      readonly root: string;
-    }) => Effect.Effect<ReadonlyArray<string>, GitCommandError>;
-  }
->()("onicode/git/sharedCheckoutGuard") {}
-
-const make = Effect.gen(function* () {
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const projects = yield* ProjectStore.ProjectStoreV2;
-  const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
-  const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
+export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutIdle")(function* (
+  operation: string,
+  cwd: string,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-
-  const repositoryRoot = (cwd: string) =>
-    registry
-      .detect({ cwd })
-      .pipe(
-        Effect.flatMap((handle) =>
-          handle?.kind === "git"
-            ? canonicalize(fileSystem, path, handle.repository.rootPath)
-            : Effect.succeed(null),
-        ),
-      );
-
-  const busyThreads: SharedCheckoutGuard["Service"]["busyThreads"] = Effect.fn(
-    "SharedCheckoutGuard.busyThreads",
-  )(function* ({ operation, cwd, root }) {
-    const unverified = (cause: unknown) =>
-      new GitCommandError({
-        operation,
-        command: "git checkout",
-        cwd,
-        detail: "Could not check whether a thread is working in this checkout.",
-        cause,
-      });
-    const threads = yield* projections.listThreadsWithActiveRun().pipe(Effect.mapError(unverified));
-    if (threads.length === 0) return [];
-    const localProjectIds = [
-      ...new Set(
-        threads.flatMap((thread) => (thread.worktreePath === null ? [thread.projectId] : [])),
+  const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+  const projectService = yield* ProjectService.ProjectService;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const taskFolders = yield* TaskFolders.TaskFolders;
+  // Archiving does not stop a run, so archived threads can still be working. Fails open.
+  const activeSnapshot = yield* threadManagement
+    .getShellSnapshot({ activityCandidatesOnly: true })
+    .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
+  const activeThreads = [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(
+    (thread) => (thread.activityRunStatus ?? null) !== null,
+  );
+  if (activeThreads.length === 0) return;
+  // Touching a network path from Windows signs in to its host, so those stay as written.
+  const realPath = (target: string) =>
+    isNetworkPath(target)
+      ? Effect.succeed(target)
+      : realPathPermits
+          .withPermits(1)(fileSystem.realPath(target))
+          .pipe(Effect.orElseSucceed(() => target));
+  const realPaths = (targets: ReadonlyArray<string>) =>
+    Effect.forEach(targets, realPath, { concurrency: PROJECT_PROBE_CONCURRENCY });
+  // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
+  const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
+  const rootPaths = root === null ? [] : [...new Set([root, yield* realPath(root)])];
+  const checkoutPaths = [...new Set([cwd, yield* realPath(cwd), ...rootPaths])];
+  // A thread in a task folder records its project folder, which sits beside or above each checkout.
+  const taskProjectPaths = yield* Effect.forEach(
+    checkoutPaths,
+    (checkoutPath) =>
+      taskFolders.find(checkoutPath).pipe(
+        Effect.map((taskFolder) => (taskFolder === null ? [] : [taskFolder.projectPath])),
+        Effect.orElseSucceed(() => []),
       ),
-    ];
-    const projectsById = new Map<
-      ProjectId,
-      {
-        readonly workspaceRoot: string;
-        readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-      }
-    >(
-      localProjectIds.length === 0
-        ? []
-        : (yield* projects
-            .list({ projectIds: localProjectIds, includeDeleted: true })
-            .pipe(Effect.mapError(unverified))).map((project) => [
-            project.projectId,
-            {
-              workspaceRoot: project.workspaceRoot,
-              trackedFolders: project.trackedFolders ?? [],
-            },
-          ]),
-    );
-    const checkout = yield* canonicalize(fileSystem, path, root);
-    // A thread in a task folder records its project folder, which sits beside or above each checkout.
-    const checkoutTaskFolder = yield* taskFolderStore
-      .findContaining(checkout)
+    { concurrency: "unbounded" },
+  );
+  const uniqueTaskProjectPaths = [...new Set(taskProjectPaths.flat())];
+  const threadPaths = [
+    ...new Set([
+      ...checkoutPaths,
+      ...uniqueTaskProjectPaths,
+      ...(yield* realPaths(uniqueTaskProjectPaths)),
+    ]),
+  ];
+  const matchesCheckout = (folderPath: string) =>
+    checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
+  const matchesRoot = (folderPath: string) =>
+    rootPaths.some((rootPath) => samePath(folderPath, rootPath));
+  const matchesThreadPath = (folderPath: string) =>
+    threadPaths.some((threadPath) => samePath(folderPath, threadPath));
+  const isInsideRoot = (folderPath: string) =>
+    rootPaths.some((rootPath) => isStrictlyInside(folderPath, rootPath));
+  const isInsideSameRepository = Effect.fnUntraced(function* (folderPath: string) {
+    if (root === null || !isInsideRoot(folderPath)) return false;
+    const folderRoot = yield* gitWorkflow
+      .repositoryRoot(folderPath)
       .pipe(Effect.orElseSucceed(() => null));
-    const taskProjectPath =
-      checkoutTaskFolder === null
-        ? null
-        : yield* canonicalize(fileSystem, path, path.resolve(checkoutTaskFolder.projectPath));
-    const isCheckoutOrNestedInCheckout = (
-      folder: string,
-      treatUnresolvedRepositoryAsMatch: boolean,
-    ) => {
-      if (!contains(path, checkout, folder)) return Effect.succeed(false);
-      if (path.relative(checkout, folder) === "") return Effect.succeed(true);
-      // An unreadable repository counts as this one: the switch must not pass on a guess.
-      return repositoryRoot(folder).pipe(
-        Effect.map(
-          (folderRoot) =>
-            (folderRoot === null && treatUnresolvedRepositoryAsMatch) ||
-            (folderRoot !== null && path.relative(folderRoot, checkout) === ""),
-        ),
-        Effect.orElseSucceed(() => true),
-      );
-    };
-    const busy = yield* Effect.filter(
-      threads,
-      (thread) =>
-        Effect.gen(function* () {
-          if (thread.worktreePath !== null) {
-            const folder = yield* canonicalize(fileSystem, path, path.resolve(thread.worktreePath));
-            if (taskProjectPath !== null && path.relative(folder, taskProjectPath) === "") {
-              return true;
-            }
-            // A worktree inside the checkout shares it unless it is its own repository/worktree.
-            if (yield* isCheckoutOrNestedInCheckout(folder, true)) return true;
-            // A task folder reaches the checkouts inside it.
-            return (
-              contains(path, folder, checkout) &&
-              (yield* repositoryRoot(folder).pipe(
-                Effect.map((folderRoot) => folderRoot === null),
-                Effect.orElseSucceed(() => true),
-              ))
-            );
-          }
-          const project = projectsById.get(thread.projectId);
-          if (project === undefined) return false;
-          const rootFolder = yield* canonicalize(
-            fileSystem,
-            path,
-            path.resolve(project.workspaceRoot),
-          );
-          // A project in a subdirectory shares the checkout, unless it is a repository of its own.
-          if (yield* isCheckoutOrNestedInCheckout(rootFolder, true)) return true;
-          // Explicit tracked folders share the checkout when they point at it or inside it.
-          for (const tracked of project.trackedFolders) {
-            const trackedFolder = yield* canonicalize(fileSystem, path, path.resolve(tracked.path));
-            if (yield* isCheckoutOrNestedInCheckout(trackedFolder, false)) return true;
-          }
-          // A folder of repositories reaches child checkouts inside it unless onicode.json ignores them.
-          if (
-            contains(path, rootFolder, checkout) &&
-            (yield* repositoryRoot(rootFolder).pipe(
-              Effect.map((folderRoot) => folderRoot === null),
-              Effect.orElseSucceed(() => true),
-            ))
-          ) {
-            const discovered = yield* WorkspaceFolders.discoverFolders(project.workspaceRoot).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            );
-            if (discovered === null) return true;
-            for (const folder of discovered) {
-              const discoveredFolder = yield* canonicalize(
-                fileSystem,
-                path,
-                path.resolve(folder.path),
-              );
-              if (path.relative(checkout, discoveredFolder) === "") return true;
-            }
-          }
-          return false;
-        }),
-      { concurrency: "unbounded" },
-    );
-    return busy.map((thread) => thread.title);
+    if (folderRoot === null) return false;
+    return matchesRoot(folderRoot) || matchesRoot(yield* realPath(folderRoot));
   });
-
-  const assertIdle: SharedCheckoutGuard["Service"]["assertIdle"] = Effect.fn(
-    "SharedCheckoutGuard.assertIdle",
-  )(function* (input) {
-    const busy = yield* busyThreads(input);
-    if (busy.length === 0) return;
-    return yield* new GitCommandError({
-      operation: input.operation,
-      command: "git checkout",
-      cwd: input.cwd,
-      detail: describeBusyCheckout(busy),
-    });
+  const worktreePathsToCheck = [
+    ...new Set(
+      activeThreads.flatMap((thread) =>
+        thread.worktreePath === null || matchesThreadPath(thread.worktreePath)
+          ? []
+          : [thread.worktreePath],
+      ),
+    ),
+  ];
+  const matchedWorktreePaths = yield* Effect.forEach(
+    worktreePathsToCheck,
+    Effect.fnUntraced(function* (worktreePath) {
+      const resolved = yield* realPath(worktreePath);
+      if (matchesThreadPath(resolved)) return [worktreePath];
+      return (yield* isInsideSameRepository(resolved)) ? [worktreePath] : [];
+    }),
+    { concurrency: PROJECT_PROBE_CONCURRENCY },
+  );
+  // Only projects with a running local thread can make the checkout busy, so idle projects on
+  // slow volumes are never probed on disk.
+  const activeLocalProjectIds = new Set(
+    activeThreads
+      .filter((thread) => thread.worktreePath === null)
+      .map(({ projectId }) => projectId),
+  );
+  const candidateProjects =
+    activeLocalProjectIds.size === 0
+      ? []
+      : (yield* projectService.snapshot.pipe(
+          Effect.map((snapshot) => snapshot.projects),
+          Effect.orElseSucceed(() => []),
+        )).filter((project) => activeLocalProjectIds.has(project.id));
+  const matchedProjectIds = yield* Effect.forEach(
+    candidateProjects,
+    // Untraced: runs once per candidate project inside assertCheckoutIdle's span.
+    Effect.fnUntraced(function* ({ id, workspaceRoot, trackedFolders = [] }) {
+      const paths = [workspaceRoot, ...trackedFolders.map(({ path }) => path)];
+      if (paths.some(matchesCheckout)) return [id];
+      const resolvedPaths = yield* realPaths(paths);
+      if (resolvedPaths.some(matchesCheckout)) return [id];
+      if (root === null) return [];
+      const workspaceRoots = [workspaceRoot, resolvedPaths[0] ?? workspaceRoot];
+      if (rootPaths.some((rootPath) => workspaceRoots.some((w) => isStrictlyInside(rootPath, w)))) {
+        // Snapshot trackedFolders sync asynchronously; check disk for freshly cloned child repos.
+        const liveFolders = (yield* projectFolders({ workspaceRoot, trackedFolders })).map(
+          ({ path }) => path,
+        );
+        if (liveFolders.some(matchesCheckout)) return [id];
+        if ((yield* realPaths(liveFolders)).some(matchesCheckout)) return [id];
+      }
+      // A project folder inside the checkout shares it unless it is its own nested repository.
+      for (const folderPath of new Set(resolvedPaths)) {
+        if (yield* isInsideSameRepository(folderPath)) return [id];
+      }
+      return [];
+    }),
+    { concurrency: PROJECT_PROBE_CONCURRENCY },
+  );
+  const busy = busyThreadsInCheckout({
+    checkoutPaths: [...threadPaths, ...matchedWorktreePaths.flat()],
+    projectIds: new Set(matchedProjectIds.flat()),
+    threads: activeThreads,
   });
-
-  return SharedCheckoutGuard.of({ assertIdle, busyThreads });
+  const titles = [...new Map(busy.map((thread) => [thread.id, thread.title])).values()];
+  if (titles.length === 0) return;
+  return yield* new GitCommandError({
+    operation,
+    command: "git checkout",
+    cwd,
+    detail: describeBusyCheckout(titles),
+  });
 });
-
-export const layer = Layer.effect(SharedCheckoutGuard, make);
-
-export const layerAllowAll: Layer.Layer<SharedCheckoutGuard> = Layer.succeed(
-  SharedCheckoutGuard,
-  SharedCheckoutGuard.of({
-    assertIdle: Effect.fn("SharedCheckoutGuard.assertIdle")(() => Effect.void),
-    busyThreads: Effect.fn("SharedCheckoutGuard.busyThreads")(() => Effect.succeed([])),
-  }),
-);

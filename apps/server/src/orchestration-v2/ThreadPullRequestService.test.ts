@@ -7,7 +7,6 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
-  RunId,
   SourceControlProviderKind,
   ThreadId,
   type OrchestrationProjectShell,
@@ -15,7 +14,6 @@ import {
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
-  type VcsStatusLocalResult,
 } from "@onicode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
@@ -37,6 +35,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -98,19 +97,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     };
   };
 
-  const makeLocalStatus = (refName: string, isDefaultRef: boolean): VcsStatusLocalResult => ({
-    isRepo: true,
-    hasPrimaryRemote: true,
-    isDefaultRef,
-    refName,
-    hasWorkingTreeChanges: false,
-    workingTree: {
-      files: [],
-      insertions: 0,
-      deletions: 0,
-    },
-  });
-
   const checkpointCapturedEvent = (
     threadId: ThreadId,
     eventId = `event:${threadId}:checkpoint`,
@@ -128,38 +114,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       parentCheckpointId: null,
       ordinalWithinScope: 1,
       appRunOrdinal: 1,
-      ref: CheckpointRef.make("refs/oni/checkpoints/1"),
+      ref: CheckpointRef.make("refs/onicode/checkpoints/1"),
       status: "ready",
       files: [],
       capturedAt: NOW,
-    },
-  });
-
-  const runCompletedEvent = (
-    threadId: ThreadId,
-    eventId = `event:${threadId}:run-completed`,
-  ): OrchestrationV2DomainEvent => ({
-    type: "run.updated",
-    id: EventId.make(eventId),
-    threadId,
-    runId: RunId.make(`run:${threadId}:1`),
-    occurredAt: NOW,
-    payload: {
-      id: RunId.make(`run:${threadId}:1`),
-      threadId,
-      ordinal: 1,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-      providerThreadId: null,
-      userMessageId: MessageId.make(`message:${threadId}:1`),
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "completed",
-      requestedAt: NOW,
-      startedAt: NOW,
-      completedAt: NOW,
-      checkpointId: null,
-      contextHandoffId: null,
     },
   });
 
@@ -323,10 +281,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const project = defaultProject({ id: thread.projectId });
       const activation = yield* Deferred.make<void>();
       const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-      const backfillLookup = yield* Deferred.make<void>();
-      const turnEndLookup = yield* Deferred.make<void>();
-      const captureLookup = yield* Deferred.make<void>();
-      let awaitedLookup = backfillLookup;
+      const turnLookup = yield* Deferred.make<void>();
       const lookups: Array<{ readonly refresh: boolean }> = [];
       const dependencies = makeHarnessLayer({
         projects: [project],
@@ -337,7 +292,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             Effect.gen(function* () {
               const refresh = options?.refresh ?? false;
               lookups.push({ refresh });
-              yield* Deferred.succeed(awaitedLookup, undefined);
+              if (refresh) yield* Deferred.succeed(turnLookup, undefined);
               return null;
             }),
         },
@@ -354,20 +309,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* service.start();
         yield* Deferred.succeed(activation, undefined);
 
-        // A finished turn still discovers the pull request for its branch, reading the host
-        // fresh once: when its checkpoint capture lands, not also at the turn end before it.
-        yield* Deferred.await(backfillLookup);
-        yield* service.drain;
-        const lookupsBeforeTurn = lookups.length;
-        awaitedLookup = turnEndLookup;
-        yield* Queue.offer(domainEvents, runCompletedEvent(thread.id));
-        yield* Deferred.await(turnEndLookup);
-        yield* service.drain;
-        awaitedLookup = captureLookup;
+        // A finished turn still discovers the pull request for its branch.
         yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id));
-        yield* Deferred.await(captureLookup);
+        yield* Deferred.await(turnLookup);
         yield* service.drain;
-        expect(lookups.slice(lookupsBeforeTurn)).toEqual([{ refresh: false }, { refresh: true }]);
         const lookupsBeforeIdle = lookups.length;
 
         yield* TestClock.adjust("10 minutes");
@@ -515,13 +460,19 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   );
 
   it.effect.each([
-    // The repositories are the project's own checkouts, each on whatever branch it is on.
-    { name: "in the project folder", checkouts: "/workspace/wrapper", branch: null },
-    // The repositories are the thread's worktrees; `web` stands for a checkout off its branch.
-    { name: "in a task folder", checkouts: "/worktrees/wrapper/task", branch: "feature/api" },
+    // Shared project checkouts (cwd === repositoryPath) are never auto-linked because another
+    // thread or user can switch their branches at any time.
+    { name: "in the project folder", checkouts: "/workspace/wrapper", branch: null, links: false },
+    // Task-folder worktrees belong to the thread; `web` stands for a checkout off its branch.
+    {
+      name: "in a task folder",
+      checkouts: "/worktrees/wrapper/task",
+      branch: "feature/api",
+      links: true,
+    },
   ])(
-    "links the open pull request of each tracked repository a thread $name changed",
-    ({ checkouts, branch }) =>
+    "only links open pull requests of thread-owned tracked checkouts ($name)",
+    ({ checkouts, branch, links }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const thread = makeThread("repositories-thread", {
@@ -558,6 +509,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           }));
           const activation = yield* Deferred.make<void>();
           const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+          const refreshed = yield* Queue.unbounded<void>();
           const lookedUp = yield* Queue.unbounded<void>();
           const lookups: Array<{ readonly cwd: string; readonly branch: string }> = [];
           const dispatched: Array<OrchestrationV2ServerCommand> = [];
@@ -566,16 +518,14 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             threads: [thread],
             checkpointScopes,
             domainEvents: Stream.fromQueue(domainEvents),
+            onPullRequestSnapshot: () => Queue.offer(refreshed, undefined).pipe(Effect.asVoid),
             onDispatch: (command) => {
               dispatched.push(command);
             },
             gitManager: {
-              localStatus: ({ cwd }) =>
+              readNonDefaultBranch: (cwd) =>
                 Effect.succeed(
-                  makeLocalStatus(
-                    cwd.endsWith("/api") ? "feature/api" : branch === null ? "main" : "other",
-                    !cwd.endsWith("/api") && branch === null,
-                  ),
+                  cwd.endsWith("/api") ? "feature/api" : branch === null ? null : "other",
                 ),
               branchPullRequest: (input) =>
                 Queue.offer(lookedUp, undefined).pipe(
@@ -605,10 +555,18 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* service.start();
             yield* Deferred.succeed(activation, undefined);
             // The startup sweep asks no repository.
+            yield* Queue.take(refreshed);
             yield* service.drain;
             expect(lookups).toEqual([]);
 
             yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id, "event:turn-1"));
+            yield* Queue.take(refreshed);
+            if (!links) {
+              yield* service.drain;
+              expect(lookups).toEqual([]);
+              expect(dispatched).toEqual([]);
+              return;
+            }
             yield* Queue.take(lookedUp);
             yield* service.drain;
 
@@ -618,6 +576,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             expect(dispatched).toMatchObject([
               {
                 type: "thread.pull-request.link",
+                commandId:
+                  "server:thread-repository-pull-request:repositories-thread:github.com/acme/api#7",
                 threadId: thread.id,
                 host: "github.com",
                 repository: "acme/api",
@@ -628,6 +588,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
             // The real Orchestrator persisted the link above, so a second turn does not re-link it.
             yield* Queue.offer(domainEvents, checkpointCapturedEvent(thread.id, "event:turn-2"));
+            yield* Queue.take(refreshed);
             yield* Queue.take(lookedUp);
             yield* service.drain;
             expect(dispatched).toHaveLength(1);
@@ -859,6 +820,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const commands: Array<OrchestrationV2ServerCommand> = [];
+      const observedBackground: Array<boolean> = [];
       const dependencies = makeHarnessLayer({
         projects: [project],
         threads: [thread],
@@ -869,7 +831,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         // Only the fresh read disagrees with the remembered detection.
         gitManager: {
           branchPullRequest: (_input, options) =>
-            Effect.succeed(options?.freshGitState === true ? fresh : mergedPullRequest43),
+            Effect.gen(function* () {
+              observedBackground.push(yield* VcsProcess.Background);
+              return options?.freshGitState === true ? fresh : mergedPullRequest43;
+            }),
         },
         resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
         backgroundPolicy: {
@@ -885,6 +850,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* service.drain;
       }).pipe(Effect.provide(dependencies));
 
+      expect(observedBackground.length).toBeGreaterThan(0);
+      expect(observedBackground.every(Boolean)).toBe(true);
       expect(
         commands.map((command) =>
           command.type === "thread.pull-request.sync" ? command.branchPullRequest : command.type,
@@ -902,175 +869,5 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           : [],
       );
     }),
-  );
-
-  it.effect(
-    "retries settled thread backfill when repository identity resolution fails with a transient Git timeout",
-    () =>
-      Effect.gen(function* () {
-        const thread = makeThread("settled-timeout-thread", {
-          settledOverride: "settled",
-          settledAt: NOW,
-          branch: "feature/backfill-timeout",
-        });
-        const project = defaultProject({ id: thread.projectId });
-        const activation = yield* Deferred.make<void>();
-        const sweeps = yield* Queue.unbounded<void>();
-        const commands: Array<OrchestrationV2ServerCommand> = [];
-        let identityAttempts = 0;
-        const detected = {
-          number: 99,
-          title: "Backfilled PR",
-          url: "https://github.com/acme/project/pull/99",
-          baseRef: "main",
-          headRef: "feature/backfill-timeout",
-          state: "open" as const,
-          repositoryKey: "github.com/acme/project",
-          updatedAt: null,
-        };
-        const dependencies = makeHarnessLayer({
-          projects: [project],
-          threads: [thread],
-          onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
-          onDispatch: (command) => {
-            commands.push(command);
-          },
-          gitManager: {
-            branchPullRequest: () => Effect.succeed(detected),
-          },
-          resolveRepositoryIdentity: (cwd) =>
-            Effect.suspend(() => {
-              identityAttempts += 1;
-              if (identityAttempts === 1) {
-                return Effect.fail(
-                  new RepositoryIdentityResolver.RepositoryIdentityUnavailableError({ cwd }),
-                );
-              }
-              return Effect.succeed(acmeIdentity);
-            }),
-          backgroundPolicy: {
-            shouldRunOpportunisticWork: Effect.succeed(true),
-          },
-          activation: Deferred.await(activation),
-        });
-        yield* Effect.gen(function* () {
-          const service = yield* ThreadPullRequestService.make;
-          yield* service.start();
-          yield* Deferred.succeed(activation, undefined);
-
-          // Initial backfill pass hits a transient Git timeout.
-          yield* Queue.take(sweeps);
-          yield* service.drain;
-          expect(commands).toEqual([]);
-
-          // Next scheduled sweep retries the settled thread and links its PR.
-          yield* TestClock.adjust("1 minute");
-          yield* Queue.take(sweeps);
-          yield* service.drain;
-        }).pipe(Effect.provide(dependencies));
-
-        expect(commands).toMatchObject([
-          {
-            type: "thread.pull-request.sync",
-            threadId: thread.id,
-            branchPullRequest: {
-              projectId: project.id,
-              repository: "acme/project",
-              number: 99,
-              url: detected.url,
-            },
-          },
-        ]);
-      }),
-  );
-
-  it.effect(
-    "drops settled thread backfill immediately when repository identity resolves to null",
-    () =>
-      Effect.gen(function* () {
-        const thread = makeThread("settled-nonrepo-thread", {
-          settledOverride: "settled",
-          settledAt: NOW,
-          branch: "feature/non-repo",
-        });
-        const project = defaultProject({ id: thread.projectId });
-        const activation = yield* Deferred.make<void>();
-        const sweeps = yield* Queue.unbounded<void>();
-        let resolveCalls = 0;
-        const dependencies = makeHarnessLayer({
-          projects: [project],
-          threads: [thread],
-          onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
-          resolveRepositoryIdentity: () =>
-            Effect.sync(() => {
-              resolveCalls += 1;
-              return null;
-            }),
-          backgroundPolicy: {
-            shouldRunOpportunisticWork: Effect.succeed(true),
-          },
-          activation: Deferred.await(activation),
-        });
-        yield* Effect.gen(function* () {
-          const service = yield* ThreadPullRequestService.make;
-          yield* service.start();
-          yield* Deferred.succeed(activation, undefined);
-
-          yield* Queue.take(sweeps);
-          yield* service.drain;
-          expect(resolveCalls).toBe(1);
-
-          yield* TestClock.adjust("1 minute");
-          yield* Queue.take(sweeps);
-          yield* service.drain;
-          expect(resolveCalls).toBe(1);
-        }).pipe(Effect.provide(dependencies));
-      }),
-  );
-
-  it.effect(
-    "stops retrying settled thread backfill after five consecutive transient Git timeouts",
-    () =>
-      Effect.gen(function* () {
-        const thread = makeThread("settled-exhausted-thread", {
-          settledOverride: "settled",
-          settledAt: NOW,
-          branch: "feature/exhausted-timeout",
-        });
-        const project = defaultProject({ id: thread.projectId });
-        const activation = yield* Deferred.make<void>();
-        const sweeps = yield* Queue.unbounded<void>();
-        let resolveCalls = 0;
-        const dependencies = makeHarnessLayer({
-          projects: [project],
-          threads: [thread],
-          onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
-          resolveRepositoryIdentity: (cwd) =>
-            Effect.suspend(() => {
-              resolveCalls += 1;
-              return Effect.fail(
-                new RepositoryIdentityResolver.RepositoryIdentityUnavailableError({ cwd }),
-              );
-            }),
-          backgroundPolicy: {
-            shouldRunOpportunisticWork: Effect.succeed(true),
-          },
-          activation: Deferred.await(activation),
-        });
-        yield* Effect.gen(function* () {
-          const service = yield* ThreadPullRequestService.make;
-          yield* service.start();
-          yield* Deferred.succeed(activation, undefined);
-
-          yield* Queue.take(sweeps);
-          yield* service.drain;
-          for (let sweep = 0; sweep < 5; sweep += 1) {
-            yield* TestClock.adjust("1 minute");
-            yield* Queue.take(sweeps);
-            yield* service.drain;
-          }
-          expect(resolveCalls).toBe(5);
-        }).pipe(Effect.provide(dependencies));
-      }),
   );
 });

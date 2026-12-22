@@ -1,39 +1,29 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the executed suite runs the generated install script through a real POSIX shell.
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { afterAll, expect } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 
-import * as HostProcess from "@onicode/shared/HostProcess";
-import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
-import {
-  ManagedPolicyFileError,
-  WindowsRegistry,
-  WindowsRegistryError,
-} from "@onicode/shared/managedPolicyFile";
-
-import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { ManagedPolicyFileError } from "@onicode/shared/managedPolicyFile";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
-  DesktopWslEnvironment,
-  layer as layerDesktopWslEnvironment,
   buildWslRuntimeInstallScript,
   makeIsAvailable,
+  makeWslServiceRegistryReader,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
   parseResolvedPath,
-  parseOniHome,
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
+  WslServiceRegistry,
+  type WslServiceRegistryReader,
 } from "./DesktopWslEnvironment.ts";
 
 // The install script only fails the way this file cares about when a real shell
@@ -96,67 +86,7 @@ const readField = (stdout: string, field: string) => {
   return line.slice(field.length + 1).trim();
 };
 
-const WSL = windowsSystem32Path(HostProcess.Environment.defaultValue(), "wsl.exe");
-
 const SERVER_ENTRY_SOURCE = '#!/bin/sh\necho "onicode wsl runtime test server 0.0.0"\n';
-
-// Emulates `wsl.exe [-d <distro>] [--cd <dir>] [--|--exec] <argv>` in a distro with automount off.
-const layerFakeWslExe = (home: string, inherited: Record<string, string> = {}) =>
-  Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (local) =>
-      ChildProcessSpawner.make((command) => {
-        if (!ChildProcess.isStandardCommand(command) || command.command !== WSL) {
-          return local.spawn(command);
-        }
-        const args = command.args.map((word) =>
-          Redacted.isRedacted(word) ? Redacted.value(word) : word,
-        );
-        while (args.length > 0) {
-          const flag = args[0];
-          if (flag === "-d" || flag === "--distribution" || flag === "--cd") {
-            args.splice(0, 2);
-          } else if (flag === "--" || flag === "--exec" || flag === "-e") {
-            args.shift();
-            break;
-          } else {
-            break;
-          }
-        }
-        const [file = "sh", ...rest] =
-          args[0] === "wslpath"
-            ? ["sh", "-c", 'printf "wslpath: %s\\n" "$1" >&2; exit 1', "wslpath", args.at(-1) ?? ""]
-            : args;
-        return local.spawn(
-          ChildProcess.make(file, rest, {
-            ...command.options,
-            env: { ...command.options.env, ...inherited, HOME: home },
-            extendEnv: true,
-          }),
-        );
-      }),
-    ),
-  );
-
-const layerWslEnvironment = (home: string, inherited?: Record<string, string>) =>
-  layerDesktopWslEnvironment.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerFakeWslExe(home, inherited),
-        DesktopManagedPolicy.layerTest(),
-        Layer.succeed(WindowsRegistry, registry([STORE_SERVICE])),
-        Layer.effect(
-          DesktopEnvironment.DesktopEnvironment,
-          Effect.map(
-            Path.Path,
-            (path) =>
-              ({ platform: "win32", path }) as DesktopEnvironment.DesktopEnvironment["Service"],
-          ),
-        ),
-      ),
-    ),
-    Layer.provide(NodeServices.layer),
-  );
 
 describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed)", () => {
   const fixtures: Array<string> = [];
@@ -255,24 +185,6 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(provider.stdout).toBe("linux-node-provider\n");
   });
 
-  it("stages the runtime under the login shell's ONICODE_HOME and reports it to the launcher", () => {
-    const fixture = createFixture();
-    const oniHome = `${fixture.work}/home/.config/onicode home`;
-    const install = fixture.install(undefined, undefined, oniHome);
-    expect(install.status, install.stderr).toBe(0);
-    expect(parseWslRuntimeRoot(install.stdout)).toBe(`${oniHome}/wsl-runtime/${fixture.runtimeId}`);
-    expect(runShell(`test ! -e ${sh(`${fixture.work}/home/.onicode`)}`).status).toBe(0);
-
-    const probe = runShell(
-      [
-        `bash() { ( export ONICODE_HOME=${sh(oniHome)}; eval "$2" ); }`,
-        buildWslRuntimeProbeScript(),
-      ].join("\n"),
-    );
-    expect(probe.status, probe.stderr).toBe(0);
-    expect(parseOniHome(probe.stdout)).toBe(oniHome);
-  });
-
   it("reuses a warm cache without touching the archive", () => {
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
@@ -282,6 +194,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
+    // The onicode command in WSL runs whichever runtime the backend selected last.
+    const current = runShell(`set -eu\nreadlink ${sh(`${fixture.runtimeParent}/current`)}`);
+    expect(current.stdout.trim()).toBe(fixture.runtimeId);
   });
 
   it("reinstalls a cache whose executable was truncated", () => {
@@ -310,8 +225,6 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     );
     expect(leftovers.stdout.trim()).toBe("");
   });
-
-  // Runs the distro side on the local bash, so a Windows dev box using the wsl.exe runner skips it.
 
   it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {
     const result = runShell(
@@ -352,47 +265,53 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
   });
 });
 
-describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "home discovery through wsl.exe",
-  () => {
-    // WSLENV=ONICODE_HOME/p hands the Windows home to every wsl.exe as a /mnt/c path.
-    it.live.each([
-      { profile: "", oniHome: null },
-      { profile: "export ONICODE_HOME=/home/me/.oni-linux\n", oniHome: "/home/me/.oni-linux" },
-    ])("reads only a home the distro sets itself ($oniHome)", ({ profile, oniHome }) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-wsl-home-" });
-        yield* fileSystem.writeFileString(`${home}/.bash_profile`, profile);
-        const probed = yield* Effect.gen(function* () {
-          return yield* (yield* DesktopWslEnvironment).probeRuntime("Ubuntu");
-        }).pipe(
-          Effect.provide(layerWslEnvironment(home, { ONICODE_HOME: "/mnt/c/Users/me/.onicode" })),
-        );
-        expect(probed).toMatchObject({ ok: true, oniHome });
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    );
-  },
-);
-
 // Path.layer joins with POSIX separators here, so the test windir is a POSIX path.
 const WSL_EXE = "/windows/System32/wsl.exe";
-const STORE_SERVICE = "SYSTEM\\CurrentControlSet\\Services\\WSLService";
-const INBOX_SERVICE = "SYSTEM\\CurrentControlSet\\Services\\LxssManager";
+const STORE_SERVICE = "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSLService";
+const INBOX_SERVICE = "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LxssManager";
+const SERVICES_ROOT = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
 
-// Keys absent from `keys` read as missing; `unreadable` ones fail as a blocked registry does.
-const registry = (keys: ReadonlyArray<string>, unreadable: ReadonlyArray<string> = []) =>
-  WindowsRegistry.of({
-    readMachineKey: (subkey) =>
-      unreadable.includes(subkey)
-        ? Effect.fail(new WindowsRegistryError({ code: 5 }))
-        : Effect.succeed(keys.includes(subkey) ? { values: [], subkeys: [] } : undefined),
-  });
+const registrySpawner = (keys: ReadonlyArray<string>) =>
+  ChildProcessSpawner.make((command) =>
+    Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        stdout: Stream.empty,
+        stderr: Stream.empty,
+        all: Stream.empty,
+        exitCode: Effect.succeed(
+          ChildProcessSpawner.ExitCode(
+            command._tag === "StandardCommand" &&
+              command.command === "reg.exe" &&
+              [SERVICES_ROOT, ...keys].some((key) => command.args.includes(key))
+              ? 0
+              : 1,
+          ),
+        ),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(
+            command._tag === "StandardCommand" &&
+              command.command === "reg.exe" &&
+              [SERVICES_ROOT, ...keys].some((key) => command.args.includes(key))
+              ? 0
+              : 1,
+          ),
+        }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      }),
+    ),
+  );
 
 const isAvailable = (
   policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
   serviceKeys: ReadonlyArray<string> = [STORE_SERVICE],
-  unreadable: ReadonlyArray<string> = [],
+  registryReader?: WslServiceRegistryReader,
 ) =>
   makeIsAvailable("win32", "/windows").pipe(
     Effect.provide(
@@ -402,23 +321,61 @@ const isAvailable = (
         DesktopManagedPolicy.layerTest(policy),
       ),
     ),
-    Effect.provideService(
-      WindowsRegistry,
-      // A managed machine runs no WSL server, so it never needs the registry read.
-      policy === undefined
-        ? registry(serviceKeys, unreadable)
-        : WindowsRegistry.of({ readMachineKey: () => Effect.die("read on a managed machine") }),
-    ),
+    Effect.provideService(WslServiceRegistry, registryReader),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, registrySpawner(serviceKeys)),
   );
+
+const fakeKoffiRegistry = (statusBySubKey: Readonly<Record<string, number>>) => {
+  const closedHandles: Array<string> = [];
+  let nextHandle = 1;
+  const reader = makeWslServiceRegistryReader(
+    async () =>
+      ({
+        out: (type: unknown) => type,
+        pointer: (type: unknown) => type,
+        load: (library: string | null) => {
+          assert.strictEqual(library, "advapi32.dll");
+          return {
+            func: (_cc: string, name: string) => {
+              if (name === "RegOpenKeyExW") {
+                const fn = Object.assign(() => 0, {
+                  async: (
+                    _root: number,
+                    subKey: string,
+                    _options: number,
+                    _access: number,
+                    handleOut: [unknown],
+                    callback: (error: Error | null, status: number) => void,
+                  ) => {
+                    const status = statusBySubKey[subKey] ?? 2;
+                    if (status === 0) {
+                      handleOut[0] = `hkey-${nextHandle++}:${subKey}`;
+                    }
+                    callback(null, status);
+                  },
+                });
+                return fn;
+              }
+              if (name === "RegCloseKey") {
+                return (handle: string) => {
+                  closedHandles.push(handle);
+                  return 0;
+                };
+              }
+              throw new Error(`Unexpected Win32 call: ${name}`);
+            },
+          };
+        },
+      }) as unknown as typeof import("koffi"),
+  );
+  return { reader, closedHandles };
+};
 
 describe("makeIsAvailable", () => {
   it.effect("needs a registered WSL service, not just the System32 install stub", () =>
     Effect.gen(function* () {
       assert.isFalse(yield* isAvailable(undefined, []));
       assert.isTrue(yield* isAvailable(undefined, [INBOX_SERVICE]));
-      // A registry the machine's policy will not let us read still offers WSL.
-      assert.isTrue(yield* isAvailable(undefined, [], [STORE_SERVICE, INBOX_SERVICE]));
-      assert.isTrue(yield* isAvailable(undefined, [], [INBOX_SERVICE]));
     }),
   );
 
@@ -429,6 +386,61 @@ describe("makeIsAvailable", () => {
       assert.isFalse(
         yield* isAvailable(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
       );
+    }),
+  );
+
+  it.effect("reads the service keys in-process without reg.exe and closes every handle", () =>
+    Effect.gen(function* () {
+      const noSpawn = ChildProcessSpawner.make(() =>
+        Effect.die("reg.exe should not be spawned when koffi succeeds"),
+      );
+      const checkWith = (statusBySubKey: Readonly<Record<string, number>>) => {
+        const { reader, closedHandles } = fakeKoffiRegistry(statusBySubKey);
+        return makeIsAvailable("win32", "/windows").pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
+              Path.layer,
+              DesktopManagedPolicy.layerTest(),
+            ),
+          ),
+          Effect.provideService(WslServiceRegistry, reader),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+          Effect.map((available) => ({ available, closedHandles })),
+        );
+      };
+
+      const withStore = yield* checkWith({
+        "SYSTEM\\CurrentControlSet\\Services": 0,
+        "SYSTEM\\CurrentControlSet\\Services\\WSLService": 0,
+      });
+      assert.isTrue(withStore.available);
+      assert.lengthOf(withStore.closedHandles, 2);
+
+      const withInbox = yield* checkWith({
+        "SYSTEM\\CurrentControlSet\\Services": 0,
+        "SYSTEM\\CurrentControlSet\\Services\\LxssManager": 0,
+      });
+      assert.isTrue(withInbox.available);
+      assert.lengthOf(withInbox.closedHandles, 2);
+
+      const stubOnly = yield* checkWith({ "SYSTEM\\CurrentControlSet\\Services": 0 });
+      assert.isFalse(stubOnly.available);
+      assert.lengthOf(stubOnly.closedHandles, 1);
+
+      const rootDenied = yield* checkWith({ "SYSTEM\\CurrentControlSet\\Services": 5 });
+      assert.isTrue(rootDenied.available);
+      assert.lengthOf(rootDenied.closedHandles, 0);
+    }),
+  );
+
+  it.effect("falls back to reg.exe when koffi fails to load", () =>
+    Effect.gen(function* () {
+      const brokenReader = makeWslServiceRegistryReader(() =>
+        Promise.reject(new Error("koffi native binding missing")),
+      );
+      assert.isTrue(yield* isAvailable(undefined, [STORE_SERVICE], brokenReader));
+      assert.isFalse(yield* isAvailable(undefined, [], brokenReader));
     }),
   );
 });
@@ -466,7 +478,7 @@ describe("windowsToWslPathImpl", () => {
       assert.lengthOf(spawned, 1);
       const [command] = spawned;
       assert(command?._tag === "StandardCommand");
-      assert.strictEqual(command.command, WSL);
+      assert.strictEqual(command.command, "wsl.exe");
       assert.deepStrictEqual(command.args, [
         "-d",
         "Ubuntu",

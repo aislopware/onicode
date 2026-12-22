@@ -1,5 +1,5 @@
 import { faviconUrlForOrigin } from "@onicode/shared/favicon";
-import { GlobeIcon } from "~/icons";
+import { GlobeIcon } from "lucide-react";
 import { Children, memo, useState, type ReactNode } from "react";
 
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";

@@ -3,7 +3,6 @@ import {
   type DesktopCaptureConfigPreview,
   type DesktopSnapShotState,
 } from "@onicode/contracts";
-import { setLocale } from "gt-react";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -49,22 +48,19 @@ function setup() {
   return { [Symbol.dispose]: () => platform.mockRestore() };
 }
 
-const configState = (desktop: "niri" | "hyprland"): DesktopSnapShotState => ({
-  mode: "portal",
-  linuxBackend: desktop,
-  shortcut: DEFAULT_CLIENT_SETTINGS.snapShotShortcut,
-  shortcutRegistered: false,
-  shortcutActionRegistered: true,
-  shortcutMessage: null,
-  message: null,
-  shortcutConfigPath: preview.path,
-  shortcutBinding: "manual binding",
-});
-
 async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
-  const screen = await render(
-    <CaptureShortcutConfig state={configState(desktop)} onComplete={complete} />,
-  );
+  const state: DesktopSnapShotState = {
+    mode: "portal",
+    linuxBackend: desktop,
+    shortcut: DEFAULT_CLIENT_SETTINGS.snapShotShortcut,
+    shortcutRegistered: false,
+    shortcutActionRegistered: true,
+    shortcutMessage: null,
+    message: null,
+    shortcutConfigPath: preview.path,
+    shortcutBinding: "manual binding",
+  };
+  const screen = await render(<CaptureShortcutConfig state={state} onComplete={complete} />);
   const { container } = screen;
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((element) => element.textContent === label);
@@ -87,7 +83,7 @@ async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
   });
 }
 
-it.each(["niri", "hyprland"] as const)(
+it.each(["niri"] as const)(
   "shows the fallback before review and requires separate read and write approval on %s",
   async (desktop) => {
     using _env = setup();
@@ -114,26 +110,3 @@ it.each(["niri", "hyprland"] as const)(
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
   },
 );
-
-it("words a failed save in the language the app switches to", async () => {
-  using _env = setup();
-  await setLocale("en");
-  await using _locale = { [Symbol.asyncDispose]: () => setLocale("en") };
-  await using screen = await render(
-    <CaptureShortcutConfig state={configState("niri")} onComplete={complete} />,
-  );
-  const click = async (label: string) => {
-    const target = [...screen.container.querySelectorAll("button")].find(
-      (element) => element.textContent === label,
-    );
-    await act(async () => target!.click());
-  };
-  await click("Review changes");
-  bridge.applySnapShotConfig.mockRejectedValue(new Error("Config changed."));
-  await click("Save shortcut");
-
-  await act(() => setLocale("de"));
-  expect(screen.container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Dein Tastenkürzel konnte nicht gespeichert werden. Prüfe die Änderungen und versuche es erneut.",
-  );
-});

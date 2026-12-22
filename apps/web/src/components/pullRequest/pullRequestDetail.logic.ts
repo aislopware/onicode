@@ -4,29 +4,41 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@onicode/shared/pullRequestAnchor";
-import { stripInlineContextReferences } from "~/lib/composerContextReferences";
+import { stripInlineContextReferences } from "@onicode/client-runtime/composer-editor/inline-context-references";
+import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
-import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
+import { scriptNumber } from "@onicode/shared/scriptNumber";
+import { graphemeCutIndex, trimCutPrefix } from "@onicode/shared/String";
 import { expandGithubEmojiAliases } from "@onicode/client-runtime/pull-request-markdown";
+import { orderByTime } from "@onicode/client-runtime/time-order";
+import {
+  allowedPullRequestUpdateMethods,
+  canPerformPullRequestAction,
+  type PullRequestActionSubject,
+} from "@onicode/client-runtime/pull-request-actions";
 
-import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
-import { EMOJI_SHORTCODE_PROVIDERS, PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
+import {
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownHtmlComments,
+  markdownTree,
+} from "~/markdown/wordsHast";
+import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@onicode/client-runtime/source-control-clients";
-import { gitCommandErrorMessage } from "@onicode/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  GitCommandError,
   PullRequestDetail,
   PullRequestOperationError,
   type PullRequestAction,
   type PullRequestActor,
-  type PullRequestBaseComparison,
   type PullRequestCheck,
   type PullRequestChecksState as ContractPullRequestChecksState,
   type PullRequestComment,
@@ -60,7 +72,6 @@ import type { MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
-import { rendersEmptyMarkdown } from "@onicode/shared/markdownComments";
 
 export const PULL_REQUEST_MERGE_METHOD_LABELS: Record<PullRequestMergeMethod, string> = {
   merge: msg("Merge"),
@@ -292,32 +303,8 @@ export function isStackedPullRequestBase(
   return defaultBranch !== baseBranch;
 }
 
-type PullRequestActionableDetail = Pick<
-  PullRequestDetail,
-  "state" | "isDraft" | "mergeability" | "capabilities" | "viewerPermissions" | "mergeCapabilities"
->;
-
-export function allowedPullRequestMergeMethods(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "mergeCapabilities"> | null,
-): ReadonlyArray<PullRequestMergeMethod> {
-  return detail === null
-    ? []
-    : detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
-}
-
-function canPerformPullRequestAction(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> | null,
-  action: PullRequestAction,
-): boolean {
-  return (
-    detail !== null &&
-    detail.capabilities.actions.includes(action) &&
-    detail.viewerPermissions.actions.includes(action)
-  );
-}
-
 export function isPullRequestConflicting(
-  detail: Pick<PullRequestActionableDetail, "state" | "mergeability"> | null,
+  detail: Pick<PullRequestDetail, "state" | "mergeability"> | null,
 ): boolean {
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }
@@ -382,7 +369,7 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
 type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
+  detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
@@ -392,10 +379,7 @@ export function resolveThreadPanelPullRequestAction(
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
   if (checks === "pending") return null;
-  return canPerformPullRequestAction(detail, "merge") &&
-    allowedPullRequestMergeMethods(detail).length > 0
-    ? "merge"
-    : null;
+  return canPerformPullRequestAction(detail, "merge") ? "merge" : null;
 }
 
 export function orderPullRequestComments<T extends { readonly createdAt: string }>(
@@ -567,7 +551,7 @@ export function trimCommentBody(body: string): string {
 
 /** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
 export function visibleBody(body: string): string | null {
-  return rendersEmptyMarkdown(body) ? null : trimCommentBody(body);
+  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : trimCommentBody(body);
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {
@@ -783,6 +767,16 @@ function markdownExcerpt(
         prose.push(value);
       }
     }
+    // A task list item keeps its tick, as the comment shows it. The x is no word, so it does not
+    // vote on the direction.
+    if (
+      node.type === "element" &&
+      node.tagName === "input" &&
+      node.properties.type === "checkbox"
+    ) {
+      words.push(node.properties.checked ? "[x]" : "[ ]");
+      prose.push(node.properties.checked ? "[·]" : "[ ]");
+    }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
     if (block || (node.type === "element" && node.tagName === "img")) {
       words.push(" ");
@@ -795,6 +789,22 @@ function markdownExcerpt(
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
       continue;
+    // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+    if (
+      node.type === "element" &&
+      (node.tagName === "sup" || node.tagName === "sub") &&
+      node.children.every((child) => child.type === "text")
+    ) {
+      const scripted = scriptNumber(
+        node.tagName,
+        node.children.map((child) => child.value).join(""),
+      );
+      if (scripted !== null) {
+        words.push(scripted);
+        prose.push(scripted);
+        continue;
+      }
+    }
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -802,6 +812,7 @@ function markdownExcerpt(
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
         if (
           marker &&
+          !isEscapedAlertQuote(node) &&
           (/[\r\n]$/.test(marker[0]) ||
             paragraph?.children.length === 1 ||
             isMarkdownHardBreak(paragraph?.children[1]))
@@ -825,8 +836,14 @@ function markdownExcerpt(
     return { excerpt: text, direction: markdownProseDirection(shown) };
   }
   // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const end = graphemeFloor(text, LINK_EXCERPT_LENGTH - 1);
-  const kept = trimCutPrefix(text.slice(0, end), text.slice(end));
+  const characters = Array.from(text);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > LINK_EXCERPT_LENGTH - 1) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   return {
     excerpt: `${kept}…`,
     direction: markdownProseDirection(shown.slice(0, kept.length)),
@@ -863,12 +880,9 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    // The comment renders GitHub/GitLab emoji shortcodes, so its excerpt does too.
     ...markdownExcerpt(
       found.body,
-      EMOJI_SHORTCODE_PROVIDERS.has(
-        sourceControlClients.parseChangeRequestUrl(url)?.definition.kind ?? "",
-      ),
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
     ),
   };
 }
@@ -892,7 +906,7 @@ export function buildPullRequestTimeline(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  return [
+  const events = [
     {
       id: "created",
       at: detail.createdAt,
@@ -1013,7 +1027,8 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ].toSorted((left, right) => (instant(right.at) || 0) - (instant(left.at) || 0));
+  ];
+  return orderByTime(events, (event) => event.at, true);
 }
 
 const FINDING_LIMIT = 20;
@@ -1022,9 +1037,17 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const end = graphemeFloor(trimmed, FINDING_BODY_MAX_LENGTH - 3);
-  return `${trimCutPrefix(trimmed.slice(0, end), trimmed.slice(end))}...`;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half. The check
+  // reads only up to the first excluded code point, so the rest of the body is never expanded.
+  const characters: string[] = [];
+  let units = 0;
+  for (const character of trimmed) {
+    characters.push(character);
+    units += character.length;
+    if (units > FINDING_BODY_MAX_LENGTH - 3) break;
+  }
+  const end = graphemeCutIndex(characters, characters.length - 1);
+  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
 function boundedField(value: string): string {
@@ -1446,8 +1469,14 @@ function remarkText(remark: string, review: ReadonlyArray<string>): string {
   );
   if (remark.length <= room) return `${remark}\n\n${after}`;
   // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const end = graphemeFloor(remark, room);
-  const kept = trimCutPrefix(remark.slice(0, end), remark.slice(end));
+  const characters = Array.from(remark);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > room) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   const omitted = remark.length - kept.length;
   return `${kept}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
 }
@@ -1669,36 +1698,33 @@ export function readableFailure(failure: unknown, hint: string): string {
   return `${detail.slice(0, end).trimEnd()}…`;
 }
 
+const isGitCommandError = Schema.is(GitCommandError);
+
 export function checkoutFailureDescription(failure: unknown, m: M): string {
-  const description = gitCommandErrorMessage(failure, m) ?? failure;
+  const description = isGitCommandError(failure)
+    ? failure.reason === undefined
+      ? failure.detail
+      : `${failure.detail} (${failure.reason})`
+    : failure;
   return readableFailure(
     description,
     m(msg("Check that the branch still exists and is not checked out elsewhere, then try again.")),
   );
 }
 
-export function resolveBaseFreshness(detail: {
-  readonly state: PullRequestState;
-  readonly mergeability: PullRequestMergeability;
-  readonly baseComparison?: PullRequestBaseComparison | undefined;
-  readonly behindBy?: number | undefined;
-  readonly capabilities: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-  readonly viewerPermissions: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-}): {
+export function resolveBaseFreshness(
+  detail: PullRequestActionSubject & Pick<PullRequestDetail, "behindBy">,
+): {
   readonly behindBy: number | null;
   readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
 } | null {
   if (detail.state !== "open" || detail.baseComparison !== "behind") return null;
   if (detail.mergeability !== "mergeable") return null;
-  const offered = detail.capabilities.updateMethods ?? [];
-  const allowed = detail.viewerPermissions.updateMethods ?? [];
   return {
     behindBy: detail.behindBy ?? null,
-    methods: offered.filter((method) => allowed.includes(method)),
+    methods: canPerformPullRequestAction(detail, "update-branch")
+      ? allowedPullRequestUpdateMethods(detail)
+      : [],
   };
 }
 
@@ -1718,20 +1744,6 @@ const ACTION_NEEDS_HOST_REFRESH: Record<PullRequestAction, boolean> = {
 
 export function pullRequestActionNeedsHostRefresh(action: PullRequestAction): boolean {
   return ACTION_NEEDS_HOST_REFRESH[action];
-}
-
-export function canDeletePullRequestBranch(
-  detail: Pick<PullRequestDetail, "state"> & {
-    readonly capabilities: Pick<PullRequestDetail["capabilities"], "actions" | "deleteBranch">;
-    readonly viewerPermissions: Pick<PullRequestDetail["viewerPermissions"], "actions">;
-  },
-): boolean {
-  return (
-    detail.state !== "open" &&
-    detail.capabilities.deleteBranch === true &&
-    detail.capabilities.actions.includes("delete-branch") &&
-    detail.viewerPermissions.actions.includes("delete-branch")
-  );
 }
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -1762,78 +1774,31 @@ const pullRequestDetailSnapshotKey = (
 
 const decodeDetailSnapshot = Schema.decodeUnknownOption(PullRequestDetail);
 
-const PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY = "onicode.pullRequests.recentDetails";
-const PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT = 20;
-const PULL_REQUEST_DETAIL_SNAPSHOT_CACHE_LIMIT = PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT * 2;
-
-interface CachedDetailSnapshot {
-  readonly raw: string;
-  readonly decoded: PullRequestDetail | null;
-}
-
-const decodedDetailSnapshotCache = new WeakMap<
-  SnapshotStorage,
-  Map<string, CachedDetailSnapshot>
->();
-
-function setDetailSnapshotCache(
-  storage: SnapshotStorage,
-  key: string,
-  entry: CachedDetailSnapshot,
-): void {
-  let cache = decodedDetailSnapshotCache.get(storage);
-  if (cache === undefined) {
-    cache = new Map();
-    decodedDetailSnapshotCache.set(storage, cache);
-  }
-  cache.delete(key);
-  cache.set(key, entry);
-  while (cache.size > PULL_REQUEST_DETAIL_SNAPSHOT_CACHE_LIMIT) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
-  }
-}
-
 export function readPullRequestDetailSnapshot(
   storage: SnapshotStorage | undefined,
   environmentId: string,
   reference: PullRequestDetailSnapshotRef,
 ): PullRequestDetail | null {
-  if (!storage) return null;
   try {
-    const cache = decodedDetailSnapshotCache.get(storage);
-    const primaryKey = pullRequestDetailSnapshotKey(environmentId, reference);
-    let key = primaryKey;
-    let raw = storage.getItem(primaryKey);
-    if (raw === null && reference.host !== undefined) {
-      cache?.delete(primaryKey);
-      key = pullRequestDetailSnapshotKey(environmentId, { ...reference, host: undefined });
-      raw = storage.getItem(key);
-    }
-    if (!raw) {
-      cache?.delete(key);
-      return null;
-    }
-    const cached = cache?.get(key);
-    if (cached !== undefined && cached.raw === raw) {
-      cache?.delete(key);
-      cache?.set(key, cached);
-      return resolveDisplayedPullRequestDetail({ live: null, cached: cached.decoded, reference });
-    }
-    let decoded: PullRequestDetail | null = null;
-    try {
-      const option = decodeDetailSnapshot(JSON.parse(raw));
-      decoded = option._tag === "Some" ? option.value : null;
-    } catch {
-      decoded = null;
-    }
-    setDetailSnapshotCache(storage, key, { raw, decoded });
-    return resolveDisplayedPullRequestDetail({ live: null, cached: decoded, reference });
+    const raw =
+      storage?.getItem(pullRequestDetailSnapshotKey(environmentId, reference)) ??
+      (reference.host === undefined
+        ? null
+        : storage?.getItem(
+            pullRequestDetailSnapshotKey(environmentId, { ...reference, host: undefined }),
+          ));
+    if (!raw) return null;
+    const decoded = decodeDetailSnapshot(JSON.parse(raw));
+    return decoded._tag === "Some"
+      ? resolveDisplayedPullRequestDetail({ live: null, cached: decoded.value, reference })
+      : null;
   } catch {
     return null;
   }
 }
+
+const PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY = "onicode.pullRequests.recentDetails";
+const PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT = 20;
 
 function readPullRequestDetailSnapshotIndex(storage: SnapshotStorage): string[] {
   try {
@@ -1854,17 +1819,14 @@ export function writePullRequestDetailSnapshot(
 ): void {
   if (!storage) return;
   try {
-    const cache = decodedDetailSnapshotCache.get(storage);
     const key = pullRequestDetailSnapshotKey(environmentId, reference);
     const recent = readPullRequestDetailSnapshotIndex(storage).filter((entry) => entry !== key);
     recent.push(key);
     for (const evicted of recent.splice(0, recent.length - PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT)) {
       storage.removeItem(evicted);
-      cache?.delete(evicted);
     }
     storage.setItem(PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY, JSON.stringify(recent));
     storage.setItem(key, JSON.stringify(detail));
-    cache?.delete(key);
   } catch {}
 }
 
@@ -1889,15 +1851,13 @@ export function resolveDisplayedPullRequestDetail(input: {
     : null;
 }
 
-export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
-
-export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
-  return tab !== "guide";
+export function pullRequestTabUsesActivity(tab: PullRequestDetailTab): boolean {
+  return tab !== "guide" && tab !== "artifacts";
 }
 
 export function shouldLoadPullRequestActivity(input: {
-  readonly activeTab: PullRequestActivityTab;
-  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activeTab: PullRequestDetailTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestDetailTab> | null;
   readonly activityIntent?: boolean;
   readonly backgroundThread?: boolean;
   readonly hasTimelineReveal?: boolean;

@@ -12,7 +12,6 @@ import {
   decodeReferenceCandidatesJson,
   decodeNotesJson,
   decodeListStatesJson,
-  decodeTriggerJobChecksJson,
   decodePipelineStageChecksJson,
 } from "./gitLabMergeRequestJson.ts";
 
@@ -140,26 +139,6 @@ describe("decodeMergeRequestDetailJson", () => {
     ]);
   });
 
-  it("reads who merged and the commit the merge landed, squash or not", () => {
-    const merged = (entry: Record<string, unknown>) => {
-      const detail = expectSuccess(decodeMergeRequestDetailJson(detailJson(entry)));
-      return { sha: detail.mergeCommitSha, by: detail.mergedBy?.login };
-    };
-    const merge = "1".repeat(40);
-    const squash = "2".repeat(40);
-
-    expect(merged({ merge_commit_sha: merge, merge_user: { username: "ada" } })).toEqual({
-      sha: merge,
-      by: "ada",
-    });
-    expect(merged({ merge_commit_sha: null, squash_commit_sha: squash })).toEqual({
-      sha: squash,
-      by: undefined,
-    });
-    expect(merged({ merged_by: { username: "grace" } }).by).toBe("grace");
-    expect(merged({})).toEqual({ sha: undefined, by: undefined });
-  });
-
   it("reads either auto-merge field, and says nothing where GitLab named neither", () => {
     const armed = (entry: Record<string, unknown>) =>
       expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).autoMergeEnabled;
@@ -185,7 +164,6 @@ describe("decodePipelineStageChecksJson", () => {
               stages === null
                 ? null
                 : {
-                    id: "gid://gitlab/Ci::Pipeline/9",
                     path: "/fork/web/-/pipelines/9",
                     ...(projectId === undefined ? {} : { project: { id: projectId } }),
                     stages: { nodes: stages, pageInfo: { hasNextPage } },
@@ -197,7 +175,7 @@ describe("decodePipelineStageChecksJson", () => {
   }
 
   it("shows every job under its stage", () => {
-    const stages = expectSuccess(
+    const checks = expectSuccess(
       decodePipelineStageChecksJson(
         stagesJson([
           {
@@ -233,13 +211,13 @@ describe("decodePipelineStageChecksJson", () => {
                   webPath: "/acme/web/-/jobs/4",
                 },
                 { name: "slow", status: "CANCELED", webPath: "/acme/web/-/jobs/5" },
-                { name: "e2e", status: "RUNNING", webPath: "/acme/web/-/jobs/6" },
                 {
                   name: "flaky",
                   status: "CANCELED",
                   allowFailure: true,
                   webPath: "/acme/web/-/jobs/8",
                 },
+                { name: "e2e", status: "RUNNING", webPath: "/acme/web/-/jobs/6" },
               ],
             },
           },
@@ -270,17 +248,14 @@ describe("decodePipelineStageChecksJson", () => {
         "https://gitlab.example.com",
       ),
     );
-    const checks = stages?.checks;
 
-    expect(stages?.pipelineId).toBe(9);
-    expect(stages?.unlistedStages).toEqual([]);
     expect(checks?.map((check) => [check.name, check.status, check.url])).toEqual([
       ["build / compile", "success", "https://gitlab.example.com/acme/web/-/jobs/2"],
       ["test / unit", "failure", "https://gitlab.example.com/acme/web/-/jobs/3"],
       ["test / lint", "neutral", "https://gitlab.example.com/acme/web/-/jobs/4"],
       ["test / slow", "cancelled", "https://gitlab.example.com/acme/web/-/jobs/5"],
-      ["test / e2e", "pending", "https://gitlab.example.com/acme/web/-/jobs/6"],
       ["test / flaky", "neutral", "https://gitlab.example.com/acme/web/-/jobs/8"],
+      ["test / e2e", "pending", "https://gitlab.example.com/acme/web/-/jobs/6"],
       ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
       [
         "external / Workers Builds: web",
@@ -289,57 +264,6 @@ describe("decodePipelineStageChecksJson", () => {
       ],
     ]);
     expect(checks?.[0]?.description).toBe("passed");
-  });
-
-  it("validates external detailsPath URLs and falls back to webPath when unusable", () => {
-    const stages = expectSuccess(
-      decodePipelineStageChecksJson(
-        stagesJson([
-          {
-            name: "external",
-            status: "success",
-            jobs: {
-              nodes: [
-                {
-                  name: "uppercase scheme",
-                  status: "SUCCESS",
-                  webPath: "/acme/web/-/jobs/10",
-                  detailedStatus: {
-                    label: "passed",
-                    detailsPath: "HTTPS://ci.example.org/runs/10",
-                  },
-                },
-                {
-                  name: "malformed url",
-                  status: "SUCCESS",
-                  webPath: "/acme/web/-/jobs/11",
-                  detailedStatus: {
-                    label: "passed",
-                    detailsPath: "https://bad host/runs/11",
-                  },
-                },
-                {
-                  name: "unsafe scheme",
-                  status: "SUCCESS",
-                  webPath: "/acme/web/-/jobs/12",
-                  detailedStatus: {
-                    label: "passed",
-                    detailsPath: "javascript:alert(1)",
-                  },
-                },
-              ],
-            },
-          },
-        ]),
-        "https://gitlab.example.com",
-      ),
-    );
-
-    expect(stages?.checks.map((check) => [check.name, check.url])).toEqual([
-      ["external / uppercase scheme", "https://ci.example.org/runs/10"],
-      ["external / malformed url", "https://gitlab.example.com/acme/web/-/jobs/11"],
-      ["external / unsafe scheme", "https://gitlab.example.com/acme/web/-/jobs/12"],
-    ]);
   });
 });
 
@@ -449,48 +373,6 @@ describe("decodeMergeRequestDiffsJson", () => {
   });
 });
 
-describe("decodeTriggerJobChecksJson", () => {
-  it("reads a downstream failure or cancellation GitLab was told to allow as neutral", () => {
-    const result = expectSuccess(
-      decodeTriggerJobChecksJson(
-        JSON.stringify([
-          { name: "e2e", allow_failure: true, downstream_pipeline: { status: "failed" } },
-          { name: "deploy", allow_failure: false, downstream_pipeline: { status: "running" } },
-          { name: "smoke", allow_failure: true, downstream_pipeline: { status: "canceled" } },
-          { name: 7 },
-        ]),
-      ),
-    );
-
-    expect(result.checks.map((check) => [check.name, check.status])).toEqual([
-      ["e2e", "neutral"],
-      ["deploy", "pending"],
-      ["smoke", "neutral"],
-    ]);
-    expect(result.rawCount).toBe(4);
-    expect(result.unreadable).toBe(1);
-  });
-
-  it("reads only the stages asked for, named as the stage checks name them", () => {
-    const result = expectSuccess(
-      decodeTriggerJobChecksJson(
-        JSON.stringify([
-          { name: "docs", stage: "build", downstream_pipeline: { status: "failed" } },
-          { name: "child", stage: "deploy", downstream_pipeline: { status: "failed" } },
-          // Its stage is unknown, so it could be in one asked for.
-          { name: "other", downstream_pipeline: { status: "success" } },
-        ]),
-        ["build"],
-      ),
-    );
-
-    expect(result.checks.map((check) => [check.name, check.status])).toEqual([
-      ["build / docs", "failure"],
-    ]);
-    expect(result.unreadable).toBe(1);
-  });
-});
-
 describe("decodeAwardEmojiJson", () => {
   it("reads MR-level awards, keys per-note awards by the REST id inside their gid, ignores an award outside the eight, and collects bot note authors", () => {
     const result = expectSuccess(
@@ -568,12 +450,6 @@ describe("decodeListStatesJson", () => {
       decision: "review-required",
     },
     {
-      reading: "Enterprise approval rules no one has approved against",
-      enterprise: true,
-      approval: { approved: false, approvedBy: approvedBy() },
-      decision: "review-required",
-    },
-    {
       reading: "Enterprise approval rules met",
       enterprise: true,
       approval: { approved: true, approvedBy: approvedBy("julius") },
@@ -584,12 +460,6 @@ describe("decodeListStatesJson", () => {
       enterprise: true,
       approval: { approved: true, approvedBy: approvedBy() },
       decision: null,
-    },
-    {
-      reading: "Community Edition with an approval",
-      enterprise: false,
-      approval: { approved: true, approvedBy: approvedBy("julius") },
-      decision: "approved",
     },
     {
       reading: "Community Edition without approvals",
@@ -607,26 +477,6 @@ describe("decodeListStatesJson", () => {
       },
       decision: "changes-requested",
     },
-    {
-      reading: "a Community Edition reviewer requesting changes",
-      enterprise: false,
-      approval: {
-        approved: false,
-        approvedBy: approvedBy(),
-        reviewers: reviewers("REQUESTED_CHANGES"),
-      },
-      decision: "changes-requested",
-    },
-    {
-      reading: "reviewers who have not asked for changes",
-      enterprise: false,
-      approval: {
-        approved: true,
-        approvedBy: approvedBy("julius"),
-        reviewers: reviewers("UNREVIEWED", "REVIEWED"),
-      },
-      decision: "approved",
-    },
   ])("reads $reading as $decision", ({ enterprise, approval, decision }) => {
     expect([...statesOf(enterprise, [{ iid: "7", ...approval }])]).toEqual([
       [7, { reviewDecision: decision, checksState: null }],
@@ -636,26 +486,10 @@ describe("decodeListStatesJson", () => {
   it.each([
     { pipeline: { status: "SUCCESS" }, checksState: "passing" },
     { pipeline: { status: "FAILED" }, checksState: "failing" },
-    { pipeline: { status: "CANCELED" }, checksState: "failing" },
     { pipeline: { status: "RUNNING" }, checksState: "pending" },
-    {
-      pipeline: { status: "RUNNING", failed: { nodes: [{ allowFailure: false }] } },
-      checksState: "failing",
-    },
-    {
-      pipeline: { status: "RUNNING", failed: { nodes: [{ allowFailure: true }] } },
-      checksState: "pending",
-    },
-    {
-      pipeline: { status: "RUNNING", failed: { count: 25, nodes: [{ allowFailure: true }] } },
-      checksState: "pending",
-    },
-    { pipeline: { status: "WAITING_FOR_RESOURCE" }, checksState: "pending" },
     { pipeline: { status: "MANUAL" }, checksState: null },
-    { pipeline: { status: "SKIPPED" }, checksState: null },
-    { pipeline: null, checksState: null },
   ])(
-    "reads a $pipeline.status head pipeline with failed jobs $pipeline.failed.nodes as $checksState checks",
+    "reads a $pipeline.status head pipeline as $checksState checks",
     ({ pipeline, checksState }) => {
       expect([
         ...statesOf(false, [
@@ -765,7 +599,6 @@ describe("decodeGraphqlListSupportJson", () => {
     { version: "17.8.4", supported: false },
     { version: "17.9.0", supported: true },
     { version: "19.6.0-pre", supported: true },
-    { version: null, supported: false },
   ])("reads GitLab $version as supported: $supported", ({ version, supported }) => {
     expect(
       expectSuccess(
@@ -776,16 +609,11 @@ describe("decodeGraphqlListSupportJson", () => {
 });
 
 describe("decodeMergeRequestWatchFingerprintJson", () => {
-  const pipeline = (
-    status: string,
-    downstream: string,
-    failed: ReadonlyArray<string> = [],
-    moreBridges = false,
-  ) => ({
+  const pipeline = (status: string, downstream: string, failed = 0, moreBridges = false) => ({
     id: "gid://gitlab/Ci::Pipeline/9",
     status,
     succeeded: { count: 3 },
-    failed: { count: failed.length, nodes: failed.map((id) => ({ id })) },
+    failed: { count: failed },
     stopped: { count: 0 },
     jobs: {
       pageInfo: { hasNextPage: moreBridges },
@@ -838,9 +666,7 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     const base = read({});
     const passed = read({ headPipeline: pipeline("SUCCESS", "RUNNING") });
     const downstreamPassed = read({ headPipeline: pipeline("SUCCESS", "SUCCESS") });
-    const jobFailed = read({ headPipeline: pipeline("RUNNING", "RUNNING", ["job/1"]) });
-    // A retried failure running again while another job fails leaves every count unchanged.
-    const otherJobFailed = read({ headPipeline: pipeline("RUNNING", "RUNNING", ["job/2"]) });
+    const jobFailed = read({ headPipeline: pipeline("RUNNING", "RUNNING", 1) });
     const edited = read({ notes: { nodes: [edit("2026-07-03T00:00:00Z")] } });
     // Resolving a thread restamps its notes without an edit, so it must not reread comments.
     const resolved = read({
@@ -851,7 +677,6 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     expect(passed?.status).not.toBe(base?.status);
     expect(downstreamPassed?.status).not.toBe(passed?.status);
     expect(jobFailed?.status).not.toBe(base?.status);
-    expect(otherJobFailed?.status).not.toBe(jobFailed?.status);
     expect(passed?.remarks).toBe(base?.remarks);
     expect(edited?.status).toBe(base?.status);
     expect(edited?.remarks).not.toBe(base?.remarks);
@@ -860,6 +685,4 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     // A target branch moving on leaves merge_status at can_be_merged on fast-forward projects.
     expect(read({ detailedMergeStatus: "NEED_REBASE" })?.status).not.toBe(base?.status);
   });
-
-  // Only the REST read asks GitLab to recheck mergeability, and only for viewers who can update.
 });

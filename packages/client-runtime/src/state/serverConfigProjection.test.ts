@@ -112,45 +112,6 @@ describe("applyServerConfigProjection provider catalogs", () => {
   });
 });
 
-describe("applyServerConfigProjection editorsUpdated", () => {
-  it("applies late editor discovery without replacing the rest of the config", () => {
-    const initial = applyServerConfigProjection(Option.none(), {
-      type: "snapshot",
-      version: 1,
-      config: {
-        availableEditors: [],
-        providers: [],
-        settings: { defaultAutoPull: true },
-        environment: { capabilities: {} },
-      },
-    } as unknown as ServerConfigStreamEvent);
-    const updated = applyServerConfigProjection(initial, {
-      type: "editorsUpdated",
-      version: 1,
-      payload: {
-        availableEditors: ["cursor", "file-manager"],
-        shellRevealInFileManager: true,
-        shellRevealInFileManagerKind: "finder",
-      },
-    } as ServerConfigStreamEvent);
-    const resolved = Option.getOrThrow(updated);
-    expect(resolved.config.availableEditors).toEqual(["cursor", "file-manager"]);
-    expect(resolved.config.shellRevealInFileManager).toBe(true);
-    expect(resolved.config.shellRevealInFileManagerKind).toBe("finder");
-    expect(resolved.config.settings).toEqual({ defaultAutoPull: true });
-
-    const cleared = applyServerConfigProjection(updated, {
-      type: "editorsUpdated",
-      version: 1,
-      payload: { availableEditors: ["cursor"] },
-    } as ServerConfigStreamEvent);
-    const clearedConfig = Option.getOrThrow(cleared).config;
-    expect(clearedConfig.availableEditors).toEqual(["cursor"]);
-    expect(clearedConfig.shellRevealInFileManager).toBeUndefined();
-    expect(clearedConfig.shellRevealInFileManagerKind).toBeUndefined();
-  });
-});
-
 describe("expandServerConfigStreamEvent", () => {
   it("puts profiled option descriptors back on a compact snapshot and a provider delta", () => {
     const effort = [{ id: "effort", label: "Effort", type: "boolean" }];
@@ -543,5 +504,55 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
       },
     });
     expect(Option.getOrThrow(unchanged).config).toBe(config);
+  });
+});
+
+describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
+  type Source = NonNullable<ServerConfig["usageLimitSources"]>[number];
+  const source = (usedPercent: number) =>
+    ({
+      id: "hub",
+      kind: "cliproxy",
+      label: "Hub",
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      accounts: [
+        {
+          id: "acc-1",
+          driver: "codex",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:00:00.000Z",
+            windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent }],
+          },
+        },
+      ],
+    }) as unknown as Source;
+  const update = (sources: ReadonlyArray<Source>) =>
+    ({ version: 1, type: "usageLimitSourcesUpdated", payload: { sources } }) as const;
+
+  it("keeps the projection on unchanged sources and omits the key when they clear", () => {
+    const snap = {
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { capabilities: {} },
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+    } as const;
+    const initial = applyServerConfigProjection(Option.none(), snap);
+    expect(applyServerConfigProjection(initial, update([]))).toBe(initial);
+
+    const populated = applyServerConfigProjection(initial, update([source(20)]));
+    expect(applyServerConfigProjection(populated, update([source(20)]))).toBe(populated);
+
+    const changed = applyServerConfigProjection(populated, update([source(35)]));
+    expect(changed).not.toBe(populated);
+
+    const cleared = applyServerConfigProjection(changed, update([]));
+    const clearedConfig = Option.getOrThrow(cleared).config;
+    expect(Object.hasOwn(clearedConfig, "usageLimitSources")).toBe(false);
+    // A reconnect snapshot must reuse the cleared config, which an `undefined` key would defeat.
+    const resnapped = applyServerConfigProjection(cleared, snap);
+    expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
   });
 });

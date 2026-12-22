@@ -1,4 +1,5 @@
 import {
+  chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
@@ -8,6 +9,7 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
+  terminalWritePhase,
   type ThreadId,
   WS_METHODS,
 } from "@onicode/contracts";
@@ -36,9 +38,8 @@ import {
   type TerminalBufferState,
 } from "./terminalSession.ts";
 import { terminalOutputText } from "./terminalOutput.ts";
-import { terminalInputWriter, terminalInputWriterKey } from "../terminalInputWriter.ts";
 
-export interface TerminalMetadataFeed {
+interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;
   readonly snapshotId: string | symbol;
 }
@@ -232,6 +233,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
             ...input,
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             ...incrementalCursor(latest),
+            supportsSnapshotSequenceState: true,
           }),
           (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalObserve, makeInput),
         );
@@ -272,6 +274,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
             ...(replied ? { resume: true } : {}),
             ...incrementalCursor(latest),
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+            supportsSnapshotSequenceState: true,
           }),
           (makeInput) =>
             subscribeDynamicWithInput(WS_METHODS.terminalAttach, () =>
@@ -411,27 +414,6 @@ export interface TerminalSessionAtoms {
   readonly close: EnvironmentCommand<TerminalCloseInput>;
 }
 
-/**
- * Releases the server's hold on an interrupted split write. Servers older than paste phases reject
- * the empty write while decoding it, a defect that only means they hold nothing to release.
- */
-export function abortTerminalPlainWrite(
-  registry: AtomRegistry.AtomRegistry,
-  write: EnvironmentCommand<TerminalWriteInput>,
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "expectedPid">;
-  },
-) {
-  const input: TerminalWriteInput = { ...target.input, data: "", plainWrite: "abort" };
-  return runAtomCommand(
-    registry,
-    write,
-    { environmentId: target.environmentId, input },
-    { reportFailure: false, reportDefect: false },
-  );
-}
-
 export interface TerminalSessionOptions {
   readonly target: {
     readonly environmentId: EnvironmentId;
@@ -485,46 +467,24 @@ export function createTerminalSession(
   // Only a successful resize of the current measured grid may release initial input.
   let shellResized: ReturnType<typeof runAtomCommand> | null = null;
 
-  const writeInitialInput = (registry: AtomRegistry.AtomRegistry, data: string) => {
-    const startLifecycle = liveLifecycleVersion;
-    const isCurrent = () =>
-      liveLifecycleVersion !== null &&
-      liveLifecycleVersion === startLifecycle &&
-      commandRegistry === registry &&
-      options.canOperate();
-    return terminalInputWriter(terminalInputWriterKey(options.target))(
-      data,
-      async (chunk, framing) => {
-        if (!isCurrent()) return "not-dispatched";
-        const result = await runAtomCommand(registry, atoms.write, {
+  const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
+    const chunks = chunkTerminalWrite(data);
+    for (const [index, chunk] of chunks.entries()) {
+      const phase = terminalWritePhase(index, chunks.length);
+      const result = await runAtomCommand(registry, atoms.write, {
+        environmentId,
+        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
+      });
+      if (result._tag === "Success") continue;
+      // A split write the server may have started must be closed, or later input waits behind it.
+      if (phase) {
+        void runAtomCommand(registry, atoms.write, {
           environmentId,
-          input: {
-            threadId,
-            terminalId,
-            data: chunk,
-            ...(framing?.plainWrite ? { plainWrite: framing.plainWrite } : {}),
-          },
+          input: { threadId, terminalId, data: "", plainWrite: "abort" },
         });
-        return result._tag === "Success";
-      },
-      {
-        plainOnly: true,
-        queueSingle: true,
-        allowInterrupt: false,
-        // Release the server's hold when a split launch write fails or is cancelled on the same PTY.
-        recover: async () => {
-          if (commandRegistry !== registry || !options.canOperate()) return true;
-          if (liveLifecycleVersion !== null && liveLifecycleVersion !== startLifecycle) {
-            return true;
-          }
-          await abortTerminalPlainWrite(registry, atoms.write, {
-            environmentId,
-            input: { threadId, terminalId },
-          });
-          return true;
-        },
-      },
-    );
+      }
+      return;
+    }
   };
 
   const sendResize = (retry = false) => {
@@ -553,7 +513,6 @@ export function createTerminalSession(
         resized !== shellResized ||
         !gridMeasured ||
         generation === null ||
-        liveLifecycleVersion === null ||
         !initialInputPending ||
         !data ||
         !options.canOperate()
@@ -596,7 +555,6 @@ export function createTerminalSession(
           terminalId,
           cwd: input.cwd,
           worktreePath: input.worktreePath,
-          projectId: input.projectId,
           cols: input.cols,
           rows: input.rows,
           ...(input.env ? { env: input.env } : {}),

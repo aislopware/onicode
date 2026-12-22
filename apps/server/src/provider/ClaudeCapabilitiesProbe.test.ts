@@ -6,22 +6,17 @@ import {
   type ServerProvider,
 } from "@onicode/contracts";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as HostProcess from "@onicode/shared/HostProcess";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
-  spawnClaudeProbeThroughLauncher,
 } from "./ClaudeProvider.ts";
-import * as LaunchedChild from "../process/launchedChild.ts";
-import * as NonBlockingSpawner from "../process/NonBlockingSpawner.ts";
 
 const hostPath = process.env.PATH;
 
@@ -112,7 +107,6 @@ it("drops strict MCP mode, and only that, next to an administrator's managed-mcp
     environment: { HOME: "/home/user" },
     cwd: undefined,
     managedMcpConfig: true,
-    onStderr: () => {},
     spawnVia: undefined,
   });
 
@@ -120,53 +114,7 @@ it("drops strict MCP mode, and only that, next to an administrator's managed-mcp
   assert.equal(options.strictMcpConfig, undefined);
   assert.deepEqual(options.mcpServers, {});
   assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
-  assert.equal(options.env?.CLAUDE_CODE_DISABLE_CRON, "1");
 });
-
-// A shell trampoline would not do: dash drops the exported function, and the launcher exits 127.
-it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-  "starts a Bash launcher that calls an exported function in the probe's workspace and forwards its stderr",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
-      yield* fileSystem.writeFileString(
-        `${workspace}/claude`,
-        '#!/bin/bash\noni_launch "$@"\necho "not enrolled" >&2\n',
-      );
-      yield* fileSystem.chmod(`${workspace}/claude`, 0o755);
-      let stderr = "";
-      const launch = LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner);
-      let launched: ReturnType<LaunchedChild.Spawn> | undefined;
-      const child = spawnClaudeProbeThroughLauncher(
-        (command, args, options) => (launched = launch(command, args, options)),
-        (chunk) => {
-          stderr += chunk;
-        },
-      )({
-        command: "claude",
-        args: ["--probe"],
-        cwd: workspace,
-        env: { PATH: `.:${hostPath}`, "BASH_FUNC_oni_launch%%": '() { echo "$PWD $@"; }' },
-        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The launcher exits on its own.
-        signal: new AbortController().signal,
-      });
-      const output = yield* Effect.promise(() => child.stdout.setEncoding("utf8").toArray());
-      assert.equal(output.join(""), `${workspace} --probe\n`);
-      const stderrStream = launched?.stderr;
-      assert.ok(stderrStream);
-      yield* Effect.promise(
-        () =>
-          new Promise((resolve) =>
-            stderrStream?.readableEnded ? resolve(undefined) : stderrStream?.once("end", resolve),
-          ),
-      );
-      assert.equal(stderr, "not enrolled\n");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(NonBlockingSpawner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-    ),
-);
 
 it.effect("keeps the machine's slash commands while a workspace probe fails", () =>
   Effect.gen(function* () {

@@ -18,7 +18,6 @@ import { readableFailure } from "./pullRequestDetail.logic";
 import { canEditPullRequestChangeRequest } from "@onicode/client-runtime/pull-request-editing";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 /** The pull request title, which the reader can rename in place when the host allows it. */
 export function PullRequestTitleEditor({
@@ -116,10 +115,17 @@ export function PullRequestTitleEditor({
         disabled={titleSaving}
         value={titleDraft}
         dir={textDirection(titleDraft) ?? "auto"}
-        aria-label={gt`${select({ term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`}
+        aria-label={gt`${select(
+          { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
+          {
+            mr: "Merge request",
+            cr: "Change request",
+            other: "Pull request",
+          },
+        )} title`}
         onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
         onKeyDown={(event) => {
-          if (isImeKeyDown(event.nativeEvent)) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
             void saveTitle(titleDraft);
@@ -136,7 +142,7 @@ export function PullRequestTitleEditor({
           disabled={!canWriteSourceControl || titleSaving || titleDraft.trim().length === 0}
           onClick={() => void saveTitle(titleDraft)}
         >
-          {titleSaving ? gt`Saving…` : gt`Save`}
+          {titleSaving ? gt`Saving...` : gt`Save`}
         </Button>
       </div>
     </div>

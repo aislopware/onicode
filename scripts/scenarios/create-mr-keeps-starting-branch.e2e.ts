@@ -81,7 +81,7 @@ test(
         ),
       );
 
-      await onicode.open(thread);
+      await onicode.open(thread, { threadDetailsItems: { gitActions: true } });
       await screen.getByRole("button", "Git action options").tap();
       await screen.getByRole("menuitem", "Create MR", { exact: true }).tap();
       await screen.getByText(/^Opened MR #42$|^Created MR$|^Action failed$/).waitFor();

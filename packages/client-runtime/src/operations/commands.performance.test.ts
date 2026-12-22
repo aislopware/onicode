@@ -175,7 +175,7 @@ const makeSupervisor = Effect.fn("CommandPerformance.makeSupervisor")(function* 
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
-    requestUnanswered: () => Effect.never,
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   return EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -186,7 +186,6 @@ const makeSupervisor = Effect.fn("CommandPerformance.makeSupervisor")(function* 
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
-    closed: Effect.never,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
 });
 

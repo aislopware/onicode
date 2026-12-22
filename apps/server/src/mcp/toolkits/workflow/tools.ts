@@ -4,7 +4,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../../../workflows/WorkflowStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -44,11 +43,9 @@ const WorkflowTool = Tool.make("oni_workflow", {
     channel: Schema.optional(ExactName),
     value: Schema.optional(Schema.Json),
     signalId: Schema.optional(
-      TrimmedNonEmptyString.pipe(
-        Schema.annotateEncoded({
-          description: "Reuse it to retry the same signal. A new signal gets a new id.",
-        }),
-      ),
+      TrimmedNonEmptyString.annotate({
+        description: "Reuse it to retry the same signal. A new signal gets a new id.",
+      }),
     ),
     reason: Schema.optional(Schema.String),
     before: Schema.optional(TrimmedNonEmptyString),
@@ -56,8 +53,7 @@ const WorkflowTool = Tool.make("oni_workflow", {
   }),
   success: Schema.Struct({
     run: Schema.optional(WorkflowRun),
-    // Agents read the step kind as it is; only old app builds need the wire's `wait` form.
-    steps: Schema.optional(Schema.Array(Schema.toType(WorkflowStep))),
+    steps: Schema.optional(Schema.Array(WorkflowStep)),
     runs: Schema.optional(Schema.Array(WorkflowRun)),
     more: Schema.optional(Schema.Boolean),
     questions: Schema.optional(Schema.Array(Workflows.WorkflowQuestion)),
@@ -76,7 +72,6 @@ const WorkflowTool = Tool.make("oni_workflow", {
     Workflows.Workflows,
     ThreadManagementService.ThreadManagementService,
     SecureRandom.SecureRandom,
-    ServerSettings.ServerSettingsService,
   ],
 })
   .annotate(Tool.Title, "Workflow runs")

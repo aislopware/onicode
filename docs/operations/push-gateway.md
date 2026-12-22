@@ -15,7 +15,7 @@ address is not here.
 ```bash
 cd infra/push-gateway
 cp .dev.vars.example .dev.vars   # then fill it in
-vp run dev
+vp run dev:desktop
 ```
 
 - Wrap JSON values in `.dev.vars` in single quotes. Double quotes with escapes do not parse.

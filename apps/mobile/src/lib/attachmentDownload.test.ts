@@ -74,7 +74,6 @@ vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSo
 import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
-  openAttachmentInViewer,
   shareLocalAttachment,
 } from "./attachmentDownload";
 import { isForegroundHandoffActive } from "./foreground-handoff";
@@ -144,25 +143,6 @@ describe("downloadAndShareAttachment", () => {
     });
     const file = mocks.download.mock.calls[0]![1] as { uri: string };
     expect(decodeURIComponent(file.uri.split("/").at(-1)!)).toBe(expected);
-  });
-});
-
-describe("openAttachmentInViewer", () => {
-  it.each([
-    ["notes.rtf", "application/octet-stream", "application/rtf"],
-    ["notes.RTF", "", "application/rtf"],
-    ["notes.rtf", "text/rtf", "text/rtf"],
-    ["notes.rtf", "text/plain", "application/rtf"],
-    ["page.html", "text/plain; charset=utf-8", "text/plain"],
-    ["report.pdf", "application/pdf; name=report.pdf", "application/pdf"],
-    ["blob", "application/octet-stream", "application/octet-stream"],
-  ])("hands %s (%j) to the OS viewer as %s", async (name, mimeType, expected) => {
-    await openAttachmentInViewer({
-      uri: "file:///documents/draft/original",
-      attachment: { name, mimeType },
-      signal: new AbortController().signal,
-    });
-    expect(mocks.open).toHaveBeenCalledWith(expect.any(String), expected);
   });
 });
 

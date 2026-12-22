@@ -19,7 +19,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@onicode/shared/usageLimits";
-import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "~/icons";
+import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
@@ -169,35 +169,35 @@ function WindowBar({
           role="img"
           aria-label={summary}
           tabIndex={0}
-          className="relative h-6 cursor-default rounded-full outline-none focus-visible:outline-ring-inset"
+          className="relative h-6 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         />
       }
       label={
-        showUsed
-          ? timeLeft !== null
-            ? gt`${{ used: displayed }}% used · ${{ timeLeft }}% of the window left`
-            : gt`${{ used: displayed }}% used`
-          : timeLeft !== null
-            ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
-            : gt`${{ remaining }}% left`
-      }
-      description={
-        timeLeft !== null || resetsAt ? (
-          <>
+        <>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-foreground">
+              {showUsed
+                ? timeLeft !== null
+                  ? gt`${{ used: displayed }}% used · ${{ timeLeft }}% of the window left`
+                  : gt`${{ used: displayed }}% used`
+                : timeLeft !== null
+                  ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
+                  : gt`${{ remaining }}% left`}
+            </span>
             {timeLeft !== null ? (
-              <div>
+              <span className="text-muted-foreground">
                 <T>The line is where even spending would be.</T>
-              </div>
+              </span>
             ) : null}
             {resetsAt ? (
-              <div>
+              <span className="text-muted-foreground">
                 {resetsIn
                   ? gt`Resets ${{ resetsAt }} · ${{ resetsIn }}`
                   : gt`Resets ${{ resetsAt }}`}
-              </div>
+              </span>
             ) : null}
-          </>
-        ) : undefined
+          </div>
+        </>
       }
     >
       {/* Clip both layers so the gap exposes even a translucent composer surface. */}

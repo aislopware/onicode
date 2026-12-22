@@ -6,7 +6,6 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkSubscribeThreadInput,
   type PeerLinkSummary,
-  type ServerConfig,
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -19,17 +18,12 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { TestClock } from "effect/testing";
-
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import {
-  createPeerLinkEnvironmentAtoms,
-  linkThroughRoutes,
-  threadAwaitsAdoption,
-} from "./peerLinks.ts";
+import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -101,11 +95,9 @@ it.effect(
         (registry) => Effect.sync(() => registry.dispose()),
       );
       const views = yield* Queue.unbounded<LinkedThreadView>();
-      const failures = yield* Queue.unbounded<void>();
       const open = () =>
         registry.subscribe(links.threadView(target), (result) => {
           if (AsyncResult.isSuccess(result)) Queue.offerUnsafe(views, result.value);
-          if (AsyncResult.isFailure(result)) Queue.offerUnsafe(failures, undefined);
         });
       const visibleMessages = (view: LinkedThreadView) =>
         view.thread.projection?.visibleTurnItems.map((row) => row.sourceItemId);
@@ -157,21 +149,6 @@ it.effect(
       const refreshed = yield* Queue.take(views);
       expect(visibleMessages(refreshed)).toEqual([recent.sourceItemId]);
       expect(refreshed.thread.historyCursor).toBe("new-window");
-
-      // Once the stream ends for good, nothing reads page requests, so no Load earlier is offered.
-      yield* Queue.fail(
-        reopened.items,
-        new PeerLinkThreadReadError({
-          reason: "unknown_link",
-          label: "Linked",
-          message: "This environment is no longer linked.",
-        }),
-      );
-      yield* Queue.take(failures);
-      const ended = registry.get(links.lastThreadView(target));
-      expect(ended?.thread.historyCursor).toBeNull();
-      expect(ended?.history).toEqual({ loading: false, failed: false });
-      expect(visibleMessages(ended!)).toEqual([recent.sourceItemId]);
     }).pipe(Effect.scoped),
 );
 
@@ -191,35 +168,14 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   ...overrides,
 });
 
-const config = (linkedEnvironmentsAllowed: boolean) =>
-  ({
-    environment: { capabilities: {} },
-    ...(linkedEnvironmentsAllowed
-      ? {}
-      : {
-          managedPolicy: {
-            organization: "Example Corp",
-            lockedSettings: [],
-            limits: { linkedEnvironments: false },
-          },
-        }),
-  }) as unknown as ServerConfig;
-
 describe("linkThroughRoutes", () => {
   it("offers only machines another environment reaches over a full-access link that answers", () => {
     const routes = linkThroughRoutes({
       sourceEnvironmentId: id("source"),
       hosts: [
-        { environmentId: id("source"), config: config(true), links: [link("own")] },
-        // An environment whose policy disables links leaves the route to one that offers them.
-        {
-          environmentId: id("disabled"),
-          config: config(false),
-          links: [link("open"), link("legacy")],
-        },
+        { environmentId: id("source"), links: [link("own")] },
         {
           environmentId: id("via"),
-          config: config(true),
           links: [
             link("open"),
             link("source"),
@@ -228,11 +184,8 @@ describe("linkThroughRoutes", () => {
             link("lapsed", { expiresAt: now }),
           ],
         },
-        // One that may not hand out the chosen access yields to one that may.
-        { environmentId: id("limited"), config: config(true), links: [link("pairs")] },
-        { environmentId: id("later"), config: config(true), links: [link("open"), link("pairs")] },
+        { environmentId: id("later"), links: [link("open")] },
       ],
-      pairs: new Set([id("via"), id("later")]),
       now,
     });
     expect([...routes.values()]).toEqual([
@@ -241,26 +194,7 @@ describe("linkThroughRoutes", () => {
         environmentId: id("open"),
         label: "open",
         urls: ["https://open.example"],
-        pairs: true,
       },
-      expect.objectContaining({ viaEnvironmentId: id("later"), environmentId: id("pairs") }),
     ]);
-  });
-});
-
-describe("threadAwaitsAdoption", () => {
-  it("holds for a fenced moved thread and the forks of one, until it is adopted", () => {
-    const fenced = { sessionId: "session", label: "Laptop", access: "auto" } as const;
-    const rows = [
-      ["thread:import:moved", "thread:import:moved", fenced, true],
-      ["thread:fork", "thread:import:moved", fenced, true],
-      ["thread:fork", "thread:import:moved", { ...fenced, adopted: true }, false],
-      ["thread:import:moved", "thread:import:moved", { ...fenced, access: "full-access" }, false],
-      ["thread:delegated", "thread:delegated", fenced, false],
-      ["thread:import:moved", "thread:import:moved", undefined, false],
-    ] as const;
-    for (const [id, rootThreadId, linkOrigin, awaits] of rows) {
-      expect(threadAwaitsAdoption({ id, lineage: { rootThreadId }, linkOrigin }), id).toBe(awaits);
-    }
   });
 });

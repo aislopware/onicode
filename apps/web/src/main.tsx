@@ -5,7 +5,8 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./index.css";
 
-import { trackKeyboardLayout } from "./keyboardLayout";
+import { trackKeyboardLayout } from "@onicode/shared/keyboardLayout";
+import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
@@ -20,10 +21,10 @@ const router = startAppServices();
 const app = <AppRoot router={router} />;
 
 const initialRouteLoad = router.load();
-if (window.desktopBridge !== undefined) {
-  // Preload the /_chat route chunk while Electron's root check waits on the local server.
+if (isElectron) {
+  // Preload the /_chat route chunk while Electron's root auth check waits on the local server.
   const chatRoute = router.routesById["/_chat"];
-  const [matchedRoutes] = router.getMatchedRoutes(router.state.location.pathname);
+  const { matchedRoutes } = router.getMatchedRoutes(router.state.location.pathname);
   if (matchedRoutes.includes(chatRoute)) {
     void router.loadRouteChunk(chatRoute)?.catch(() => undefined);
   }

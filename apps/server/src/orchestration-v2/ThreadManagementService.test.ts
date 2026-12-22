@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -12,12 +12,15 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -37,6 +40,15 @@ import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import {
+  makeMessage,
+  makeRun,
+  makeThread,
+  messageUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -108,6 +120,12 @@ it("stamps authoritative provenance on commands that create threads or messages"
     interactionMode: "default",
     branch: null,
     worktreePath: null,
+    reviewPullRequest: {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+    },
     linkOrigin: { sessionId: "forged", label: "Somewhere else" },
     delegatedFrom: {
       environmentId: EnvironmentId.make("environment:elsewhere"),
@@ -132,6 +150,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
     creationSource: "web",
   });
   expect(stamped).toMatchObject({ createdBy: "user", creationSource: "web" });
+  expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
@@ -236,7 +255,7 @@ it.effect.each([
         Effect.fail(
           new WorktreeRecreateError({
             worktreePath: "/worktrees/gone",
-            branch: "oni/gone",
+            branch: "onicode/gone",
             cause: new Error("branch_checked_out_in_worktree"),
           }),
         ),
@@ -257,7 +276,7 @@ it.effect.each([
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
-      branch: "oni/gone",
+      branch: "onicode/gone",
       worktreePath: "/worktrees/gone",
       createdBy: "user",
       creationSource: "web",
@@ -474,6 +493,145 @@ it.effect(
   },
 );
 
+/** A named wait on a queued message that Send now moved into the running turn. */
+const waitForPromotedMessage = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const thread = makeThread(ThreadId.make("thread:promoted"), now);
+  const active = makeRun(thread.id, RunId.make("active"), now, { status: "running" });
+  const original = makeRun(thread.id, RunId.make("original"), now, {
+    ordinal: 2,
+    status: "cancelled",
+    startedAt: null,
+    completedAt: now,
+  });
+  const message = makeMessage(thread.id, original.userMessageId, now, {
+    role: "user",
+    runId: active.id,
+  });
+  const steer = {
+    id: IdAllocator.derive.userTurnItem({ messageId: message.id }),
+    type: "user_message",
+    threadId: thread.id,
+    runId: active.id,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "pending",
+    title: null,
+    createdBy: "user",
+    creationSource: "web",
+    messageId: message.id,
+    inputIntent: "promoted_queued_to_steer",
+    text: message.text,
+    attachments: [],
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+  } satisfies OrchestrationV2TurnItem;
+  yield* sink.write({
+    events: [
+      threadCreatedEvent("thread", thread),
+      runEvent("active", "run.created", active),
+      runEvent("original", "run.created", original),
+      messageUpdatedEvent("promoted", message),
+      turnItemUpdatedEvent("steer", steer),
+    ],
+  });
+  const waiter = yield* threads
+    .waitForThread({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      runId: original.id,
+      untilDelegatedWorkSettled: true,
+      timeoutMs: 15_000,
+    })
+    .pipe(Effect.forkChild);
+  yield* TestClock.adjust(0);
+  return { sink, now, active, message, steer, waiter };
+});
+
+it.effect(
+  "waitForThread follows a promoted message back to the queue when steering is declined",
+  () =>
+    Effect.gen(function* () {
+      const { sink, now, active, message, steer, waiter } = yield* waitForPromotedMessage;
+      const retry = makeRun(active.threadId, RunId.make("retry"), now, {
+        ordinal: 3,
+        userMessageId: message.id,
+        status: "queued",
+      });
+      yield* sink.write({
+        events: [
+          runEvent("retry", "run.created", retry),
+          messageUpdatedEvent("requeued", { ...message, runId: retry.id }),
+          turnItemUpdatedEvent("steer-requeued", {
+            ...steer,
+            runId: retry.id,
+            inputIntent: "queued_turn",
+          }),
+          runEvent("active-done", "run.updated", {
+            ...active,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* sink.write({
+        events: [
+          runEvent("retry-done", "run.updated", {
+            ...retry,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          }),
+        ],
+      });
+      const waited = yield* Fiber.join(waiter);
+      expect(waited.run?.id).toBe(retry.id);
+      expect(waited.resultRun?.id).toBe(retry.id);
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>
+  Effect.gen(function* () {
+    const { sink, now, active, steer, waiter } = yield* waitForPromotedMessage;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const hasUnreadSteer = orchestrator.hasUnreadSteer;
+    const sawUnread = yield* Deferred.make<void>();
+    vi.spyOn(orchestrator, "hasUnreadSteer").mockImplementation((...args) =>
+      hasUnreadSteer(...args).pipe(
+        Effect.tap((unread) => (unread ? Deferred.succeed(sawUnread, undefined) : Effect.void)),
+      ),
+    );
+    yield* sink.write({
+      events: [
+        runEvent("active-stopped", "run.updated", {
+          ...active,
+          status: "interrupted",
+          completedAt: now,
+        }),
+      ],
+    });
+    yield* Deferred.await(sawUnread);
+    yield* sink.write({
+      events: [
+        turnItemUpdatedEvent("steer-discarded", {
+          ...steer,
+          status: "cancelled",
+          completedAt: now,
+        }),
+      ],
+    });
+    const waited = yield* Fiber.join(waiter);
+    expect(waited).toMatchObject({ timedOut: false, resultRun: { id: active.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
   const projectId = ProjectId.make("project:thread-management:force-stop");
   const threadId = ThreadId.make("thread:thread-management:force-stop");
@@ -546,52 +704,6 @@ it.effect("forceStopThread refuses once a newer run has started without killing 
     expect(killed).toBe(false);
   }).pipe(Effect.provide(layer));
 });
-
-it.effect("client reads of a deleted thread's checkpoints and records find no thread", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:checkpoints");
-    const live = ThreadId.make("thread:checkpoints:live");
-    const deleted = ThreadId.make("thread:checkpoints:deleted");
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    for (const [suffix, threadId] of [
-      ["live", live],
-      ["deleted", deleted],
-    ] as const) {
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`checkpoints:create:${suffix}`),
-        threadId,
-        projectId,
-        title: `Thread ${suffix}`,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-    }
-    yield* orchestrator.dispatch({
-      type: "thread.delete",
-      commandId: CommandId.make("checkpoints:delete"),
-      threadId: deleted,
-    });
-
-    expect((yield* threads.getCheckpointContext(live)).checkpoints).toEqual([]);
-    expect((yield* threads.getLiveThreadRecords(live, ["providerThreads"])).thread.id).toBe(live);
-    for (const read of [
-      Effect.asVoid(threads.getCheckpointContext(deleted)),
-      Effect.asVoid(threads.getLiveThreadRecords(deleted, ["providerThreads"])),
-    ]) {
-      expect(yield* Effect.flip(read)).toMatchObject({
-        _tag: "OrchestratorProjectionError",
-        cause: { _tag: "ProjectionStoreThreadNotFoundError" },
-      });
-    }
-  }).pipe(Effect.provide(makeLayer())),
-);
 
 it.effect("item, timeline and transcript reads carry a running command's live output", () => {
   const projectId = ProjectId.make("project:thread-management:live-output");

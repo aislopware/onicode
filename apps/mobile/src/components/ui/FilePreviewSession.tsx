@@ -119,7 +119,6 @@ function ResolvedFilePreview(
     readonly onOpenError?: (error: unknown) => void;
     readonly onPresent: (isFinished: () => boolean) => void;
     readonly onAttachFile?: FilePreviewModalProps["onAttachFile"];
-    readonly onDraw?: (item: FilePreviewItem) => void;
   },
 ) {
   const m = useMessages();
@@ -187,7 +186,6 @@ function ResolvedFilePreview(
         ...(uri ? { uri } : uri === null ? { failed: true } : {}),
       };
     });
-    const { onDraw } = props;
     return (
       <Viewer
         source={{ kind: "image", images, selectedIndex }}
@@ -195,15 +193,6 @@ function ResolvedFilePreview(
         onAttachFile={props.onAttachFile}
         onPresent={props.onPresent}
         {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
-        {...(onDraw
-          ? {
-              onDraw: (index: number) => {
-                const item = items[index];
-                if (item?.drawable) onDraw(item);
-                else props.onRequestClose();
-              },
-            }
-          : {})}
       />
     );
   }
@@ -305,7 +294,6 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       onAttachFile={props.onAttachFile}
       onPresent={onPresent}
       {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
-      {...(props.onDraw ? { onDraw: props.onDraw } : {})}
     />
   );
 }

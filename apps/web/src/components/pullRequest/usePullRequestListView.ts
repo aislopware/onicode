@@ -1,6 +1,12 @@
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
+import {
+  pullRequestProjectRefKey,
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+  pullRequestProjectQueries,
+  type PullRequestHostAvailability,
+} from "@onicode/client-runtime/pull-request-list-merge";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
-import { withProjectChangeRequestHost } from "@onicode/client-runtime/pull-request-link-input";
 import {
   boundPullRequestFilters,
   combinePullRequestFilters,
@@ -28,24 +34,17 @@ import {
   pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
-  pullRequestProjectRefKey,
   resolveProjectScope,
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
   sortPullRequestGroups,
   withDiffStat,
-  type EnvironmentPullRequestEntry,
-  type MergedPullRequestList,
   type PullRequestDiffStats,
   type PullRequestGroup,
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
 import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
-import {
-  pullRequestProjectQueries,
-  type PullRequestHostAvailability,
-} from "./pullRequestProjectAssignment.logic";
 import { pullRequestFilterProjects } from "@onicode/client-runtime/pull-request-project-filter";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
 
@@ -165,20 +164,16 @@ export function usePullRequestScope(
     selectedLink.repository.toLowerCase() === search.repository?.toLowerCase()
       ? search.selectedUrl
       : undefined;
-  // A link that left the host out opens the tab a row or a link with the host opens.
   const linkedSelection =
     search.repository && search.number && selectedProject
-      ? withProjectChangeRequestHost(
-          {
-            environmentId: selectedProject.environmentId,
-            repository: search.repository,
-            number: search.number,
-            projectId: selectedProject.id,
-            ...(selectedUrl ? { url: selectedUrl, revealUrl: selectedUrl } : {}),
-            ...(selectedHost ? { host: selectedHost } : {}),
-          },
-          selectedProject.repositoryIdentity,
-        )
+      ? {
+          environmentId: selectedProject.environmentId,
+          repository: search.repository,
+          number: search.number,
+          projectId: selectedProject.id,
+          ...(selectedUrl ? { url: selectedUrl, revealUrl: selectedUrl } : {}),
+          ...(selectedHost ? { host: selectedHost } : {}),
+        }
       : null;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();

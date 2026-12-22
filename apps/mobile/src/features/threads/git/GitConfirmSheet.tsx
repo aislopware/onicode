@@ -15,13 +15,13 @@ import { SheetIntro } from "../../../components/ui/SheetIntro";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../../state/use-thread-selection";
-import { returnToThreadAction } from "../return-to-thread";
 import { useEnvironmentQuery } from "../../../state/query";
 import {
   gitRepositoryTargetFromRoute,
   type GitRepositoryRouteParams,
 } from "../../../state/thread-git-target";
 import { vcsEnvironment } from "../../../state/vcs";
+import { useReturnToThread } from "../thread-inspector-navigation";
 import { SheetActionButton } from "./gitSheetComponents";
 
 type GitConfirmSheetProps = StaticScreenProps<
@@ -43,6 +43,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
+  const returnToThread = useReturnToThread();
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gitActions = useSelectedThreadGitActions(repository);
   const { canWriteSourceControl, canCreateFeatureBranch } = gitActions;
@@ -91,9 +92,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
 
   const continuePendingAction = async () => {
     if (!canWriteSourceControl || !confirmAction || !copy || !branchName) return;
-    navigation.dispatch(
-      returnToThreadAction(navigation.getState()?.routes, { environmentId, threadId }),
-    );
+    returnToThread({ environmentId, threadId });
     await gitActions.onRunSelectedThreadGitAction({
       action: confirmAction,
       expectedBranch: branchName,
@@ -102,9 +101,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
 
   const movePendingActionToFeatureBranch = useCallback(async () => {
     if (!canCreateFeatureBranch || !confirmAction || !copy) return;
-    navigation.dispatch(
-      returnToThreadAction(navigation.getState()?.routes, { environmentId, threadId }),
-    );
+    returnToThread({ environmentId, threadId });
 
     if (includesCommit) {
       await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
@@ -123,7 +120,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     copy,
     gitActions,
     includesCommit,
-    navigation,
+    returnToThread,
     environmentId,
     threadId,
   ]);

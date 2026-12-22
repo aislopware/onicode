@@ -56,7 +56,7 @@ test(
       ),
     );
 
-    await onicode.open(idle);
+    await onicode.open(idle, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
     await screen.getByPlaceholder("Leave empty to auto-generate").fill("Add local notes");

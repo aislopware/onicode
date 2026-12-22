@@ -6,6 +6,7 @@ import {
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
+  AuthRelayConfigureScope,
   type EnvironmentId,
   sessionGrantsScope,
 } from "@onicode/contracts";
@@ -14,10 +15,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 export const environmentSessionStatesAtom = environmentAtomList(
@@ -40,6 +38,20 @@ export function useEnvironmentScope(
   );
 }
 
+export function useEnvironmentCanConfigureRelay(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? EMPTY_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+    (result) => sessionHasScope(result, AuthRelayConfigureScope),
+  );
+}
+
+export function readEnvironmentCanConfigureRelay(environmentId: EnvironmentId): boolean {
+  const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+  return sessionHasScope(result, AuthRelayConfigureScope);
+}
+
 /** This client's own session on the environment, or null until the host has said. */
 export function useEnvironmentSessionId(environmentId: EnvironmentId | null): string | null {
   return useAtomValue(
@@ -59,26 +71,22 @@ export function sessionHasScope(
 }
 
 const environmentsWithScopeAtom = Atom.family((key: string) => {
-  const [scopesKey, idsKey = ""] = key.split(/\n(.*)/s) as [string, string?];
-  const scopes = scopesKey.split(" ") as AuthEnvironmentScope[];
+  const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
   const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
   const statesAtom = environmentSessionStatesAtom(idsKey);
   return Atom.make((get) => {
     const states = get(statesAtom);
-    return new Set(
-      ids.filter((_, index) => scopes.every((scope) => sessionHasScope(states[index]!, scope))),
-    );
+    return new Set(ids.filter((_, index) => sessionHasScope(states[index]!, scope)));
   }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`));
 });
 
-/** The environments whose session holds `scope`, or every scope in it. */
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
-  scope: AuthEnvironmentScope | ReadonlyArray<AuthEnvironmentScope>,
+  scope: AuthEnvironmentScope,
 ): ReadonlySet<EnvironmentId> {
   return useAtomValue(
     environmentsWithScopeAtom(
-      `${typeof scope === "string" ? scope : scope.join(" ")}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
+      `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
     ),
   );
 }

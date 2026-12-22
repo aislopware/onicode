@@ -3,8 +3,9 @@ import type { AssistantCitation, ScopedThreadRef } from "@onicode/contracts";
 import { isMacPlatform } from "@onicode/shared/keybindings";
 import { create } from "zustand";
 
+import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
-import { syncDocumentHiddenAnimationAttribute } from "./lib/visibleAnimation";
+import { trackPenPresses } from "./lib/pressPointer";
 
 export interface ThreadPopout {
   readonly key: string;
@@ -45,8 +46,7 @@ export interface ThreadPopoutCitation {
   readonly activation: string;
 }
 
-export const threadPopoutsSupported =
-  typeof window !== "undefined" && window.desktopBridge !== undefined;
+export const threadPopoutsSupported = isElectron;
 
 // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
 // moment. A fresh name for each pop-out always makes a new window.
@@ -165,19 +165,15 @@ function mirrorDocumentStyles(child: Document): () => void {
   const syncRoot = () => {
     const source = document.documentElement;
     for (const name of child.documentElement.getAttributeNames()) {
-      // Each pop-out window tracks its own visibility state independently of the main window.
-      if (name === "data-document-hidden") continue;
       if (!source.hasAttribute(name)) child.documentElement.removeAttribute(name);
     }
     for (const name of source.getAttributeNames()) {
-      if (name === "data-document-hidden") continue;
       child.documentElement.setAttribute(name, source.getAttribute(name) ?? "");
     }
     child.documentElement.classList.toggle("wco", overlay?.visible === true);
   };
   syncHead();
   syncRoot();
-  const stopHiddenSync = syncDocumentHiddenAnimationAttribute(child);
   // A theme's own CSS is a constructed sheet, which only the document that made it can use.
   const view = child.defaultView;
   const themeCopy = view ? new view.CSSStyleSheet() : null;
@@ -194,7 +190,6 @@ function mirrorDocumentStyles(child: Document): () => void {
     headObserver.disconnect();
     rootObserver.disconnect();
     overlay?.removeEventListener("geometrychange", syncRoot);
-    stopHiddenSync();
     stopThemeCss();
   };
 }
@@ -212,6 +207,7 @@ function trackWindowButtons(child: Document, name: string): () => void {
   if (typeof onChange !== "function") return () => {};
   return onChange((fullscreen) => {
     child.body.toggleAttribute("data-popout-window-buttons", !fullscreen);
+    child.body.toggleAttribute("data-window-fullscreen", fullscreen);
   }, name);
 }
 
@@ -293,6 +289,7 @@ export async function openThreadPopout(
     const child = window.open("about:blank", name, "popup");
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
+    trackPenPresses(child.document);
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {

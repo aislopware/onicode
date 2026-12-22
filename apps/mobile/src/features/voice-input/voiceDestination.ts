@@ -22,11 +22,12 @@ import {
 } from "@onicode/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
-import { effectiveSpeechLanguage } from "@onicode/shared/speech";
+import { voiceM4aMode, effectiveSpeechLanguage } from "@onicode/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { requireOptionalNativeModule } from "expo";
+import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -103,16 +104,14 @@ export function decodeRecording(uri: string) {
   return native.decodeRecording(uri);
 }
 
-const voiceConnections = (requireLocalTranscription: boolean) =>
+const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
       const environment = get(environmentPresentations.presentationAtom(id));
       if (
         !hasEnvironmentVoiceCapture ||
         environment?.connection.phase !== "connected" ||
-        environment.serverConfig == null ||
-        (requireLocalTranscription &&
-          environment.serverConfig.environment.capabilities.voiceTranscription !== true) ||
+        !environment.serverConfig?.environment.capabilities[capability] ||
         !sessionHasScope(
           get(environmentSession.sessionStateAtom(id)),
           AuthOrchestrationOperateScope,
@@ -122,8 +121,8 @@ const voiceConnections = (requireLocalTranscription: boolean) =>
       return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(id)));
     }),
   );
-export const voiceConnectionAtom = voiceConnections(true);
-export const cloudVoiceConnectionAtom = voiceConnections(false);
+export const voiceConnectionAtom = voiceConnections("voiceTranscription");
+export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
 export function runSpeech<A, E>(
@@ -175,6 +174,8 @@ function environmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const mode = voiceM4aMode(prepared.descriptor?.capabilities);
+  const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -204,6 +205,7 @@ function environmentTranscriber(
           )
         : "auto";
     },
+    readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
     decode: decodeRecording,
     upload: async (pcm, signal) =>
       (

@@ -15,9 +15,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 
-import * as MuseAdapterTestkit from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import {
   connectMuseTransport,
+  layer as museReplayLayer,
   materializeMuseReplayWorkspace,
   MUSE_MSP_REPLAY_PROTOCOL,
   MUSE_PROVIDER_KIND,
@@ -116,7 +116,7 @@ const followWallClock = Effect.gen(function* () {
 function makeRecordingCreateHost(
   entries: Array<ProviderReplayEntry>,
   commandIds: Array<Array<string>>,
-): Parameters<typeof MuseAdapterTestkit.layer>[0]["createHost"] {
+): Parameters<typeof museReplayLayer>[0]["createHost"] {
   return async (options) => {
     const hostOrdinal = commandIds.length + 1;
     const minted: Array<string> = [];
@@ -249,7 +249,7 @@ const record = Effect.gen(function* () {
         driver: MuseOrchestratorReplayHarness.driver,
         decodeTranscript: Effect.succeed,
         makeProviderAdapterRegistryLayer: () =>
-          MuseAdapterTestkit.layer({
+          museReplayLayer({
             scenario: fixture.name,
             createHost: makeRecordingCreateHost(entries, commandIds),
             environment: makeMuseEnvironment(),

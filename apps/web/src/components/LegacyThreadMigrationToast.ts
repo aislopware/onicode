@@ -21,7 +21,13 @@ export function startLegacyThreadMigrationToast(m: MessageResolver): () => void 
           type: "loading",
           title: m(msg("Restoring your threads…")),
           description: m(
-            msg`${plural({ count: migration.totalThreadCount }, { one: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} thread from the previous version. You can keep working while this finishes.`, other: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} threads from the previous version. You can keep working while this finishes.` })}`,
+            msg`${plural(
+              { count: migration.totalThreadCount },
+              {
+                one: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} thread from the previous version. You can keep working while this finishes.`,
+                other: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} threads from the previous version. You can keep working while this finishes.`,
+              },
+            )}`,
           ),
           timeout: 0,
         });

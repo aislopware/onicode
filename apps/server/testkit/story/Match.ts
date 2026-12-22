@@ -23,18 +23,9 @@ const show = (value: unknown): string =>
     field instanceof RegExp ? String(field) : field,
   );
 
-/** Tests `pattern` against `text` from a clean regex state without mutating caller `lastIndex`. */
-export const testRegex = (pattern: RegExp, text: string): boolean => {
-  const matcher =
-    pattern.global || pattern.sticky ? new RegExp(pattern.source, pattern.flags) : pattern;
-  return matcher.test(text);
-};
-
 /** Object fields match partially, arrays element-wise, regexes test strings, the rest by value. */
 export const partial = (expected: unknown, actual: unknown): boolean => {
-  if (expected instanceof RegExp) {
-    return typeof actual === "string" && testRegex(expected, actual);
-  }
+  if (expected instanceof RegExp) return typeof actual === "string" && expected.test(actual);
   const e = normalize(expected);
   const a = normalize(actual);
   if (Array.isArray(e)) {

@@ -1,14 +1,14 @@
+import { desktopTrackMismatchText } from "@onicode/client-runtime/state/server";
 import type {
   DesktopBridge,
   DesktopUpdateActionResult,
-  DesktopUpdateRequiredReason,
   DesktopUpdateState,
-  VersionMismatchDetails,
 } from "@onicode/contracts";
-import { compareSemverVersions } from "@onicode/shared/semver";
+import { desktopUpdateChannelOf } from "@onicode/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 
-import { type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
+import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
@@ -169,12 +169,27 @@ export function getDesktopUpdateButtonTooltip(
         msg`Update ${{ version: state.downloadedVersion }} downloaded. Click to restart and install.`,
       );
     }
+    if (state.trackMismatch !== undefined) {
+      return resolve(
+        desktopTrackMismatchText({
+          buildChannel: state.trackMismatch.buildChannel,
+          savedChannel: state.channel,
+        }),
+      );
+    }
     return state.message ?? resolve(msg("Update failed"));
   }
   if (state.status === "manual") return resolve(msg("Manual update required"));
   const disabledReason = getDesktopUpdateDisabledReason(state, undefined, resolve);
   if (disabledReason) {
     return disabledReason;
+  }
+  // Automatic installs need a reviewed switch. Manual notices already follow the saved track.
+  const buildChannel = desktopUpdateChannelOf(state.currentVersion);
+  if (state.enabled && state.status === "up-to-date" && buildChannel !== state.channel) {
+    return resolve(
+      msg`This ${{ build: channelSwitchLabel(buildChannel, resolve) }} build ignores ${{ track: channelSwitchLabel(state.channel, resolve) }} releases. Review the update track in Settings to finish the switch.`,
+    );
   }
   return resolve(msg("Up to date"));
 }
@@ -194,272 +209,22 @@ export function getDesktopUpdateCardTitle(
   return getDesktopUpdateButtonTooltip(state, resolve);
 }
 
-export function getDesktopUpdateRestartNote(
-  continuesThreads: boolean,
-  resolve: MessageResolver = mSource,
-): string {
-  return continuesThreads
-    ? resolve(
-        msg(
-          "Restarting takes a moment. Your threads and drafts are saved, and running threads continue on their own.",
-        ),
-      )
-    : resolve(
-        msg(
-          "Restarting takes a moment. Your threads and drafts are saved, but running threads stop until you message them again.",
-        ),
-      );
-}
-
 export function getDesktopUpdateInstallConfirmationMessage(
   state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
-  continuesThreads: boolean,
   resolve: MessageResolver = mSource,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
-  const question = version
-    ? resolve(msg`Restart Onicode to install update ${{ version }}?`)
-    : resolve(msg("Restart Onicode to install the update?"));
-  return `${question}\n\n${getDesktopUpdateRestartNote(continuesThreads, resolve)}`;
-}
+  return version
+    ? resolve(
+        msg`Install update ${{ version }} and restart Onicode?
 
-const HOUR_MS = 60 * 60 * 1000;
-// "Later" holds the prompt back for less time once the update has waited a day.
-const DESKTOP_UPDATE_PROMPT_SNOOZE_MS = 4 * HOUR_MS;
-const DESKTOP_UPDATE_STALE_PROMPT_SNOOZE_MS = HOUR_MS;
-const DESKTOP_UPDATE_STALE_AFTER_MS = 24 * HOUR_MS;
-
-export function getDesktopUpdatePromptSnoozeMs(
-  state: Pick<DesktopUpdateState, "pendingSince"> | null,
-  now: number,
-): number {
-  const since = state?.pendingSince === undefined ? Number.NaN : Date.parse(state.pendingSince);
-  return Number.isFinite(since) && now - since >= DESKTOP_UPDATE_STALE_AFTER_MS
-    ? DESKTOP_UPDATE_STALE_PROMPT_SNOOZE_MS
-    : DESKTOP_UPDATE_PROMPT_SNOOZE_MS;
-}
-
-/** A restart would stop this thread's work or drop a question it waits on. */
-export function isThreadBusyForRestart(thread: {
-  readonly status: string;
-  readonly pendingRuntimeRequest: unknown;
-}): boolean {
-  return (
-    thread.pendingRuntimeRequest !== null ||
-    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.status)
-  );
-}
-
-/**
- * The downloaded version to install while the user is away, or null. Never while a local thread is
- * busy: an agent mid-turn or a question waiting on the user would stop for a restart nobody chose.
- */
-export function getDesktopUpdateAwayInstallVersion(
-  state: DesktopUpdateState | null,
-  localThreadsBusy: boolean,
-): string | null {
-  if (!state || state.userAway !== true || state.required === true || localThreadsBusy) return null;
-  const version = state.downloadedVersion;
-  if (state.status !== "downloaded" || version === null || state.errorContext !== null) return null;
-  return state.notAppliedVersion === version || state.pendingInstallVersion === version
-    ? null
-    : version;
-}
-
-export interface DesktopUpdatePromptSnooze {
-  readonly version: string;
-  readonly until: number;
-}
-
-/** The downloaded version the restart prompt offers, or null while the prompt stays away. */
-export function getDesktopUpdatePromptVersion(
-  state: DesktopUpdateState | null,
-  snooze: DesktopUpdatePromptSnooze | null,
-  now: number,
-): string | null {
-  if (!state || state.required === true) return null;
-  const version = state.downloadedVersion;
-  if (state.status !== "downloaded" || version === null || state.errorContext !== null) return null;
-  // A restart already failed to apply this version, or its installer is still finishing.
-  if (state.notAppliedVersion === version || state.pendingInstallVersion === version) return null;
-  if (snooze !== null && snooze.version === version && now < snooze.until) return null;
-  return version;
-}
-
-export interface ClientRequiredVersionMismatch {
-  readonly hostLabel: string;
-  readonly mismatch: VersionMismatchDetails;
-}
-
-export function resolveClientRequiredVersionMismatch(
-  environments: ReadonlyArray<{
-    readonly environmentId: string;
-    readonly label: string;
-    readonly entry: { readonly enabled: boolean };
-    readonly connection: {
-      readonly phase: string;
-      readonly versionMismatch?: VersionMismatchDetails;
-    };
-  }>,
-  primaryEnvironmentId: string | null,
-): ClientRequiredVersionMismatch | null {
-  const clientBlocked = environments.filter(
-    (
-      environment,
-    ): environment is (typeof environments)[number] & {
-      readonly connection: {
-        readonly phase: "unsupported";
-        readonly versionMismatch: VersionMismatchDetails;
-      };
-    } =>
-      environment.entry.enabled &&
-      environment.connection.phase === "unsupported" &&
-      environment.connection.versionMismatch !== undefined &&
-      (environment.connection.versionMismatch.outdatedSide === "client" ||
-        environment.connection.versionMismatch.outdatedSide === "both"),
-  );
-  if (clientBlocked.length === 0) return null;
-
-  // Primary environment version mismatch blocks the app immediately.
-  if (primaryEnvironmentId !== null) {
-    const primaryHit = clientBlocked.find(
-      (environment) => environment.environmentId === primaryEnvironmentId,
-    );
-    if (primaryHit !== undefined) {
-      return { hostLabel: primaryHit.label, mismatch: primaryHit.connection.versionMismatch };
-    }
-  }
-
-  // If every enabled environment is blocked (none usable), force the client update —
-  // prioritizing a minimum-version enforcement policy when present.
-  const hasUsableEnvironment = environments.some(
-    (environment) => environment.entry.enabled && environment.connection.phase !== "unsupported",
-  );
-  if (!hasUsableEnvironment) {
-    const minVersionHit = clientBlocked.find(
-      (environment) => environment.connection.versionMismatch.reason === "client_below_min_version",
-    );
-    const chosen = minVersionHit ?? clientBlocked[0]!;
-    return { hostLabel: chosen.label, mismatch: chosen.connection.versionMismatch };
-  }
-  return null;
-}
-
-export type RequiredDesktopUpdateView = {
-  readonly reason: DesktopUpdateRequiredReason;
-  readonly hostLabel?: string;
-  readonly mismatch?: VersionMismatchDetails;
-} & (
-  | {
-      readonly phase: "downloading";
-      readonly version: string | null;
-      readonly percent: number | null;
-    }
-  | { readonly phase: "ready"; readonly version: string | null }
-  | {
-      readonly phase: "manual";
-      readonly version: string | null;
-    }
-  | {
-      readonly phase: "failed";
-      readonly version: string | null;
-      readonly retry: "check" | "download" | "install";
-    }
-);
-
-/** What the blocking dialog shows for a required update, or null when none is required. */
-export function getRequiredDesktopUpdateView(
-  state: DesktopUpdateState | null,
-  clientMismatch: ClientRequiredVersionMismatch | null = null,
-): RequiredDesktopUpdateView | null {
-  if (state?.required === true) {
-    const reason = state.requiredReason ?? "unsupported";
-    const version = getDesktopUpdateDownloadedVersion(state);
-    const action = resolveDesktopUpdateButtonAction(state);
-    if (action === "install") {
-      return state.errorContext === "install" || state.notAppliedVersion === version
-        ? { reason, phase: "failed", version, retry: "install" }
-        : { reason, phase: "ready", version };
-    }
-    if (state.status === "downloading") {
-      return { reason, phase: "downloading", version, percent: state.downloadPercent };
-    }
-    // A found update starts downloading on its own, and a check leads to one.
-    if (
-      state.status === "checking" ||
-      (state.status === "available" && state.errorContext === null)
-    ) {
-      return { reason, phase: "downloading", version, percent: null };
-    }
-    return {
-      reason,
-      phase: "failed",
-      version,
-      retry: action === "download" ? "download" : "check",
-    };
-  }
-
-  if (clientMismatch === null) return null;
-  const { hostLabel, mismatch } = clientMismatch;
-  const targetVersion = mismatch.minClientVersion ?? mismatch.serverVersion;
-  if (!state || !state.enabled || state.status === "disabled" || state.status === "manual") {
-    return {
-      reason: "version-mismatch",
-      phase: "manual",
-      version: targetVersion,
-      hostLabel,
-      mismatch,
-    };
-  }
-  const downloadedVersion = getDesktopUpdateDownloadedVersion(state);
-  const downloadedSatisfiesTarget =
-    downloadedVersion !== null &&
-    (targetVersion === null || compareSemverVersions(downloadedVersion, targetVersion) >= 0);
-  const version = downloadedSatisfiesTarget ? downloadedVersion : targetVersion;
-  const action = resolveDesktopUpdateButtonAction(state);
-  if (action === "install" && downloadedSatisfiesTarget) {
-    return state.errorContext === "install" || state.notAppliedVersion === version
-      ? {
-          reason: "version-mismatch",
-          phase: "failed",
-          version,
-          retry: "install",
-          hostLabel,
-          mismatch,
-        }
-      : { reason: "version-mismatch", phase: "ready", version, hostLabel, mismatch };
-  }
-  if (state.status === "downloading") {
-    return {
-      reason: "version-mismatch",
-      phase: "downloading",
-      version,
-      percent: state.downloadPercent,
-      hostLabel,
-      mismatch,
-    };
-  }
-  if (
-    state.status === "checking" ||
-    (state.status === "available" && state.errorContext === null)
-  ) {
-    return {
-      reason: "version-mismatch",
-      phase: "downloading",
-      version,
-      percent: null,
-      hostLabel,
-      mismatch,
-    };
-  }
-  return {
-    reason: "version-mismatch",
-    phase: "failed",
-    version,
-    retry: action === "download" ? "download" : "check",
-    hostLabel,
-    mismatch,
-  };
+Any running tasks will be interrupted. Make sure you're ready before continuing.`,
+      )
+    : resolve(
+        msg(
+          "Install update and restart Onicode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+        ),
+      );
 }
 
 export function getDesktopUpdateActionError(
@@ -473,9 +238,9 @@ export function getDesktopUpdateActionError(
       : null;
   }
   if (result.completed) return null;
-  const message = result.state.message?.trim() ?? "";
-  if (message.length > 0) return message;
-  return result.failed === true ? resolve(msg("An unexpected error occurred.")) : null;
+  if (typeof result.state.message !== "string") return null;
+  const message = result.state.message.trim();
+  return message.length > 0 ? message : null;
 }
 
 /**
@@ -485,7 +250,6 @@ export function getDesktopUpdateActionError(
 export async function installDesktopUpdate(
   bridge: Pick<DesktopBridge, "installUpdate" | "onUpdateState">,
   expectedVersion?: string,
-  onAccepted?: (result: DesktopUpdateActionResult) => void,
 ): Promise<DesktopUpdateActionResult> {
   let awaitingFailure = false;
   let reportFailure: (state: DesktopUpdateState) => void = () => {};
@@ -501,7 +265,6 @@ export async function installDesktopUpdate(
       return result;
     }
     awaitingFailure = true;
-    onAccepted?.(result);
     return { ...result, state: await failure };
   } finally {
     unsubscribe();

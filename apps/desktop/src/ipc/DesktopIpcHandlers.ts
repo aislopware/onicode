@@ -2,7 +2,6 @@ import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
-import { cancelMcpOAuthCallback, receiveMcpOAuthCallback } from "./methods/mcpOAuth.ts";
 import {
   appleSpeechAvailable,
   appleSpeechPrepare,
@@ -10,24 +9,14 @@ import {
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
-import { installRemoteDesktop } from "./methods/remoteDesktop.ts";
-import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
-import {
-  connectProfilePipe,
-  disconnectProfilePipe,
-  getSyncPolicy,
-  listProfilePipes,
-} from "./methods/profileSync.ts";
-import {
-  getConnectionCatalog,
-  setConnectionCatalog,
-  takeConnectionCatalogReset,
-} from "./methods/connectionCatalog.ts";
 import {
   captureWindowScreenshot,
   getErrorReporting,
   setErrorReportingEnabled,
 } from "./methods/errorReporting.ts";
+import { installRemoteDesktop } from "./methods/remoteDesktop.ts";
+import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
+import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
   getHostEnvironmentId,
   getLocalEnvironmentEnabled,
@@ -55,21 +44,24 @@ import {
   downloadUpdate,
   getUpdateState,
   installUpdate,
+  setUpdateChannel,
 } from "./methods/updates.ts";
 import {
   getAppBranding,
   isCustomFrontend,
   restoreBundledFrontend,
+  chooseCustomFrontend,
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
-  installLocalEnvironmentBootstrapsForwarding,
   getLocalEnvironmentBearerToken,
+  installRelayTelemetryEnabled,
   getSystemLocale,
   getPreferredSystemLanguages,
   getPrimaryPasteEnabled,
   getWindowFullscreenState,
   openExternal,
   readMedia,
+  takeWslImagePaste,
   writeClipboardPng,
   restartAudioService,
   openSystemSettings,
@@ -121,10 +113,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* installNotificationBadge();
   yield* installRemoteDesktop();
   yield* PreviewIpc.installPreviewEventForwarding();
-  yield* installLocalEnvironmentBootstrapsForwarding();
 
   yield* ipc.handle(AppActivationIpc.setReady);
-  yield* ipc.handle(AppActivationIpc.claim);
   yield* ipc.handle(AppActivationIpc.complete);
   yield* ipc.handle(WebLinksIpc.setReady);
 
@@ -133,7 +123,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handleSync(getAppBranding);
   yield* ipc.handleSync(isCustomFrontend);
   yield* ipc.handle(restoreBundledFrontend);
+  yield* ipc.handle(chooseCustomFrontend);
   yield* ipc.handle(getDatabaseMigrationProgress);
+  yield* installRelayTelemetryEnabled();
   yield* ipc.handleSync(getSystemLocale);
   yield* ipc.handleSync(getPreferredSystemLanguages);
   yield* ipc.handleSync(getPrimaryPasteEnabled);
@@ -151,10 +143,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
-  yield* ipc.handle(getSyncPolicy);
-  yield* ipc.handle(connectProfilePipe);
-  yield* ipc.handle(disconnectProfilePipe);
-  yield* ipc.handle(listProfilePipes);
   yield* ipc.handle(getConnectionCatalog);
   yield* ipc.handle(getSnapShotState);
   yield* ipc.handle(setupSnapShot);
@@ -169,7 +157,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(dismissSnapShotAnimation);
   yield* ipc.handle(acknowledgeSnapShot);
   yield* ipc.handle(setConnectionCatalog);
-  yield* ipc.handle(takeConnectionCatalogReset);
 
   yield* ipc.handle(discoverSshHosts);
   yield* ipc.handle(resolveSshHost);
@@ -199,11 +186,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(showContextMenu);
   yield* ipc.handle(openExternal);
   yield* ipc.handle(readMedia);
+  yield* ipc.handle(takeWslImagePaste);
   yield* ipc.handle(writeClipboardPng);
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);
-  yield* ipc.handle(receiveMcpOAuthCallback);
-  yield* ipc.handle(cancelMcpOAuthCallback);
   yield* ipc.handle(openSystemSettings);
   yield* ipc.handle(checkSystemPermission);
   yield* ipc.handle(appleSpeechAvailable);
@@ -216,6 +202,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);
+  yield* ipc.handle(setUpdateChannel);
   yield* ipc.handle(downloadUpdate);
   yield* ipc.handle(installUpdate);
   yield* ipc.handle(checkForUpdate);

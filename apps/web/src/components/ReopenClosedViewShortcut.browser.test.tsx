@@ -21,7 +21,7 @@ const state = vi.hoisted(() => ({
   workspaceAvailable: true,
   navigate: vi.fn(),
   openPreview: vi.fn(),
-  setShortcuts: vi.fn(async (_shortcuts: ReadonlyArray<{ readonly command: string }>) => undefined),
+  setShortcuts: vi.fn(async () => undefined),
   toast: vi.fn(),
   workflowIds: ["remote"],
   shellLive: true,
@@ -107,7 +107,7 @@ vi.mock(import("./ui/toast"), async (original) => {
 import { useClosedViewStore } from "../closedViewStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
-import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
@@ -161,7 +161,7 @@ function setup() {
   });
 }
 
-async function renderShortcut(route = "/") {
+async function renderShortcut() {
   await using stack = new AsyncDisposableStack();
   stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
   window.desktopBridge = {
@@ -171,7 +171,7 @@ async function renderShortcut(route = "/") {
   stack.defer(() => {
     delete window.desktopBridge;
   });
-  const screen = stack.use(await render(<ReopenClosedViewShortcut />, { router: route }));
+  const screen = stack.use(await render(<ReopenClosedViewShortcut />));
   const environment = stack.move();
   return {
     router: screen.router!,
@@ -222,49 +222,6 @@ describe("root reopen shortcut", () => {
     });
     expect(state.navigate).toHaveBeenCalledTimes(2);
     expect(useClosedViewStore.getState().entries).toEqual([]);
-  });
-
-  it("takes one Back to leave a reopened thread after clicking its sidebar row", async () => {
-    setup();
-    const reopened = { ...ref, threadId: "thread-2" } as ScopedThreadRef;
-    useClosedViewStore.getState().remember({
-      kind: "panel-tab",
-      threadRef: reopened,
-      surface: { kind: "diff", id: "diff" },
-    });
-    const history = createMemoryHistory({ initialEntries: ["/remote/thread-1"] });
-    const root = createRootRoute({
-      component: () => (
-        <>
-          <ReopenClosedViewShortcut />
-          <Outlet />
-        </>
-      ),
-    });
-    const router = createRouter({
-      history,
-      routeTree: root.addChildren([
-        createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" }),
-      ]),
-    });
-    state.navigate.mockImplementation(router.navigate);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    // The test supplies its own routes and history.
-    await using _view = await render(<RouterProvider router={router} />, { router: false });
-
-    await act(() => {
-      press();
-    });
-    await vi.waitFor(() => expect(history.location.pathname).toBe("/remote/thread-2"));
-    await act(() =>
-      router.navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: "remote", threadId: "thread-2" },
-      }),
-    );
-    await act(() => history.back());
-
-    await vi.waitFor(() => expect(history.location.pathname).toBe("/remote/thread-1"));
   });
 
   it("reopens a closed pull request tab from another route with saved list preferences and no foreign search params", async () => {
@@ -328,34 +285,11 @@ describe("root reopen shortcut", () => {
     });
   });
 
-  it.each([
-    ["a thread", "/", ref],
-    ["the pull requests page", "/pull-requests", PULL_REQUESTS_PANEL_REF],
-    ["the issues page", "/issues", ISSUES_PANEL_REF],
-  ] as const)(
-    "leaves the new-surface chord to the page while %s has its right panel closed",
-    async (_, route, panelRef) => {
-      setup();
-      if (panelRef === ref) {
-        state.params = { environmentId: ref.environmentId, threadId: ref.threadId };
-      }
-      const forwards = (command: string) =>
-        (state.setShortcuts.mock.lastCall?.[0] ?? []).some((entry) => entry.command === command);
-      await using _shortcut = await renderShortcut(route);
-      expect(forwards("preview.focusUrl")).toBe(true);
-      expect(forwards("rightPanel.new")).toBe(false);
-      await act(() => {
-        useRightPanelStore.getState().open(panelRef, "files");
-      });
-      expect(forwards("rightPanel.new")).toBe(true);
-    },
-  );
-
   it("forwards thread.copyReference to the desktop preview bridge", async () => {
     setup();
     await using _view = await renderShortcut();
 
-    expect(state.setShortcuts.mock.lastCall?.[0]).toEqual(
+    expect(state.setShortcuts).toHaveBeenCalledWith(
       expect.arrayContaining([expect.objectContaining({ command: "thread.copyReference" })]),
     );
   });

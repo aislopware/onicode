@@ -1,12 +1,7 @@
 import { resolveRemotePairingTarget } from "@onicode/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  buildPairingUrl,
-  extractPairingUrlFromQrPayload,
-  pairingFormLinkPath,
-  parsePairingUrl,
-} from "./pairing";
+import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 
 describe("buildPairingUrl", () => {
   it("uses HTTP for a schemeless IP address", () => {
@@ -37,32 +32,25 @@ describe("buildPairingUrl", () => {
 });
 
 describe("extractPairingUrlFromQrPayload", () => {
-  it("unwraps mobile deep links that carry an encoded pairing url", () => {
-    expect(
-      extractPairingUrlFromQrPayload(
-        "onicode://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token",
-      ),
-    ).toBe("https://remote.example.com/pair#token=pairing-token");
-  });
-});
-
-describe("pairingFormLinkPath", () => {
-  it.each([
-    [
-      "pair?pairingUrl=http%3A%2F%2F100.64.0.2%3A3773",
-      "connections/new?pairingUrl=http%3A%2F%2F100.64.0.2%3A3773",
-    ],
-    ["/pair/?pairingUrl=x", "connections/new?pairingUrl=x"],
-    ["pairing?x=1", "pairing?x=1"],
-    ["settings/pair", "settings/pair"],
-  ])("maps %s to %s", (path, expected) => {
-    expect(pairingFormLinkPath(path)).toBe(expected);
-  });
+  it.each(["onicode", "onicode-dev", "onicode-preview", "oninitro", "oninitro-dev"])(
+    "unwraps %s:// deep links that carry an encoded pairing url",
+    (scheme) => {
+      expect(
+        extractPairingUrlFromQrPayload(
+          `${scheme}://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token`,
+        ),
+      ).toBe("https://remote.example.com/pair#token=pairing-token");
+    },
+  );
 });
 
 describe("parsePairingUrl", () => {
-  it("reads a server pairing link into backend host fields", () => {
-    expect(parsePairingUrl("https://desktop.tailnet.ts.net/pair#token=pairing-token")).toEqual({
+  it("reads hosted pairing links into backend host fields", () => {
+    expect(
+      parsePairingUrl(
+        "https://app.t3.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%2F#token=pairing-token",
+      ),
+    ).toEqual({
       host: "https://desktop.tailnet.ts.net",
       code: "pairing-token",
     });

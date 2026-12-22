@@ -524,6 +524,23 @@ describe("ProjectSetupScriptRunner", () => {
       expect(listeners.size).toBe(0);
     }),
   );
+
+  it.effect("does not close a replacement setup terminal when an earlier run completes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const run1 = yield* harness.start;
+      if (run1.status !== "started" || !run1.completion) return yield* Effect.die("no run1");
+      yield* harness.emitOutput("% \x1b[?2004h");
+      const sentinel = (yield* Queue.take(harness.writes)).match(
+        /__ONI_SETUP_DONE___[a-f0-9]+:/,
+      )?.[0];
+      yield* harness.emitOutput(`${sentinel}0\r\n% `);
+      yield* harness.start;
+      expect(harness.processes).toHaveLength(2);
+      expect(yield* run1.completion).toMatchObject({ exitCode: 0 });
+      expect(harness.processes[1]?.killed).toBe(false);
+    }),
+  );
 });
 
 const runObservedSetup = Effect.fnUntraced(function* (
@@ -605,14 +622,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
     }),
   );
 
-  it.live.each([
-    { name: "an explicit exit", command: "exit 7", exitCodes: [7] },
-    // macOS ships bash 3.2, which reports an eval syntax error as 1.
-    { name: "a syntax error", command: "if then", exitCodes: [2, 1] },
-  ])("reports a nonzero completion for $name", ({ command, exitCodes }) =>
+  it.live("reports a nonzero completion for an explicit exit", () =>
     Effect.gen(function* () {
-      const result = yield* runObservedSetup(command);
-      assert.include(exitCodes, result.exitCode);
+      const result = yield* runObservedSetup("exit 7");
+      assert.equal(result.exitCode, 7);
     }),
   );
 });

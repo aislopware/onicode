@@ -20,12 +20,11 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { environmentCatalog } from "~/connection/catalog";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentSummaries } from "~/state/presentation";
 import { environmentProjects } from "~/state/projects";
@@ -41,7 +40,7 @@ const PROJECT_ID = ProjectId.make("project-render");
 const CODEX = ProviderInstanceId.make("codex");
 const AT = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
 
-// The defaults are desktop-only; the browser test binds the same keys everywhere.
+// Users can bind Ctrl+Tab back to the recent thread switcher.
 const TEST_KEYBINDINGS = compileResolvedKeybindingsConfig([
   { key: "ctrl+tab", command: "thread.recent.next" },
   { key: "ctrl+shift+tab", command: "thread.recent.previous" },
@@ -167,21 +166,12 @@ function createTestRouter(onStash: () => void) {
 
 function createTestRegistry() {
   const atoms: Array<Atom.Atom<unknown>> = [];
-  const seed = <A,>(atom: Atom.Atom<A>, value: A, options?: Atom.InitialValueOptions) => {
+  const seed = <A,>(atom: Atom.Atom<A>, value: A) => {
     atoms.push(atom);
-    return options === undefined
-      ? Atom.initialValue(atom, value)
-      : Atom.initialValue(atom, value, options);
+    return Atom.initialValue(atom, value);
   };
   const registry = AtomRegistry.make({
     initialValues: [
-      // Prevent the live catalog stream from bootstrapping and marking ENVIRONMENT_ID removed,
-      // which would invalidate the seeded quietThreadShellAtom entries below.
-      seed(
-        environmentCatalog.catalogAtom,
-        AsyncResult.success({ isReady: false, entries: new Map() }),
-        { skipInitialRun: true },
-      ),
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
       seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
       seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),

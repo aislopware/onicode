@@ -1,17 +1,15 @@
 import { assert, it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ReceivedProjectIcon, StoredProjectIcon } from "./project.ts";
+import { ProjectFaviconPath, ReceivedProjectIcon } from "./project.ts";
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 
 effectIt.effect("project favicon paths accept only supported image files", () =>
   Effect.gen(function* () {
     assert.strictEqual(yield* decodeFaviconPath("brand/icon.svg"), "brand/icon.svg");
-    assert.strictEqual(yield* decodeFaviconPath("brand/logo.jfif"), "brand/logo.jfif");
     assert.strictEqual(
       yield* decodeFaviconPath("Resources/AppIcon.icns"),
       "Resources/AppIcon.icns",
@@ -19,10 +17,6 @@ effectIt.effect("project favicon paths accept only supported image files", () =>
     assert.strictEqual((yield* Effect.exit(decodeFaviconPath(".env")))._tag, "Failure");
   }),
 );
-
-const decodeStoredIcon = Schema.decodeUnknownEffect(StoredProjectIcon);
-const decodeReceivedIcon = Schema.decodeUnknownEffect(ReceivedProjectIcon);
-const decodeProjectShell = Schema.decodeUnknownEffect(OrchestrationProjectShell);
 
 effectIt.effect("project favicon paths keep edge whitespace in file names", () =>
   Effect.gen(function* () {
@@ -41,20 +35,8 @@ effectIt.effect("project favicon paths keep edge whitespace in file names", () =
     assert.strictEqual(shell.faviconPath, " logo.png");
   }),
 );
-
-effectIt.effect("reads monograms stored in the pre-v2 fallback shape", () =>
-  Effect.gen(function* () {
-    const monogram = { kind: "monogram", text: "Onicode", color: "violet" } as const;
-    const fallback = { kind: "lucide", name: "folder-code", color: "violet" } as const;
-    for (const legacy of [
-      { ...fallback, monogramText: "Onicode" },
-      { ...fallback, monogram: "Onicode" },
-    ]) {
-      assert.deepEqual(yield* decodeStoredIcon(legacy), monogram);
-      assert.deepEqual(yield* decodeReceivedIcon(legacy), monogram);
-    }
-  }),
-);
+const decodeReceivedIcon = Schema.decodeUnknownEffect(ReceivedProjectIcon);
+const decodeProjectShell = Schema.decodeUnknownEffect(OrchestrationProjectShell);
 
 effectIt.effect("an icon kind from a newer server shows the default icon", () =>
   Effect.gen(function* () {

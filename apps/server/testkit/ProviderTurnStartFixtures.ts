@@ -31,7 +31,6 @@ import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
 import * as OniProjectFileLoader from "../src/project/OniProjectFileLoader.ts";
-import * as SharedCheckoutGuard from "../src/git/sharedCheckoutGuard.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
@@ -166,7 +165,6 @@ const makeIsolatedSupport = (prefix: string) => {
     Layer.provide(layerBase),
   );
   const layerGitWorkflow = GitWorkflow.layer.pipe(
-    Layer.provide(SharedCheckoutGuard.layerAllowAll),
     Layer.provide(
       GitManager.layer.pipe(
         Layer.provide(

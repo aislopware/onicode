@@ -70,7 +70,7 @@
  * if (!html.includes("class=\"editor\"")) throw new Error("the editor isn't drawn")
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -86,7 +86,7 @@ import { inKept } from "./internal/topLayer.ts"
 /**
  * Dismissal reasons shared with Dialog's `DialogDismissReason`.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -100,7 +100,7 @@ export const Reason = Schema.Literals([
 /**
  * Why a layer is asked to close.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -110,7 +110,7 @@ export type Reason = typeof Reason.Type
  * A request to close a layer: the reason, and the press's pointer type for
  * `outside-press`, `""` otherwise.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -122,7 +122,7 @@ export const Request = Schema.Struct({
 /**
  * A request to close a layer.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -139,7 +139,7 @@ export type Request = typeof Request.Type
  * - `reasons`: accepted reasons, defaulting to all four. Omitted reasons
  *   remain available to lower layers.
  *
- * @stability experimental
+ * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
@@ -151,7 +151,7 @@ export const TrackDismissalArgs = Schema.Struct({
 /**
  * The args of `TrackDismissal`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -166,7 +166,7 @@ export type TrackDismissalArgs = typeof TrackDismissalArgs.Type
  * An element accepts one mount. To combine dismissal with positioning, use
  * `Mount.makeStream` and merge this stream with `Positioning.trackPosition`.
  *
- * @stability experimental
+ * @stability unstable
  * @category mounts
  * @since 4.2.0
  */
@@ -263,7 +263,7 @@ export const trackDismissal = (
  * A `Scene` has no document, so send a `Request` there with
  * `mounted(Dismissal.TrackDismissal, request)`.
  *
- * @stability experimental
+ * @stability unstable
  * @category mounts
  * @since 4.2.0
  */

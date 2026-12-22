@@ -1,7 +1,8 @@
 import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@onicode/contracts";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
-import { msg, select, part, type M } from "gt-i18n";
+import { mSource, msg, select, part } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
+import type { M } from "gt-i18n";
 
 const CLAUDE_CODE_NAME = "Claude Code";
 
@@ -50,42 +51,25 @@ function channelLatestVersionBelow(
     : null;
 }
 
-/** True when the provider's own update cannot unlock any of its update-required models. */
+/** True when the provider's own update cannot reach the version its update-required models need. */
 export function providerUpdateChannelLags(
   provider: UpdateRequiredProvider,
   searchQuery = "",
 ): boolean {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
   return (
-    models.length > 0 &&
-    models.every((model) => channelLatestVersionBelow(provider, model.minVersion) !== null)
+    models.length > 0 && channelLatestVersionBelow(provider, highestMinVersion(models)) !== null
   );
 }
 
 export function formatProviderUpdateRequiredNotice(
   provider: UpdateRequiredProvider,
-  searchQuery: string,
-  resolve: M,
-  locale: string | undefined,
+  searchQuery = "",
+  resolve: M = mSource,
+  locale = "en",
 ): string | null {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
   if (models.length === 0) return null;
-  const reachable = models.filter(
-    (model) => channelLatestVersionBelow(provider, model.minVersion) === null,
-  );
-  const lagging = models.filter((model) => !reachable.includes(model));
-  return [reachable, lagging]
-    .filter((group) => group.length > 0)
-    .map((group) => formatModelGroupNotice(provider, group, resolve, locale))
-    .join(" ");
-}
-
-function formatModelGroupNotice(
-  provider: UpdateRequiredProvider,
-  models: ReadonlyArray<{ readonly name: string; readonly minVersion: string }>,
-  resolve: M,
-  locale: string | undefined,
-): string {
   const minVersion = highestMinVersion(models);
   const providerName =
     provider.driver === "claudeAgent"
@@ -110,10 +94,22 @@ function formatModelGroupNotice(
   }
   if (latestVersion) {
     return resolve(
-      msg`${select({ runtime }, { codex: part`Using ${{ names }} requires the Codex CLI ${{ version }} or newer, but the newest this install can update to is ${{ latestVersion: withV(latestVersion) }}. Install the Codex CLI another way or wait for a newer release.`, other: part`Using ${{ names }} requires ${{ providerName }} ${{ version }} or newer, but the newest this install can update to is ${{ latestVersion: withV(latestVersion) }}. Install ${{ providerName }} another way or wait for a newer release.` })}`,
+      msg`${select(
+        { runtime },
+        {
+          codex: part`Using ${{ names }} requires the Codex CLI ${{ version }} or newer, but the newest this install can update to is ${{ latestVersion: withV(latestVersion) }}. Install the Codex CLI another way or wait for a newer release.`,
+          other: part`Using ${{ names }} requires ${{ providerName }} ${{ version }} or newer, but the newest this install can update to is ${{ latestVersion: withV(latestVersion) }}. Install ${{ providerName }} another way or wait for a newer release.`,
+        },
+      )}`,
     );
   }
   return resolve(
-    msg`${select({ runtime }, { codex: part`Update the Codex CLI to ${{ version }} or newer to use ${{ names }}.`, other: part`Update ${{ providerName }} to ${{ version }} or newer to use ${{ names }}.` })}`,
+    msg`${select(
+      { runtime },
+      {
+        codex: part`Update the Codex CLI to ${{ version }} or newer to use ${{ names }}.`,
+        other: part`Update ${{ providerName }} to ${{ version }} or newer to use ${{ names }}.`,
+      },
+    )}`,
   );
 }

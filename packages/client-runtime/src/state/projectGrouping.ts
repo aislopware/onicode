@@ -7,17 +7,13 @@ import {
   type SidebarProjectGroupingMode,
 } from "@onicode/contracts";
 import type { ClientSettings } from "@onicode/contracts/settings";
+import { isUncPath } from "@onicode/shared/path";
 
-import { Atom } from "effect/reactivity";
-
-import { arrayElementsEqual } from "./entities.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
+import { scratchProjectDefaultLabel } from "./scratchProjectTitle.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
-/** The English title the server gives a new scratch project; shown translated. */
-export const SCRATCH_PROJECT_TITLE = "No project";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
@@ -58,7 +54,13 @@ function deriveRepositoryRelativeProjectPath(
   }
 
   const normalizedProjectPath = normalizeProjectPathForComparison(project.workspaceRoot);
-  const normalizedRootPath = normalizeProjectPathForComparison(rootPath);
+  // Git for Windows reports UNC roots as `//server/share`; fold that to the backslash form only
+  // for a UNC project path, so POSIX `//` roots and incomplete `//host` roots stay as-is.
+  const normalizedRootPath = normalizeProjectPathForComparison(
+    isUncPath(normalizedProjectPath) && /^\/\/[^/\\]+\/[^/\\]+/.test(rootPath)
+      ? `\\\\${rootPath.slice(2)}`
+      : rootPath,
+  );
   if (normalizedProjectPath.length === 0 || normalizedRootPath.length === 0) {
     return null;
   }
@@ -91,24 +93,8 @@ export function isRepositoryRootProject(
 export function selectGroupDefaultProject<
   TProject extends Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
 >(projects: ReadonlyArray<TProject>): TProject | undefined {
+  if (projects.length < 2) return projects[0];
   return projects.find(isRepositoryRootProject) ?? projects[0];
-}
-
-/** `project`'s checkout among another environment's copies of its repository: the same folder, else the root. */
-export function selectRepositoryCounterpart<
-  TProject extends Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
->(
-  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
-  candidates: ReadonlyArray<TProject>,
-): TProject | undefined {
-  const relativePath = deriveRepositoryRelativeProjectPath(project);
-  return (
-    (relativePath === null
-      ? undefined
-      : candidates.find(
-          (candidate) => deriveRepositoryRelativeProjectPath(candidate) === relativePath,
-        )) ?? selectGroupDefaultProject(candidates)
-  );
 }
 
 /**
@@ -116,12 +102,11 @@ export function selectRepositoryCounterpart<
  * A repository root often has none while a project nested in it does.
  */
 export function groupIconFallbacks<
-  TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">,
+  TProject extends Pick<EnvironmentProject, "environmentId" | "id">,
 >(members: ReadonlyArray<TProject>, representative: Pick<TProject, "environmentId" | "id">) {
   return members.filter(
     (member) =>
-      isPickableProjectMember(member) &&
-      (member.environmentId !== representative.environmentId || member.id !== representative.id),
+      member.environmentId !== representative.environmentId || member.id !== representative.id,
   );
 }
 
@@ -129,8 +114,18 @@ export function groupIconFallbacks<
  * The members whose icons a checkout's rows fall back to, in the order its group's own row tries
  * them: the representative first, then the rest, never the checkout itself.
  */
-function memberIconFallbacks<
-  TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">,
+/** Whether two fallback lists name the same projects in order, so a rebuilt list need not re-render. */
+export function sameProjects<TProject>(
+  left: ReadonlyArray<TProject> | undefined,
+  right: ReadonlyArray<TProject> | undefined,
+) {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  return left.every((project, index) => project === right[index]);
+}
+
+export function memberIconFallbacks<
+  TProject extends Pick<EnvironmentProject, "environmentId" | "id">,
 >(
   members: ReadonlyArray<TProject>,
   representative: Pick<TProject, "environmentId" | "id">,
@@ -143,64 +138,6 @@ function memberIconFallbacks<
       candidate.id === representative.id,
   );
   return first ? [first, ...others.filter((candidate) => candidate !== first)] : others;
-}
-
-/**
- * Each grouped project's `memberIconFallbacks`, by scoped project key, grouped as the thread lists
- * group. An array whose members are unchanged since `previous` keeps its identity, and so does the
- * map when none changed, so rows and selectors skip re-rendering when another project changes.
- */
-export function projectIconFallbacksByKey<TProject extends EnvironmentProject>(
-  input: {
-    readonly projects: ReadonlyArray<TProject>;
-    readonly settings: ProjectGroupingSettings;
-  },
-  previous: ReadonlyMap<string, ReadonlyArray<TProject>> = new Map(),
-): ReadonlyMap<string, ReadonlyArray<TProject>> {
-  const fallbacks = new Map<string, ReadonlyArray<TProject>>();
-  let reused = true;
-  const groups = buildProjectGroups({
-    projects: input.projects,
-    settings: input.settings,
-    groupScratchProjects: true,
-  });
-  for (const group of groups) {
-    if (group.members.length < 2) continue;
-    const members = group.members.map((member) => member.project);
-    for (const member of members) {
-      const key = scopedProjectKey(scopeProjectRef(member.environmentId, member.id));
-      const next = memberIconFallbacks(members, group.representative, member);
-      const before = previous.get(key);
-      const kept = before !== undefined && arrayElementsEqual(before, next);
-      if (!kept) reused = false;
-      fallbacks.set(key, kept ? before : next);
-    }
-  }
-  return reused && fallbacks.size === previous.size ? previous : fallbacks;
-}
-
-/** `projectIconFallbacksByKey` over a client's projects atom, one atom per grouping setting. */
-export function createProjectIconFallbacksAtom(
-  projectsAtom: Atom.Atom<ReadonlyArray<EnvironmentProject>>,
-) {
-  const family = Atom.family((settingsKey: string) => {
-    const [sidebarProjectGroupingMode, sidebarProjectGroupingOverrides] = JSON.parse(
-      settingsKey,
-    ) as [SidebarProjectGroupingMode, Record<string, SidebarProjectGroupingMode>];
-    const settings = { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides };
-    let previous: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>> = new Map();
-    return Atom.make((get) => {
-      previous = projectIconFallbacksByKey({ projects: get(projectsAtom), settings }, previous);
-      return previous;
-    }).pipe(Atom.withLabel(`project-icon-fallbacks:${settingsKey}`));
-  });
-  return (settings: ProjectGroupingSettings) =>
-    family(
-      JSON.stringify([
-        settings.sidebarProjectGroupingMode,
-        settings.sidebarProjectGroupingOverrides,
-      ]),
-    );
 }
 
 export function derivePhysicalProjectKeyFromPath(environmentId: string, cwd: string): string {
@@ -603,7 +540,6 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
         project: winner,
       }),
     );
-    // New threads and settings start in the representative, so an open copy beats the preferred machine.
     const projects = entries.map((entry) => entry.winner);
     const pickableProjects = projects.filter(isPickableProjectMember);
     const candidates = pickableProjects.length > 0 ? pickableProjects : projects;
@@ -616,18 +552,16 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     return {
       key,
       label:
-        representative.isScratch &&
-        (input.groupScratchProjects ||
-          representative.hasCustomTitle !== true ||
-          representative.title === SCRATCH_PROJECT_TITLE)
+        (input.groupScratchProjects && representative.isScratch
           ? resolve(msg("No project"))
-          : members.length > 1
-            ? deriveProjectGroupLabel({
-                groupKey: key,
-                representative,
-                members: entries.map(memberWithResolvedIdentity),
-              })
-            : representative.title,
+          : scratchProjectDefaultLabel(representative, resolve)) ??
+        (members.length > 1
+          ? deriveProjectGroupLabel({
+              groupKey: key,
+              representative,
+              members: entries.map(memberWithResolvedIdentity),
+            })
+          : representative.title),
       representative,
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
@@ -635,6 +569,32 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       archived: pickableProjects.length === 0,
     };
   });
+}
+
+type ProjectGroupOrder = ReadonlyArray<{
+  readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly pinned: boolean;
+  readonly archived: boolean;
+}>;
+
+/** Whether two group orders rank every project the same, for atoms that recompute on each shell update. */
+export function sameProjectGroupOrder(previous: ProjectGroupOrder, next: ProjectGroupOrder) {
+  return (
+    previous.length === next.length &&
+    previous.every((group, index) => {
+      const other = next[index]!;
+      return (
+        group.pinned === other.pinned &&
+        group.archived === other.archived &&
+        group.memberProjectRefs.length === other.memberProjectRefs.length &&
+        group.memberProjectRefs.every(
+          (ref, member) =>
+            ref.environmentId === other.memberProjectRefs[member]!.environmentId &&
+            ref.projectId === other.memberProjectRefs[member]!.projectId,
+        )
+      );
+    })
+  );
 }
 
 export function sortProjectsByGroupOrder<
@@ -656,7 +616,10 @@ export function sortProjectsByGroupOrder<
   });
   const rankOf = (project: TProject) =>
     rankByProject.get(`${project.environmentId}\0${project.id}`) ?? groups.length;
-  return [...projects].sort((left, right) => rankOf(left) - rankOf(right));
+  return projects
+    .map((project) => ({ project, rank: rankOf(project) }))
+    .sort((left, right) => left.rank - right.rank)
+    .map(({ project }) => project);
 }
 
 export function resolveProjectDisplayTitle(

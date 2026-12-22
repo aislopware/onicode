@@ -26,6 +26,10 @@ interface Options {
   readonly env?: Record<string, string>;
 }
 
+// `--dev-url` registers the replay agent and admits the desktop app's origin through CORS. The
+// app itself comes from the desktop window, so nothing loads this address.
+const DEV_URL = "http://127.0.0.1:5733";
+
 const serve = Effect.fn("scenario.secondEnvironment")(function* (
   home: string,
   options: Options,
@@ -54,7 +58,8 @@ const serve = Effect.fn("scenario.secondEnvironment")(function* (
       String(port),
       "--base-dir",
       home,
-      "--dev",
+      "--dev-url",
+      DEV_URL,
     ],
     env: {
       PATH: `${path.join(home, "bin")}:${hostEnvironment.PATH ?? ""}`,

@@ -9,9 +9,9 @@ import { AppBar } from "../../../components/ui/AppBar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   letterStopNotes,
+  reviewGuideState,
   stepTourPosition,
   stopFilePaths,
-  stopText,
 } from "@onicode/client-runtime/review-guide-tour";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { GuideOutline } from "./GuideOutline";
@@ -22,7 +22,6 @@ import { PullRequestCardGroup, PullRequestCardRow } from "../PullRequestControls
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "../PullRequestMarkdown";
 import { usePullRequestDiff, type PullRequestParams } from "../usePullRequestDiff";
 import { ReviewGuideExcerpt } from "./ReviewGuideExcerpt";
-import { reviewGuideState } from "./reviewGuideState";
 import { GuideNotice } from "./GuideNotice";
 import Animated from "react-native-reanimated";
 import { PR_ROW_ENTER, PR_ROW_EXIT, PR_ROW_LAYOUT } from "../pullRequestAnimations";
@@ -110,7 +109,6 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
   const { guide, stale } = reviewGuideState(state.data);
   const position = Math.max(0, Math.min(route.params.position, (guide?.stops.length ?? 1) - 1));
   const stop = guide?.stops[Math.max(0, position)];
-  const nextStop = guide?.stops[position + 1];
   const diff = usePullRequestDiff(
     route.params,
     sourceControlClients.get((detail.data ?? route.params.initialSummary)?.provider).changeRequest,
@@ -173,10 +171,8 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
             ) : (
               <>
                 <GuideNotice state={state} />
-                <Text className="text-2xl leading-8 font-oni-semibold">
-                  {stopText(stop, m).title}
-                </Text>
-                <PullRequestMarkdown lineBreaks={false} markdown={stopText(stop, m).summary} />
+                <Text className="text-2xl leading-8 font-oni-semibold">{stop.title}</Text>
+                <PullRequestMarkdown lineBreaks={false} markdown={stop.summary} />
                 {stop.attention ? (
                   <View className="gap-3 rounded-xl border border-border bg-grouped-card p-4">
                     <View className="flex-row items-center gap-2">
@@ -297,7 +293,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                     </Text>
                     <Text className="text-base font-oni-semibold">
                       {guide && position < guide.stops.length - 1
-                        ? nextStop && stopText(nextStop, m).title
+                        ? guide.stops[position + 1]?.title
                         : canReview
                           ? gt`Finish review`
                           : gt`Finish tour`}

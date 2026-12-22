@@ -1,3 +1,4 @@
+// oxlint-disable onicode/no-untranslated-copy -- an Onicode-only screen, English for now
 import {
   Box,
   Button,
@@ -65,7 +66,6 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   const providers = props.providers ?? [
     {
       name: "Codex",
-      // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
       detail: "Open Onicode to connect",
       windows: [],
       expiresAt: 0,
@@ -73,7 +73,6 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     },
     {
       name: "Claude",
-      // oxlint-disable-next-line onicode/no-untranslated-copy -- widget fallback until the app publishes translated text
       detail: "Open Onicode to connect",
       windows: [],
       expiresAt: 0,
@@ -485,14 +484,11 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           {props.checkedAt
             ? text.asOf.replace(
                 "{time}",
-                new Date(props.checkedAt).toLocaleString(props.locale, {
+                new Date(props.checkedAt).toLocaleString(undefined, {
                   hour: "numeric",
                   minute: "2-digit",
                   month: "short",
                   day: "numeric",
-                  ...(props.is24Hour === undefined
-                    ? {}
-                    : { hourCycle: props.is24Hour ? "h23" : "h12" }),
                 }),
               )
             : text.tapToConnect}

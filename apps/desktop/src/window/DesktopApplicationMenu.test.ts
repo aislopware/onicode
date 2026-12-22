@@ -46,7 +46,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
   systemLocale: Effect.succeed("en-US"),
   preferredSystemLanguages: Effect.succeed(["en-US"]),
   whenReady: Effect.void,
-  requestSingleInstanceLock: Effect.succeed(true),
+  requestSingleInstanceLock: () => Effect.succeed(true),
   quit: Effect.void,
   exit: () => Effect.void,
   relaunch: () => Effect.void,
@@ -86,14 +86,12 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     getState: Effect.die("unexpected getState"),
     isActionActive: Effect.succeed(false),
     isInstallActive: Effect.succeed(false),
-    forgetLostDownload: Effect.succeed(false),
     subscribe: Effect.die("unexpected subscribe"),
     emitState: Effect.void,
     disabledReason: Effect.succeedNone,
     configure: Effect.void,
-    check: () => Effect.die("unexpected check"),
-    checkAndDownload: () =>
-      checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check"),
+    setChannel: () => Effect.die("unexpected setChannel"),
+    check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
     download: Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
     installPrepared: () => Effect.die("unexpected installPrepared"),
@@ -113,7 +111,6 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     prepareCaptureReveal: Effect.void,
     dispatchMenuAction: (action) => Deferred.succeed(selectedAction, action).pipe(Effect.asVoid),
     dispatchSnapShotEvent: () => Effect.void,
-    dispatchLocalEnvironmentBootstrapsChanged: Effect.void,
     allowThreadPopout: () => Effect.void,
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
@@ -197,11 +194,11 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
         checkResult: {
           checked: true,
           state: {
-            ...createInitialDesktopUpdateState("0.1.5", {
-              hostArch: "arm64",
-              appArch: "arm64",
-              runningUnderArm64Translation: false,
-            }),
+            ...createInitialDesktopUpdateState(
+              "0.1.5",
+              { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
+              "latest",
+            ),
             enabled: true,
             ...state,
           },
@@ -214,9 +211,9 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     if (!Array.isArray(appMenu?.submenu)) {
       throw new Error("Expected the macOS app menu submenu to be an array.");
     }
-    const checkForUpdates = appMenu.submenu.find((item) => item.label === "Check for Updates…");
+    const checkForUpdates = appMenu.submenu.find((item) => item.label === "Check for Updates...");
     if (typeof checkForUpdates?.click !== "function") {
-      throw new Error("Expected Check for Updates… menu item to have a click handler.");
+      throw new Error("Expected Check for Updates... menu item to have a click handler.");
     }
 
     // Every stub completes synchronously, so the menu action has finished when click returns.
@@ -227,14 +224,14 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     );
     const dialog = yield* Deferred.poll(shownMessageBox);
     if (Option.isNone(dialog)) {
-      throw new Error("Check for Updates… finished without showing any dialog.");
+      throw new Error("Check for Updates... finished without showing any dialog.");
     }
     return yield* dialog.value;
   });
 
 const pressPasteAsText = (
   template: readonly Electron.MenuItemConstructorOptions[],
-): ((focused: object | undefined) => void) => {
+): ((focused: object) => void) => {
   const editMenu = template.find((item) => item.label === "Edit");
   if (!Array.isArray(editMenu?.submenu)) {
     throw new Error("Expected Edit menu submenu to be an array.");
@@ -296,10 +293,6 @@ describe("DesktopApplicationMenu", () => {
       assert.equal(host.pasteAndMatchStyle.mock.calls.length, 2);
       assert.equal(guest.pasteAndMatchStyle.mock.calls.length, 0);
       assert.isFalse(yield* Deferred.isDone(selectedAction));
-
-      // An accessibility press reports the accelerator with nothing focused: the renderer pastes.
-      press(undefined);
-      assert.equal(yield* Deferred.await(selectedAction), "paste-as-text");
     }),
   );
 

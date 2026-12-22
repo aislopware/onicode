@@ -51,7 +51,7 @@
  * }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import type * as Effect from "../../Effect.ts"
@@ -63,7 +63,7 @@ import type * as Component from "../Component.ts"
 /**
  * The type identifier of `Case` values.
  *
- * @stability experimental
+ * @stability unstable
  * @category type IDs
  * @since 4.2.0
  */
@@ -72,7 +72,7 @@ export const TypeId = "~effect/ui/testing/Case" as const
 /**
  * Any component a case can show.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ export type AnyComponent =
  * of an Effect `props`, less what `layer` provides, plus what `layer`
  * needs.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -129,7 +129,7 @@ export interface Case<C extends AnyComponent, R = never> {
  * never returns, and for what an Effect `props` needs, such as
  * `Router.memory`.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -156,7 +156,7 @@ type PropsOf<C extends AnyComponent> =
 /**
  * What a case built from `input` still needs.
  *
- * @stability experimental
+ * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
@@ -176,7 +176,7 @@ type LayerRequirements<L> = L extends Layer.Layer<any, any, infer R> ? R
 /**
  * Whether `u` is a `Case`.
  *
- * @stability experimental
+ * @stability unstable
  * @category guards
  * @since 4.2.0
  */
@@ -193,7 +193,7 @@ const variance = { _R: (_: never) => _ }
  * messages. A case's name is the component's name and its key, such as
  * `TodoItem/saved`.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */

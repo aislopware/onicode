@@ -39,7 +39,7 @@
  * }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestAnimationFrames.layer)), Effect.scoped, Effect.runPromise)
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import * as Context from "../../../Context.ts"
@@ -50,7 +50,7 @@ import * as HtmlSubscription from "../HtmlSubscription.ts"
 /**
  * The `TestAnimationFrames` service: the fake's control.
  *
- * @stability experimental
+ * @stability unstable
  * @category services
  * @since 4.2.0
  */
@@ -66,7 +66,7 @@ export interface TestAnimationFrames {
 /**
  * The `TestAnimationFrames` service.
  *
- * @stability experimental
+ * @stability unstable
  * @category services
  * @since 4.2.0
  */
@@ -81,7 +81,7 @@ export const TestAnimationFrames: Context.Service<
  * Makes a fake source and its control, with its clock at `0`. `layer`
  * provides a new one per build.
  *
- * @stability experimental
+ * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
@@ -113,7 +113,7 @@ export const make = ():
  * Provides a fake `HtmlSubscription.AnimationFrames` with its control,
  * `TestAnimationFrames`.
  *
- * @stability experimental
+ * @stability unstable
  * @category layers
  * @since 4.2.0
  */
@@ -130,7 +130,7 @@ export const layer: Layer.Layer<TestAnimationFrames> = Layer.effectContext(
  * Fires a frame `delta` ms after the last, `16` by default, through the
  * fake.
  *
- * @stability experimental
+ * @stability unstable
  * @category testing
  * @since 4.2.0
  */

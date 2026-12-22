@@ -48,9 +48,6 @@ import {
   gitLabAwardName,
 } from "./gitLabMergeRequestJson.ts";
 
-const isGitLabCliUnreachableError = Schema.is(GitLabCli.GitLabCliUnreachableError);
-const isGitLabCliRateLimitError = Schema.is(GitLabCli.GitLabCliRateLimitError);
-
 const KIND = IssueTrackerKind.make("gitlab");
 /** How many pages the timeline reads from each paged activity source. */
 const MAX_ACTIVITY_PAGES = 20;
@@ -347,8 +344,16 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ["per_page", String(PAGE_SIZE)],
           ["page", String(input.page)],
           ["order_by", "created_at"],
-          ["sort", "asc"],
-          ...(input.onlyActivity === true ? [["activity_filter", "only_activity"] as const] : []),
+          // Comments page newest first, so page 1 is the latest and later pages are older.
+          ...(input.onlyActivity === true
+            ? ([
+                ["sort", "asc"],
+                ["activity_filter", "only_activity"],
+              ] as const)
+            : ([
+                ["sort", "desc"],
+                ["activity_filter", "only_comments"],
+              ] as const)),
         ])}`,
         includeHeaders: true,
         decode: (raw) => {
@@ -360,7 +365,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   ? null
                   : input.page + 1
                 : nextPage;
-            return { ...notes, nextCursor: next === null ? null : String(next) };
+            return {
+              ...notes,
+              comments: notes.comments.toReversed(),
+              nextCursor: next === null ? null : String(next),
+            };
           });
         },
       });
@@ -441,12 +450,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         },
         decode: decodeAwardEmojiJson,
       }).pipe(
-        // Comments load without reactions when GitLab cannot give them, as before 16.1 with no
-        // `Note.awardEmoji`. A failure a retry outlasts fails the page instead, so a later page
-        // cannot lose its awards cursor to it.
+        // GitLab before 16.1 has no `Note.awardEmoji`; comments then load without reactions.
         Effect.catchIf(
-          (error) =>
-            !(isGitLabCliUnreachableError(error.cause) || isGitLabCliRateLimitError(error.cause)),
+          (error) => error.reason === "failed",
           () => Effect.succeed(null),
         ),
       );
@@ -529,29 +535,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         );
       }),
 
-      // The issue's own row: its comment count rides on it, so no notes are read.
-      getIssueSummary: (input) =>
-        issuePath(input, "getIssueSummary").pipe(
-          Effect.flatMap(({ number }) =>
-            read({
-              cwd: input.cwd,
-              host: input.host,
-              operation: "getIssueSummary",
-              path: `projects/${projectPath(input.scope)}/issues?${query([
-                ["iids[]", String(number)],
-                ["with_labels_details", "true"],
-                ["per_page", "1"],
-              ])}`,
-              decode: decodeIssueDetailListJson,
-            }).pipe(
-              Effect.filterOrFail(
-                (issue) => issue !== null,
-                () => notFound("getIssueSummary"),
-              ),
-            ),
-          ),
-        ),
-
       getIssueSummaries: Effect.fn("GitLabIssueTracker.getIssueSummaries")(function* (input) {
         const iids = new Set(input.keys.filter((key) => Number.isSafeInteger(parseNumber(key))));
         // Without iids[] this endpoint would list unrelated issues.
@@ -566,7 +549,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             operation: "getIssueSummaries",
             path: `projects/${projectPath(input.scope)}/issues?${query([
               ["scope", "all"],
-              ["with_labels_details", "true"],
               ["per_page", String(batch.length)],
               ...batch.map((iid) => ["iids[]", iid] as const),
             ])}`,

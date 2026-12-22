@@ -79,39 +79,6 @@ export function readPendingWorkspaceDefault(
   return acceptsWorkspaceDefault(draft, pending) ? pending.settled : null;
 }
 
-// Covers a warm read. A reconnecting or newly paired machine's read may not land for a while, so
-// Send does not wait it out.
-export const WORKSPACE_DEFAULT_SEND_WAIT_MS = 3_000;
-
-/**
- * Holds a send from a draft whose checkout or onicode.json default has not landed. A checkout holds
- * until it settles; a default resolves once it lands or after a short bound, which gives up on it so
- * it can no longer move the draft. Null when nothing needs to wait.
- */
-export function holdSendForWorkspaceDefault(
-  draftId: DraftId,
-): Promise<CheckoutOutcome | void> | null {
-  const checkout = pendingCheckouts.get(draftId);
-  if (checkout) return checkout;
-  const settled = readPendingWorkspaceDefault(draftId);
-  const pending = pendingDefaults.get(draftId);
-  if (settled === null || pending === undefined) return null;
-  const giveUp = () => {
-    if (pendingDefaults.get(draftId) === pending) pendingDefaults.delete(draftId);
-  };
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      giveUp();
-      resolve();
-    }, WORKSPACE_DEFAULT_SEND_WAIT_MS);
-    const ready = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    void settled.then(ready, ready);
-  });
-}
-
 /** A visible draft can use a provisional workspace while its project file loads. */
 export function trackPendingWorkspaceDefault(
   draftId: DraftId,

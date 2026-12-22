@@ -1,7 +1,6 @@
 import type {
   NativeStackHeaderItem,
   NativeStackHeaderItemMenu,
-  NativeStackNavigationOptions,
 } from "@react-navigation/native-stack";
 import { useGT } from "gt-react-native";
 import { isValidElement, useEffect, useRef } from "react";
@@ -10,6 +9,7 @@ import { KeyboardController, useKeyboardState } from "react-native-keyboard-cont
 import { isDuoDevice } from "../lib/device-type";
 import { useMobileNavigationTheme } from "../lib/useMobileNavigationTheme";
 import { useDeviceType, useNativeLayoutMetrics } from "./native-layout-metrics";
+import type { ScreenOptions } from "./StackHeader";
 import { HeaderItemsWidthContext } from "./header-items-width";
 import {
   SearchBar,
@@ -33,7 +33,7 @@ type ToolbarItem =
   | NativeStackHeaderItem
   | HeaderBarButtonMailSearchToolbarItem
   | HeaderBarButtonSearchBarPlacementItem;
-type Options = NativeStackNavigationOptions & {
+type Options = ScreenOptions & {
   readonly unstable_navigationItemStyle?: "editor" | "navigator";
   readonly unstable_headerMinimizationBehavior?: StackHeaderMinimizationBehaviorIOS;
   readonly headerSubtitle?: string;
@@ -112,14 +112,14 @@ function convertItems(items: NativeStackHeaderItem[], prefix: string): HeaderIte
           : { type: "spacer", id, sizing: "fixed", width: item.spacing };
       case "custom":
         return {
-          type: "custom",
+          type: "item",
           id,
           render: () => item.element,
           hidesSharedBackground: item.hidesSharedBackground,
         };
       case "menu":
         return {
-          type: "button",
+          type: "item",
           id,
           identifier: item.identifier,
           title: item.label || item.accessibilityLabel || undefined,
@@ -133,7 +133,7 @@ function convertItems(items: NativeStackHeaderItem[], prefix: string): HeaderIte
         };
       case "button":
         return {
-          type: "button",
+          type: "item",
           id,
           identifier: item.identifier,
           title: item.label || item.accessibilityLabel || undefined,
@@ -187,7 +187,7 @@ export function V5StackHeader(props: {
     if (item.type === "searchBarPlacement")
       return [
         {
-          type: "button",
+          type: "item",
           id: `toolbar-search:${index}`,
           searchBarPlacement: true,
           ...(props.searchIdentifier ? { identifier: props.searchIdentifier } : {}),
@@ -198,7 +198,7 @@ export function V5StackHeader(props: {
   if (mailSearch) {
     if (mailSearch.filterMenu)
       bottom.push({
-        type: "button",
+        type: "item",
         id: mailSearch.filterButtonId ?? "filter",
         icon: {
           type: "sfSymbol",
@@ -210,7 +210,7 @@ export function V5StackHeader(props: {
       if (spacesSearch && bottom.length)
         bottom.push({ type: "spacer", id: "before-search", sizing: "fixed", width: 8 });
       bottom.push({
-        type: "button",
+        type: "item",
         id: "home-search",
         searchBarPlacement: true,
         ...(props.searchIdentifier ? { identifier: props.searchIdentifier } : {}),
@@ -220,7 +220,7 @@ export function V5StackHeader(props: {
     }
     if (mailSearch.onComposePress)
       bottom.push({
-        type: "button",
+        type: "item",
         id: mailSearch.composeButtonId ?? "compose",
         identifier: "workspace-trailing-action",
         icon: { type: "sfSymbol", name: mailSearch.composeSystemImageName ?? "square.and.pencil" },
@@ -254,7 +254,7 @@ export function V5StackHeader(props: {
   ) {
     trailing.unshift(
       {
-        type: "button",
+        type: "item",
         id: "dismiss-keyboard",
         title: gt`Dismiss keyboard`,
         icon: { type: "sfSymbol", name: "keyboard.chevron.compact.down" },
@@ -268,9 +268,9 @@ export function V5StackHeader(props: {
   const left = options.headerLeft?.(itemProps);
   const right = options.headerRight?.(itemProps);
   if (!options.unstable_headerLeftItems && isValidElement(left))
-    leading.push({ type: "custom", id: "custom-left", render: () => left });
+    leading.push({ type: "item", id: "custom-left", render: () => left });
   if (!options.unstable_headerRightItems && isValidElement(right))
-    trailing.push({ type: "custom", id: "custom-right", render: () => right });
+    trailing.push({ type: "item", id: "custom-right", render: () => right });
   const title = typeof options.headerTitle === "string" ? options.headerTitle : options.title;
   const titleElement =
     typeof options.headerTitle === "function"
@@ -323,6 +323,7 @@ export function V5StackHeader(props: {
     <HeaderItemsWidthContext value={itemsWidth}>
       <Stack.HeaderConfig
         hidden={options.headerShown === false}
+        transparent={options.headerTransparent}
         title={title}
         subtitle={options.unstable_headerSubtitle ?? options.headerSubtitle}
         backButtonHidden={options.headerBackVisible === false}
@@ -333,9 +334,10 @@ export function V5StackHeader(props: {
           // resolves `automatic` to minimize on scroll, so the tall unfolded display opts out.
           minimizationBehavior: !isDuoDevice(deviceType)
             ? undefined
-            : deviceType === "duo-unfolded" &&
-                nativeMetrics &&
-                nativeMetrics.height > nativeMetrics.width
+            : options.headerMinimizationDisabled ||
+                (deviceType === "duo-unfolded" &&
+                  nativeMetrics &&
+                  nativeMetrics.height > nativeMetrics.width)
               ? "never"
               : options.unstable_headerMinimizationBehavior,
           tintColor: options.headerTintColor,

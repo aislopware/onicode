@@ -1,27 +1,17 @@
 import {
-  CODE_MODE_APPROVAL_LABEL,
-  CODE_MODE_APPROVAL_QUESTION,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@onicode/client-runtime/state/thread-requests";
-import { AuthProvidersManageScope } from "@onicode/contracts";
 import { msg, T, useMessages, type Msg } from "gt-react";
-import { ShieldIcon } from "~/icons";
+import { ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
-import { useEnvironmentScope } from "../../state/session";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
-import { CodeModeApprovalDetails } from "./CodeModeApprovalDetails";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
-import { InstructionsProposalDetails } from "./InstructionsProposalDetails";
-import {
-  INSTRUCTIONS_PROPOSAL_LABEL,
-  instructionsProposalQuestion,
-} from "./instructionsProposalCopy";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { TimelineRowCtx } from "./timelineRowContext";
 
@@ -44,30 +34,11 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }) {
   const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
     use(TimelineRowCtx);
-  const canManageProviders = useEnvironmentScope(
-    activeThreadEnvironmentId,
-    AuthProvidersManageScope,
-  );
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
-  const { codeMode, instructionsProposal } = approval;
-  // A script's pushes asked about apart from its card read as a push hooks question.
-  const asksPushHooks = !codeMode && (approval.pushHooks ?? approval.pushHooksByCwd) !== undefined;
-  const question = instructionsProposal
-    ? instructionsProposalQuestion(instructionsProposal)
-    : asksPushHooks
-      ? PUSH_HOOKS_APPROVAL_QUESTION
-      : codeMode
-        ? CODE_MODE_APPROVAL_QUESTION
-        : undefined;
-  const label = instructionsProposal
-    ? INSTRUCTIONS_PROPOSAL_LABEL
-    : asksPushHooks
-      ? PUSH_HOOKS_APPROVAL_LABEL
-      : codeMode
-        ? CODE_MODE_APPROVAL_LABEL
-        : presentation.label;
+  const { pushHooks } = approval;
+  const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
   return (
     <div
@@ -107,10 +78,13 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
-        {question ? (
-          <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
-            {m(question)}
-          </span>
+        {pushHooks ? (
+          <>
+            <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
+              {m(PUSH_HOOKS_APPROVAL_QUESTION)}
+            </span>
+            <PushHooksApprovalDetails pushHooks={pushHooks} />
+          </>
         ) : (
           <ApprovalText
             text={approval.detail || m(presentation.label)}
@@ -120,11 +94,6 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               : { className: "font-sans text-muted-foreground" })}
           />
         )}
-        {codeMode ? <CodeModeApprovalDetails card={codeMode} /> : null}
-        {instructionsProposal ? <InstructionsProposalDetails card={instructionsProposal} /> : null}
-        {approval.pushHooks || approval.pushHooksByCwd ? (
-          <PushHooksApprovalDetails approval={approval} />
-        ) : null}
       </div>
       {approval.reason ? (
         <p className="text-muted-foreground select-text wrap-anywhere">{approval.reason}</p>
@@ -136,7 +105,6 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               environmentId={activeThreadEnvironmentId}
               requestId={approval.requestId}
               disabled={!canOperateThread}
-              canManageProviders={canManageProviders}
               isResponding={respondingRequestIds.includes(approval.requestId)}
               canRespond={canRespond}
               options={approval.options}

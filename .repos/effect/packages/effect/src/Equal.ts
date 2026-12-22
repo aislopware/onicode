@@ -18,7 +18,6 @@ import {
   byReferenceInstances,
   getAllObjectKeys,
   hashCache,
-  isDomReference,
   objectKind,
   toBytes
 } from "./internal/equal.ts"
@@ -139,8 +138,8 @@ export interface Equal extends Hash.Hash {
  * Dates compare by ISO string, RegExps compare by string representation,
  * arrays compare element-by-element, Maps and Sets compare entries
  * order-independently, and plain objects compare enumerable keys recursively.
- * Functions, DOM nodes, and DOM ranges without an `Equal` implementation
- * compare by reference. Circular structures use coinductive equality.
+ * Functions without an `Equal` implementation compare by reference. Circular
+ * structures use coinductive equality.
  *
  * Custom `Hash` implementations and already-cached structural hashes are
  * checked first as a fast-path rejection. The function also supports dual
@@ -301,7 +300,7 @@ function compareStructure(self: object, that: object): boolean {
     return (self as Set<unknown>).size === (that as Set<unknown>).size &&
       compareHashed(self as Set<unknown>, that as Set<unknown>, Hash.hash, compareBoth)
   }
-  return !isDomReference(self) && !isDomReference(that) && compareRecords(self as any, that as any)
+  return compareRecords(self as any, that as any)
 }
 
 function compareArrays(self: Array<unknown>, that: Array<unknown>): boolean {

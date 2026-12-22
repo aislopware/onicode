@@ -2,7 +2,10 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./markdownStreamBlocks";
+import {
+  splitMarkdownBlocks,
+  splitMarkdownStreamBlocks,
+} from "@onicode/shared/markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -26,49 +29,19 @@ const fencedHtmlAfterTwoBlocks = [
   '## Edit `file`\n\nIntro\n\n```html\n<div id="edit-file">\n```\n\n[back](#edit-file)',
 ];
 
-const punctuatedHeadings = [
-  "Step 1: Install",
-  "Done:",
-  "apps/web",
-  "Fix (web)",
-  "What's next?",
-  "Changes in `Sidebar.tsx`",
-  "Edit `markdown-stream.ts` and **wordsHast**",
-];
+const punctuatedHeadings = ["Step 1: Install", "Edit `markdown-stream.ts` and **wordsHast**"];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
     "# Title\n\nFirst paragraph with `code` and **bold**.\n\nSecond [link](https://example.com).",
     "## Step 1: Install\n\n## Step 1: Install\n\n[second](#step-1-install-1)",
-    "## /home/a/b.ts\n\n## home/a/b.ts",
-    "## see https://x.com/a\n\n## see httpsxcoma",
-    "## Done:\n\n## Done",
-    "## `Setup`\n\n## Setup",
-    "## a ` x ` b\n\n## a x b",
-    "# Setup\n\n# $$ Setup $$\n\n[second](#setup-1)",
-    "# Setup\n\n# Setup\n\n[Second setup](#setup-1)",
-    "\ufeff# Setup\n\n# Setup\n\n[second](#setup-1)",
-    "> Setup\n> ===\n\n> Setup\n> ===",
-    "# onetwo\n\none\ntwo\n===",
-    "# Setup\n\n# &#83;etup\n\n[second](#setup-1)",
-    "# Setup\n\npara\n\n- a\n\n  ```\n  b\nx\n\nSetup\n===\n",
-    "Setup\n===\n\n> ## **Setup**\n\n- # [Setup](https://example.com)\n\n```sh\n# Setup\n```",
     "- one\n- two\n\n- loose three\n\n  continued\n\nAfter the list.",
     "1. first\n\n2. second\n\nText\n\n3) restarted",
     "```ts\nconst a = 1;\n\n\nconst b = 2;\n```\n\nafter\n\n~~~\nx\n\n~~~~\n\ny\n~~~\n\nend",
-    "```\nbody\n```\u00a0\n\nafter\n```",
-    "alpha\n\u00a0\nbeta",
     "> quote\n\n> another quote\n\n> [!NOTE]\n> alert",
-    "See [ref].\n\n> [ref]: https://example.com",
-    "See [multi line].\n\n[multi\nline]: https://example.com",
-    "See [a\\]b].\n\n[a\\]b]: https://example.com",
     "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter the table.",
     "para\n\n    indented code\n\nnext",
     "Setext\n===\n\nnext\n---\n\n- [ ] task\n- [x] done",
-    "- a\n\n  ```\n  x\n\n```\n\nb",
-    "- a\n\n  ```\n  x\n\ny\n\n  ```\n\nb",
-    "```a``` is inline.\n\nprose\n\n```\none\n\ntwo\n```\n\nafter",
-    "Intro\n\n\ufeff★ Insight ───\nThe note\n───",
     "intro\n\n★ Insight ─────\nfirst\n\n```\n─────\n```\n\n- point\n─────\n\nafter\n\n`★ Insight ─────`\nsecond\n`─────`\n\nend",
     "\\[\nx\n\ny\n\\]",
     "> quote\n★ Insight ───\n\n  ★ Insight ───\n───\n\noutside",
@@ -77,50 +50,26 @@ describe("splitMarkdownBlocks", () => {
     "Hi <center>x\n\nb</center> c",
     "See \\\\`a` <details>x `b`\n\nbody</details>",
     "See \\``a` <details>x `b`\n\nbody</details>",
-    "See `foo\nbar` <details>x `baz`\n\nbody</details>",
-    "See ``foo\nbar <details>x `baz`\n\nbody</details>",
-    "> See `foo\n> bar` <details>x `baz`\n\nbody</details>",
-    "1. `p1\n2. `p2\nbar` <details>x `baz`\n\nbody</details>",
-    "See `foo\n2. bar` <details>x `baz`\n\nbody</details>",
-    "See `foo\n# Heading `bar` <details>x `baz`\n\nbody</details>",
-    "# Heading `a\nSee `foo\nbar` <details>x `baz`\n\nbody</details>",
-    "Heading `a\n===\nSee `foo\nbar` <details>x `baz`\n\nbody</details>",
-    "> `a\n> > `foo\n> > 2. bar` <details>x `baz`\n\nbody</details>",
-    "# Heading\n    `a\nSee `foo\nbar` <details>x `baz`\n\nbody</details>",
-    "> `foo\n★ Insight ───\n───\nbar` <details>x `baz`\n\nbody</details>",
-    "See <http://example.com/`> and `foo\nbar` <details>x `baz`\n\nbody</details>",
-    'See <span title="`"> and `foo\nbar` <details>x `baz`\n\nbody</details>',
-    'See <span title="`"> `x` <details> `y`\n\nbody</details>',
-    "See <http://example.com/`> `x` <details> `y`\n\nbody</details>",
-    "See <a`b@example.com> `x` <details> `y`\n\nbody</details>",
-    "See <1`b@example.com> `x` <details> `y`\n\nbody</details>",
-    "See <!-- ` --> `x` <details> `y`\n\nbody</details>",
-    'See [a](https://example.com "`") `x` <details> `y`\n\nbody</details>',
-    'See ![a](https://example.com "`") `x` <details> `y`\n\nbody</details>',
-    "See [a](https://example.com/`foo) `x` <details> `y`\n\nbody</details>",
-    'See [a](https://example.com "\\\\`") `x` <details> `y`\n\nbody</details>',
-    'See [a](https://example.com\n"`") `x` <details> `y`\n\nbody</details>',
-    "See https://x.com/`a `b` <details> `c`\n\nbody</details>",
-    "See http://x.com/`a `b` <details> `c`\n\nbody</details>",
-    "See ftp://x.com/`a `b` <details> `c`\n\nbody</details>",
-    "See www.x.com/`a `b` <details> `c`\n\nbody</details>",
-    "See HTTPS://x.com/`a `b` <details> `c`\n\nbody</details>",
-    "See https://x.com/`a and `foo\nbar` <details> `c`\n\nbody</details>",
-    'See `a` <span title="`"> `x` <details> `y`\n\nbody</details>',
-    'See \\\\<span title="`"> `x` <details> `y`\n\nbody</details>',
-    'See <span title="\\`"> `x` <details> `y`\n\nbody</details>',
-    "See `\\`<details>`\n\nbody</details>",
-    'See <span\ntitle="`"> `x` <details> `y`\n\nbody</details>',
-    "See <!--\n` --> `x` <details> `y`\n\nbody</details>",
-    "See $`x$ `y` <details> `z`\n\nbody</details>",
-    "See $a`b$ `x` <details> `y`\n\nbody</details>",
-    "See $$a`b$$ `x` <details> `y`\n\nbody</details>",
-    "See \\(a`b\\) `x` <details> `y`\n\nbody</details>",
     "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
     "a ` b\nUse `<details>` x\n\nbody</details>",
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
     'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    'See <a id="foo">x</a>\n\n## Foo\n\n[foo](#foo)',
+    "## Foo\n\nSee <span ID='foo'>x</span>\n\n[foo](#foo)",
+    "## Foo\n\nSee <span id=foo>x</span>\n\n[foo](#foo)",
+    '## Foo\n\nSee <a\n  id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a title="a > b" id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nLook at `a\nb` <span id="foo">x</span> `c`\n\n[foo](#foo)',
+    '## Foo\n\n> See <a\n> id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> See <a\n>id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> > See <a\n> > id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n- > See <a\n  > id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id\n="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id \n  ="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> See <a id\n> ="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nIntro\n\n- > See <a id\n  > ="foo">x</a>\n\n[foo](#foo)',
     ...fencedHtmlAfterTwoBlocks,
     "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
     "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
@@ -134,21 +83,10 @@ describe("splitMarkdownBlocks", () => {
       const source = text.slice(0, end);
       const blocks = splitMarkdownBlocks(source) ?? [source];
       expect(blocks.join("")).toBe(source);
-      // Heading ids must match only where the text links to a heading.
-      const ids = (rendered: string) =>
-        source.includes("](#") ? rendered : rendered.replaceAll(/ id="user-content-[^"]*"/g, "");
-      expect(ids(blocks.map(html).join(""))).toBe(ids(html(source)));
-      // Each split block parses from offset 0; shift its read-aloud math ranges by block start.
-      let offset = 0;
-      const mathBlocks = blocks.map((block) => {
-        const blockOffset = offset;
-        offset += block.length;
-        return renderMarkdown(block, true).replaceAll(
-          / data-math-(start|end)="(\d+)"/g,
-          (_, edge: string, value: string) => ` data-math-${edge}="${blockOffset + Number(value)}"`,
-        );
-      });
-      expect(ids(mathBlocks.join(""))).toBe(ids(renderMarkdown(source, true)));
+      expect(blocks.map(html).join("")).toBe(html(source));
+      expect(blocks.map((block) => renderMarkdown(block, true)).join("")).toBe(
+        renderMarkdown(source, true),
+      );
     }
   });
 
@@ -167,40 +105,6 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
-    expect(splitMarkdownBlocks("Compare `a < b` and `<details>`\n\nb")).toEqual([
-      "Compare `a < b` and `<details>`\n\n",
-      "b",
-    ]);
-    expect(splitMarkdownBlocks("Use `<details>` and <span>ok</span>\n\nb")).toEqual([
-      "Use `<details>` and <span>ok</span>\n\n",
-      "b",
-    ]);
-    expect(splitMarkdownBlocks("If a < b, use `<details>`\n\nb")).toEqual([
-      "If a < b, use `<details>`\n\n",
-      "b",
-    ]);
-    expect(splitMarkdownBlocks("If a < b\nuse `<details>`\n\nb")).toEqual([
-      "If a < b\nuse `<details>`\n\n",
-      "b",
-    ]);
-    expect(splitMarkdownBlocks("Use `<details>` in [docs](https://example.com)\n\nb")).toEqual([
-      "Use `<details>` in [docs](https://example.com)\n\n",
-      "b",
-    ]);
-    expect(splitMarkdownBlocks("See https://example.com and `<details>`\n\nb")).toEqual([
-      "See https://example.com and `<details>`\n\n",
-      "b",
-    ]);
-    expect(splitMarkdownBlocks("See `https://x.com/` and `<details>`\n\nb")).toEqual([
-      "See `https://x.com/` and `<details>`\n\n",
-      "b",
-    ]);
-    expect(
-      splitMarkdownBlocks("Updated `foo.ts` to render\na `<details>` tag.\n\nNext paragraph."),
-    ).toEqual(["Updated `foo.ts` to render\na `<details>` tag.\n\n", "Next paragraph."]);
-    expect(
-      splitMarkdownBlocks("Use \\`foo\\` in prose\nand `<details>` here.\n\nNext paragraph."),
-    ).toEqual(["Use \\`foo\\` in prose\nand `<details>` here.\n\n", "Next paragraph."]);
   });
 
   it("keeps tab-indented HTML in a sibling item's code block", () => {
@@ -239,9 +143,7 @@ describe("splitMarkdownBlocks", () => {
         list + marker,
       ]);
     }
-    expect(
-      splitMarkdownBlocks('## Name\n\nSee [Name](#name).\n\n- <a id="name">Name</a>\n-'),
-    ).toBeNull();
+    expect(splitMarkdownBlocks('## Name\n\n- <a id="name">Name</a>\n-')).toBeNull();
   });
 
   it.each(fencedHtmlAfterTwoBlocks)(
@@ -256,15 +158,24 @@ describe("splitMarkdownBlocks", () => {
     },
   );
 
+  it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(
+    "keeps text with document-wide syntax whole: %j",
+    (text) => {
+      expect(splitMarkdownBlocks(text)).toBeNull();
+    },
+  );
+
   it.each([
-    "[ref]\n\n[ref]: /later",
-    "a[^x]\n\n[^x]: note",
-    "<details>\n\nbody\n\n</details>",
-    ":::note\n\ncontent\n\n:::",
-    "$$\na\n\nb\n$$",
-    "\\[\na\n\nb\n\\]",
-    "a\r\n\r\nb",
-  ])("keeps text with document-wide syntax whole: %j", (text) => {
-    expect(splitMarkdownBlocks(text)).toBeNull();
+    "When x < y and Array<string>, continue.\n\n",
+    'Use `<span id="title">x</span>` here.\n\n',
+    'See <span data-id="title">x</span> here.\n\n',
+    'See <a data-id\n="title">x</a> here.\n\n',
+    'See <a id\nfoo="bar">x</a> here.\n\n',
+    "See <a id\n  >x</a> here.\n\n",
+    'See <a href="https://example.com?id=title">link</a> here.\n\n',
+    "See <https://example.com/id=title>\n\n",
+    '    <a id="title">\n\n',
+  ])("keeps splitting a plain heading when no raw HTML id can renumber it: %j", (middle) => {
+    expect(splitMarkdownBlocks(`## Title\n\n${middle}Done.`)?.at(-1)).toBe("Done.");
   });
 });

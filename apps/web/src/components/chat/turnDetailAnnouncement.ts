@@ -1,6 +1,6 @@
+import { graphemePrefixByCodePoints } from "@onicode/shared/graphemes";
 import type { RunId, ScreenReaderAnnouncements } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
-import { graphemeFloor } from "@onicode/shared/String";
 import { workEntryFileAction } from "@onicode/client-runtime/work-log/presentation";
 import { searchToolLabelParts } from "@onicode/shared/toolActivity";
 import { type M, mSource, msg } from "gt-react";
@@ -38,12 +38,10 @@ const ACTIVITY_MAX_LENGTH = 120;
 // Parsing is synchronous, and nobody listens to a longer message through a live region.
 const MESSAGE_MAX_LENGTH = 2_000;
 
-/** Up to `maxLength` code points of `text`, never inside a character, or null when it fits. */
+/** `text` cut to `maxLength` code points, or null when it fits. */
 function cutText(text: string, maxLength: number): string | null {
-  if (text.length <= maxLength) return null;
-  const characters = Array.from(text);
-  if (characters.length <= maxLength) return null;
-  return text.slice(0, graphemeFloor(text, characters.slice(0, maxLength).join("").length));
+  const kept = graphemePrefixByCodePoints(text, maxLength);
+  return kept.length < text.length ? kept : null;
 }
 
 // The app builds these labels as a whole "Searched ..." sentence: a web search from its search

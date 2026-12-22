@@ -1,20 +1,9 @@
-import {
-  isListedThreadLineage,
-  isProviderNativeSubagentThread,
-  ProjectId,
-  type EnvironmentId,
-  type ScopedProjectRef,
-  type ThreadGroup,
-  type ThreadId,
-} from "@onicode/contracts";
-import type { SnoozePresetSetting } from "@onicode/contracts/settings";
+import { ProjectId, type EnvironmentId, type ThreadId } from "@onicode/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@onicode/shared/paletteSearch";
-import * as Schema from "effect/Schema";
-import type { M } from "gt-i18n";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
-import { threadCanMarkUnread, type EnvironmentThreadShell } from "./models.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import type { OlderSettledScope } from "./olderSettledThreads.ts";
 import {
   isThreadWorking,
@@ -26,24 +15,8 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "./threadSearch.ts";
-import {
-  adjacentGroupMembers,
-  placePinnedGroups,
-  threadGroupCollapsed,
-  threadGroupRows,
-  threadGroups,
-  threadGroupPullRequestCount,
-} from "./threadGroups.ts";
-import { threadHandoffClosesComposer } from "./peerLinks.ts";
-import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
-import {
-  canSnooze,
-  effectiveSnoozed,
-  hasQueuedTurnStart,
-  pickSnoozePreset,
-  QUEUED_TURN_START_GRACE_MS,
-  resolveSnoozePresets,
-} from "./threadSettled.ts";
+import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
@@ -51,11 +24,6 @@ import {
   sortSettledThreads,
   type SettledThreadTimestampInput,
 } from "./threadSort.ts";
-import {
-  hasUnseenCompletion,
-  resolveThreadListRowStatus,
-  type ThreadListRowStatusInput,
-} from "./threadStatus.ts";
 
 export const THREAD_LIST_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;
@@ -89,28 +57,55 @@ function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | 
     .map(({ thread }) => thread);
 }
 
+function sameElements<T>(left: readonly T[], right: readonly T[]) {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+/** Reuses the last sorted array while the input (and context) hold the same objects in order. */
+function reuseLastSort<T>(sort: (threads: readonly T[], context: readonly T[]) => readonly T[]) {
+  let last: { input: readonly T[]; context: readonly T[]; output: readonly T[] } | undefined;
+  return (threads: readonly T[], context: readonly T[] = threads): readonly T[] => {
+    if (
+      last !== undefined &&
+      sameElements(threads, last.input) &&
+      sameElements(context, last.context)
+    ) {
+      return last.output;
+    }
+    const output = sort(threads, context);
+    last = { input: threads, context, output };
+    return output;
+  };
+}
+
 /** Reuses the last sorted settled array when input elements are reference-identical. */
 export function createMemoizedSettledThreadSorter<
   T extends SettledThreadTimestampInput & { readonly id: string },
 >(): (settled: readonly T[]) => readonly T[] {
-  let lastInput: readonly T[] = [];
-  let lastOutput: readonly T[] = [];
-  return (settled) => {
-    if (settled.length === lastInput.length) {
-      let same = true;
-      for (let index = 0; index < settled.length; index += 1) {
-        if (settled[index] !== lastInput[index]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) return lastOutput;
-    }
-    lastInput = settled;
-    lastOutput = sortSettledThreads(settled);
-    return lastOutput;
+  return reuseLastSort<T>((settled) => sortSettledThreads(settled));
+}
+
+/**
+ * Section order and the list layout sort the same pinned and active threads on each shell
+ * update; sharing these lets the second sort reuse the first while nothing in it changed.
+ */
+export function createMemoizedSectionThreadSorters<T extends PartitionableThread>() {
+  return {
+    pinned: reuseLastSort<T>((threads) => sortPinnedThreadsByOrderKey(threads)),
+    active: reuseLastSort<T>((threads, context) =>
+      sortActiveThreadsByOrderKey(threads, undefined, context),
+    ),
   };
 }
+
+export type ThreadListSectionSorters<T extends PartitionableThread> = ReturnType<
+  typeof createMemoizedSectionThreadSorters<T>
+>;
 
 /**
  * Visible threads for a thread list: unarchived, not shown under a listed parent
@@ -161,50 +156,6 @@ export function resolveThreadListSection(input: {
   return "active";
 }
 
-export function threadTitleDeadline(thread: EnvironmentThreadShell | null): number | null {
-  if (!thread) return null;
-  if (thread.hasPendingApprovals) return null;
-  if (thread.pendingSubagentRequest != null) return null;
-  const now = thread.latestUserMessageAt ?? "";
-  if (!hasQueuedTurnStart(thread, { now })) return null;
-  const messageAtMs = Date.parse(now);
-  if (Number.isNaN(messageAtMs)) return null;
-  return messageAtMs + QUEUED_TURN_START_GRACE_MS + 1;
-}
-
-export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
-  if (
-    thread.archivedAt !== null ||
-    !isListedThreadLineage(thread.lineage) ||
-    isProviderNativeSubagentThread(thread.source) ||
-    threadHandoffClosesComposer(thread.handoff)
-  )
-    return null;
-
-  const snoozed = effectiveSnoozed(thread, { now });
-  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
-  return {
-    pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
-    primary: snoozed
-      ? "unsnoozeThread"
-      : thread.settledOverride === "settled"
-        ? "unsettleThread"
-        : "settleThread",
-    snooze: !snoozed && canSnooze(thread, { now }),
-  } as const;
-}
-
-export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
-  const shown = resolveSnoozePresets(now, { presets }, resolve);
-  return shown.map(({ id, label, whenLabel }) => ({
-    id,
-    title: label,
-    subtitle: whenLabel,
-    // oxlint-disable-next-line effecttsgo/global-date -- UI snooze preset re-resolved at click time.
-    pick: () => pickSnoozePreset({ id, shown, now: new Date(), presets, resolve })?.snoozedUntil,
-  }));
-}
-
 export type PartitionableThread = Pick<
   EnvironmentThreadShell,
   | "archivedAt"
@@ -221,6 +172,7 @@ export type PartitionableThread = Pick<
   | "latestUserAuthoredMessageAt"
   | "latestUserMessageAt"
   | "lineage"
+  | "pendingGuestMessageCount"
   | "pendingSubagentRequest"
   | "pendingUserInputAt"
   | "pinOrderKey"
@@ -253,6 +205,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
+  readonly sortSections?: ThreadListSectionSorters<T> | undefined;
   readonly overrideThread?:
     | ((
         thread: T,
@@ -324,14 +277,17 @@ export function partitionThreadList<T extends PartitionableThread>(
   }
 
   placePinnedGroups(pinned, active);
-  const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
+  const pinnedThreads = adjacentGroupMembers(
+    input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
+  );
   // Project folders show flat rows, so hidden groups must not change send order.
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : adjacentGroupMembers(
         workingShelfEnabled
           ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-          : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+          : (input.sortSections?.active(active, visibleThreads) ??
+              sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
         true,
       );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
@@ -574,412 +530,4 @@ export function resolveOlderSettledScopes(input: {
   });
 }
 
-export type ThreadListVariant = "card" | "slim" | "folder";
-export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
-
-export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
-
-export interface ThreadListProjectFolders {
-  readonly groups: ReadonlyArray<{
-    readonly key: string;
-    readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
-    readonly keepEmpty?: boolean;
-  }>;
-  readonly collapsedKeys: ReadonlySet<string>;
-  readonly showAllKeys: ReadonlySet<string>;
-}
-
-export interface ThreadListProjectFolder {
-  readonly key: string;
-  readonly collapsed: boolean;
-  readonly startIndex: number;
-  readonly rowCount: number;
-  readonly hiddenCount: number;
-  readonly dot: ProjectFolderDot | null;
-  readonly canShowLess: boolean;
-}
-
-export interface ThreadListProjectFolderListItem {
-  readonly type: "list-project-folder";
-  readonly key: string;
-  readonly folderKey: string;
-  readonly collapsed: boolean;
-  readonly hiddenCount: number;
-  readonly dot: ProjectFolderDot | null;
-  readonly disabled: boolean;
-}
-
-export interface ThreadListProjectFolderMoreListItem {
-  readonly type: "list-project-folder-more";
-  readonly key: string;
-  readonly folderKey: string;
-  readonly hiddenCount: number;
-}
-
-export function resolveProjectFolderDot(
-  threads: ReadonlyArray<ThreadListRowStatusInput>,
-): ProjectFolderDot | null {
-  let hasFailed = false;
-  let hasUnread = false;
-  let hasWorking = false;
-  for (const thread of threads) {
-    const status = resolveThreadListRowStatus(thread);
-    if (
-      status === "input" ||
-      status === "action" ||
-      status === "approval" ||
-      status === "limited"
-    ) {
-      return "attention";
-    }
-    if (status === "failed") hasFailed = true;
-    else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
-    else if (status === "working" || status === "preparing" || status === "waiting")
-      hasWorking = true;
-  }
-  return hasFailed ? "failed" : hasWorking ? "working" : hasUnread ? "unread" : null;
-}
-
-/** Group active threads into boring-mode project folders and slice each folder's preview. */
-export function buildProjectFolderSections(input: {
-  readonly projectFolders: ThreadListProjectFolders;
-  readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly startIndex: number;
-  readonly selectedThreadKey: string | null;
-}): {
-  readonly folders: ThreadListProjectFolder[];
-  readonly visibleThreads: EnvironmentThreadShell[];
-} {
-  const { groups, collapsedKeys, showAllKeys } = input.projectFolders;
-  const groupIndexByProject = new Map<string, number>();
-  groups.forEach((group, index) => {
-    for (const ref of group.memberProjectRefs) {
-      groupIndexByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
-    }
-  });
-  const buckets = groups.map((): EnvironmentThreadShell[] => []);
-  for (const thread of input.activeThreads) {
-    const idx = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
-    if (idx !== undefined) buckets[idx]!.push(thread);
-  }
-  const folders: ThreadListProjectFolder[] = [];
-  const visibleThreads: EnvironmentThreadShell[] = [];
-  for (let index = 0; index < groups.length; index += 1) {
-    const group = groups[index]!;
-    const threads = buckets[index]!;
-    if (threads.length === 0 && !group.keepEmpty) continue;
-    const collapsed = collapsedKeys.has(group.key);
-    const showAll = !collapsed && showAllKeys.has(group.key);
-    const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
-    const tail = threads.slice(previewCount);
-    const isSelected = (thread: EnvironmentThreadShell) =>
-      `${thread.environmentId}:${thread.id}` === input.selectedThreadKey;
-    const hidden = tail.filter((thread) => !isSelected(thread));
-    const listsAll = showAll || hidden.length === 0;
-    const shown = listsAll
-      ? threads
-      : [...threads.slice(0, previewCount), ...tail.filter(isSelected)];
-    const hiddenThreads = listsAll ? [] : hidden;
-    folders.push({
-      key: group.key,
-      collapsed,
-      startIndex: input.startIndex + visibleThreads.length,
-      rowCount: shown.length,
-      hiddenCount: hiddenThreads.length,
-      dot: resolveProjectFolderDot(hiddenThreads),
-      canShowLess: showAll && hidden.length > 0,
-    });
-    visibleThreads.push(...shown);
-  }
-  return { folders, visibleThreads };
-}
-
-export function spliceProjectFolderListItems<Item>(
-  threadItems: ReadonlyArray<Item>,
-  activeEnd: number,
-  folders: ReadonlyArray<ThreadListProjectFolder>,
-  shelfDisabled: boolean,
-): Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> {
-  const out: Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> =
-    threadItems.slice(0, folders[0]?.startIndex ?? activeEnd);
-  for (const folder of folders) {
-    out.push({
-      type: "list-project-folder",
-      key: `list-project-folder:${folder.key}`,
-      folderKey: folder.key,
-      collapsed: folder.collapsed,
-      hiddenCount: folder.hiddenCount,
-      dot: folder.dot,
-      disabled: shelfDisabled,
-    });
-    out.push(...threadItems.slice(folder.startIndex, folder.startIndex + folder.rowCount));
-    if ((!folder.collapsed && folder.hiddenCount > 0) || folder.canShowLess) {
-      out.push({
-        type: "list-project-folder-more",
-        key: `list-project-folder-more:${folder.key}`,
-        folderKey: folder.key,
-        hiddenCount: folder.collapsed ? 0 : folder.hiddenCount,
-      });
-    }
-  }
-  return out;
-}
-
-export function projectFolderListItemsAreEqual(
-  previous: { readonly type: string },
-  item: ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem,
-): boolean {
-  if (item.type === "list-project-folder") {
-    const prev = previous as ThreadListProjectFolderListItem;
-    return (
-      prev.type === "list-project-folder" &&
-      prev.folderKey === item.folderKey &&
-      prev.collapsed === item.collapsed &&
-      prev.hiddenCount === item.hiddenCount &&
-      prev.dot === item.dot &&
-      prev.disabled === item.disabled
-    );
-  }
-  const prev = previous as ThreadListProjectFolderMoreListItem;
-  return (
-    prev.type === "list-project-folder-more" &&
-    prev.folderKey === item.folderKey &&
-    prev.hiddenCount === item.hiddenCount
-  );
-}
-
-export interface ThreadListGroupHeading {
-  /** `group:<section>:<group id>`; a group with threads in two sections has a heading in each. */
-  readonly key: string;
-  readonly group: ThreadGroup;
-  readonly section: ThreadListSection;
-  readonly count: number;
-  /** The shelf lists only some of the group's loaded threads, so the count reads "3+". */
-  readonly partial: boolean;
-  readonly collapsed: boolean;
-  /** The group holds the selected thread. */
-  readonly active: boolean;
-  /** Only while collapsed: the most urgent state among the group's threads. */
-  readonly dot: ProjectFolderDot | null;
-  readonly pullRequestCount: number;
-  /** Every thread under a Snoozed heading wakes at this time. */
-  readonly sharedWakeAt: string | null;
-  /** The machines of the threads under the heading, sorted. */
-  readonly environmentIds: ReadonlyArray<EnvironmentId>;
-}
-
-export interface ThreadListGroupHeadingPlacement {
-  /** Lists before `items[index]`, or last in its section when no row of the section follows. */
-  readonly index: number;
-  readonly heading: ThreadListGroupHeading;
-}
-
-export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadListGroupHeading) {
-  return (
-    a.key === b.key &&
-    a.group.name === b.group.name &&
-    a.count === b.count &&
-    a.partial === b.partial &&
-    a.collapsed === b.collapsed &&
-    a.active === b.active &&
-    a.dot === b.dot &&
-    a.pullRequestCount === b.pullRequestCount &&
-    a.sharedWakeAt === b.sharedWakeAt &&
-    a.environmentIds.join("\n") === b.environmentIds.join("\n")
-  );
-}
-
-/**
- * Headings for the groups in one section's rows, and the rows left once collapsed groups hide
- * theirs. A collapsed group still lists the selected thread. `loaded` is every loaded thread of
- * the shelf when `threads` shows part of it.
- */
-export function layoutThreadGroupSection(input: {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
-  readonly section: ThreadListSection;
-  /** The list index of the section's first row. */
-  readonly startIndex: number;
-  readonly toggledGroupKeys: ReadonlySet<string> | undefined;
-  readonly selectedThreadKey: string | null;
-}) {
-  const { threads, section } = input;
-  const groups = threadGroups(threads);
-  const headings: ThreadListGroupHeadingPlacement[] = [];
-  const ends = new Set<EnvironmentThreadShell>();
-  const activeIds = new Set<string>();
-  if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
-  const loadedGroups =
-    input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  const outlines = threadGroupRows(threads);
-  const shown: EnvironmentThreadShell[] = [];
-  const collapsedIds = new Set<string>();
-  for (const thread of threads) {
-    const key = `${thread.environmentId}:${thread.id}`;
-    const group = thread.group;
-    if (!group) {
-      shown.push(thread);
-      continue;
-    }
-    const members = groups.get(group.id);
-    if (members) {
-      groups.delete(group.id);
-      const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
-      if (collapsed) collapsedIds.add(group.id);
-      const wake = members[0]!.snoozedUntil ?? null;
-      const selected = members.find(
-        (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
-      );
-      const last = collapsed ? selected : members.at(-1);
-      if (last) ends.add(last);
-      if (selected) activeIds.add(group.id);
-      headings.push({
-        index: input.startIndex + shown.length,
-        heading: {
-          key: `group:${section}:${group.id}`,
-          group: members[0]!.group!,
-          section,
-          count: members.length,
-          partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
-          collapsed,
-          active: selected !== undefined,
-          dot: collapsed ? resolveProjectFolderDot(members) : null,
-          pullRequestCount: threadGroupPullRequestCount(members),
-          sharedWakeAt:
-            section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
-              ? wake
-              : null,
-          environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
-        },
-      });
-    }
-    if (!collapsedIds.has(group.id) || key === input.selectedThreadKey) shown.push(thread);
-  }
-  return { threads: shown, outlines, headings, ends, activeIds };
-}
-
-export interface ThreadListGroupListItem {
-  readonly type: "list-group";
-  readonly key: string;
-  readonly heading: ThreadListGroupHeading;
-  readonly sharedWakeLabelText: string | undefined;
-}
-
-/**
- * Interleaves group headings with the thread rows of one or more adjacent sections, the rows
- * at `start` up to `end` of `rows`. Headings of other sections are left out.
- */
-export function withThreadGroupHeadings<Row>(
-  rows: ReadonlyArray<Row>,
-  start: number,
-  end: number,
-  headings: ReadonlyArray<ThreadListGroupHeadingPlacement>,
-  sections: ReadonlyArray<ThreadListSection>,
-  toItem: (heading: ThreadListGroupHeading) => ThreadListGroupListItem,
-): Array<Row | ThreadListGroupListItem> {
-  const listed = headings.filter((placement) => sections.includes(placement.heading.section));
-  if (listed.length === 0) return rows.slice(start, end);
-  const out: Array<Row | ThreadListGroupListItem> = [];
-  let next = 0;
-  for (let index = start; index <= end; index += 1) {
-    while (next < listed.length && listed[next]!.index <= index) {
-      out.push(toItem(listed[next]!.heading));
-      next += 1;
-    }
-    if (index < end) out.push(rows[index]!);
-  }
-  return out;
-}
-
-export type ThreadListSwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
-
-export function resolveThreadListSwipeActions(input: {
-  readonly variant: ThreadListVariant;
-  readonly settlementSupported: boolean;
-  readonly snoozeSupported: boolean;
-  readonly snoozable: boolean;
-  readonly snoozed?: boolean;
-}): {
-  readonly primary: Exclude<ThreadListSwipeAction, "snooze">;
-  readonly secondary: "snooze" | null;
-} {
-  if (input.snoozed === true) {
-    return { primary: "unsnooze", secondary: null };
-  }
-  const primary = input.settlementSupported
-    ? input.variant === "slim"
-      ? "unsettle"
-      : "settle"
-    : "archive";
-  return {
-    primary,
-    secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
-  };
-}
-
-export const THREAD_SWIPE_ACTIONS = [
-  "settle",
-  "pin",
-  "copy-thread",
-  "mark-unread",
-  "snooze",
-] as const;
-
-export const ThreadSwipePreferences = Schema.Struct({
-  full: Schema.Literals(THREAD_SWIPE_ACTIONS),
-  secondary: Schema.Literals(THREAD_SWIPE_ACTIONS),
-}).check(Schema.makeFilter(({ full, secondary }) => full !== secondary));
-export type ThreadSwipePreferences = typeof ThreadSwipePreferences.Type;
-
-export const DEFAULT_THREAD_SWIPES: ThreadSwipePreferences = {
-  full: "settle",
-  secondary: "snooze",
-};
-
-export function hasDefaultThreadSwipes(preferences: ThreadSwipePreferences) {
-  return (
-    preferences.full === DEFAULT_THREAD_SWIPES.full &&
-    preferences.secondary === DEFAULT_THREAD_SWIPES.secondary
-  );
-}
-
-export function changeThreadSwipe(
-  current: ThreadSwipePreferences,
-  slot: keyof ThreadSwipePreferences,
-  id: string,
-): ThreadSwipePreferences {
-  const action = THREAD_SWIPE_ACTIONS.find((choice) => choice === id);
-  if (!action || current[slot] === action) return current;
-  if (slot === "secondary") {
-    return action === current.full ? current : { ...current, secondary: action };
-  }
-  return {
-    full: action,
-    secondary: action === current.secondary ? current.full : current.secondary,
-  };
-}
-
-export function resolveThreadSwipeButtons(
-  defaults: ReturnType<typeof resolveThreadListSwipeActions>,
-  preferences: ThreadSwipePreferences = DEFAULT_THREAD_SWIPES,
-  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime"> & {
-    readonly source?: EnvironmentThreadShell["source"] | undefined;
-  },
-  canOperate: boolean,
-  pinningSupported: boolean,
-) {
-  if (defaults.primary === "unsnooze" || hasDefaultThreadSwipes(preferences)) return defaults;
-  function resolve(id: ThreadSwipePreferences["full"]) {
-    if (id === "settle") return defaults.primary;
-    if (id === "snooze") return defaults.secondary;
-    if (!canOperate) return null;
-    if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;
-    if (id === "mark-unread" && !threadCanMarkUnread(thread)) return null;
-    return id;
-  }
-  // A missing primary leaves the second button tap-only.
-  return {
-    primary: resolve(preferences.full),
-    secondary: resolve(preferences.secondary),
-  } as const;
-}
+export * from "./threadListLayout.ts";

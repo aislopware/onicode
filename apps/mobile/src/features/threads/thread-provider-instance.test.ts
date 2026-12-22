@@ -1,11 +1,4 @@
-import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ServerConfig,
-} from "@onicode/contracts";
+import { EnvironmentId, ThreadId, type ServerConfig } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
@@ -13,15 +6,12 @@ import { computeThreadMoveAvailability, createThreadMovePlanner } from "./thread
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { createThreadListEnvironmentsAtom } from "../../state/thread-list-environments";
 
-import { createThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-
 function makeConfig(
   providers: ReadonlyArray<{
     readonly instanceId: string;
     readonly driver: string;
     readonly displayName?: string;
     readonly accentColor?: string;
-    readonly iconUrl?: string;
   }>,
 ): ServerConfig {
   return {
@@ -30,66 +20,6 @@ function makeConfig(
     settings: {},
   } as unknown as ServerConfig;
 }
-
-function makeThread(environmentId: EnvironmentId, instanceId: string): EnvironmentThreadShell {
-  return {
-    environmentId,
-    id: ThreadId.make("thread-1"),
-    projectId: ProjectId.make("project-1"),
-    title: "Thread",
-    modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model: "gpt-5.4" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    latestRun: null,
-    createdAt: "2026-06-01T00:00:00.000Z",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    runtime: null,
-    latestUserMessageAt: null,
-    hasPendingApprovals: false,
-    hasPendingUserInput: false,
-    hasActionableProposedPlan: false,
-  } as unknown as EnvironmentThreadShell;
-}
-
-describe("createThreadRowProviderInstanceResolver", () => {
-  it("keeps a row's instance when another environment changes, and carries its icon", () => {
-    const environmentA = EnvironmentId.make("environment-a");
-    const environmentB = EnvironmentId.make("environment-b");
-    const thread = makeThread(environmentA, "custom");
-    const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
-      new Map([
-        [
-          environmentA,
-          makeConfig([{ instanceId: "custom", driver: "acp", iconUrl: "https://icon.test/a.png" }]),
-        ],
-        [environmentB, makeConfig([{ instanceId: "codex", driver: "codex" }])],
-      ]),
-    );
-    const connected = Atom.make<ReadonlyArray<EnvironmentId>>([environmentA, environmentB]);
-    const environments = createThreadListEnvironmentsAtom(configs, connected);
-    const registry = AtomRegistry.make();
-    registry.mount(environments);
-    try {
-      const before = createThreadRowProviderInstanceResolver(
-        registry.get(environments).providersByEnvironmentId,
-      )(thread);
-      expect(before?.iconUrl).toBe("https://icon.test/a.png");
-
-      registry.set(connected, [environmentA]);
-      const after = createThreadRowProviderInstanceResolver(
-        registry.get(environments).providersByEnvironmentId,
-      )(thread);
-      expect(after).toBe(before);
-    } finally {
-      registry.dispose();
-    }
-  });
-});
 
 describe("thread list reorder availability", () => {
   it.each(["active", "pinned"] as const)(

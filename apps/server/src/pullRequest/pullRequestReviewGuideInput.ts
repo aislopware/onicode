@@ -4,19 +4,18 @@ import {
   type PullRequestDetail,
 } from "@onicode/contracts";
 import type { ReviewGuideGenerationInput } from "@onicode/provider-core/server/textGeneration";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
-import { HTML_COMMENT } from "@onicode/shared/htmlSyntax";
+import { graphemePrefix } from "@onicode/shared/graphemes";
 
 const SETTLED_REMARK_CHARS = 200;
-const HTML_COMMENT_RE = new RegExp(HTML_COMMENT, "g");
 
 function oneLine(text: string): string {
-  const flat = text.replace(HTML_COMMENT_RE, "").replace(/\s+/g, " ").trim();
-  if (flat.length <= SETTLED_REMARK_CHARS) return flat;
-  const end = splitsSurrogatePair(flat, SETTLED_REMARK_CHARS)
-    ? SETTLED_REMARK_CHARS - 1
-    : SETTLED_REMARK_CHARS;
-  return `${flat.slice(0, end)}…`;
+  const flat = text
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length <= SETTLED_REMARK_CHARS
+    ? flat
+    : `${graphemePrefix(flat, SETTLED_REMARK_CHARS)}…`;
 }
 
 function settledReviewSummary(activity: PullRequestActivity): string {
@@ -27,7 +26,8 @@ function settledReviewSummary(activity: PullRequestActivity): string {
       if (opener === undefined) return [];
       const who = opener.author?.login ?? "ghost";
       const state = thread.isResolved ? "resolved" : "outdated";
-      return [`- ${thread.path ?? "PR overview"} (${state}, ${who}): ${oneLine(opener.body)}`];
+      const location = thread.path ?? "overview";
+      return [`- ${location} (${state}, ${who}): ${oneLine(opener.body)}`];
     })
     .join("\n");
 }

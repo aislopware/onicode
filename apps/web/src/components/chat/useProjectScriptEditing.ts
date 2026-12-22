@@ -18,7 +18,6 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { resolveProjectScripts } from "@onicode/shared/projectScripts";
-import { projectOverridesPatch } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useRef } from "react";
@@ -124,16 +123,21 @@ export function useProjectScriptEditing(input: {
     const settingsResult = await updateProjectScriptSettings({
       environmentId,
       input: {
-        patch: projectOverridesPatch([
-          {
-            projectId: input.projectId,
-            keys: ["defaultProjectScripts"],
-            next: {
-              ...settings.projectSettingsOverrides[input.projectId],
-              defaultProjectScripts: input.nextScripts,
-            },
-          },
-        ]),
+        patch:
+          serverConfig?.environment.capabilities.projectSettingsOverrides === true
+            ? {
+                projectSettingsOverrides: {
+                  [input.projectId]: {
+                    ...settings.projectSettingsOverrides[input.projectId],
+                    defaultProjectScripts: input.nextScripts,
+                  },
+                },
+              }
+            : {
+                projectScriptOverrides: {
+                  [input.projectId]: input.nextScripts,
+                },
+              },
       },
     });
     if (settingsResult._tag === "Success") {

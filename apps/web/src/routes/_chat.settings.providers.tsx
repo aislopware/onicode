@@ -3,25 +3,29 @@ import { EnvironmentId, ProviderInstanceId } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { useState } from "react";
 
 import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";
+import {
+  SettingsLoadingNotice,
+  SettingsPageContainer,
+} from "../components/settings/settingsLayout";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
-import { SyncedProfileStatusBar } from "../components/settings/SyncedProfileStatusBar";
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
 function SettingsProvidersRoute() {
   const target = Route.useSearch();
-  const { environment, connectedEnvironments, scope } = useSettingsScope();
-  const [runtimeEnvId, setRuntimeEnvId] = useState<EnvironmentId | null>(null);
+  const { environment, scope, configPending } = useSettingsScope();
   const gt = useGT();
-  const activeEnvironment =
-    (runtimeEnvId !== null
-      ? connectedEnvironments.find((candidate) => candidate.environmentId === runtimeEnvId)
-      : undefined) ?? environment;
-  if (!activeEnvironment) {
+  if (!environment && configPending) {
+    return (
+      <SettingsPageContainer>
+        <SettingsLoadingNotice />
+      </SettingsPageContainer>
+    );
+  }
+  if (!environment) {
     return (
       <p className="p-8 text-sm text-muted-foreground">
         {scope.kind === "environment"
@@ -32,23 +36,14 @@ function SettingsProvidersRoute() {
   }
   return (
     <ProviderSettingsPanel
-      environmentId={activeEnvironment.environmentId}
+      environmentId={environment.environmentId}
       {...(target.instanceId ? { instanceId: target.instanceId } : {})}
       projectIds={
         scope.kind === "project" || scope.kind === "checkout"
           ? scope.members
-              .filter((member) => member.environmentId === activeEnvironment.environmentId)
+              .filter((member) => member.environmentId === environment.environmentId)
               .map((member) => member.id)
           : []
-      }
-      headerBanner={
-        <SyncedProfileStatusBar
-          selectedEnvironmentId={activeEnvironment.environmentId}
-          onSelectEnvironmentId={setRuntimeEnvId}
-          approvalNamespaces={["provider-exec"]}
-          showCredentialsSynced
-          runtimeSelectorLabel={gt`CLI & auth status:`}
-        />
       }
       scoped
     />

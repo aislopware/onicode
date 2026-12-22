@@ -11,8 +11,6 @@ import { pullRequestAuthorPriority } from "@onicode/client-runtime/thread-pull-r
 import { commandDisplayText } from "@onicode/client-runtime/work-log/command-label";
 import type { EnvironmentId, ThreadId, ThreadPullRequestLink } from "@onicode/contracts";
 import {
-  activeCodeExecOfTurnItem,
-  CODE_EXEC_NATIVE_ID_PREFIX,
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
@@ -40,21 +38,14 @@ import {
   pullRequestStatus,
 } from "../pull-requests/pullRequestStatus";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { CodeExecStopButton } from "./CodeExecStopButton";
 import { useSubagentElapsed } from "./ThreadAgentsSheet";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import { CommandCodeText } from "./thread-work-log";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
-function AgentElapsed({
-  environmentId,
-  subagent,
-}: {
-  environmentId: EnvironmentId;
-  subagent: Parameters<typeof useSubagentElapsed>[1];
-}) {
-  const elapsed = useSubagentElapsed(environmentId, subagent, true);
+function AgentElapsed({ subagent }: { subagent: Parameters<typeof useSubagentElapsed>[0] }) {
+  const elapsed = useSubagentElapsed(subagent, true);
   return elapsed ? (
     <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
   ) : null;
@@ -112,23 +103,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
       const agent = turnItem?.type === "subagent" ? turnItem : undefined;
       const childThreadId = item.childThreadId ?? agent?.childThreadId ?? null;
       const remoteChild = agent?.remoteChild;
-      const execItem = item.taskId.startsWith(CODE_EXEC_NATIVE_ID_PREFIX)
-        ? turnItems.findLast(
-            (candidate) =>
-              candidate.type === "dynamic_tool" && candidate.nativeItemRef?.nativeId === itemKey,
-          )
-        : undefined;
-      const activeExec = execItem === undefined ? undefined : activeCodeExecOfTurnItem(execItem);
-      const stop =
-        execItem === undefined || activeExec === undefined
-          ? null
-          : { threadId: execItem.threadId, execId: activeExec.execId, queued: activeExec.queued };
       const request = requests.find(
         (child) =>
           child.environmentId === (remoteChild?.environmentId ?? target.environmentId) &&
           child.id === (remoteChild?.threadId ?? childThreadId),
       );
-      return { item, pending, turnItem, agent, childThreadId, remoteChild, request, stop };
+      return { item, pending, turnItem, agent, childThreadId, remoteChild, request };
     });
   const agents = rows
     .filter((row) => row.item.kind === "subagent")
@@ -211,9 +191,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                           {status}
                         </Text>
                       ) : null}
-                      {agent?.startedAt ? (
-                        <AgentElapsed environmentId={target.environmentId} subagent={agent} />
-                      ) : null}
+                      {agent?.startedAt ? <AgentElapsed subagent={agent} /> : null}
                     </View>
                     {progress && progress !== title ? (
                       <Text numberOfLines={1} className="text-xs text-foreground-muted">
@@ -227,15 +205,13 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
           ) : null}
           {work.length ? (
             <View className={cn("gap-3 py-3", agents.length > 0 && "border-t border-border")}>
-              {work.map(({ item, pending, turnItem, stop }) => {
+              {work.map(({ item, pending, turnItem }) => {
                 const execution = turnItem?.type === "command_execution" ? turnItem : null;
                 const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
-                const showHeader = !!title || item.needsUserAction || stop !== null;
-                const elapsed = execution?.startedAt ? (
-                  <AgentElapsed environmentId={target.environmentId} subagent={execution} />
-                ) : null;
+                const showHeader = !!title || item.needsUserAction;
+                const elapsed = execution?.startedAt ? <AgentElapsed subagent={execution} /> : null;
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;
                 return (
@@ -255,22 +231,10 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                               Waiting on you · <Var>{actionLabel}</Var>
                             </T>
                           ) : (
-                            (title ?? actionLabel)
+                            title
                           )}
                         </Text>
-                        {stop?.queued ? (
-                          <Text className="shrink-0 text-xs text-foreground-muted">
-                            {gt`Queued`}
-                          </Text>
-                        ) : null}
                         {elapsed}
-                        {stop === null ? null : (
-                          <CodeExecStopButton
-                            environmentId={target.environmentId}
-                            threadId={stop.threadId}
-                            execId={stop.execId}
-                          />
-                        )}
                       </View>
                     ) : null}
                     {command || execution ? (

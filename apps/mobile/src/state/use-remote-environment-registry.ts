@@ -1,15 +1,17 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, VersionMismatchDetails } from "@onicode/contracts";
+import { Discovery } from "@onicode/client-runtime/relay";
+import type { EnvironmentId } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
-import { msg, getMessages, useMessages, type M } from "gt-react-native";
+import { getMessages, useMessages, msg, type Msg, type M } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 
+import { hasCloudPublicConfig } from "../features/cloud/publicConfig";
+
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
-import { openMobileAppUpdate } from "../features/updates/store-update";
 import { environmentPresentations } from "./presentation";
 import { useWorkspaceConnectionState, useWorkspaceEnvironments } from "./workspace";
 import type { SavedRemoteConnection } from "../lib/connection";
@@ -22,10 +24,18 @@ import {
   createSavedEnvironmentLabelsAtom,
 } from "./remote-environment-projections";
 import { serverEnvironment } from "./server";
+import { relayEnvironmentDiscovery } from "./relay";
 import {
   connectPairingUrl as connectPairingUrlCommand,
   connectTailnet as connectTailnetCommand,
 } from "../connection/onboarding";
+import { openAccount as openAccountSheet } from "../features/layout/account-presentation";
+
+const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
+  registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "Onicode Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
+  unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
+  unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "Onicode Account" }} → ${{ connect: "T3 Connect" }}.`,
+};
 
 const connectionPairingUrlAtom = Atom.make("").pipe(
   Atom.keepAlive,
@@ -67,56 +77,16 @@ export async function pairEnvironment(
   return pairingFailure(Cause.squash(result.cause), m);
 }
 
-/** Forgets a saved environment without asking. Removing an id that is not saved fails silently. */
-export async function forgetEnvironment(environmentId: EnvironmentId): Promise<void> {
-  await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
-    reportFailure: false,
-  });
-}
-
 function failureReason(error: unknown): unknown {
   return error !== null && typeof error === "object" && "reason" in error
     ? error.reason
     : undefined;
 }
 
-function failureVersionMismatch(error: unknown): VersionMismatchDetails | undefined {
-  return error !== null &&
-    typeof error === "object" &&
-    "versionMismatch" in error &&
-    error.versionMismatch !== undefined &&
-    error.versionMismatch !== null &&
-    typeof error.versionMismatch === "object"
-    ? (error.versionMismatch as VersionMismatchDetails)
-    : undefined;
-}
-
 function pairingFailure(error: unknown, m: M): PairingOutcome {
   const message = errorDisplayMessage(error, m) ?? m(msg("Failed to pair with the environment."));
   if (failureReason(error) === "unsupported") {
-    const mismatch = failureVersionMismatch(error);
-    const title =
-      mismatch?.outdatedSide === "server"
-        ? m(msg("Server update required"))
-        : mismatch?.outdatedSide === "client"
-          ? m(msg("App update required"))
-          : m(msg("Version mismatch"));
-    if (
-      mismatch !== undefined &&
-      (mismatch.outdatedSide === "client" || mismatch.outdatedSide === "both")
-    ) {
-      Dialog.alert(title, message, [
-        { text: m(msg("Later")), style: "cancel" },
-        {
-          text: m(msg("Update app")),
-          onPress: () => {
-            void openMobileAppUpdate(mismatch.minClientVersion ?? mismatch.serverVersion);
-          },
-        },
-      ]);
-    } else {
-      Dialog.alert(title, message);
-    }
+    Dialog.alert(m(msg("Client not supported")), message);
     return { ok: false, error: null };
   }
   return { ok: false, error: message };
@@ -266,6 +236,27 @@ export function useRemoteConnections() {
         void controller.removeEnvironment(environmentId);
       },
     } as const;
+    if (environment.isRelayManaged) {
+      const registration = Discovery.relayEnvironmentRegistration(
+        appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom),
+        environmentId,
+      );
+      const openAccount = {
+        text: m(msg`Open ${{ account: "Onicode Account" }}`),
+        onPress: openAccountSheet,
+      };
+      const cancel = { text: m(msg("Cancel")), style: "cancel" } as const;
+      Dialog.alert(
+        m(msg("Remove from this device?")),
+        `${m(
+          msg`Forget ${{ name: environment.environmentLabel }} and its cached threads on this device.`,
+        )}\n\n${m(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
+        registration === "unregistered" || !hasCloudPublicConfig()
+          ? [cancel, remove]
+          : [cancel, openAccount, remove],
+      );
+      return;
+    }
     Dialog.alert(
       m(msg("Remove from this device?")),
       m(

@@ -7,11 +7,9 @@ import {
   isWorkspaceImagePreviewPath,
 } from "@onicode/shared/filePreview";
 
-import { Platform } from "react-native";
-
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
-import { needsWorkspaceFileContents } from "./filePath";
+import { isVideoPreviewFile } from "./filePath";
 import { prepareSourceFileDocument } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 import type { HighlightScheme } from "../../lib/highlights";
@@ -37,12 +35,7 @@ export function preloadWorkspaceFileContents(input: {
     !readEnvironmentScope(input.environmentId, AuthFilesystemReadScope) ||
     isWorkspaceBrowserPreviewPath(input.relativePath) ||
     isWorkspaceImagePreviewPath(input.relativePath) ||
-    !needsWorkspaceFileContents({
-      relativePath: input.relativePath,
-      metadataKind: "file",
-      activeMode: "source",
-      platform: Platform.OS,
-    })
+    isVideoPreviewFile(input.relativePath)
   ) {
     return;
   }

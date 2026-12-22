@@ -34,13 +34,3 @@ export const setConnectionCatalog = DesktopIpc.makeIpcMethod({
       : yield* SshOnboardingClaims.save(renderer, input.sshTunnelClaim, store.set(input.catalog));
   }),
 });
-
-export const takeConnectionCatalogReset = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.TAKE_CONNECTION_CATALOG_RESET_CHANNEL,
-  payload: Schema.Void,
-  result: Schema.NullOr(Schema.String),
-  handler: Effect.fn("desktop.ipc.connectionCatalog.takeReset")(function* () {
-    const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-    return Option.getOrNull(yield* store.takeResetBackupPath);
-  }),
-});

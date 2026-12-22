@@ -6,11 +6,13 @@ import {
 import type { EnvironmentId, WorkflowRunReference, WorkflowRunSubject } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "~/icons";
+import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
 
+import { isElectron } from "~/env";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
+import { textDirection } from "../../textDirection";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
@@ -82,7 +84,11 @@ export function WorkflowReferenceChip({
     >
       <WorkflowReferenceMark reference={reference} />
       <span className="shrink-0 text-muted-foreground">{label}</span>
-      {small || title === "" ? null : <span className="min-w-0 truncate">{title}</span>}
+      {small || title === "" ? null : (
+        <span dir={textDirection(title)} className="min-w-0 truncate">
+          {title}
+        </span>
+      )}
     </button>
   );
 }
@@ -92,6 +98,8 @@ const shortcutContext = () => ({
   terminalOpen: false,
   previewFocus: false,
   previewOpen: false,
+  isWeb: !isElectron,
+  isDesktop: isElectron,
 });
 
 /** Opens the reference on its own page, where it has the whole window. Null for a kind with none. */
@@ -157,7 +165,13 @@ export function WorkflowReferencePanel({
 }) {
   const issue = workflowReferenceIssue(reference);
   if (issue !== null) {
-    return <IssueDetailPanel environmentId={environmentId} reference={issue} />;
+    return (
+      <IssueDetailPanel
+        environmentId={environmentId}
+        reference={issue}
+        url={reference.url ?? undefined}
+      />
+    );
   }
   const pullRequest = workflowReferencePullRequest(reference);
   if (pullRequest !== null) {

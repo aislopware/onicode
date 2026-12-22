@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import { localSynthesisLanguage, localSynthesisRuntime } from "./LocalSpeechSynthesis.ts";
@@ -212,7 +213,12 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>(async (url) =>
       String(url).includes("/v2/voices")
-        ? Response.json({ voices: [{ voice_id: "voice-123", name: "Rachel" }] })
+        ? Response.json({
+            // A page of 100 library voices passes 1 MiB, mostly in fields the catalog ignores.
+            voices: [
+              { voice_id: "voice-123", name: "Rachel", description: "x".repeat(1.5 * 1024 * 1024) },
+            ],
+          })
         : String(url).endsWith("/v1/models")
           ? Response.json([
               {
@@ -290,6 +296,7 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
@@ -340,6 +347,7 @@ it.effect("places ElevenLabs word timings of later pieces after the earlier piec
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
           Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
@@ -629,6 +637,7 @@ it.effect.each(["xai", "openrouter"] as const)(
       yield* program.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
+            Layer.provide(SecretResolverLayer.layer),
             Layer.provide(NodeCrypto.layerSecureRandom),
             Layer.provide(NodeServices.layer),
             Layer.provideMerge(settingsLayer),

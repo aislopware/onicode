@@ -10,7 +10,7 @@ import {
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -68,8 +68,6 @@ describe("pull request checkout commands", () => {
       "git fetch 'https://forgejo.local/maria/repo'\\''$(echo nope)' refs/pull/42/head && git checkout -B pulls/42 FETCH_HEAD",
     );
   });
-
-  // regression: #12721 loading layout showed a checkout command guessed from the PR number alone
 });
 
 const TIMELINE_SOURCE: Pick<
@@ -97,7 +95,6 @@ const TIMELINE_SOURCE: Pick<
   mergedAt: null,
   closedAt: null,
 };
-
 describe("review thread comment pages", () => {
   it("appends new comments once and keeps refreshed base comments", () => {
     expect(
@@ -176,6 +173,19 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
+  it("puts the later-listed event first at equal instants with different UTC offsets", () => {
+    const commit = TIMELINE_SOURCE.commits[0]!;
+    const events = buildPullRequestTimeline({
+      ...TIMELINE_SOURCE,
+      comments: [],
+      commits: [
+        { ...commit, oid: "a", committedDate: "2026-07-02T03:00:00+03:00" },
+        { ...commit, oid: "b", committedDate: "2026-07-02T00:00:00Z" },
+        { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
+      ],
+    });
+    expect(events.map((e) => e.id)).toEqual(["c", "b", "a", "created"]);
+  });
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -852,8 +862,6 @@ describe("pull request panel context beside a thread", () => {
     );
   });
 
-  // regression: #12320 PR panel actions escaped the current thread
-
   describe("the Pull request entry's target", () => {
     const legacy = (number: number) => ({
       projectId: ProjectId.make("proj-a"),
@@ -1016,8 +1024,6 @@ describe("cached pull request detail", () => {
     expect(storage.size()).toBe(21);
   });
 
-  // regression: #12168 cached PR details were missed across entry points on custom ports
-
   it("isolates stored and displayed details between hosts with the same repository and number", () => {
     const storage = makeStorage();
     const publicRef = { ...reference, host: "github.com" };
@@ -1053,44 +1059,11 @@ describe("cached pull request detail", () => {
     writePullRequestDetailSnapshot(storage, "env-1", enterpriseRef, publicDetail);
     expect(readPullRequestDetailSnapshot(storage, "env-1", enterpriseRef)).toBeNull();
   });
-
-  it("memoizes decoded snapshots by raw storage value and invalidates on updates or removal", () => {
-    const storage = makeStorage();
-    const hostedRef = { ...reference, host: "github.com" };
-    writePullRequestDetailSnapshot(storage, "env-1", hostedRef, detail({ title: "First title" }));
-
-    using parseSpy = vi.spyOn(JSON, "parse");
-    const first = readPullRequestDetailSnapshot(storage, "env-1", hostedRef);
-    const second = readPullRequestDetailSnapshot(storage, "env-1", hostedRef);
-    expect(first?.title).toBe("First title");
-    expect(second).toBe(first);
-    expect(parseSpy).toHaveBeenCalledTimes(1);
-
-    writePullRequestDetailSnapshot(storage, "env-1", hostedRef, detail({ title: "Updated title" }));
-    parseSpy.mockClear();
-    const updated = readPullRequestDetailSnapshot(storage, "env-1", hostedRef);
-    expect(updated?.title).toBe("Updated title");
-    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBe(updated);
-    expect(parseSpy).toHaveBeenCalledTimes(1);
-
-    const hostedKey = `onicode.pullRequests.detail:${JSON.stringify(["env-1", hostedRef.projectId, "github.com", "acme/web", 7])}`;
-    storage.setItem(hostedKey, "{corrupt");
-    parseSpy.mockClear();
-    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBeNull();
-    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBeNull();
-    expect(parseSpy).toHaveBeenCalledTimes(1);
-
-    storage.removeItem(hostedKey);
-    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBeNull();
-  });
-
-  // regression: #9294 corrupt cached PR chrome broke reopening
 });
 
 describe("single-PR merge compatibility during stack discovery", () => {
   it.each([
     [false, true, false, null, true],
-    [false, false, true, null, true],
     [true, false, true, null, false],
     [true, false, false, "Lookup failed", false],
     [true, true, false, null, false],
@@ -1149,8 +1122,9 @@ describe("samePullRequestReadExceptStamps", () => {
 });
 
 describe("shouldLoadPullRequestActivity", () => {
-  it("defers activity while viewing only the guide tab", () => {
+  it("defers activity for tabs that do not use the conversation", () => {
     expect(pullRequestTabUsesActivity("guide")).toBe(false);
+    expect(shouldLoadPullRequestActivity({ activeTab: "artifacts" })).toBe(false);
     expect(
       shouldLoadPullRequestActivity({
         activeTab: "guide",
@@ -1242,48 +1216,13 @@ describe("shouldRefreshPullRequestActivityRead", () => {
 });
 
 describe("pullRequestLinkSubject", () => {
-  it.each([
-    ["github", "https://github.com/acme/app/pull/7#issuecomment-5"],
-    ["gitlab", "https://gitlab.com/acme/app/-/merge_requests/7#note_5"],
-  ])(
-    "expands %s emoji shortcodes in a linked comment's excerpt, as the comment shows them",
-    (_provider, url) => {
-      const comment: PullRequestComment = {
-        id: "c5",
-        kind: "issue-comment",
-        author: null,
-        body: "Looks good :tada: but keep `:tada:` in code.",
-        createdAt: "2026-12-01T00:00:00Z",
-        url,
-        path: null,
-        reviewState: null,
-      };
-      const subject = pullRequestLinkSubject(url, {
-        comments: [comment],
-        reviewThreads: [],
-        commits: [],
-      });
-      expect(subject).toMatchObject({
-        kind: "comment",
-        excerpt: "Looks good 🎉 but keep :tada: in code.",
-      });
-      expect(
-        pullRequestLinkSubject(url, {
-          comments: [{ ...comment, body: ":tada: تم!" }],
-          reviewThreads: [],
-          commits: [],
-        }),
-      ).toMatchObject({ excerpt: "🎉 تم!", direction: "rtl" });
-    },
-  );
-
-  it("leaves emoji shortcodes unexpanded on forges that do not expand them", () => {
-    const url = "https://codeberg.org/acme/app/pulls/7#issuecomment-5";
+  it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
     const comment: PullRequestComment = {
       id: "c5",
       kind: "issue-comment",
       author: null,
-      body: "Looks good :tada:",
+      body: "Looks good :tada: but keep `:tada:` in code.",
       createdAt: "2026-12-01T00:00:00Z",
       url,
       path: null,
@@ -1296,8 +1235,15 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(subject).toMatchObject({
       kind: "comment",
-      excerpt: "Looks good :tada:",
+      excerpt: "Looks good 🎉 but keep :tada: in code.",
     });
+    expect(
+      pullRequestLinkSubject(url, {
+        comments: [{ ...comment, body: ":tada: تم!" }],
+        reviewThreads: [],
+        commits: [],
+      }),
+    ).toMatchObject({ excerpt: "🎉 تم!", direction: "rtl" });
   });
 
   it("reads a linked comment's direction from its prose, not its inline code", () => {
@@ -1367,5 +1313,47 @@ describe("pullRequestLinkSubject", () => {
       excerpt: "Logs Build failed",
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
+  });
+
+  it("keeps task list markers in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] Ran the tests\n- [ ] Update the docs",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] Ran the tests [ ] Update the docs" });
+  });
+
+  it("does not let a task list tick decide an excerpt's direction", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-6";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c6",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] مراجعة",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
   });
 });

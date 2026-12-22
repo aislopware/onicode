@@ -1,91 +1,55 @@
-import { EnvironmentId, ProfileId } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@onicode/contracts";
 
-import {
-  environmentProfileIdOf,
-  filterLegacySharedSettingsTargets,
-  shareSameSyncProfile,
-} from "./sharedSettings.ts";
+import type { ProjectGroup } from "./projectGrouping.ts";
+import { isSettingsConfigPending, isSettingsScopeConfigPending } from "./sharedSettings.ts";
 
-describe("filterLegacySharedSettingsTargets", () => {
-  const envA = EnvironmentId.make("env-a");
-  const envB = EnvironmentId.make("env-b");
-  const envC = EnvironmentId.make("env-c");
-  const envD = EnvironmentId.make("env-d");
-  const envOffline = EnvironmentId.make("env-offline");
-  const profileOne = ProfileId.make("profile-1");
-  const profileTwo = ProfileId.make("profile-2");
+const ready = { connection: { phase: "connected" as const }, serverConfig: {} };
+const awaitingConfig = { connection: { phase: "connected" as const }, serverConfig: null };
+const connecting = { connection: { phase: "connecting" as const }, serverConfig: null };
+const offline = { connection: { phase: "offline" as const }, serverConfig: null };
 
-  const makeEnv = (
-    environmentId: EnvironmentId,
-    options: {
-      readonly phase?: "connected" | "offline";
-      readonly profileId?: ProfileId | null;
-      readonly connectedConfig?: boolean;
-    } = {},
-  ) => ({
-    environmentId,
-    connection: { phase: options.phase ?? ("connected" as const) },
-    serverConfig:
-      options.connectedConfig === false
-        ? null
-        : options.profileId !== undefined
-          ? { profileId: options.profileId }
-          : {},
+describe("isSettingsConfigPending", () => {
+  it("waits while an environment is connecting or its config is arriving, unless one is ready", () => {
+    expect(isSettingsConfigPending([offline, connecting])).toBe(true);
+    expect(isSettingsConfigPending([awaitingConfig])).toBe(true);
+    expect(isSettingsConfigPending([connecting, ready])).toBe(false);
+    expect(isSettingsConfigPending([offline])).toBe(false);
   });
+});
 
-  it("skips legacy fan-out to other environments in the same profile while keeping source, other profiles, and unjoined environments", () => {
-    const source = makeEnv(envA, { profileId: profileOne });
-    const sameProfilePeer = makeEnv(envB, { profileId: profileOne });
-    const otherProfilePeer = makeEnv(envC, { profileId: profileTwo });
-    const unjoinedPeer = makeEnv(envD, { profileId: null });
-    const offlinePeer = makeEnv(envOffline, {
-      phase: "offline",
-      profileId: null,
-      connectedConfig: false,
-    });
+describe("isSettingsScopeConfigPending", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const environments = [
+    [local, connecting],
+    [remote, ready],
+  ] as const;
+  const projectGroups = [
+    { key: "app", members: [{ project: { environmentId: local } }] },
+  ] as unknown as ProjectGroup[];
 
-    const targets = filterLegacySharedSettingsTargets(
-      [source, sameProfilePeer, otherProfilePeer, unjoinedPeer, offlinePeer],
-      source,
-    );
-
-    expect(targets.map((env) => env.environmentId)).toEqual([envA, envC, envD]);
-    expect(shareSameSyncProfile(source, sameProfilePeer)).toBe(true);
-    expect(shareSameSyncProfile(source, otherProfilePeer)).toBe(false);
-    expect(shareSameSyncProfile(source, unjoinedPeer)).toBe(false);
-  });
-
-  it("keeps legacy fan-out between unjoined environments", () => {
-    const unjoinedA = makeEnv(envA);
-    const unjoinedB = makeEnv(envB, { profileId: null });
-    const joinedC = makeEnv(envC, { profileId: profileOne });
-
-    const targets = filterLegacySharedSettingsTargets([unjoinedA, unjoinedB, joinedC], unjoinedA);
-
-    expect(targets.map((env) => env.environmentId)).toEqual([envA, envB, envC]);
-    expect(shareSameSyncProfile(unjoinedA, unjoinedB)).toBe(false);
-  });
-
-  it("prefers live profileIdByEnvironment over stale serverConfig.profileId", () => {
-    const source = makeEnv(envA);
-    const peerJoinedMidSession = makeEnv(envB);
-    const peerLeftMidSession = makeEnv(envC, { profileId: profileOne });
-    const profileMap = new Map<EnvironmentId, ProfileId | null>([
-      [envA, profileOne],
-      [envB, profileOne],
-      [envC, null],
-    ]);
-
-    expect(environmentProfileIdOf(peerJoinedMidSession, profileMap)).toBe(profileOne);
-    expect(environmentProfileIdOf(peerLeftMidSession, profileMap)).toBeNull();
-
-    const targets = filterLegacySharedSettingsTargets(
-      [source, peerJoinedMidSession, peerLeftMidSession],
-      source,
-      profileMap,
-    );
-
-    expect(targets.map((env) => env.environmentId)).toEqual([envA, envC]);
+  it("a selected project waits for its own environments even when another is ready", () => {
+    expect(
+      isSettingsScopeConfigPending(environments, {
+        selectedIds: null,
+        selectedProjectKey: null,
+        projectGroups,
+      }),
+    ).toBe(false);
+    expect(
+      isSettingsScopeConfigPending(environments, {
+        selectedIds: null,
+        selectedProjectKey: "app",
+        projectGroups,
+      }),
+    ).toBe(true);
+    expect(
+      isSettingsScopeConfigPending(environments, {
+        selectedIds: new Set([remote]),
+        selectedProjectKey: "app",
+        projectGroups,
+      }),
+    ).toBe(false);
   });
 });

@@ -17,6 +17,8 @@ import * as DateTime from "effect/DateTime";
 
 import {
   cancelledTurnItemWork,
+  delegatedDeliveryFailedBeforePrompt,
+  delegatedDeliveryStartRetry,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
@@ -24,7 +26,6 @@ import {
   previousTurnInterruptedOnFailure,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
-  stoppedNoteToldAt,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
 
@@ -107,8 +108,6 @@ it("lists each native child once across unfinished restarts, including pre-upgra
   const { work } = restartContinuationNote(runs.at(-1)!, runs, [], []);
   assert.deepEqual(work, [...runs[0]!.restartCancelledBackgroundWork!, shell]);
 });
-
-// regression: #19750 wake threads whose subagents' background work a restart cut
 
 it("counts a prompted mid-turn or chained continuation as delivering the note", () => {
   const cut = run(1, claudeThread, { status: "cancelled", restartCancelledBackgroundWork: lost });
@@ -227,24 +226,6 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
-  // A turn requested as the task ended may not have seen it; turn starts read from that time.
-  const sameTime = [spawning, run(3, claudeThread, { requestedAt: at(1) })];
-  assert.deepEqual(pending(sameTime), [stopped]);
-  const toldAt = (
-    runs: ReadonlyArray<OrchestrationV2Run>,
-    compactionMessageIds = new Set<string>(),
-  ) =>
-    stoppedNoteToldAt({
-      providerThreadId: claudeThread,
-      runs,
-      providerTurns: runs.map(turnFor),
-      attempts: runs.map((source) => ({ id: source.activeAttemptId!, runId: source.id })),
-      compactionMessageIds,
-    });
-  const told = run(3, claudeThread, { requestedAt: at(2) });
-  assert.deepEqual(toldAt([spawning, racing, told]), at(2));
-  // A compaction turn carries no note.
-  assert.deepEqual(toldAt([spawning, racing, told], new Set([told.userMessageId])), at(0));
   // Rolling back the turn that delivered the note must not suppress re-delivery.
   assert.deepEqual(
     pending([spawning, run(3, claudeThread, { requestedAt: at(2), status: "rolled_back" })]),
@@ -372,121 +353,155 @@ it("tells the next turn only after a failed run whose turn Onicode interrupted",
   );
   const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
   assert.isFalse(told([failed, started(2), later], "interrupted"));
+});
 
-  // A /compact turn defers the correction instead of swallowing it for the next ordinary prompt.
-  const compact = started(2);
-  const compactIds = new Set<string>([compact.userMessageId]);
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: compact,
-      runs: [failed, compact],
-      providerTurns: [turn(failed, "interrupted")],
-      compactionMessageIds: () => compactIds,
-    }),
-  );
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, compact, later],
-      providerTurns: [turn(failed, "interrupted")],
-      compactionMessageIds: () => compactIds,
-    }),
-  );
-  const afterDelivered = run(4, claudeThread, {
-    status: "starting",
-    startedAt: at(4),
-    completedAt: null,
+it("computes per-task bounded backoff for delegated completion wakes that fail before prompt delivery", () => {
+  const parent = run(1, codexThread);
+  const taskA = NodeId.make("node:delegated-task:a");
+  const taskB = NodeId.make("node:delegated-task:b");
+  const taskC = NodeId.make("node:delegated-task:c");
+  const deliveryRun = (ordinal: number, status: "failed" | "interrupted" = "failed") =>
+    run(ordinal, codexThread, {
+      status,
+      rootNodeId: null,
+      startedAt: DateTime.makeUnsafe(ordinal * 1_000),
+      completedAt: DateTime.makeUnsafe(ordinal * 1_000),
+    });
+  const deliveryMessage = (
+    ordinal: number,
+    generation: number,
+    taskIds: ReadonlyArray<NodeId>,
+  ) => ({
+    id: MessageId.make(`message:${ordinal}`),
+    delegatedCompletion: { parentRunId: parent.id, generation, taskIds },
   });
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: afterDelivered,
-      runs: [failed, compact, started(3), afterDelivered],
-      providerTurns: [turn(failed, "interrupted")],
-      compactionMessageIds: () => compactIds,
-    }),
-  );
+  const errorItem = (
+    runId: RunId,
+    failureClass: "provider_error" | "usage_limit" | "permission_error" | "validation_error",
+  ) =>
+    ({
+      id: TurnItemId.make(`item:err:${runId}`),
+      runId,
+      nodeId: null,
+      ordinal: 1,
+      status: "failed",
+      updatedAt: DateTime.makeUnsafe(1_000),
+      type: "error",
+      failure: { class: failureClass, message: failureClass },
+    }) as unknown as OrchestrationV2TurnItem;
 
-  // Undelivered failed attempts (no provider turn or promptDropped) do not swallow the note.
-  const failedBeforeDelivery = started(2, { status: "failed" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, failedBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted")],
-    }),
-  );
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, failedBeforeDelivery, later],
-      providerTurns: [
-        turn(failed, "interrupted"),
-        { ...turn(failedBeforeDelivery, "failed"), promptDropped: true as const },
-      ],
-    }),
-  );
-  // A failed attempt whose prompt the provider accepted IS a delivery boundary.
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, failedBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted"), turn(failedBeforeDelivery, "failed")],
-    }),
-  );
-  // A cancelled or interrupted run with no delivered turn is skipped; a dropped interrupted failure needs no note.
-  const cancelledBeforeDelivery = started(2, { status: "cancelled" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, cancelledBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted")],
-    }),
-  );
-  const interruptedBeforeDelivery = started(2, { status: "interrupted" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, interruptedBeforeDelivery, later],
-      providerTurns: [turn(failed, "interrupted")],
-    }),
-  );
-  // An earlier attempt delivered on another provider thread does not count as delivery on this one.
-  const switchedAttempt = RunAttemptId.make("attempt:2-codex");
-  const switchedRun = started(2, { status: "failed" });
-  assert.isTrue(
-    previousTurnInterruptedOnFailure({
-      run: later,
-      runs: [failed, switchedRun, later],
-      providerTurns: [
-        turn(failed, "interrupted"),
-        { runAttemptId: switchedAttempt, ordinal: 1, status: "completed" },
-      ],
-      attempts: [
-        { id: switchedAttempt, runId: switchedRun.id, providerThreadId: codexThread },
-        { id: switchedRun.activeAttemptId!, runId: switchedRun.id, providerThreadId: claudeThread },
-      ],
-    }),
-  );
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: next,
-      runs: [failed, next],
-      providerTurns: [{ ...turn(failed, "interrupted"), promptDropped: true as const }],
-    }),
-  );
+  const attempt1 = deliveryRun(2);
+  const attempt2 = deliveryRun(3);
+  const attempt3 = deliveryRun(4);
+  const messages = [
+    deliveryMessage(2, 1, [taskA]),
+    deliveryMessage(3, 2, [taskA]),
+    deliveryMessage(4, 3, [taskA]),
+  ];
 
-  // Normal turns without an earlier failed run skip the lazy compactionMessageIds lookup.
-  let compactionReads = 0;
-  assert.isFalse(
-    previousTurnInterruptedOnFailure({
-      run: next,
-      runs: [started(1), next],
+  // Prompt never accepted -> 5s, 30s, then stop.
+  assert.isTrue(delegatedDeliveryFailedBeforePrompt(attempt1, []));
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
+      runs: [parent, attempt1],
+      messages,
       providerTurns: [],
-      compactionMessageIds: () => {
-        compactionReads++;
-        return new Set();
-      },
+      turnItems: [errorItem(attempt1.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskA]), delayMs: 5_000 },
+  );
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(attempt2, parent.id, [taskA], {
+      runs: [parent, attempt1, attempt2],
+      messages,
+      providerTurns: [{ runAttemptId: attempt2.activeAttemptId, promptDropped: true }],
+      turnItems: [errorItem(attempt2.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskA]), delayMs: 30_000 },
+  );
+  assert.isUndefined(
+    delegatedDeliveryStartRetry(attempt3, parent.id, [taskA], {
+      runs: [parent, attempt1, attempt2, attempt3],
+      messages,
+      providerTurns: [],
+      turnItems: [errorItem(attempt3.id, "provider_error")],
     }),
   );
-  assert.strictEqual(compactionReads, 0);
+
+  // Interrupted turns only retry when the provider explicitly reported promptDropped.
+  const interruptedRun = deliveryRun(2, "interrupted");
+  assert.isFalse(delegatedDeliveryFailedBeforePrompt(interruptedRun, []));
+  assert.isFalse(
+    delegatedDeliveryFailedBeforePrompt(interruptedRun, [
+      { runAttemptId: interruptedRun.activeAttemptId },
+    ]),
+  );
+  assert.isTrue(
+    delegatedDeliveryFailedBeforePrompt(interruptedRun, [
+      { runAttemptId: interruptedRun.activeAttemptId, promptDropped: true },
+    ]),
+  );
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(interruptedRun, parent.id, [taskA], {
+      runs: [parent, interruptedRun],
+      messages,
+      providerTurns: [{ runAttemptId: interruptedRun.activeAttemptId, promptDropped: true }],
+      turnItems: [],
+    }),
+    { retryTaskIds: new Set([taskA]), delayMs: 5_000 },
+  );
+
+  // Delivered provider turn must not retry.
+  assert.isFalse(
+    delegatedDeliveryFailedBeforePrompt(attempt1, [{ runAttemptId: attempt1.activeAttemptId }]),
+  );
+  assert.isUndefined(
+    delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
+      runs: [parent, attempt1],
+      messages,
+      providerTurns: [{ runAttemptId: attempt1.activeAttemptId }],
+      turnItems: [],
+    }),
+  );
+
+  // Non-retryable failure classes must not retry.
+  for (const failureClass of ["usage_limit", "permission_error", "validation_error"] as const) {
+    assert.isUndefined(
+      delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
+        runs: [parent, attempt1],
+        messages,
+        providerTurns: [],
+        turnItems: [errorItem(attempt1.id, failureClass)],
+      }),
+    );
+  }
+
+  // A sibling joining an exhausted task's batch keeps its own retry budget while the exhausted task stops.
+  const sharedBatchAttempt = deliveryRun(4);
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(sharedBatchAttempt, parent.id, [taskA, taskB], {
+      runs: [parent, attempt1, attempt2, sharedBatchAttempt],
+      messages: [
+        deliveryMessage(2, 1, [taskA]),
+        deliveryMessage(3, 2, [taskA]),
+        deliveryMessage(4, 3, [taskA, taskB]),
+      ],
+      providerTurns: [],
+      turnItems: [errorItem(sharedBatchAttempt.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskB]), delayMs: 5_000 },
+  );
+
+  // A batch mixing 1-failure and 2-failure tasks keeps both and uses the longer backoff.
+  const mixedAttempt1 = deliveryRun(5);
+  const mixedAttempt2 = deliveryRun(6);
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(mixedAttempt2, parent.id, [taskB, taskC], {
+      runs: [parent, mixedAttempt1, mixedAttempt2],
+      messages: [deliveryMessage(5, 4, [taskC]), deliveryMessage(6, 5, [taskB, taskC])],
+      providerTurns: [],
+      turnItems: [errorItem(mixedAttempt2.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
+  );
 });

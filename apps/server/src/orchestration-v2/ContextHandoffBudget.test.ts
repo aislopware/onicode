@@ -1,7 +1,9 @@
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
   ContextHandoffId,
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -172,6 +174,98 @@ describe("handoff budget", () => {
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
   });
 
+  it("keeps dynamic tool calls such as Read and MCP calls in the handoff history", () => {
+    const read = historicalMessage({
+      id: TurnItemId.make("item:read"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed",
+      title: "Read",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "dynamic_tool",
+      toolName: "Read",
+      input: { file_path: "src/a.ts" },
+      output: "export const a = 1;",
+    });
+    assert.isNotNull(read);
+    assert.equal(read?.itemId, "item:read");
+    assert.include(read!.text, "Read");
+
+    const selected = selectHistory({
+      messages: [messages[0]!, read!, messages[1]!],
+      coverage: "thread:handoff runs 1-2",
+      budget: 300,
+    });
+    assert.equal(
+      selected.messages.length + selected.omittedItems,
+      3,
+      "a dynamic tool call is either replayed or listed as omitted",
+    );
+  });
+
+  it("keeps Claude WebFetch calls, stored as web searches, in the handoff history", () => {
+    const fetch = historicalMessage({
+      id: TurnItemId.make("item:fetch"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed",
+      title: "WebFetch",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "web_search",
+      results: [{ url: "https://example.com/docs", snippet: "page body ".repeat(800) }],
+    });
+    assert.equal(fetch?.itemId, "item:fetch");
+    assert.equal(fetch?.text, "Web search: https://example.com/docs (results not included)");
+
+    const selected = selectHistory({
+      messages: [messages[0]!, fetch!, messages[1]!],
+      coverage: "thread:handoff runs 1-2",
+      budget: 300,
+    });
+    assert.include(
+      [...selected.messages.map((entry) => entry.itemId), ...selected.omittedItemIds],
+      TurnItemId.make("item:fetch"),
+    );
+  });
+
+  it("keeps the newest command result ahead of a later tool call reference", () => {
+    const at = (id: string, kind: OrchestrationV2HistoricalMessage["kind"], text: string) => ({
+      ...message(id, "assistant", text),
+      kind,
+    });
+    const selected = selectHistory({
+      messages: [
+        message("item:u1", "user", "Run the tests."),
+        message("item:a0", "assistant", "a".repeat(3_200)),
+        at("item:c1", "command_execution", `Command: vp test\nExit code: 0\n${"ok\n".repeat(330)}`),
+        at("item:d1", "dynamic_tool", "Tool call: Read (arguments and result not included)"),
+        message("item:a1", "assistant", "Tests pass."),
+      ],
+      coverage: "thread:handoff runs 1-2",
+      budget: 5_000,
+    });
+    assert.include(
+      selected.messages.map((entry) => entry.itemId),
+      TurnItemId.make("item:c1"),
+    );
+  });
+
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {
     const candidates = [
       messages[0]!,
@@ -187,28 +281,6 @@ describe("handoff budget", () => {
     assert.deepEqual(selected.messages, messages);
     assert.equal(selected.omittedItems, 2);
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
-  });
-
-  // regression: #54975 crowded portable handoffs preserve the latest file_change even after later tools.
-  it("keeps the latest file_change in a crowded portable handoff", () => {
-    const fileChange: OrchestrationV2HistoricalMessage = {
-      ...message("item:edit", "assistant", "File change: src/important.ts"),
-      kind: "file_change",
-    };
-    const fillerTools = Array.from({ length: 12 }, (_, idx): OrchestrationV2HistoricalMessage => ({
-      ...message(`item:cmd:${idx}`, "assistant", `Command ${idx}: ${"x".repeat(450)}`),
-      kind: "command_execution",
-    }));
-    const selected = selectHistory({
-      messages: [messages[0]!, fileChange, ...fillerTools, messages[1]!],
-      coverage: "thread:handoff runs 1-2",
-      budget: 3_500,
-    });
-    assert.include(
-      selected.messages.map((entry) => entry.itemId),
-      fileChange.itemId,
-    );
-    assert.isBelow(selected.messages.length, fillerTools.length + 3);
   });
 
   describe("verbose command output at the default budget", () => {
@@ -276,6 +348,44 @@ describe("handoff budget", () => {
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
     });
 
+    it("reserves the latest user slot for an instruction before a bare /compact", () => {
+      const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
+      const compact = user(203, "/compact");
+      const candidates = [
+        user(1, "Review the export"),
+        instruction,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+        compact,
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, instruction);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("classifies /compact before history drops its attachments", () => {
+      const compact = (attachments: ReadonlyArray<ChatAttachment>) =>
+        historicalMessage({
+          ...item("u203", 203),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("m203"),
+          inputIntent: "turn_start",
+          text: "/compact",
+          attachments,
+        })!;
+      const image: ChatAttachment = {
+        type: "image",
+        id: "image-1",
+        name: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+      };
+      assert.isTrue(compact([]).compactionCommand);
+      assert.isFalse(compact([image]).compactionCommand);
+    });
+
     it("keeps the last file change when a later command and conversation fill the budget", () => {
       const paths = Array.from({ length: 24 }, (_, i) => `src/file${i}.ts`);
       const edit: OrchestrationV2HistoricalMessage = {
@@ -286,7 +396,7 @@ describe("handoff budget", () => {
       const candidates = [
         user(1, "Fix the export"),
         edit,
-        ...Array.from({ length: 700 }, (_, i) => assistant(i + 3, "x".repeat(250))),
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(200))),
         check,
         assistant(204, "Done"),
       ];
@@ -389,7 +499,7 @@ describe("handoff budget", () => {
             contextUsage: { usedTokens: 0, maxTokens: 1_000_000 },
           },
         }),
-        256_000,
+        64_000,
       );
     }
     assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 8_000);
@@ -504,49 +614,101 @@ describe("handoff budget", () => {
 });
 
 describe("handoff delivery", () => {
-  it.effect.each([
-    { native: true, label: "injected" },
-    { native: false, label: "inline" },
-  ])("records omitted recovery coverage separately from $label text", ({ native }) =>
+  it.effect.each([{ native: true, label: "injected" }])(
+    "records omitted recovery coverage separately from $label text",
+    ({ native }) =>
+      Effect.gen(function* () {
+        const omittedBeforeDelivery = TurnItemId.make("item:omitted-during-preparation");
+        const oversized = message("item:oversized", "user", "x".repeat(20_000));
+        let durable: OrchestrationV2ContextHandoff = {
+          ...handoff,
+          history: {
+            ...handoff.history!,
+            messages: [...messages, oversized],
+            omittedItems: 1,
+            omittedItemIds: [omittedBeforeDelivery],
+          },
+        };
+        const result = yield* deliverContextHandoffs({
+          handoffs: [durable],
+          providerThread,
+          budget: 16_000,
+          alreadyDeliveredItemIds: new Set(),
+          inject: (value) => {
+            assert.include(value.context, "omitted 2 items");
+            assert.notInclude(
+              value.messages.map((item) => item.itemId),
+              oversized.itemId,
+            );
+            return Effect.succeed(native);
+          },
+          persist: (value) =>
+            Effect.sync(() => {
+              durable = value;
+            }),
+        });
+        assert.equal(durable.delivery?.status, native ? "injected" : "pending");
+        yield* result.delivered;
+        assert.equal(durable.delivery?.status, native ? "injected" : "inline");
+        assert.deepEqual(
+          durable.delivery?.itemIds,
+          messages.map((item) => item.itemId),
+        );
+        assert.deepEqual(durable.delivery?.omittedItemIds, [
+          omittedBeforeDelivery,
+          oversized.itemId,
+        ]);
+        assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
+      }),
+  );
+
+  const deliveredIds = (history: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
     Effect.gen(function* () {
-      const omittedBeforeDelivery = TurnItemId.make("item:omitted-during-preparation");
-      const oversized = message("item:oversized", "user", "x".repeat(20_000));
-      let durable: OrchestrationV2ContextHandoff = {
-        ...handoff,
-        history: {
-          ...handoff.history!,
-          messages: [...messages, oversized],
-          omittedItems: 1,
-          omittedItemIds: [omittedBeforeDelivery],
-        },
-      };
-      const result = yield* deliverContextHandoffs({
-        handoffs: [durable],
+      let delivered: ReadonlyArray<string> = [];
+      yield* deliverContextHandoffs({
+        handoffs: [{ ...handoff, history: { ...handoff.history!, messages: history } }],
         providerThread,
-        budget: 16_000,
+        budget: 49_142,
         alreadyDeliveredItemIds: new Set(),
-        inject: (value) => {
-          assert.include(value.context, "omitted 2 items");
-          assert.notInclude(
-            value.messages.map((item) => item.itemId),
-            oversized.itemId,
-          );
-          return Effect.succeed(native);
-        },
-        persist: (value) =>
+        inject: (value) =>
           Effect.sync(() => {
-            durable = value;
+            delivered = value.messages.map((item) => item.itemId);
+            return true;
           }),
+        persist: () => Effect.void,
       });
-      assert.equal(durable.delivery?.status, native ? "injected" : "pending");
-      yield* result.delivered;
-      assert.equal(durable.delivery?.status, native ? "injected" : "inline");
-      assert.deepEqual(
-        durable.delivery?.itemIds,
-        messages.map((item) => item.itemId),
-      );
-      assert.deepEqual(durable.delivery?.omittedItemIds, [omittedBeforeDelivery, oversized.itemId]);
-      assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
+      return delivered;
+    });
+  const correction = message(
+    "item:correction",
+    "user",
+    "Keep the public API unchanged.\n" + "x".repeat(1_000),
+  );
+  const assistants = (count: number, size: number) =>
+    Array.from({ length: count }, (_, i) => message(`item:a${i}`, "assistant", "x".repeat(size)));
+
+  it.effect("delivers the instruction before a bare /compact when delivery trims history", () =>
+    Effect.gen(function* () {
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        ...assistants(200, 400),
+        { ...message("item:compact", "user", "/compact"), compactionCommand: true },
+      ]);
+      assert.include(delivered, correction.itemId);
+    }),
+  );
+
+  it.effect("keeps an unclassified stored /compact as an instruction at delivery", () =>
+    Effect.gen(function* () {
+      const compact = message("item:compact", "user", "/compact");
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        compact,
+        ...assistants(100, 500),
+      ]);
+      assert.include(delivered, compact.itemId);
     }),
   );
 

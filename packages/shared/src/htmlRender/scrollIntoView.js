@@ -2,9 +2,6 @@ function alignmentDelta(start, end, low, high, alignment) {
   if (alignment === "start") return start - low;
   if (alignment === "end") return end - high;
   if (alignment === "center") return (start + end - low - high) / 2;
-  if (alignment === "if-needed" && (end <= low || start >= high)) {
-    return (start + end - low - high) / 2;
-  }
   if (start < low && end > high) return 0;
   const oversized = end - start > high - low;
   if (start < low) return oversized ? end - high : start - low;
@@ -14,10 +11,9 @@ function alignmentDelta(start, end, low, high, alignment) {
 
 const pixels = (value) => Number.parseFloat(value) || 0;
 
-// Contain scrollIntoView, scrollIntoViewIfNeeded and focus() inside the framed page so the outer
-// chat never moves. Targets with no box scroll nothing; fixed targets/ancestors leave the viewport.
-function containedScrollIntoView(value) {
-  if (!this.getClientRects().length) return;
+// Native scrollIntoView also scrolls the chat outside the iframe. Walk from the innermost
+// scroller to the frame viewport, accounting for how far each scroller can actually move.
+export function containedScrollIntoView(value) {
   const options =
     value !== null && (typeof value === "object" || typeof value === "function")
       ? value
@@ -64,10 +60,7 @@ function containedScrollIntoView(value) {
   if (style.position === "fixed") return;
   const viewport = document.scrollingElement || document.documentElement;
   let node = this;
-  while (
-    (node =
-      node.assignedSlot || node.parentElement || (node.getRootNode && node.getRootNode().host))
-  ) {
+  while ((node = node.parentElement ?? node.getRootNode().host)) {
     if (node === viewport || node === document.documentElement) continue;
     if (node === document.body) {
       const root = getComputedStyle(document.documentElement);
@@ -81,23 +74,4 @@ function containedScrollIntoView(value) {
     if (css.position === "fixed") return;
   }
   scroll(viewport, getComputedStyle(viewport), 0, 0, window);
-}
-
-export function installContainedScroll() {
-  Element.prototype.scrollIntoView = containedScrollIntoView;
-  Element.prototype.scrollIntoViewIfNeeded = function (centerIfNeeded) {
-    const align = centerIfNeeded === false ? "nearest" : "if-needed";
-    containedScrollIntoView.call(this, { block: align, inline: align });
-  };
-  for (const Constructor of [HTMLElement, SVGElement]) {
-    const nativeFocus = Constructor.prototype.focus;
-    Constructor.prototype.focus = function (options) {
-      const root = this.getRootNode();
-      const wasActive = root.activeElement === this;
-      nativeFocus.call(this, Object.assign({}, options, { preventScroll: true }));
-      if (!wasActive && !(options && options.preventScroll) && root.activeElement === this) {
-        containedScrollIntoView.call(this, { block: "if-needed", inline: "if-needed" });
-      }
-    };
-  }
 }

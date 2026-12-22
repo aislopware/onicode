@@ -89,34 +89,6 @@ describe("isProviderInstancePickerReady", () => {
     );
   });
 
-  it("rejects a warning provider without usable backends before reading its models", () => {
-    let reads = 0;
-    const models = new Proxy(
-      Array.from({ length: 50 }, (_, index) => model(`model-${index}`)),
-      {
-        get(target, key, receiver) {
-          if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
-          return Reflect.get(target, key, receiver);
-        },
-      },
-    );
-    // An unconfirmed sign-in keeps the late-catalog fallback from offering the models.
-    const [entry] = deriveProviderInstanceEntries([
-      {
-        ...provider({
-          provider: ProviderDriverKind.make("claudeAgent"),
-          instanceId: "claudeAgent",
-          status: "warning",
-          models,
-        }),
-        auth: { status: "unknown" },
-      },
-    ]);
-
-    expect(entry && isProviderInstancePickerReady(entry)).toBe(false);
-    expect(reads).toBe(0);
-  });
-
   it("keeps offering the models a refresh retained when the catalog did not arrive in time", () => {
     const [entry] = deriveProviderInstanceEntries([
       {

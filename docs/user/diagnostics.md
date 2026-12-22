@@ -1,36 +1,36 @@
 # Maintenance, power, and diagnostics
 
-Control how much background checking Onicode does, keep your computer awake while agents work, inspect a server's health, and summarize its trace files.
+Control how aggressively Onicode runs background checks, keep your computer awake while agents work, inspect server health, and analyze local trace files.
 
 ## Background activity and power
 
-These live under **Settings → Maintenance**, per environment:
+Configure under **Settings → Maintenance** (per environment):
 
-- **Background activity**: Choose **Balanced**, **Performance**, or **Battery saver**, or open **Advanced** to choose when checks pause (host locked, low power mode, on battery) and set the **Git fetch interval** and provider check intervals.
-- **Keep awake while agents work**: Keeps the host from sleeping while an agent turn runs, or while a pull request watch waits on running checks to resume its thread.
-- **Continue threads after restarts**: Resumes running threads after an update, a crash, or a reboot. See [Before you update](./updating.md#before-you-update).
-- **Provider update checks**: Looks for newer provider CLIs and model lists.
-- **Artifacts and logs** and **Delete now**: Clean up disk space ([Storage cleanup](./project-settings.md#storage-cleanup)) and compact the database ([Reclaim database space](./background-service.md#reclaim-database-space)).
+- **Background activity**: Choose **Balanced**, **Performance**, or **Battery saver**—or expand **Advanced** to customize pausing on host lock / low-power / battery, **Git fetch interval**, and provider health check intervals.
+- **Keep awake while agents work**: Prevents the host OS from sleeping while an agent turn is running, or while a pull request watch waits on running checks to resume its thread.
+- **Continue threads after restarts**: Automatically resumes supported active threads after an update, crash, or reboot ([details](./updating.md#continue-threads-after-restarts)).
+- **Provider update checks**: Enables checking for newer provider CLIs and updated model catalogs.
+- **Artifacts and logs / Delete now**: Manage disk cleanup ([Storage cleanup](./project-settings.md#storage-cleanup)) and database compaction ([Reclaim database space](./background-service.md#reclaim-database-space)).
 
 ## Diagnostics view
 
-Open **Settings → Maintenance → Diagnostics** and choose an environment to see:
+Open **Settings → Maintenance → Diagnostics** (select an environment) to inspect:
 
 - Live server logs and recent failures
-- Trace spans and CPU and memory history
-- Running child processes, which you can stop from there
-- **OpenTelemetry export**: send the server's traces, metrics, and logs to your own OTLP HTTP receiver. It applies after a server restart, and OTLP environment variables in the server's environment take precedence.
+- Trace spans and CPU/memory resource history
+- Running child processes (with controls to signal or stop them)
+- **OpenTelemetry export** (OTLP HTTP endpoints; see [Export diagnostics](./telemetry.md#export-diagnostics-to-your-own-opentelemetry-receiver))
 
-If the mobile app crashes while it starts, its **Diagnostics** settings list the startup crash on the next launch that succeeds, so you can copy it into a bug report ([details](./install.md#mobile-app)).
+On mobile, startup crashes from the last 7 days are recorded under **Settings → Diagnostics** for bug reports.
 
-## Summarize trace files (`onicode trace`)
+## Inspect local trace files (`onicode trace`)
 
-Summarize latency, rates, interrupts, and failures from the server's trace files in a terminal on the host:
+Summarize latency, rates, interrupts, and failures from the server's rotated trace files directly from the host terminal:
 
 ```sh
-onicode trace summary                    # The 25 busiest spans
-onicode trace summary --since 30m        # Spans that ended in the last 30 minutes
+onicode trace summary                    # Top 25 busiest spans
+onicode trace summary --since 30m        # Spans ended in the last 30 minutes
 onicode trace summary --since 2h --limit 50
 ```
 
-Pass `--base-dir <path>` (or set `ONICODE_HOME`) for a data directory other than the default.
+Pass `--base-dir <path>` (or set `ONICODE_HOME`) for a non-default data directory.

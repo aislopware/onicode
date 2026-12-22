@@ -1,7 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nextQueuedRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 
 const at = (time: string) => DateTime.makeUnsafe(`2026-01-01T${time}Z`);
 const delegatedCompletion = {
@@ -68,6 +68,46 @@ describe("queued run delivery order", () => {
       "run:moved",
       "run:old",
       "run:later-automatic",
+    ]);
+  });
+
+  it("keeps manual queue order for queued messages when history holds automatic ones", () => {
+    const projection = {
+      messages: [
+        { id: "message:delivered-wake", notification },
+        { id: "message:first" },
+        { id: "message:moved" },
+      ],
+      runs: [
+        {
+          id: "run:delivered-wake",
+          ordinal: 1,
+          requestedAt: at("09:00:00"),
+          status: "completed",
+          userMessageId: "message:delivered-wake",
+        },
+        {
+          id: "run:first",
+          ordinal: 2,
+          queuePosition: 2,
+          requestedAt: at("10:00:00"),
+          status: "queued",
+          userMessageId: "message:first",
+        },
+        {
+          id: "run:moved",
+          ordinal: 3,
+          queuePosition: 1,
+          requestedAt: at("10:01:00"),
+          status: "queued",
+          userMessageId: "message:moved",
+        },
+      ],
+    } as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual([
+      "run:moved",
+      "run:first",
     ]);
   });
 
@@ -145,35 +185,5 @@ describe("queued run delivery order", () => {
       "run:requeued",
       "run:waiting",
     ]);
-  });
-
-  it.each([
-    { label: "skips a held run", first: { queueHeld: true }, next: "run:second" },
-    // Started before its release, a steer would run without the follow-up task the release binds.
-    {
-      label: "waits for a steer that is not released yet",
-      first: { steerWhenReadyRunId: "run:ended" },
-      next: undefined,
-    },
-    {
-      label: "skips a held steer the user must resume",
-      first: { queueHeld: true, steerWhenReadyRunId: "run:ended" },
-      next: "run:second",
-    },
-  ])("starts the next run: $label", ({ first, next }) => {
-    const queued = (id: string, ordinal: number, fields: object) => ({
-      id: `run:${id}`,
-      ordinal,
-      requestedAt: at("10:00:00"),
-      status: "queued",
-      userMessageId: `message:${id}`,
-      ...fields,
-    });
-    const projection = {
-      messages: [{ id: "message:first" }, { id: "message:second" }],
-      runs: [queued("first", 1, first), queued("second", 2, {})],
-    } as never;
-
-    expect(nextQueuedRun(projection)?.id).toBe(next);
   });
 });

@@ -15,7 +15,7 @@ const quoteShell = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
  * tools shell-split BROWSER.
  */
 export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserCommand")(function* (
-  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "dev">,
+  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "devUrl">,
 ) {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32" || platform === "darwin") return undefined;
@@ -23,14 +23,13 @@ export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserComma
   const path = yield* Path.Path;
   const scriptPath = path.join(config.stateDir, "bin", "oni-browser");
   if (/[\s'"\\`$]/.test(scriptPath)) return undefined;
-  // `--base-dir` always resolves to userdata, so a dev server's state is found by `--dev`.
-  const usesDevFlag = config.stateDir !== path.join(config.baseDir, "userdata") && config.dev;
+  // `--base-dir` always resolves to userdata, so a dev server's state is found by its dev URL.
   const location =
     config.stateDir === path.join(config.baseDir, "userdata")
       ? ["--base-dir", config.baseDir]
-      : usesDevFlag
-        ? ["--dev"]
-        : [];
+      : config.devUrl === undefined
+        ? []
+        : ["--dev-url", config.devUrl.href];
   const invocation = yield* resolveSelfInvocation();
   const command = [
     invocation.command,
@@ -38,13 +37,8 @@ export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserComma
   ]
     .map(quoteShell)
     .join(" ");
-  // An exported ONICODE_HOME in the user's shell would force `--dev` to resolve under `userdata`.
-  const prefix = usesDevFlag ? "unset ONICODE_HOME; " : "";
   yield* fs.makeDirectory(path.dirname(scriptPath), { recursive: true });
-  yield* fs.writeFileString(
-    scriptPath,
-    `#!/bin/sh\n${prefix}ELECTRON_RUN_AS_NODE=1 exec ${command} "$@"\n`,
-  );
+  yield* fs.writeFileString(scriptPath, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${command} "$@"\n`);
   yield* fs.chmod(scriptPath, 0o755);
   return scriptPath;
 });

@@ -35,7 +35,7 @@ import {
   Maximize2Icon,
   PanelsTopLeftIcon,
   WorkflowIcon,
-} from "~/icons";
+} from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -43,9 +43,8 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@onicode/client-runtime/relative-time";
 import { useEnvironmentQuery } from "../../state/query";
-import { profileSyncEnvironment } from "../../state/profileSync";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
@@ -98,48 +97,6 @@ const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
-function WorkflowTriggerQuarantineBanner({
-  environmentId,
-}: {
-  readonly environmentId: EnvironmentId;
-}) {
-  const canClear = useAtomValue(
-    profileSyncEnvironment.clearWorkflowTriggerQuarantine.permissionAtom(environmentId),
-  );
-  const clearQuarantine = useAtomCommand(profileSyncEnvironment.clearWorkflowTriggerQuarantine);
-  const [busy, setBusy] = useState(false);
-
-  const handleClear = async () => {
-    setBusy(true);
-    await clearQuarantine({ environmentId, input: {} });
-    setBusy(false);
-  };
-
-  return (
-    <div
-      role="alert"
-      className="flex shrink-0 items-center gap-3 border-b bg-warning/8 px-4 py-2 text-xs"
-    >
-      <span className="min-w-0 flex-1 text-muted-foreground">
-        <T>
-          <span className="font-medium text-warning-foreground">Workflow triggers are paused.</span>{" "}
-          The trigger control file was corrupt and quarantined, so unrecognized workflows stay off
-          until you review and resume them.
-        </T>
-      </span>
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={busy || !canClear}
-        onClick={() => void handleClear()}
-      >
-        {busy ? <Spinner size="sm" /> : null}
-        <T>Resume triggers</T>
-      </Button>
-    </div>
-  );
-}
-
 const WORKFLOWS_GUIDE_URL =
   "https://github.com/aislopware/onicode/blob/main/docs/user/workflows.md";
 
@@ -1006,31 +963,25 @@ export function WorkflowInbox({
     return <WorkflowsEmpty title={gt`Could not load workflow runs`} description={live.error} />;
   }
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
-  const problemAlert = (
-    <>
-      {snapshot?.definition?.problem == null ? null : (
-        <div
-          role="alert"
-          className="flex shrink-0 items-center gap-3 border-b bg-destructive/4 px-4 py-2 text-xs"
-        >
-          <span className="min-w-0 flex-1 text-muted-foreground">
-            <T>
-              <span className="font-medium text-destructive-foreground">
-                A workflow file has a problem.
-              </span>{" "}
-              The last version that did keeps running.
-            </T>
-          </span>
-          <Button size="xs" variant="outline" onClick={onOpenDefinitions}>
-            <T>Open the file</T>
-          </Button>
-        </div>
-      )}
-      {snapshot?.definition?.triggersQuarantined === true ? (
-        <WorkflowTriggerQuarantineBanner environmentId={environmentId} />
-      ) : null}
-    </>
-  );
+  const problemAlert =
+    snapshot?.definition?.problem == null ? null : (
+      <div
+        role="alert"
+        className="flex shrink-0 items-center gap-3 border-b bg-destructive/4 px-4 py-2 text-xs"
+      >
+        <span className="min-w-0 flex-1 text-muted-foreground">
+          <T>
+            <span className="font-medium text-destructive-foreground">
+              A workflow file has a problem.
+            </span>{" "}
+            The last version that did keeps running.
+          </T>
+        </span>
+        <Button size="xs" variant="outline" onClick={onOpenDefinitions}>
+          <T>Open the file</T>
+        </Button>
+      </div>
+    );
   // Only the server's answer says there is no such run; a dropped connection says why.
   const lookupFailed = unlisted.error !== null && !isWorkflowRequestError(unlisted.failure);
   const runProblem = namedMissing
@@ -1583,13 +1534,17 @@ function InboxRowItem({
       ) : (
         <ItemGlyph item={row.item} />
       )}
-      <span className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}>
+      <span
+        dir="auto"
+        className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}
+      >
         {title}
       </span>
       {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}
       {answered !== null || pending !== null || asks || node === null ? (
         <>
           <span
+            dir="auto"
             className={cn(
               "w-28 shrink-0 truncate text-xs",
               failed
@@ -1629,7 +1584,7 @@ function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowM
       data-row-age
       className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
-      {value === null ? null : formatRelativeTimeLabel(value, nowMs, m)}
+      {value === null ? null : formatRelativeTimeLabel(value, m, nowMs)}
     </span>
   );
 }
@@ -1832,11 +1787,13 @@ function InboxPreview({
                   >
                     <span className="flex w-full items-center gap-2 text-sm font-medium">
                       <Kbd variant="outline">{index + 1}</Kbd>
-                      <span className="min-w-0 flex-1 truncate">{choice.value}</span>
+                      <span dir="auto" className="min-w-0 flex-1 truncate">
+                        {choice.value}
+                      </span>
                       {isPending ? <Spinner className="size-3.5" /> : null}
                     </span>
                     {choice.description === null ? null : (
-                      <span className="line-clamp-2 text-xs text-muted-foreground">
+                      <span dir="auto" className="line-clamp-2 text-xs text-muted-foreground">
                         {choice.description}
                       </span>
                     )}
@@ -1944,7 +1901,11 @@ function RunContext({
       </div>
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <span className="font-medium text-warning-foreground">{kindLabel}</span>
-        {asks === null ? null : <span className="min-w-0 truncate text-foreground/80">{asks}</span>}
+        {asks === null ? null : (
+          <span dir="auto" className="min-w-0 truncate text-foreground/80">
+            {asks}
+          </span>
+        )}
         <span aria-hidden>·</span>
         <span>
           <T>
@@ -2131,6 +2092,7 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
         {steps.map((step) => (
           <li key={step.name} className="flex min-w-0 gap-2">
             <span
+              dir="auto"
               className={cn(
                 "w-24 shrink-0 truncate font-medium",
                 step.status === "failed" && "text-destructive-foreground",
@@ -2138,7 +2100,7 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
             >
               {step.name}
             </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            <span dir="auto" className="min-w-0 flex-1 truncate text-muted-foreground">
               {(step.said ??
                 workflowResultLines(step.result)
                   .map((line) =>

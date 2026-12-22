@@ -1,14 +1,11 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs stats (ctime), dirent walks, direct readonly node:sqlite reads, and node:zlib zstd verification for high-throughput conversation scanning.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs stats (ctime), dirent walks, and direct readonly node:sqlite reads for high-throughput conversation scanning.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
-import * as NodeZlib from "node:zlib";
 import { pipe } from "effect/Function";
 
 import type { UsageRecord } from "@onicode/provider-core/server/usage";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -19,6 +16,7 @@ type Fields = Map<number, FieldValue[]>;
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const statFile = NodeUtil.promisify(NodeFS.stat);
+const lstatFile = NodeUtil.promisify(NodeFS.lstat);
 const STAT_CONCURRENCY = 32;
 
 const ROOT_FIELDS: ReadonlySet<number> = new Set([1]);
@@ -167,7 +165,7 @@ const MODEL_IDS: Record<number, string> = {
 // Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
 export const antigravityRateModel = (model: string) => {
   const base =
-    model.startsWith("gemini-") && model.endsWith("-h")
+    model.startsWith("gemini-") && /-[bh]$/.test(model)
       ? model.slice(0, -2)
       : model.replace(
           /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
@@ -287,9 +285,22 @@ class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatab
   }
 }
 
-/** Batch rows while capping per-page blob bytes so multi-MB rows cannot stall the event loop. */
-const GENERATION_PAGE_ROWS = 1;
-const STEP_PAGE_ROWS = 256;
+/** Bound each turn by rows and blob bytes; blobs over INLINE_BLOB_BYTES are fetched alone by rowid. */
+const GENERATION_BATCH_ROWS = 64;
+const STEP_BATCH_ROWS = 256;
+const BATCH_BYTES = 512 * 1024;
+const INLINE_BLOB_BYTES = 128 * 1024;
+
+// typeof() and length() read only SQLite's record header, keeping oversized blobs and non-blob text unread.
+// Return 1 for oversized blobs and 0 for other non-blob/non-null types so JS distinguishes them without an extra column.
+const metadataScan = (table: "gen_metadata" | "steps", column: "data" | "metadata") =>
+  `SELECT rowid AS row_id, idx,
+    CASE typeof(${column})
+      WHEN 'null' THEN NULL
+      WHEN 'blob' THEN CASE WHEN length(${column}) > ${INLINE_BLOB_BYTES} THEN 1 ELSE ${column} END
+      ELSE 0
+    END AS data
+  FROM ${table} ORDER BY rowid`;
 
 const readDatabase = Effect.fn("readDatabase")(function* (
   path: string,
@@ -328,45 +339,72 @@ const readDatabase = Effect.fn("readDatabase")(function* (
         );
         // Not a conversation store, e.g. agy's conversation_summaries.db index.
         if (!tables.has("gen_metadata") && !tables.has("steps")) return null;
-        // Seek by rowid regardless of indexes; idx normally aliases rowid, but sort for layouts where it does not.
+        // Stream in rowid order regardless of indexes; idx normally aliases rowid, but sort for layouts where it does not.
+        // Both table scans share the readDatabase span.
         const readMetadata = Effect.fnUntraced(function* (
-          query: string,
-          pageRows: number,
+          table: "gen_metadata" | "steps",
+          column: "data" | "metadata",
+          batchRows: number,
           step: boolean,
         ) {
-          const statement = yield* decode(() => db.prepare(query));
-          const entries: Array<{ idx: number; entry: Metadata }> = [];
-          let after = -Infinity;
-          while (true) {
-            const page = yield* decode(() => {
-              const rows = statement.all(after, pageRows);
-              let lastRowId = after;
-              for (const row of rows) {
-                const rowId = row["row_id"];
-                if (typeof rowId === "number") lastRowId = rowId;
-                // Filter outside SQL to bound scans to one page, including rows without metadata.
-                const data = row["data"];
-                if (step && data === null) continue;
-                const idx = row["idx"];
-                if (typeof idx !== "number") {
-                  throw new Error("Invalid Antigravity metadata idx");
+          return yield* Effect.acquireUseRelease(
+            decode(() => db.prepare(metadataScan(table, column)).iterate()),
+            (rows) =>
+              Effect.gen(function* () {
+                const entries: Array<{ idx: number; entry: Metadata }> = [];
+                let lookup: NodeSqlite.StatementSync | undefined;
+                const push = (idx: unknown, data: unknown) => {
+                  if (step && data === null) return;
+                  if (typeof idx !== "number") throw new Error("Invalid Antigravity metadata idx");
+                  entries.push({ idx, entry: metadata(blob(data), step) });
+                };
+                while (true) {
+                  const batch = yield* decode(() => {
+                    let count = 0;
+                    let bytes = 0;
+                    while (count < batchRows && bytes + INLINE_BLOB_BYTES <= BATCH_BYTES) {
+                      const next = rows.next();
+                      if (next.done) return { count, done: true, oversized: undefined };
+                      count += 1;
+                      const row = next.value;
+                      const data = row["data"];
+                      if (data === 1) {
+                        if (typeof row["idx"] !== "number") {
+                          throw new Error("Invalid Antigravity metadata idx");
+                        }
+                        return { count, done: false, oversized: row };
+                      }
+                      if (data instanceof Uint8Array) bytes += data.byteLength;
+                      push(row["idx"], data);
+                    }
+                    return { count, done: false, oversized: undefined };
+                  });
+                  if (batch.count > 0) yield* Effect.yieldNow;
+                  if (batch.done) break;
+                  const oversized = batch.oversized;
+                  if (oversized === undefined) continue;
+                  yield* decode(() => {
+                    lookup ??= db.prepare(`SELECT ${column} AS data FROM ${table} WHERE rowid = ?`);
+                    const rowId = oversized["row_id"];
+                    push(
+                      oversized["idx"],
+                      lookup.get(typeof rowId === "number" ? rowId : null)?.["data"],
+                    );
+                  });
+                  yield* Effect.yieldNow;
                 }
-                entries.push({ idx, entry: metadata(blob(data), step) });
-              }
-              return { count: rows.length, lastRowId };
-            });
-            if (page.count < pageRows) break;
-            after = page.lastRowId;
-            yield* Effect.yieldNow;
-          }
-          return entries.sort((a, b) => a.idx - b.idx);
+                return entries.sort((a, b) => a.idx - b.idx);
+              }),
+            (rows) =>
+              Effect.sync(() => {
+                try {
+                  rows.return?.();
+                } catch {}
+              }),
+          );
         });
         const generations = tables.has("gen_metadata")
-          ? yield* readMetadata(
-              "SELECT rowid AS row_id, idx, data FROM gen_metadata WHERE rowid > ? ORDER BY rowid LIMIT ?",
-              GENERATION_PAGE_ROWS,
-              false,
-            )
+          ? yield* readMetadata("gen_metadata", "data", GENERATION_BATCH_ROWS, false)
           : [];
         let trajectoryTimestamp: number | null = null;
         if (tables.has("trajectory_metadata_blob")) {
@@ -385,11 +423,7 @@ const readDatabase = Effect.fn("readDatabase")(function* (
           }
         }
         const steps = tables.has("steps")
-          ? yield* readMetadata(
-              "SELECT rowid AS row_id, idx, metadata AS data FROM steps WHERE rowid > ? ORDER BY rowid LIMIT ?",
-              STEP_PAGE_ROWS,
-              true,
-            )
+          ? yield* readMetadata("steps", "metadata", STEP_BATCH_ROWS, true)
           : [];
         return yield* decode(() => {
           const models = new Map<number, string | null>();
@@ -492,10 +526,8 @@ function usageCandidates(
 export type AntigravityDatabaseData = Effect.Success<ReturnType<typeof readDatabase>>;
 
 export interface CachedDatabase {
-  readonly root?: string;
   readonly fingerprint: string;
   readonly data: AntigravityDatabaseData;
-  readonly goneAt?: number | null;
 }
 
 export interface AntigravityUsageFile {
@@ -512,30 +544,31 @@ export interface AntigravityResolvedSnapshot {
   readonly existingDirs: ReadonlySet<string>;
 }
 
+interface AntigravityProvisionalResolution {
+  readonly inputs: readonly NonNullable<AntigravityDatabaseData>[];
+  readonly records: readonly (readonly UsageRecord[])[];
+}
+
 export interface AntigravityUsageCache {
   readonly databases: Map<string, CachedDatabase>;
-  /** Canonical DB paths updated since the last persist, for incremental SQLite writes. */
-  readonly dirtyKeys: Set<string>;
   resolved: AntigravityResolvedSnapshot | undefined;
+  /** Transient warm-restart resolution staged until the next exact scan; never persisted or treated as fresh. */
+  provisional: AntigravityProvisionalResolution | undefined;
   lastScannedAtMs: number;
-  /** Monotonic counter incremented whenever cached DB usage changes. */
-  generation: number;
   dirty: boolean;
 }
 
 /** Fingerprint canonical DB/WAL paths by size, mtime and ctime; WAL holds new rows, and ctime catches restored mtimes. */
 export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   databases: new Map(),
-  dirtyKeys: new Set(),
   resolved: undefined,
+  provisional: undefined,
   lastScannedAtMs: 0,
-  generation: 0,
   dirty: false,
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-export const ANTIGRAVITY_CACHE_VERSION = 2 as const;
-const USAGE_CACHE_SQLITE_FILE_NAME = "usage-cache.sqlite";
+const ANTIGRAVITY_CACHE_VERSION = 3 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -560,174 +593,6 @@ interface SerializedDatabaseEntry {
   readonly c?: readonly SerializedCandidate[];
 }
 
-function serializeDatabaseEntry(
-  entry: CachedDatabase,
-  intern: (value: string) => number,
-): SerializedDatabaseEntry {
-  if (entry.data === null) {
-    return { f: entry.fingerprint, n: true };
-  }
-  const models: Array<readonly [number, number | null]> = [];
-  for (const [id, model] of entry.data.models) {
-    models.push([id, model === null ? null : intern(model)]);
-  }
-  return {
-    f: entry.fingerprint,
-    m: models,
-    c: entry.data.candidates.map((candidate) => [
-      candidate.record.timestampMs,
-      intern(candidate.record.model),
-      intern(candidate.record.sessionId),
-      candidate.record.totals.uncachedInputTokens,
-      candidate.record.totals.cachedInputTokens,
-      candidate.record.totals.cacheCreationTokens,
-      candidate.record.totals.outputTokens,
-      candidate.record.totals.reasoningTokens,
-      candidate.record.dedupeKey,
-      candidate.modelId,
-      candidate.modelQuality,
-      candidate.timestampQuality,
-      candidate.keys,
-    ]),
-  };
-}
-
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-
-const isNonNegativeInt = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
-function deserializeDatabaseEntry(
-  raw: unknown,
-  stringAt: (index: unknown) => string | undefined,
-): Pick<CachedDatabase, "fingerprint" | "data"> | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const entry = raw as Partial<SerializedDatabaseEntry>;
-  if (typeof entry.f !== "string") return null;
-  if (entry.n === true) {
-    return { fingerprint: entry.f, data: null };
-  }
-  if (!Array.isArray(entry.m) || !Array.isArray(entry.c)) return null;
-  const models = new Map<number, string | null>();
-  for (const row of entry.m) {
-    if (!Array.isArray(row) || row.length !== 2 || !isFiniteNumber(row[0])) return null;
-    const value = row[1] === null ? null : stringAt(row[1]);
-    if (row[1] !== null && value === undefined) return null;
-    models.set(row[0], value ?? null);
-  }
-  const candidates: UsageCandidate[] = [];
-  for (const row of entry.c) {
-    if (!Array.isArray(row) || row.length !== 13) return null;
-    const [
-      timestampMs,
-      modelIndex,
-      sessionIndex,
-      uncachedInputTokens,
-      cachedInputTokens,
-      cacheCreationTokens,
-      outputTokens,
-      reasoningTokens,
-      dedupeKey,
-      modelId,
-      modelQuality,
-      timestampQuality,
-      keys,
-    ] = row as readonly unknown[];
-    const model = stringAt(modelIndex);
-    const sessionId = stringAt(sessionIndex);
-    if (
-      !isFiniteNumber(timestampMs) ||
-      model === undefined ||
-      sessionId === undefined ||
-      !isNonNegativeInt(uncachedInputTokens) ||
-      !isNonNegativeInt(cachedInputTokens) ||
-      !isNonNegativeInt(cacheCreationTokens) ||
-      !isNonNegativeInt(outputTokens) ||
-      !isNonNegativeInt(reasoningTokens) ||
-      (dedupeKey !== null && typeof dedupeKey !== "string") ||
-      !isNonNegativeInt(modelId) ||
-      !isNonNegativeInt(modelQuality) ||
-      !isNonNegativeInt(timestampQuality) ||
-      !Array.isArray(keys) ||
-      !keys.every((key): key is string => typeof key === "string")
-    ) {
-      return null;
-    }
-    candidates.push({
-      record: {
-        provider: "antigravity",
-        sessionId,
-        timestampMs,
-        model,
-        totals: {
-          uncachedInputTokens,
-          cachedInputTokens,
-          cacheCreationTokens,
-          outputTokens,
-          reasoningTokens,
-        },
-        reportedCostUsd: null,
-        speed: "standard",
-        dedupeKey,
-      },
-      modelId,
-      modelQuality,
-      keys,
-      timestampQuality,
-    });
-  }
-  return { fingerprint: entry.f, data: { candidates, models } };
-}
-
-/** Encodes a single database entry with local string interning for zstd storage in `agy_database`. */
-export function encodeAntigravityDatabasePayload(entry: CachedDatabase): string {
-  const strings: string[] = [];
-  const indexes = new Map<string, number>();
-  const intern = (value: string) => {
-    let index = indexes.get(value);
-    if (index === undefined) {
-      index = strings.length;
-      strings.push(value);
-      indexes.set(value, index);
-    }
-    return index;
-  };
-  return JSON.stringify({
-    version: ANTIGRAVITY_CACHE_VERSION,
-    strings,
-    database: serializeDatabaseEntry(entry, intern),
-  });
-}
-
-export function decodeAntigravityDatabasePayload(
-  raw: string,
-): Pick<CachedDatabase, "fingerprint" | "data"> | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null) return null;
-  const root = parsed as {
-    readonly version?: unknown;
-    readonly strings?: unknown;
-    readonly database?: unknown;
-  };
-  const strings = root.strings;
-  if (
-    root.version !== ANTIGRAVITY_CACHE_VERSION ||
-    !Array.isArray(strings) ||
-    !strings.every((value): value is string => typeof value === "string")
-  ) {
-    return null;
-  }
-  const stringAt = (index: unknown): string | undefined =>
-    typeof index === "number" ? strings[index] : undefined;
-  return deserializeDatabaseEntry(root.database, stringAt);
-}
-
 export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
@@ -742,10 +607,39 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
   };
   const databases: Record<string, SerializedDatabaseEntry> = {};
   for (const [canonical, entry] of cache.databases) {
-    databases[canonical] = serializeDatabaseEntry(entry, intern);
+    if (entry.data === null) {
+      databases[canonical] = { f: entry.fingerprint, n: true };
+      continue;
+    }
+    const models: Array<readonly [number, number | null]> = [];
+    for (const [id, model] of entry.data.models) {
+      models.push([id, model === null ? null : intern(model)]);
+    }
+    databases[canonical] = {
+      f: entry.fingerprint,
+      m: models,
+      c: entry.data.candidates.map((candidate) => [
+        candidate.record.timestampMs,
+        intern(candidate.record.model),
+        intern(candidate.record.sessionId),
+        candidate.record.totals.uncachedInputTokens,
+        candidate.record.totals.cachedInputTokens,
+        candidate.record.totals.cacheCreationTokens,
+        candidate.record.totals.outputTokens,
+        candidate.record.totals.reasoningTokens,
+        candidate.record.dedupeKey,
+        candidate.modelId,
+        candidate.modelQuality,
+        candidate.timestampQuality,
+        candidate.keys,
+      ]),
+    };
   }
   return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
 }
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
 
 export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
   const databases = new Map<string, CachedDatabase>();
@@ -769,188 +663,100 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
     typeof index === "number" ? strings[index] : undefined;
 
   for (const [canonical, raw] of Object.entries(root.databases as Record<string, unknown>)) {
-    const decoded = deserializeDatabaseEntry(raw, stringAt);
-    if (decoded !== null) databases.set(canonical, decoded);
+    if (typeof raw !== "object" || raw === null) continue;
+    const entry = raw as Partial<SerializedDatabaseEntry>;
+    if (typeof entry.f !== "string") continue;
+    if (entry.n === true) {
+      databases.set(canonical, { fingerprint: entry.f, data: null });
+      continue;
+    }
+    if (!Array.isArray(entry.m) || !Array.isArray(entry.c)) continue;
+    const models = new Map<number, string | null>();
+    let valid = true;
+    for (const row of entry.m) {
+      if (!Array.isArray(row) || row.length !== 2 || !isFiniteNumber(row[0])) {
+        valid = false;
+        break;
+      }
+      const value = row[1] === null ? null : stringAt(row[1]);
+      if (row[1] !== null && value === undefined) {
+        valid = false;
+        break;
+      }
+      models.set(row[0], value ?? null);
+    }
+    if (!valid) continue;
+    const candidates: UsageCandidate[] = [];
+    for (const row of entry.c) {
+      if (!Array.isArray(row) || row.length !== 13) {
+        valid = false;
+        break;
+      }
+      const [
+        timestampMs,
+        modelIndex,
+        sessionIndex,
+        uncachedInputTokens,
+        cachedInputTokens,
+        cacheCreationTokens,
+        outputTokens,
+        reasoningTokens,
+        dedupeKey,
+        modelId,
+        modelQuality,
+        timestampQuality,
+        keys,
+      ] = row as readonly unknown[];
+      const model = stringAt(modelIndex);
+      const sessionId = stringAt(sessionIndex);
+      const isNonNegativeInt = (value: unknown): value is number =>
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+      if (
+        !isFiniteNumber(timestampMs) ||
+        model === undefined ||
+        sessionId === undefined ||
+        !isNonNegativeInt(uncachedInputTokens) ||
+        !isNonNegativeInt(cachedInputTokens) ||
+        !isNonNegativeInt(cacheCreationTokens) ||
+        !isNonNegativeInt(outputTokens) ||
+        !isNonNegativeInt(reasoningTokens) ||
+        (dedupeKey !== null && typeof dedupeKey !== "string") ||
+        !isNonNegativeInt(modelId) ||
+        !isNonNegativeInt(modelQuality) ||
+        !isNonNegativeInt(timestampQuality) ||
+        !Array.isArray(keys) ||
+        !keys.every((key): key is string => typeof key === "string")
+      ) {
+        valid = false;
+        break;
+      }
+      candidates.push({
+        record: {
+          provider: "antigravity",
+          sessionId,
+          timestampMs,
+          model,
+          totals: {
+            uncachedInputTokens,
+            cachedInputTokens,
+            cacheCreationTokens,
+            outputTokens,
+            reasoningTokens,
+          },
+          reportedCostUsd: null,
+          speed: "standard",
+          dedupeKey,
+        },
+        modelId,
+        modelQuality,
+        keys,
+        timestampQuality,
+      });
+    }
+    if (!valid) continue;
+    databases.set(canonical, { fingerprint: entry.f, data: { candidates, models } });
   }
   return databases;
-}
-
-function isWithinNativePath(filePath: string, root: string): boolean {
-  const relative = NodePath.relative(root, filePath);
-  return (
-    relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative)
-  );
-}
-
-function verifyAntigravityDatabaseRowBlob(data: unknown, expectedRowFingerprint: string): boolean {
-  if (!(data instanceof Uint8Array) || data.byteLength === 0) return false;
-  try {
-    const json = NodeZlib.zstdDecompressSync(data).toString("utf8");
-    const decoded = decodeAntigravityDatabasePayload(json);
-    return decoded !== null && decoded.fingerprint === expectedRowFingerprint;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Checks whether a conversation DB's usage is committed in `usage-cache.sqlite`'s `agy_database`
- * table so Antigravity GC can verify historical usage is preserved before removing the DB.
- * Requires an exact `expectedFingerprint`, `meta.import_state = 'complete'` inside the same
- * SQLite read transaction, and a cleanly decodable zstd payload matching that fingerprint.
- */
-export function isAntigravityDbUsageSaved(
-  stateDir: string,
-  dbPath: string,
-  options: { readonly expectedFingerprint: string },
-): boolean {
-  const expectedFingerprint = options.expectedFingerprint;
-  if (expectedFingerprint.length === 0) return false;
-  const cacheDbPath = NodePath.join(stateDir, USAGE_CACHE_SQLITE_FILE_NAME);
-  if (!NodeFS.existsSync(cacheDbPath)) return false;
-  let db: NodeSqlite.DatabaseSync | undefined;
-  try {
-    db = new NodeSqlite.DatabaseSync(cacheDbPath, { readOnly: true, allowExtension: false });
-    db.exec("PRAGMA busy_timeout = 5000");
-    const candidates = new Set<string>([dbPath]);
-    try {
-      candidates.add(NodeFS.realpathSync(dbPath));
-    } catch {}
-    db.exec("BEGIN");
-    try {
-      const importStateRow = db
-        .prepare("SELECT value FROM meta WHERE key = 'import_state'")
-        .get() as { readonly value?: unknown } | undefined;
-      if (importStateRow?.value !== "complete") {
-        db.exec("COMMIT");
-        return false;
-      }
-      const stmt = db.prepare("SELECT fingerprint, data FROM agy_database WHERE path = ?");
-      let matched = false;
-      for (const candidate of candidates) {
-        const row = stmt.get(candidate) as
-          | { readonly fingerprint?: unknown; readonly data?: unknown }
-          | undefined;
-        if (
-          row !== undefined &&
-          typeof row.fingerprint === "string" &&
-          row.fingerprint === expectedFingerprint &&
-          verifyAntigravityDatabaseRowBlob(row.data, row.fingerprint)
-        ) {
-          matched = true;
-          break;
-        }
-      }
-      db.exec("COMMIT");
-      return matched;
-    } catch (cause) {
-      try {
-        if (db.isTransaction) db.exec("ROLLBACK");
-      } catch {}
-      throw cause;
-    }
-  } catch {
-    return false;
-  } finally {
-    try {
-      db?.close();
-    } catch {}
-  }
-}
-
-/**
- * Lists conversation DB paths and their committed fingerprints from `usage-cache.sqlite`'s
- * `agy_database` table, enforcing `meta.import_state = 'complete'` and valid zstd payload decode.
- */
-export function listSavedAntigravityDbFingerprints(
-  stateDir: string,
-  options?: { readonly root?: string; readonly includeGone?: boolean },
-): ReadonlyMap<string, string> {
-  const saved = new Map<string, string>();
-  const cacheDbPath = NodePath.join(stateDir, USAGE_CACHE_SQLITE_FILE_NAME);
-  if (!NodeFS.existsSync(cacheDbPath)) return saved;
-  let db: NodeSqlite.DatabaseSync | undefined;
-  try {
-    db = new NodeSqlite.DatabaseSync(cacheDbPath, { readOnly: true, allowExtension: false });
-    db.exec("PRAGMA busy_timeout = 5000");
-    const filterRoot = options?.root;
-    let canonicalFilterRoot = filterRoot;
-    if (filterRoot !== undefined) {
-      try {
-        canonicalFilterRoot = NodeFS.realpathSync(filterRoot);
-      } catch {}
-    }
-    db.exec("BEGIN");
-    try {
-      const importStateRow = db
-        .prepare("SELECT value FROM meta WHERE key = 'import_state'")
-        .get() as { readonly value?: unknown } | undefined;
-      if (importStateRow?.value !== "complete") {
-        db.exec("COMMIT");
-        return saved;
-      }
-      const includeGone = options?.includeGone ?? true;
-      const rows = db
-        .prepare(
-          includeGone
-            ? "SELECT path, root, fingerprint, data FROM agy_database"
-            : "SELECT path, root, fingerprint, data FROM agy_database WHERE gone_at IS NULL",
-        )
-        .all() as Array<{
-        readonly path?: unknown;
-        readonly root?: unknown;
-        readonly fingerprint?: unknown;
-        readonly data?: unknown;
-      }>;
-      for (const row of rows) {
-        if (
-          typeof row.path !== "string" ||
-          typeof row.root !== "string" ||
-          typeof row.fingerprint !== "string" ||
-          row.fingerprint.length === 0
-        ) {
-          continue;
-        }
-        if (
-          filterRoot !== undefined &&
-          row.root !== filterRoot &&
-          row.root !== canonicalFilterRoot &&
-          !isWithinNativePath(row.path, filterRoot) &&
-          (canonicalFilterRoot === undefined || !isWithinNativePath(row.path, canonicalFilterRoot))
-        ) {
-          continue;
-        }
-        if (!verifyAntigravityDatabaseRowBlob(row.data, row.fingerprint)) {
-          continue;
-        }
-        saved.set(row.path, row.fingerprint);
-      }
-      db.exec("COMMIT");
-      return saved;
-    } catch (cause) {
-      try {
-        if (db.isTransaction) db.exec("ROLLBACK");
-      } catch {}
-      throw cause;
-    }
-  } catch {
-    return saved;
-  } finally {
-    try {
-      db?.close();
-    } catch {}
-  }
-}
-
-/**
- * Lists conversation DB paths committed in `usage-cache.sqlite`'s `agy_database` table,
- * enforcing `meta.import_state = 'complete'` and valid zstd payload decode.
- */
-export function listSavedAntigravityDbPaths(
-  stateDir: string,
-  options?: { readonly root?: string; readonly includeGone?: boolean },
-): ReadonlySet<string> {
-  return new Set(listSavedAntigravityDbFingerprints(stateDir, options).keys());
 }
 
 const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(function* (
@@ -1062,6 +868,26 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
   return files as readonly AntigravityUsageFile[];
 });
 
+// `resolveCandidates` computes records solely from the ordered `data` objects; only root/path vary.
+function reuseProvisionalResolution(
+  provisional: AntigravityProvisionalResolution | undefined,
+  pending: ReadonlyArray<{
+    readonly root: string;
+    readonly path: string;
+    readonly data: NonNullable<AntigravityDatabaseData>;
+  }>,
+): readonly AntigravityUsageFile[] | undefined {
+  if (provisional === undefined || provisional.inputs.length !== pending.length) return undefined;
+  for (let index = 0; index < pending.length; index += 1) {
+    if (provisional.inputs[index] !== pending[index]!.data) return undefined;
+  }
+  return pending.map(({ root, path }, index) => ({
+    root,
+    path,
+    records: provisional.records[index]!,
+  }));
+}
+
 function filterFilesBySinceMs(
   files: readonly AntigravityUsageFile[],
   sinceMs: number,
@@ -1113,6 +939,24 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
   return results as readonly StattedDb[];
 }
 
+const isWithin = (pathService: Path.Path, filePath: string, root: string) => {
+  const relative = pathService.relative(root, filePath);
+  return (
+    relative !== ".." &&
+    !relative.startsWith(`..${pathService.sep}`) &&
+    !pathService.isAbsolute(relative)
+  );
+};
+
+const compareSegments = (a: readonly string[], b: readonly string[]) => {
+  const min = Math.min(a.length, b.length);
+  for (let index = 0; index < min; index += 1) {
+    const cmp = a[index]!.localeCompare(b[index]!);
+    if (cmp !== 0) return cmp;
+  }
+  return a.length - b.length;
+};
+
 export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFromCache")(function* (
   roots: readonly string[],
   sinceMs: number,
@@ -1128,14 +972,6 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
     };
   }
   // Build a provisional view from disk-loaded databases without touching the filesystem.
-  const isWithin = (filePath: string, root: string) => {
-    const relative = pathService.relative(root, filePath);
-    return (
-      relative !== ".." &&
-      !relative.startsWith(`..${pathService.sep}`) &&
-      !pathService.isAbsolute(relative)
-    );
-  };
   const pending: Array<{
     root: string;
     path: string;
@@ -1143,21 +979,13 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   }> = [];
   const existingDirs = new Set<string>();
   const visited = new Set<string>();
-  const compareSegments = (a: readonly string[], b: readonly string[]) => {
-    const min = Math.min(a.length, b.length);
-    for (let index = 0; index < min; index += 1) {
-      const cmp = a[index]!.localeCompare(b[index]!);
-      if (cmp !== 0) return cmp;
-    }
-    return a.length - b.length;
-  };
   for (const root of roots) {
     // Match readAntigravityUsage's depth-first entry-name walk order so equal-quality dedupe
     // tie-breaks assign the exact same owner model and session as a fresh disk scan.
     const withinRoot: Array<{ readonly canonical: string; readonly segments: readonly string[] }> =
       [];
     for (const canonical of cache.databases.keys()) {
-      if (visited.has(canonical) || !isWithin(canonical, root)) continue;
+      if (visited.has(canonical) || !isWithin(pathService, canonical, root)) continue;
       withinRoot.push({
         canonical,
         segments: pathService.relative(root, canonical).split(pathService.sep),
@@ -1173,7 +1001,14 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
       }
     }
   }
-  const files = yield* resolveCandidates(pending);
+  const reused = reuseProvisionalResolution(cache.provisional, pending);
+  const files = reused ?? (yield* resolveCandidates(pending));
+  if (reused === undefined && cache.resolved === undefined) {
+    cache.provisional = {
+      inputs: pending.map(({ data }) => data),
+      records: files.map((file) => file.records),
+    };
+  }
   return {
     files: filterFilesBySinceMs(files, sinceMs),
     errors: [] as readonly string[],
@@ -1181,50 +1016,23 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   };
 });
 
-export interface AntigravityWalkFs {
-  readonly readdir: typeof NodeFSP.readdir;
-  readonly lstat: typeof NodeFSP.lstat;
-}
-
 export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* (
   conversationsDirectories: string | readonly string[],
   sinceMs: number,
   cache?: AntigravityUsageCache,
-  options?: { readonly walkFs?: AntigravityWalkFs },
+  retentionCutoffMs = 0,
 ) {
-  const walkFs: AntigravityWalkFs = options?.walkFs ?? NodeFSP;
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
-  const nowMs = yield* Clock.currentTimeMillis;
   const roots =
     typeof conversationsDirectories === "string"
       ? [conversationsDirectories]
       : conversationsDirectories;
   const rootsKey = roots.join("\0");
   const errors: string[] = [];
-  const rootWalkErrors = new Set<string>();
   const existingDirs = new Set<string>();
-  const walkedRoots = new Set<string>();
-  const canonicalRootByRoot = new Map<string, string>();
   const visited = new Set<string>();
   const discovered: DiscoveredDb[] = [];
-
-  const isWithin = (filePath: string, root: string) => {
-    const relative = pathService.relative(root, filePath);
-    return (
-      relative !== ".." &&
-      !relative.startsWith(`..${pathService.sep}`) &&
-      !pathService.isAbsolute(relative)
-    );
-  };
-  const compareSegments = (a: readonly string[], b: readonly string[]) => {
-    const min = Math.min(a.length, b.length);
-    for (let index = 0; index < min; index += 1) {
-      const cmp = a[index]!.localeCompare(b[index]!);
-      if (cmp !== 0) return cmp;
-    }
-    return a.length - b.length;
-  };
 
   const walk = Effect.fn("antigravityUsageReader.walk")(function* (
     directory: string,
@@ -1240,7 +1048,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
     const entries = yield* Effect.promise(async (): Promise<ListedEntry[] | null> => {
       try {
-        const dirents = await walkFs.readdir(directory, { withFileTypes: true });
+        const dirents = await NodeFSP.readdir(directory, { withFileTypes: true });
         return dirents.map((entry) => {
           const isDir = entry.isDirectory();
           const isFile = entry.isFile();
@@ -1268,7 +1076,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         // names-only listing so per-entry lstat handles the race without dropping siblings.
         if (code === "ENOENT") {
           try {
-            const names = await walkFs.readdir(directory);
+            const names = await NodeFSP.readdir(directory);
             return names.map((name) => ({
               name,
               isSymlink: false,
@@ -1281,15 +1089,11 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
               typeof retryCause === "object" && retryCause !== null && "code" in retryCause
                 ? (retryCause as { readonly code?: unknown }).code
                 : undefined;
-            if (retryCode !== "ENOENT") {
-              errors.push(directory);
-              rootWalkErrors.add(root);
-            }
+            if (retryCode !== "ENOENT") errors.push(directory);
             return null;
           }
         }
         errors.push(directory);
-        rootWalkErrors.add(root);
         return null;
       }
     });
@@ -1302,30 +1106,15 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       const entryPath = pathService.join(directory, entry.name);
       let { isDir, isFile, typeKnown } = entry;
       if (!typeKnown) {
-        const statResult = yield* Effect.promise(async () => {
-          try {
-            return { ok: true as const, stat: await walkFs.lstat(entryPath) };
-          } catch (cause: unknown) {
-            const code =
-              typeof cause === "object" && cause !== null && "code" in cause
-                ? (cause as { readonly code?: unknown }).code
-                : undefined;
-            return { ok: false as const, code };
-          }
-        });
-        if (statResult.ok) {
-          if (statResult.stat.isSymbolicLink()) continue;
-          isDir = statResult.stat.isDirectory();
-          isFile = statResult.stat.isFile();
+        const stat = yield* Effect.tryPromise({
+          try: () => lstatFile(entryPath),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (stat !== null) {
+          if (stat.isSymbolicLink()) continue;
+          isDir = stat.isDirectory();
+          isFile = stat.isFile();
           typeKnown = true;
-        } else {
-          // A non-ENOENT lstat failure (e.g. EACCES / EIO) means this root walk is incomplete;
-          // mark rootWalkErrors so cached DBs below this root are not falsely stamped gone_at.
-          if (statResult.code !== "ENOENT") {
-            errors.push(entryPath);
-            rootWalkErrors.add(root);
-          }
-          continue;
         }
       }
       if (isDir) {
@@ -1342,78 +1131,57 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
 
   for (const root of roots) {
     const canonicalRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    canonicalRootByRoot.set(root, canonicalRoot);
     yield* walk(root, root, canonicalRoot);
-    if (existingDirs.has(root) && !rootWalkErrors.has(root)) {
-      walkedRoots.add(root);
-    }
   }
 
   const statted = yield* Effect.promise(() => statDatabases(discovered));
 
-  let allCacheHit = cache?.resolved?.rootsKey === rootsKey;
-
-  interface ResolvedDbEntry {
-    readonly root: string;
-    readonly canonicalRoot: string;
-    readonly path: string;
-    readonly canonical: string;
-    readonly fingerprint: string;
-    readonly goneAt: number | null;
-    readonly data: AntigravityDatabaseData;
-  }
-  const resolvedByRoot = new Map<string, ResolvedDbEntry[]>();
-  const resolvedCanonicals = new Set<string>();
-  const pushResolved = (entry: ResolvedDbEntry) => {
-    resolvedCanonicals.add(entry.canonical);
-    let bucket = resolvedByRoot.get(entry.root);
-    if (bucket === undefined) {
-      bucket = [];
-      resolvedByRoot.set(entry.root, bucket);
+  const retained: Array<{
+    root: string;
+    canonical: string;
+    data: NonNullable<AntigravityDatabaseData>;
+  }> = [];
+  if (cache !== undefined) {
+    for (const [canonical, entry] of cache.databases) {
+      if (visited.has(canonical)) continue;
+      // Like a deleted Claude or Codex transcript, a deleted database keeps counting
+      // until none of its usage is inside the retention window.
+      const root = roots.find((candidate) => isWithin(pathService, canonical, candidate));
+      if (
+        root !== undefined &&
+        entry.data?.candidates.some(({ record }) => record.timestampMs >= retentionCutoffMs)
+      ) {
+        retained.push({ root, canonical, data: entry.data });
+        continue;
+      }
+      cache.databases.delete(canonical);
+      cache.dirty = true;
     }
-    bucket.push(entry);
-  };
+  }
+
+  let signatureParts: string[] | undefined;
+  let allCacheHit = cache?.resolved?.rootsKey === rootsKey;
+  if (allCacheHit) {
+    signatureParts = [];
+  }
+  const pending: Array<{
+    root: string;
+    path: string;
+    canonical: string;
+    data: NonNullable<AntigravityDatabaseData>;
+  }> = [];
 
   for (const item of statted) {
-    const canonicalRoot = canonicalRootByRoot.get(item.root) ?? item.root;
-    const cached = cache?.databases.get(item.canonical);
     if (item.fingerprint === null) {
       errors.push(item.path);
       allCacheHit = false;
-      // Never evict previously cached usage on a failed stat; keep reporting prior totals.
-      if (cached !== undefined) {
-        pushResolved({
-          root: item.root,
-          canonicalRoot,
-          path: item.path,
-          canonical: item.canonical,
-          fingerprint: cached.fingerprint,
-          goneAt: cached.goneAt ?? null,
-          data: cached.data,
-        });
-      }
+      if (cache?.databases.delete(item.canonical)) cache.dirty = true;
       continue;
     }
+    const cached = cache?.databases.get(item.canonical);
     let data: AntigravityDatabaseData;
     if (cached?.fingerprint === item.fingerprint) {
       data = cached.data;
-      if (cached.goneAt != null) {
-        cache!.databases.set(item.canonical, {
-          root: item.root,
-          fingerprint: item.fingerprint,
-          data,
-          goneAt: null,
-        });
-        cache!.dirtyKeys.add(item.canonical);
-        cache!.generation += 1;
-        cache!.dirty = true;
-        allCacheHit = false;
-      } else if (cached.root === undefined) {
-        cache!.databases.set(item.canonical, {
-          ...cached,
-          root: item.root,
-        });
-      }
     } else {
       allCacheHit = false;
       const read = yield* readDatabase(
@@ -1428,113 +1196,49 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         }),
       );
       if (!read.ok) {
-        // Never evict an existing cached row when a DB is temporarily locked or corrupted.
-        if (cached !== undefined) {
-          pushResolved({
-            root: item.root,
-            canonicalRoot,
-            path: item.path,
-            canonical: item.canonical,
-            fingerprint: cached.fingerprint,
-            goneAt: cached.goneAt ?? null,
-            data: cached.data,
-          });
-        }
+        if (cache?.databases.delete(item.canonical)) cache.dirty = true;
         continue;
       }
       data = read.value;
       if (cache !== undefined) {
-        cache.databases.set(item.canonical, {
-          root: item.root,
-          fingerprint: item.fingerprint,
-          data,
-          goneAt: null,
-        });
-        cache.dirtyKeys.add(item.canonical);
-        cache.generation += 1;
+        cache.databases.set(item.canonical, { fingerprint: item.fingerprint, data });
         cache.dirty = true;
       }
     }
-    pushResolved({
-      root: item.root,
-      canonicalRoot,
-      path: item.path,
-      canonical: item.canonical,
-      fingerprint: item.fingerprint,
-      goneAt: null,
-      data,
-    });
-  }
-
-  // Missing DBs under a successfully walked root are stamped with `gone_at` instead of deleted,
-  // and stay included in returned usage so GC never erases historical Antigravity spend.
-  if (cache !== undefined) {
-    for (const root of roots) {
-      const canonicalRoot = canonicalRootByRoot.get(root) ?? root;
-      const walked = walkedRoots.has(root);
-      for (const [canonical, cached] of cache.databases) {
-        if (visited.has(canonical) || resolvedCanonicals.has(canonical)) continue;
-        const belongsToRoot =
-          cached.root === root ||
-          cached.root === canonicalRoot ||
-          isWithin(canonical, canonicalRoot) ||
-          isWithin(canonical, root);
-        if (!belongsToRoot) continue;
-        let goneAt = cached.goneAt ?? null;
-        if (walked && goneAt === null) {
-          goneAt = nowMs;
-          cache.databases.set(canonical, {
-            root: cached.root ?? root,
-            fingerprint: cached.fingerprint,
-            data: cached.data,
-            goneAt,
-          });
-          cache.dirtyKeys.add(canonical);
-          cache.generation += 1;
-          cache.dirty = true;
-          allCacheHit = false;
-        }
-        pushResolved({
-          root,
-          canonicalRoot,
-          path: canonical,
-          canonical,
-          fingerprint: cached.fingerprint,
-          goneAt,
-          data: cached.data,
-        });
-      }
+    if (signatureParts !== undefined) {
+      signatureParts.push(`${item.root}\0${item.canonical}\0${item.fingerprint}`);
+    }
+    if (data !== null) {
+      pending.push({ root: item.root, path: item.path, canonical: item.canonical, data });
     }
   }
-
-  // Keep deterministic depth-first path-segment order across live and gone DBs so equal-quality
-  // cross-file dedupe tie-breaks remain unchanged after a DB is deleted.
-  const pending: Array<{
-    root: string;
-    path: string;
-    data: NonNullable<AntigravityDatabaseData>;
-  }> = [];
-  const signatureParts: string[] = [];
-  for (const root of roots) {
-    const entries = resolvedByRoot.get(root);
-    if (entries === undefined || entries.length === 0) continue;
-    const sorted = entries
-      .map((entry) => ({
-        entry,
-        segments: pathService.relative(entry.canonicalRoot, entry.canonical).split(pathService.sep),
-      }))
-      .sort((a, b) => compareSegments(a.segments, b.segments));
-    for (const { entry } of sorted) {
-      signatureParts.push(
-        `${entry.root}\0${entry.canonical}\0${entry.fingerprint}\0${entry.goneAt ?? ""}`,
-      );
-      if (entry.data !== null) {
-        pending.push({ root: entry.root, path: entry.path, data: entry.data });
-      }
+  if (retained.length > 0) {
+    for (const { root, canonical, data } of retained) {
+      existingDirs.add(root);
+      pending.push({ root, path: canonical, canonical, data });
     }
+    // Same order as the walk and readAntigravityUsageFromCache, so dedupe tie-breaks agree.
+    const segments = (item: (typeof pending)[number]) =>
+      pathService.relative(item.root, item.canonical).split(pathService.sep);
+    pending.sort(
+      (a, b) =>
+        roots.indexOf(a.root) - roots.indexOf(b.root) || compareSegments(segments(a), segments(b)),
+    );
   }
 
-  const signature = `${errors.join("\0")}\u0001${signatureParts.join("\u0002")}`;
+  const retainedSignature = retained
+    .map(({ root, canonical }) => `${root}\0${canonical}`)
+    .join("\u0002");
+  const signature =
+    signatureParts !== undefined
+      ? `${errors.join("\0")}\u0001${signatureParts.join("\u0002")}\u0003${retainedSignature}`
+      : `${errors.join("\0")}\u0001${statted
+          .filter((item) => item.fingerprint !== null)
+          .map((item) => `${item.root}\0${item.canonical}\0${item.fingerprint}`)
+          .join("\u0002")}\u0003${retainedSignature}`;
+
+  const provisional = cache?.provisional;
+  if (cache !== undefined) cache.provisional = undefined;
 
   if (allCacheHit && cache?.resolved !== undefined && cache.resolved.signature === signature) {
     cache.resolved = { ...cache.resolved, rootsKey, existingDirs };
@@ -1545,7 +1249,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     };
   }
 
-  const allFiles = yield* resolveCandidates(pending);
+  const allFiles =
+    reuseProvisionalResolution(provisional, pending) ?? (yield* resolveCandidates(pending));
   if (cache !== undefined) {
     cache.resolved = {
       rootsKey,

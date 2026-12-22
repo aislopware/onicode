@@ -1,5 +1,4 @@
-import { useLocale, useMessages } from "gt-react";
-
+import { useMessages } from "gt-react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
@@ -16,8 +15,7 @@ export function useSettingsProjectGroups() {
   );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
-  const resolve = useMessages();
-  const locale = useLocale();
+  const m = useMessages();
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
   return buildSidebarProjectSnapshots(
     {
@@ -26,6 +24,6 @@ export function useSettingsProjectGroups() {
       primaryEnvironmentId,
       resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
     },
-    resolve,
-  ).sort((a, b) => a.displayName.localeCompare(b.displayName, locale));
+    m,
+  ).sort((a, b) => a.displayName.localeCompare(b.displayName));
 }

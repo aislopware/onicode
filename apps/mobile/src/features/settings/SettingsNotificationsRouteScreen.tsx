@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from "react";
 import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -330,7 +329,6 @@ export function SettingsNotificationsRouteScreen() {
                   label={environment.label}
                   value={testing ? gt`Sending test…` : environmentStatusText(environmentStatus, m)}
                   valuePosition="below"
-                  badge={testing ? <AppActivityIndicator size={16} /> : undefined}
                   disabled={testing || (!canTest && !canRetry)}
                   onPress={() => {
                     if (canTest) handleTestEnvironment(environment.environmentId);

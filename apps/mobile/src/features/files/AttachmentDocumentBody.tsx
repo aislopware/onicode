@@ -57,11 +57,11 @@ export function AttachmentDocumentBody(props: {
     );
   }
   if (props.nativeViewer !== null && props.nativeViewer !== "unavailable") {
-    return <FilePreviewLoading message={gt`Opening in file viewer…`} />;
+    return <FilePreviewLoading message={gt`Opening in file viewer...`} />;
   }
   // ZIP text entries are read into memory and have no file URI.
   if (document.needsText ? !document.content : !document.uri) {
-    return <FilePreviewLoading message={gt`Loading file…`} />;
+    return <FilePreviewLoading message={gt`Loading file...`} />;
   }
   if (document.needsText && document.content) {
     const { content, table } = document;
@@ -90,17 +90,8 @@ export function AttachmentDocumentBody(props: {
     );
   }
   if (!document.uri) return null;
-  if (document.kind === "epub") {
-    return (
-      <EpubFilePreview
-        // A retry of a local file keeps its URI.
-        key={`${document.revision}:${document.uri}`}
-        uri={document.uri}
-        name={props.name}
-        onRetry={document.retry}
-      />
-    );
-  }
+  if (document.kind === "epub")
+    return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
   if (document.kind === "audio") {
     return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
   }

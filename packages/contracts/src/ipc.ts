@@ -14,17 +14,9 @@ import type {
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
-import {
-  type QuitConfirmationMode,
-  SnapShotShortcut,
-  type StoredClientSettings,
-} from "./settings.ts";
+import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
-import {
-  KeybindingShortcut,
-  KeyboardLayoutLetters,
-  type PreviewForwardedShortcut,
-} from "./keybindings.ts";
+import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
   DesktopAppActivationRequest,
@@ -100,6 +92,8 @@ export type DesktopUpdateStatus =
 
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
 export type DesktopTheme = "light" | "dark" | "system";
+export type DesktopUpdateChannel = "latest" | "nightly";
+export type DesktopAppStageLabel = "Alpha" | "Beta" | "Dev" | "Nightly";
 
 export const DesktopUpdateStatusSchema = Schema.Literals([
   "disabled",
@@ -114,17 +108,18 @@ export const DesktopUpdateStatusSchema = Schema.Literals([
 ]);
 export const DesktopRuntimeArchSchema = Schema.Literals(["arm64", "x64", "other"]);
 export const DesktopThemeSchema = Schema.Literals(["light", "dark", "system"]);
+export const DesktopUpdateChannelSchema = Schema.Literals(["latest", "nightly"]);
+export const DesktopAppStageLabelSchema = Schema.Literals(["Alpha", "Beta", "Dev", "Nightly"]);
 
 export interface DesktopAppBranding {
   baseName: string;
-  /** "Dev" on development runs; released builds carry no stage label. */
-  stageLabel: "Dev" | null;
+  stageLabel: DesktopAppStageLabel;
   displayName: string;
 }
 
 export const DesktopAppBrandingSchema = Schema.Struct({
   baseName: Schema.String,
-  stageLabel: Schema.NullOr(Schema.Literal("Dev")),
+  stageLabel: DesktopAppStageLabelSchema,
   displayName: Schema.String,
 });
 
@@ -289,6 +284,7 @@ export interface DesktopUpdateState {
   /** In-app installation is enabled. Only status "disabled" rules out release checks too. */
   enabled: boolean;
   status: DesktopUpdateStatus;
+  channel: DesktopUpdateChannel;
   currentVersion: string;
   hostArch: DesktopRuntimeArch;
   appArch: DesktopRuntimeArch;
@@ -303,21 +299,11 @@ export interface DesktopUpdateState {
   errorContext: "check" | "download" | "install" | null;
   canRetry: boolean;
   notAppliedVersion?: string;
-  /** A recent install for this version is still within its apply grace window. */
-  pendingInstallVersion?: string;
-  /** Minimum supported Onicode version reported by the release feed, when set. */
-  minimumSupportedVersion?: string | null;
-  /** The app blocks until this update installs; `requiredReason` says why. */
-  required?: boolean;
-  /** `unsupported`: the feed's minimum version is above this one. `overdue`: the update waited too long. `version-mismatch`: a server requires a newer client version. */
-  requiredReason?: DesktopUpdateRequiredReason;
-  /** ISO time this run first found an update it has not installed; absent while up to date. */
-  pendingSince?: string;
-  /** The screen is locked or nobody has used the machine for a while, so a restart goes unnoticed. */
-  userAway?: boolean;
+  /** Off only because a managed policy rules out this channel; switching channels turns it on. */
+  channelBlockedByPolicy?: true;
+  /** The check failed only because this build's track differs from the saved `channel`. */
+  trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
 }
-
-export type DesktopUpdateRequiredReason = "unsupported" | "overdue" | "version-mismatch";
 
 export interface DesktopUpdateReleaseNote {
   version: string;
@@ -345,6 +331,7 @@ export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
 export const DesktopUpdateStateSchema = Schema.Struct({
   enabled: Schema.Boolean,
   status: DesktopUpdateStatusSchema,
+  channel: DesktopUpdateChannelSchema,
   currentVersion: Schema.String,
   hostArch: DesktopRuntimeArchSchema,
   appArch: DesktopRuntimeArchSchema,
@@ -359,14 +346,8 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   errorContext: Schema.NullOr(Schema.Literals(["check", "download", "install"])),
   canRetry: Schema.Boolean,
   notAppliedVersion: Schema.optionalKey(Schema.String),
-  pendingInstallVersion: Schema.optionalKey(Schema.String),
-  minimumSupportedVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  required: Schema.optionalKey(Schema.Boolean),
-  requiredReason: Schema.optionalKey(
-    Schema.Literals(["unsupported", "overdue", "version-mismatch"]),
-  ),
-  pendingSince: Schema.optionalKey(Schema.String),
-  userAway: Schema.optionalKey(Schema.Boolean),
+  channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
+  trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({
@@ -378,21 +359,20 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
   pathSetup: Schema.optionalKey(Schema.Struct({ file: Schema.String, added: Schema.Boolean })),
   /** The app's bundled `onicode` launcher, which runs without Node or a PATH entry. */
   launcherPath: Schema.NullOr(Schema.String),
+  /** In WSL-only mode the command is installed in this distro, where the app's server runs. */
+  wslDistro: Schema.optionalKey(Schema.String),
 });
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
 export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
-  /** An accepted install that stopped short of restarting, whether or not `state` says why. */
-  failed?: boolean;
   state: DesktopUpdateState;
 }
 
 export const DesktopUpdateActionResultSchema = Schema.Struct({
   accepted: Schema.Boolean,
   completed: Schema.Boolean,
-  failed: Schema.optionalKey(Schema.Boolean),
   state: DesktopUpdateStateSchema,
 });
 
@@ -532,6 +512,11 @@ export const PersistedSavedEnvironmentRecordSchema = Schema.Struct({
   createdAt: Schema.String,
   lastConnectedAt: Schema.NullOr(Schema.String),
   desktopSsh: Schema.optionalKey(DesktopSshEnvironmentTargetSchema),
+  relayManaged: Schema.optionalKey(
+    Schema.Struct({
+      relayUrl: Schema.String,
+    }),
+  ),
 });
 export type PersistedSavedEnvironmentRecord = typeof PersistedSavedEnvironmentRecordSchema.Type;
 
@@ -1041,22 +1026,6 @@ export const DesktopPreviewTunnelAccessResolutionInputSchema = Schema.Struct({
   url: Schema.NullOr(Schema.String),
 });
 
-/** An HTTP auth challenge from a desktop tab, held until the person answers it. */
-export const DesktopPreviewAuthRequestSchema = Schema.Struct({
-  requestId: Schema.String,
-  tabId: Schema.String,
-  origin: Schema.String,
-  /** The site's own text, empty when it sent none. */
-  realm: Schema.String,
-});
-export type DesktopPreviewAuthRequest = typeof DesktopPreviewAuthRequestSchema.Type;
-
-export const DesktopPreviewAuthResolutionInputSchema = Schema.Struct({
-  requestId: Schema.String,
-  /** Null cancels, and the page shows the site's 401 response. */
-  credentials: Schema.NullOr(Schema.Struct({ username: Schema.String, password: Schema.String })),
-});
-
 /** A loopback port of another environment, reachable on this machine's 127.0.0.1. */
 export const DesktopPortForwardSchema = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1164,8 +1133,16 @@ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
+  chooseCustomFrontend?: () => Promise<void>;
+  readonly connectConfig?: {
+    readonly clerkPublishableKey: string;
+    readonly clerkJwtTemplate: string;
+    readonly relayUrl: string;
+  } | null;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
+  /** `null` until the desktop host has read the login shell's environment; ask again later. */
+  getRelayTelemetryEnabled: () => boolean | null;
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
   restartAudioService?: () => Promise<boolean>;
@@ -1205,18 +1182,15 @@ export interface DesktopBridge {
   /** A JPEG of the app window, or null when it cannot be captured or error reporting is off. */
   captureWindowScreenshot?: () => Promise<Uint8Array | null>;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
-  onLocalEnvironmentBootstrapsChanged?: (listener: () => void) => () => void;
   getLocalEnvironmentEnabled: () => boolean;
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   /** The environment ID recorded in this app's Onicode home, such as its own machine's background service. */
   getHostEnvironmentId?: () => Promise<string | null>;
   getLocalEnvironmentBearerToken: () => Promise<string>;
-  getClientSettings: () => Promise<StoredClientSettings | null>;
-  setClientSettings: (settings: StoredClientSettings) => Promise<void>;
+  getClientSettings: () => Promise<ClientSettings | null>;
+  setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
-  /** Where a catalog that could no longer be decrypted was backed up, once after it was reset. */
-  takeConnectionCatalogReset?: () => Promise<string | null>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   remoteDesktop: {
@@ -1298,15 +1272,14 @@ export interface DesktopBridge {
   ) => Promise<T | null>;
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
-  /** Opens an MCP server's sign-in page and returns its loopback redirect, received here. */
-  receiveMcpOAuthCallback: (authorizationUrl: string) => Promise<string>;
-  cancelMcpOAuthCallback: (authorizationUrl: string) => Promise<void>;
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
+  takeWslImagePaste?: () => Promise<Uint8Array | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;
@@ -1325,7 +1298,14 @@ export interface DesktopBridge {
     threadPopoutName?: string,
   ) => () => void;
   getWindowZoomFactor: () => number;
+  /** Whether the main window is minimized or hidden, which its page cannot see while a pop-out is open. */
+  onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => () => void;
   getUpdateState: () => Promise<DesktopUpdateState>;
+  /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */
+  setUpdateChannel: (
+    channel: DesktopUpdateChannel,
+    minimumVersion?: string,
+  ) => Promise<DesktopUpdateState>;
   checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
@@ -1343,16 +1323,13 @@ export interface DesktopBridge {
   };
   appActivation: {
     setReady: (ready: boolean) => Promise<void>;
-    /** False when the desktop app already answered the command; the page must not open it. */
-    claim: (requestId: string) => Promise<boolean>;
     complete: (response: DesktopAppActivationResponse) => Promise<void>;
     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
   };
   preview: DesktopPreviewBridge;
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
   appleSpeech?: {
-    /** Null while the answer is not known yet (the probe failed or timed out); ask again later. */
-    supportedLocales: () => Promise<readonly string[] | null>;
+    supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
   };
@@ -1369,7 +1346,6 @@ export const DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER = "__oniDesktopPreviewRec
 export const DesktopPreviewAnnotationVoiceConfigSchema = Schema.Struct({
   sessionId: Schema.String.check(Schema.isMaxLength(64)),
   shortcuts: Schema.Array(KeybindingShortcut).check(Schema.isMaxLength(16)),
-  keyboardLayout: Schema.optional(KeyboardLayoutLetters),
 });
 export type DesktopPreviewAnnotationVoiceConfig =
   typeof DesktopPreviewAnnotationVoiceConfigSchema.Type;
@@ -1436,10 +1412,7 @@ export const DesktopPreviewPickElementInputSchema = Schema.Struct({
 });
 
 export interface DesktopPreviewBridge {
-  setForwardedShortcuts: (
-    shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
-    keyboardLayout?: KeyboardLayoutLetters,
-  ) => Promise<void>;
+  setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) => Promise<void>;
   createTab: (tabId: string, defaults?: DesktopPreviewTabDefaults) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
   registerWebview: (tabId: string, webContentsId: number) => Promise<void>;
@@ -1478,15 +1451,6 @@ export interface DesktopPreviewBridge {
     listener: (request: DesktopPreviewTunnelAccessRequest) => void,
   ) => () => void;
   resolveTunnelAccess: (requestId: string, url: string | null) => Promise<void>;
-  /** Every pending HTTP auth challenge of the desktop tabs, sent again on each change. */
-  onAuthRequests: (
-    listener: (requests: ReadonlyArray<DesktopPreviewAuthRequest>) => void,
-  ) => () => void;
-  listAuthRequests: () => Promise<ReadonlyArray<DesktopPreviewAuthRequest>>;
-  resolveAuthRequest: (
-    requestId: string,
-    credentials: { readonly username: string; readonly password: string } | null,
-  ) => Promise<void>;
   /** Forwards an environment's loopback port to this machine until stopped or the app quits. */
   forwardPort: (environmentId: EnvironmentId, remotePort: number) => Promise<DesktopPortForward>;
   stopPortForward: (environmentId: EnvironmentId, remotePort: number) => Promise<void>;
@@ -1500,7 +1464,6 @@ export interface DesktopPreviewBridge {
     readonly sourceId: BrowserImportSourceId;
     readonly sourceProfileDirectory: string;
     readonly targetProfileId: string;
-    readonly tunnelLoopback?: boolean;
   }) => Promise<BrowserImportResult>;
   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
   setAnnotationSendEnabled: (tabId: string, enabled: boolean) => Promise<void>;
@@ -1565,11 +1528,12 @@ export interface LocalApi {
       items: readonly ContextMenuItem<T>[],
       position?: { x: number; y: number },
       source?: ContextMenuSource,
+      options?: { minWidth: number },
     ) => Promise<T | null>;
     close: () => Promise<void>;
   };
   persistence: {
-    getClientSettings: () => Promise<StoredClientSettings | null>;
-    setClientSettings: (settings: StoredClientSettings) => Promise<void>;
+    getClientSettings: () => Promise<ClientSettings | null>;
+    setClientSettings: (settings: ClientSettings) => Promise<void>;
   };
 }

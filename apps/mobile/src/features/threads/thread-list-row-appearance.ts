@@ -17,10 +17,6 @@ export const THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE = {
   borderRadius: 12,
   overflow: "hidden",
 } satisfies ViewStyle;
-const THREAD_LIST_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE = {
-  ...THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
-  marginVertical: 0,
-} satisfies ViewStyle;
 
 export const THREAD_LIST_GROUP_INSETS = {
   headingClassName: "pl-5",
@@ -49,7 +45,6 @@ export function getThreadListRowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
-  grouped = false,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const style: ViewStyle | undefined = sidebarPane
@@ -59,9 +54,7 @@ export function getThreadListRowAppearance(
       }
     : undefined;
   const swipeContainerStyle: ViewStyle | undefined = sidebarPane
-    ? grouped
-      ? THREAD_LIST_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE
-      : THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE
+    ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE
     : undefined;
 
   return {

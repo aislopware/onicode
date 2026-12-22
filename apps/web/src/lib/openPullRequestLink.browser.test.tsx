@@ -122,15 +122,9 @@ it("opens an available commit in the closed Diff pane without the pane resetting
   );
 });
 
-it("opens a thread's pull request beside it only when its remote-less project tracks folders", async () => {
+it("opens a thread's pull request beside it when its project is a folder with no remote", async () => {
   setup();
-  state.projects = [
-    {
-      ...project,
-      repositoryIdentity: null,
-      trackedFolders: [{ path: "/repo/effect", name: "effect" }],
-    },
-  ];
+  state.projects = [{ ...project, repositoryIdentity: null }];
   await using screen = await render(
     <AppAtomRegistryProvider>
       <ThreadPullRequestLink />
@@ -142,19 +136,4 @@ it("opens a thread's pull request beside it only when its remote-less project tr
     surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
   });
   expect(state.openLink).not.toHaveBeenCalled();
-
-  setup();
-  state.projects = [{ ...project, repositoryIdentity: null }];
-  const defaults: boolean[] = [];
-  screen.container.addEventListener(
-    "click",
-    (nativeEvent) => {
-      defaults.push(nativeEvent.defaultPrevented);
-      nativeEvent.preventDefault();
-    },
-    { once: true },
-  );
-  await screen.getByRole("link", { name: "Pull request" }).click();
-  expect(defaults).toEqual([false]);
-  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });

@@ -13,6 +13,7 @@ import {
   CodexShadowHomePathConflictError,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 const decodeCodexSettingsValue = Schema.decodeSync(CodexSettings);
@@ -181,6 +182,83 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    // Windows SQLite names -wal/-shm after the path it opens, not the symlink target, so a
+    // linked database gets a second WAL in the shadow home and two writers corrupt it.
+    it.effect.skipIf(!symlinksSupported)(
+      "does not give the shadow home a second path to a shared SQLite database",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("onicode-codex-shared-");
+          const shadowRoot = yield* makeTempDir("onicode-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "");
+          yield* writeTextFile(path.join(sharedHome, "goals_1.sqlite"), "");
+          yield* writeTextFile(path.join(sharedHome, "goals_1.sqlite-wal"), "");
+          yield* writeTextFile(path.join(sharedHome, "goals_1.sqlite-shm"), "");
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          const linkedSqliteEntries: Array<string> = [];
+          for (const entryName of yield* fileSystem.readDirectory(shadowHome)) {
+            if (!/\.sqlite(-wal|-shm|-journal)?$/i.test(entryName)) continue;
+            const link = yield* fileSystem
+              .readLink(path.join(shadowHome, entryName))
+              .pipe(Effect.result);
+            if (link._tag === "Success") linkedSqliteEntries.push(entryName);
+          }
+
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(sharedHome, "config.toml"),
+          );
+          expect(linkedSqliteEntries.sort()).toEqual([]);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "drops old SQLite links and points the shadow at the shared databases",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("onicode-codex-shared-");
+          const shadowRoot = yield* makeTempDir("onicode-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "");
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "state_5.sqlite"),
+            path.join(shadowHome, "state_5.sqlite"),
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
+          expect(withCodexSqliteHome(layout, {}).CODEX_SQLITE_HOME).toBe(sharedHome);
+          expect(
+            withCodexSqliteHome(layout, { CODEX_SQLITE_HOME: "/custom" }).CODEX_SQLITE_HOME,
+          ).toBe("/custom");
+          const direct = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome }),
+          );
+          expect(withCodexSqliteHome(direct, {}).CODEX_SQLITE_HOME).toBeUndefined();
+        }),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "accepts Codex-created shadow-local runtime directories",
       () =>
@@ -194,14 +272,11 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* fileSystem.makeDirectory(path.join(sharedHome, "log"));
           yield* fileSystem.makeDirectory(path.join(sharedHome, "memories"));
           yield* fileSystem.makeDirectory(path.join(sharedHome, "tmp"));
-          yield* fileSystem.makeDirectory(path.join(sharedHome, ".tmp"));
           yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
           yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
           yield* fileSystem.makeDirectory(path.join(shadowHome, "log"), { recursive: true });
           yield* fileSystem.makeDirectory(path.join(shadowHome, "memories"), { recursive: true });
           yield* fileSystem.makeDirectory(path.join(shadowHome, "tmp"), { recursive: true });
-          const shadowTmpFile = path.join(shadowHome, ".tmp", "bundled-marketplaces", "write");
-          yield* writeTextFile(shadowTmpFile, "in progress");
 
           const layout = yield* resolveCodexHomeLayout(
             decodeCodexSettings({
@@ -227,7 +302,6 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(logLinkResult._tag).toBe("Failure");
           expect(memoriesLinkResult._tag).toBe("Failure");
           expect(tmpLinkResult._tag).toBe("Failure");
-          expect(yield* fileSystem.readFileString(shadowTmpFile)).toBe("in progress");
         }),
     );
 
@@ -259,38 +333,35 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
-          // A shadow-owned .tmp is kept only as a directory.
-          for (const entryName of ["config.toml", ".tmp"]) {
-            const sharedHome = yield* makeTempDir("onicode-codex-shared-");
-            const shadowRoot = yield* makeTempDir("onicode-codex-shadow-root-");
-            const shadowHome = path.join(shadowRoot, "shadow");
-            yield* writeTextFile(path.join(sharedHome, entryName), 'model = "gpt-5-codex"\n');
-            yield* writeTextFile(path.join(shadowHome, entryName), 'model = "local"\n');
+          const sharedHome = yield* makeTempDir("onicode-codex-shared-");
+          const shadowRoot = yield* makeTempDir("onicode-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          yield* writeTextFile(path.join(shadowHome, "config.toml"), 'model = "local"\n');
 
-            const layout = yield* resolveCodexHomeLayout(
-              decodeCodexSettings({
-                homePath: sharedHome,
-                shadowHomePath: shadowHome,
-              }),
-            );
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
 
-            const error = yield* materializeCodexShadowHome(layout).pipe(
-              Effect.provideService(HostProcess.Platform, "linux"),
-              Effect.flip,
-            );
+          const error = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.flip,
+          );
 
-            expect(error).toBeInstanceOf(CodexShadowHomeEntryConflictError);
-            expect(error).toMatchObject({
-              sharedHomePath: sharedHome,
-              effectiveHomePath: shadowHome,
-              entryName,
-              linkPath: path.join(shadowHome, entryName),
-              targetPath: path.join(sharedHome, entryName),
-            });
-            expect(error.message).toBe(
-              `Cannot create Codex shadow home entry '${entryName}' because '${path.join(shadowHome, entryName)}' already exists and is not a symlink.`,
-            );
-          }
+          expect(error).toBeInstanceOf(CodexShadowHomeEntryConflictError);
+          expect(error).toMatchObject({
+            sharedHomePath: sharedHome,
+            effectiveHomePath: shadowHome,
+            entryName: "config.toml",
+            linkPath: path.join(shadowHome, "config.toml"),
+            targetPath: path.join(sharedHome, "config.toml"),
+          });
+          expect(error.message).toBe(
+            `Cannot create Codex shadow home entry 'config.toml' because '${path.join(shadowHome, "config.toml")}' already exists and is not a symlink.`,
+          );
         }),
     );
 

@@ -28,7 +28,7 @@ import {
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
-import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
@@ -66,8 +66,7 @@ function decodeClaims(encodedPayload: string): AttachmentUploadClaims | null {
   }
 }
 
-/** A new pending upload's claims, before anything is signed or stored. */
-export const pendingAttachmentClaims = Effect.fn("AttachmentUpload.pendingClaims")(function* (
+export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(function* (
   input: AttachmentCreateUploadUrlInput,
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -95,32 +94,28 @@ export const pendingAttachmentClaims = Effect.fn("AttachmentUpload.pendingClaims
   const attachmentId = createPendingAttachmentId(
     attachmentType === "file" ? attachmentFileExtension(name) : undefined,
   );
-  return {
-    version: 1,
-    kind: "attachment-upload",
-    type: attachmentType,
-    attachmentId,
-    name,
-    mimeType: input.mimeType,
-    sizeBytes: input.sizeBytes,
-    expiresAt: nowMs + ATTACHMENT_UPLOAD_URL_TTL_MS,
-  } satisfies AttachmentUploadClaims;
-});
-
-export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(function* (
-  input: AttachmentCreateUploadUrlInput,
-) {
-  const claims = yield* pendingAttachmentClaims(input);
-  const encodedPayload = base64UrlEncode(encodeAttachmentUploadClaims(claims));
+  const expiresAt = nowMs + ATTACHMENT_UPLOAD_URL_TTL_MS;
+  const encodedPayload = base64UrlEncode(
+    encodeAttachmentUploadClaims({
+      version: 1,
+      kind: "attachment-upload",
+      type: attachmentType,
+      attachmentId,
+      name,
+      mimeType: input.mimeType,
+      sizeBytes: input.sizeBytes,
+      expiresAt,
+    }),
+  );
 
   const signer = yield* AssetSigner.AssetSigner;
   const signature = yield* signer
     .sign(encodedPayload)
     .pipe(Effect.mapError((cause) => new AttachmentUploadSigningKeyError({ cause })));
   return {
-    attachmentId: claims.attachmentId,
+    attachmentId,
     relativeUrl: `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/${encodedPayload}.${signature}`,
-    expiresAt: claims.expiresAt,
+    expiresAt,
   };
 });
 
@@ -168,6 +163,7 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
 
 /** Disk room held for the large uploads in progress, by attachments directory. */
 const largeUploadClaimedBytes = new Map<string, number>();
+const largeUploadCumulativeClaimedBytes = new Map<string, number>();
 
 /**
  * Holds disk room for a large upload until the scope closes, or gives false when there is none.
@@ -178,17 +174,20 @@ const largeUploadClaimedBytes = new Map<string, number>();
 const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
   const claimBytes = sizeBytes * 2;
   const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
+  const cumulativeClaimedBytes = () => largeUploadCumulativeClaimedBytes.get(directory) ?? 0;
   return Effect.acquireRelease(
     Effect.gen(function* () {
       const readFreeDiskBytes = yield* FreeDiskBytes;
       const claimedAtSample = claimedBytes();
+      const cumulativeAtSample = cumulativeClaimedBytes();
       const freeBytes = yield* readFreeDiskBytes(directory);
-      // An upload that ended during the sample may not show in it, so its claim still counts.
-      const claimed = Math.max(claimedAtSample, claimedBytes());
+      // An upload active at or reserved during the sample may not show in it, so its claim counts.
+      const claimed = claimedAtSample + (cumulativeClaimedBytes() - cumulativeAtSample);
       if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
         return false;
       }
       largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
+      largeUploadCumulativeClaimedBytes.set(directory, cumulativeClaimedBytes() + claimBytes);
       return true;
     }),
     (reserved) =>
@@ -352,8 +351,9 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
   }
 
   const fileSystem = yield* FileSystem.FileSystem;
-  yield* fileSystem.remove(attachmentPath, { force: true }).pipe(Effect.orElseSucceed(() => {}));
-  yield* Effect.forEach(DocumentText.extractedTextPaths(attachmentPath), (sidecar) =>
-    fileSystem.remove(sidecar, { force: true }).pipe(Effect.ignore),
+  yield* Effect.forEach(
+    attachmentStoragePaths(attachmentPath),
+    (path) => fileSystem.remove(path, { force: true }).pipe(Effect.ignore),
+    { discard: true },
   );
 });

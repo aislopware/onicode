@@ -11,7 +11,7 @@ import { FetchHttpClient } from "effect/http";
 import { NativeClientError, nativeBuildMode, resolveArtifact } from "./mobile-native-client.ts";
 
 const fingerprint = "b".repeat(40);
-// No PATH and no shared cache: a local build that slips through fails fast.
+// No PATH and no shared cache: a build or Blacksmith dispatch that slips through fails fast.
 const isolatedHome = (environment: Record<string, string> = {}, marker = false) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

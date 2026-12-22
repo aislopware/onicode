@@ -29,7 +29,6 @@ import {
   ThreadAccountRouting,
 } from "@onicode/contracts";
 import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -78,7 +77,7 @@ const ProjectListTool = Tool.make("oni_project_list", {
   .annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("oni_project_read", {
   ...shared,
-  description: "Read one project: workspace and its scripts.",
+  description: "Read one project: workspace and saved scripts.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -97,13 +96,7 @@ const ProjectCreateTool = Tool.make("oni_project_create", {
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
-  dependencies: [
-    ...shared.dependencies,
-    ManagedProjectFolders.ManagedProjectFolders,
-    ProviderRegistry.ProviderRegistry,
-    FileSystem.FileSystem,
-    Path.Path,
-  ],
+  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
 }).annotate(Tool.Destructive, true);
 const ProjectUpdateTool = Tool.make("oni_project_update", {
   ...shared,
@@ -114,12 +107,6 @@ const ProjectUpdateTool = Tool.make("oni_project_update", {
     ...ProjectUpdatePayload.fields,
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
-  dependencies: [
-    ...shared.dependencies,
-    ProviderRegistry.ProviderRegistry,
-    FileSystem.FileSystem,
-    Path.Path,
-  ],
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("oni_project_delete", {
   ...shared,
@@ -178,7 +165,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("oni_thread_launch", {
   ...shared,
   description:
-    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `oni_thread_read` or `oni_thread_wait`. Mention it with its `link`.",
+    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `oni_thread_list`. Follow: `oni_thread_read`/`oni_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -186,6 +173,11 @@ const ThreadLaunchTool = Tool.make("oni_thread_launch", {
       Schema.Boolean.annotate({
         description:
           "No project: a new Scratch folder. Not with `projectId` or `workspaceStrategy`.",
+      }),
+    ),
+    reviewPullRequest: Schema.optional(
+      Schema.String.annotate({
+        description: "Dedicated review thread's PR URL; it settles on merge.",
       }),
     ),
     title: TrimmedNonEmptyString,
@@ -205,7 +197,7 @@ const ThreadLaunchTool = Tool.make("oni_thread_launch", {
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "'worktree': new checkout from `baseRef` (omit for project default branch). Honor a requested base. Otherwise, independent work uses `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, local default. Unpublished or stacked work: local base, `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied. A worktree you make in the shell is not bound; set this instead of checkout steps in `message`.",
+          "worktree: from baseRef. Honor a requested base; else independent work: remote/branch (e.g. origin/main), startFromOrigin true; no remote: local default. Stacked/unpublished: local base, startFromOrigin false. existing_worktree: bind worktreePath. root (default): project checkout, not yours. Uncommitted edits not copied.",
       }),
     ),
     message: Schema.optional(
@@ -266,6 +258,7 @@ const ThreadImportTool = Tool.make("oni_thread_import", {
     ThreadImportService.ThreadImportService,
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,
+    ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
   ],

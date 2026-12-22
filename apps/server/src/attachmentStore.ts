@@ -2,16 +2,18 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 
 import type { ChatAttachment } from "@onicode/contracts";
 import {
-  htmlRendersFromToolItem,
+  htmlRenderFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
-  toolOutputImages,
 } from "@onicode/shared/toolOutput";
 
 import {
+  attachmentStoragePaths,
   normalizeAttachmentRelativePath,
   resolveAttachmentRelativePath,
 } from "./attachmentPaths.ts";
@@ -137,17 +139,14 @@ export function threadHtmlRenderAttachmentIds(
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
   return Array.from(items).flatMap((item) => {
-    // A script's item can hold a page, an app and a recording at once.
-    const attachmentIds = [
-      ...htmlRendersFromToolItem(item).map((render) => render.attachmentId),
-      mcpAppFromToolItem(item)?.attachmentId,
-      previewRecordingIdFromToolItem(item),
-    ].filter((id) => id !== undefined);
-    // run_code images live in the attachment store once their data is dropped from the item.
-    const imageIds = toolOutputImages(item.output).flatMap((image) => image.attachmentId ?? []);
-    return [...attachmentIds, ...imageIds].filter(
-      (id) => parseThreadSegmentFromAttachmentId(id) === segment,
-    );
+    const attachmentId =
+      htmlRenderFromToolItem(item)?.attachmentId ??
+      mcpAppFromToolItem(item)?.attachmentId ??
+      previewRecordingIdFromToolItem(item);
+    return attachmentId !== undefined &&
+      parseThreadSegmentFromAttachmentId(attachmentId) === segment
+      ? [attachmentId]
+      : [];
   });
 }
 
@@ -180,6 +179,17 @@ export function resolveAttachmentPath(input: {
     relativePath,
   });
 }
+
+export const removeAttachmentFiles = Effect.fn("AttachmentStore.removeAttachmentFiles")(function (
+  fileSystem: FileSystem.FileSystem,
+  path: string,
+) {
+  return Effect.forEach(
+    attachmentStoragePaths(path),
+    (stored) => fileSystem.remove(stored, { force: true }),
+    { discard: true },
+  );
+});
 
 export function resolveAttachmentPathById(input: {
   readonly attachmentsDir: string;
@@ -279,9 +289,8 @@ export function sweepStalePendingAttachments(input: {
   for (const entry of entries) {
     const isPartial = entry.endsWith(".part");
     if (!isPartial) {
-      // Extracted text sidecars are `<file>.txt` or `<file>.v<version>.txt`.
       const attachmentId = parseAttachmentIdFromRelativePath(
-        entry.replace(/^([^.]+\.[^.]+)(?:\.v\d+)?\.txt$/, "$1"),
+        entry.endsWith(".txt") && entry.slice(0, -4).includes(".") ? entry.slice(0, -4) : entry,
       );
       if (
         !attachmentId ||

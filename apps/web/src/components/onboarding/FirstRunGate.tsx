@@ -25,7 +25,6 @@ import { environmentProjects } from "../../state/projects";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../../state/server";
 import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
-import { DesktopAppActivationCoordinator } from "../desktop/DesktopAppActivationCoordinator";
 import { Button } from "../ui/button";
 
 /** Pending blocks all rendering, including EventRouter welcome navigation. */
@@ -108,16 +107,12 @@ const soleThreadAtom = Atom.make((get): SoleFirstRunThread | null => {
 );
 
 export function FirstRunGate({
-  bypass = false,
   enabled,
   hostedStatic,
-  activationCoordinator = false,
   children,
 }: {
-  readonly bypass?: boolean;
   readonly enabled: boolean;
   readonly hostedStatic: boolean;
-  readonly activationCoordinator?: boolean;
   readonly children: React.ReactNode;
 }) {
   const navigate = useNavigate();
@@ -200,49 +195,39 @@ export function FirstRunGate({
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- persists onboarding completion to settings once the gate settles on skipping the wizard
   useEffect(() => {
-    if (bypass || decision === "wizard" || !hydrated) return;
+    if (decision === "wizard" || !hydrated) return;
     if (persistCompletion && onboardingCompletedAt === null) {
       void completeOnboarding().catch(() => undefined);
     }
-  }, [bypass, decision, hydrated, onboardingCompletedAt, persistCompletion]);
+  }, [decision, hydrated, onboardingCompletedAt, persistCompletion]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- timer gives up on a pending first-run decision after the timeout
   useEffect(() => {
-    if (bypass || !enabled || decision !== "pending" || !hydrated) return;
+    if (!enabled || decision !== "pending" || !hydrated) return;
     const timer = window.setTimeout(
       () => setGateState((state) => transitionFirstRunGateState(state, { type: "timeout" })),
       FIRST_RUN_DECISION_TIMEOUT_MS,
     );
     return () => window.clearTimeout(timer);
-  }, [bypass, decision, enabled, hydrated]);
+  }, [decision, enabled, hydrated]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- navigates from the home route to /welcome when the gate decides on the wizard
   useEffect(() => {
-    if (bypass) return;
     if (decision === "wizard" && wizardOwnsRoute) {
       void navigate({ to: "/welcome", replace: true });
     }
-  }, [bypass, decision, navigate, wizardOwnsRoute]);
+  }, [decision, navigate, wizardOwnsRoute]);
 
-  const allowsContent =
-    bypass ||
-    (!settingsReadFailed && (decision === "app" || (decision === "wizard" && !wizardOwnsRoute)));
-  const content = allowsContent ? (
-    children
-  ) : settingsReadFailed ? (
-    <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />
-  ) : stalled ? (
-    <FirstRunRecovery reason="connection" />
-  ) : null;
-
-  return (
-    <>
-      {/* Kept mounted across Welcome/app transitions so an activation opening a folder from Welcome
-          can finish, while staying closed until the gate settles outside Welcome. */}
-      {activationCoordinator ? <DesktopAppActivationCoordinator allowed={allowsContent} /> : null}
-      {content}
-    </>
-  );
+  if (settingsReadFailed) {
+    return <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />;
+  }
+  if (decision === "wizard" && !wizardOwnsRoute) {
+    return children;
+  }
+  if (decision !== "app") {
+    return stalled ? <FirstRunRecovery reason="connection" /> : null;
+  }
+  return children;
 }
 
 function FirstRunRecovery({

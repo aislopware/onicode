@@ -1,6 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { MarkdownImageOccurrence, MarkdownImageSource } from "react-native-enriched-markdown";
-import { withoutImageRevision } from "../lib/markdownDocument";
 import type { MarkdownImageSourceResolver } from "./SelectableMarkdownText.types";
 
 /**
@@ -25,11 +24,7 @@ export function useRetryingImageSource(resolve: MarkdownImageSourceResolver | un
     if (!enabled) return undefined;
     return (image: MarkdownImageOccurrence) =>
       new Promise<MarkdownImageSource | undefined>((settle) => {
-        const request = {
-          href: withoutImageRevision(image.url),
-          alt: image.altText || null,
-          title: image.title || null,
-        };
+        const request = { href: image.url, alt: image.altText || null, title: image.title || null };
         const attempt = () => {
           const current = latestRef.current;
           if (!current) return;

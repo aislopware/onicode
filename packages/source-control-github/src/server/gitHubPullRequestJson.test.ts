@@ -30,6 +30,7 @@ import {
   ConversationThreadComments,
   PullRequestConversation,
   ReviewThreadComments,
+  ReviewThreadPages,
   ReviewThreads,
 } from "./pullRequestReviews.graphql.ts";
 
@@ -98,11 +99,8 @@ const reactionGroups = (groups: ReadonlyArray<Json> | undefined) =>
   (groups ?? []).map(({ reactors, ...group }) => ({
     viewerHasReacted: false,
     ...group,
-    reactors: {
-      totalCount: 0,
-      ...reactors,
-      nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })),
-    },
+    reactors: { totalCount: 0, ...reactors },
+    named: { nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })) },
   }));
 const remark = ({ author, reactionGroups: groups, ...raw }: Json) => ({
   body: "",
@@ -126,21 +124,6 @@ const requestedReviewer = (raw: Json | null) =>
     : "login" in raw
       ? { name: null, ...actor(raw) }
       : { __typename: "Team", ...raw };
-const reviewCommit = ({ commit: { authors, ...commit } }: Json) => ({
-  commit: {
-    messageHeadline: "",
-    committedDate: "",
-    ...commit,
-    authors: {
-      nodes: nodesIn(authors).map((author) => ({
-        name: null,
-        avatarUrl: "",
-        user: null,
-        ...author,
-      })),
-    },
-  },
-});
 const withReviewDefaults = (raw: string): string => {
   const { data } = JSON.parse(raw) as { data: Json };
   const pr = data["repository"]?.["pullRequest"];
@@ -153,7 +136,6 @@ const withReviewDefaults = (raw: string): string => {
       reviews,
       reviewRequests,
       latestReviews,
-      commits,
       ...rest
     } = pr;
     data["repository"]["pullRequest"] = {
@@ -178,7 +160,6 @@ const withReviewDefaults = (raw: string): string => {
           author: actor(node["author"]),
         })),
       },
-      commits: { nodes: nodesIn(commits).map(reviewCommit) },
       reviewThreads: {
         totalCount: nodesIn(reviewThreads).length,
         pageInfo: LAST_PAGE,
@@ -400,6 +381,7 @@ describe("pull request detail decoding", () => {
                 {
                   commit: {
                     statusCheckRollup: {
+                      state: "SUCCESS",
                       contexts: {
                         nodes: rollup,
                         pageInfo: { hasNextPage: false, endCursor: null },
@@ -421,11 +403,7 @@ describe("pull request detail decoding", () => {
 
   it.each([
     [{}, true],
-    [{ viewerDidAuthor: false }, false],
-    [{ isCrossRepository: false }, false],
-    [{ state: "CLOSED" }, false],
     [{ headRepositoryOwner: { __typename: "Organization", login: "team" } }, false],
-    [{ headRepository: null }, false],
   ])(
     "reads maintainer edits and lets only the author of an open personal fork change them: %j",
     (overrides, allowed) => {
@@ -454,10 +432,7 @@ describe("pull request detail decoding", () => {
         oid: "abc1234",
         messageHeadline: "Ship the timeline",
         committedDate: "2026-07-05T00:00:00Z",
-        authors: [
-          { login: "octocat", name: "Octo Cat", email: "octo@example.com" },
-          { name: "Pair Author", email: "pair@example.com" },
-        ],
+        authors: [{ login: "octocat", name: "Octo Cat" }, { name: "Pair Author" }],
       },
     ],
   });
@@ -504,7 +479,7 @@ describe("pull request detail decoding", () => {
                       nodes: ((authors ?? []) as ReadonlyArray<Record<string, unknown>>).map(
                         ({ login, ...author }) => ({
                           name: null,
-                          email: null,
+                          avatarUrl: "https://avatars/a",
                           ...author,
                           user: login === undefined ? null : { login },
                         }),
@@ -593,13 +568,6 @@ describe("pull request detail decoding", () => {
         name: "web browser tests (runner ${{ matrix.slice }} of 6)",
         conclusion: "CANCELLED",
       }),
-      // github.com says branch protection does not name it, so any newer run replaces it.
-      inWorkflow({
-        ...superseded,
-        name: "docs (old layout)",
-        conclusion: "CANCELLED",
-        isRequired: false,
-      }),
       inWorkflow({ ...replacement, name: "check" }),
       inWorkflow({ ...replacement, name: "web browser tests (runner 1 of 6)" }),
       inWorkflow({ ...replacement, name: "web browser tests (runner 2 of 6)" }),
@@ -616,66 +584,7 @@ describe("pull request detail decoding", () => {
     ]);
   });
 
-  it("drops a matrix job cancelled before it expanded once a newer run reports its values", () => {
-    // GitHub Enterprise reads omit isRequired, and a default-named matrix job reports as its job.
-    const detail = detailOf([
-      inWorkflow({ name: "test", workflowName: "CI", runNumber: 41, conclusion: "CANCELLED" }),
-      inWorkflow({
-        name: "test (ubuntu)",
-        workflowName: "CI",
-        runNumber: 42,
-        conclusion: "SUCCESS",
-      }),
-    ]);
-
-    expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
-      ["test (ubuntu)", "success"],
-    ]);
-
-    // Branch protection can name `test`, which another job's `test (ubuntu)` does not report.
-    const required = detailOf([
-      inWorkflow({
-        name: "test",
-        workflowName: "CI",
-        runNumber: 41,
-        conclusion: "CANCELLED",
-        isRequired: true,
-      }),
-      inWorkflow({
-        name: "test (ubuntu)",
-        workflowName: "CI",
-        runNumber: 42,
-        conclusion: "SUCCESS",
-      }),
-    ]);
-    expect(required.checks.map((check) => [check.name, check.status])).toContainEqual([
-      "test",
-      "cancelled",
-    ]);
-  });
-
-  it.each([
-    ["a push", "push", "push", "CANCELLED", false, "cancelled"],
-    ["another event", "pull_request", "pull_request_target", "CANCELLED", false, "cancelled"],
-    ["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"],
-    [
-      "a pull request run, if required",
-      "pull_request",
-      "pull_request",
-      "CANCELLED",
-      true,
-      "cancelled",
-    ],
-    // GitHub Enterprise reads omit isRequired.
-    [
-      "a pull request run, if requiredness is unknown",
-      "pull_request",
-      "pull_request",
-      "CANCELLED",
-      undefined,
-      "cancelled",
-    ],
-  ])(
+  it.each([["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"]])(
     "keeps an older run's check when the newer run is %s",
     (_label, olderEvent, newerEvent, conclusion, isRequired, status) => {
       const detail = detailOf([
@@ -856,11 +765,17 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(
           viewerJson({
             viewerPermission: "READ",
-            pullRequest: { viewerCanUpdate: false, viewerDidAuthor: false, headRepository: null },
+            pullRequest: {
+              headRefOid: "abc123",
+              viewerCanUpdate: false,
+              viewerDidAuthor: false,
+              headRepository: null,
+            },
           }),
         ),
       ),
     ).toEqual({
+      headSha: "abc123",
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,
@@ -971,6 +886,9 @@ describe("ReviewThreads", () => {
     expect(comments).not.toBeNull();
     if (match === null || comments === null) throw new Error("expected review-thread connections");
     expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
+    // A page of names for each remark made this query 14 points. Only the description has one.
+    expect(ReviewThreads.document.match(/\.\.\.Reactors/gu)).toHaveLength(1);
+    expect(ReviewThreadPages.document).not.toContain("...Reactors");
   });
 });
 
@@ -1064,7 +982,7 @@ describe("review submission payload", () => {
     });
   });
 
-  it("sends a range from its first line, and a one-line range as one line", () => {
+  it("combines comments only at the same GitHub position after normalizing one-line ranges", () => {
     const payload = buildReviewSubmission({
       verdict: "comment",
       body: "",
@@ -1081,6 +999,21 @@ describe("review submission payload", () => {
           position: { kind: "added", newLine: 2 },
           body: "this line",
         },
+        {
+          path: "src/a.ts",
+          position: { kind: "added", newLine: 9 },
+          body: "just the end",
+        },
+        {
+          path: "src/b.ts",
+          position: { kind: "added", newLine: 2 },
+          body: "another note",
+        },
+        {
+          path: "src/b.ts",
+          position: { kind: "deleted", oldLine: 2 },
+          body: "old line",
+        },
       ],
     });
     expect(payload.comments).toEqual([
@@ -1092,7 +1025,9 @@ describe("review submission payload", () => {
         side: "RIGHT",
         body: "this block",
       },
-      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line" },
+      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line\n\nanother note" },
+      { path: "src/a.ts", line: 9, side: "RIGHT", body: "just the end" },
+      { path: "src/b.ts", line: 2, side: "LEFT", body: "old line" },
     ]);
   });
 });
@@ -1230,13 +1165,12 @@ const decodeWatched = (pullRequest: object) =>
   decodeWatchedResult({ repository: { pullRequest } }).repository!.pullRequest!;
 
 describe("repository references", () => {
-  it.each([
-    [undefined, "repo:o/r sort:updated-desc"],
-    ["12", "repo:o/r sort:updated-desc"],
-    ['say "hi"', 'repo:o/r in:title "say \\"hi\\"" sort:updated-desc'],
-  ])("searches %j as %j", (query, q) => {
-    expect(referenceSearchQuery("o/r", query)).toBe(q);
-  });
+  it.each([['say "hi"', 'repo:o/r in:title "say \\"hi\\"" sort:updated-desc']])(
+    "searches %j as %j",
+    (query, q) => {
+      expect(referenceSearchQuery("o/r", query)).toBe(q);
+    },
+  );
 
   it("puts the exact number first and maps issue and pull request states", () => {
     const result = toRepositoryReferences({

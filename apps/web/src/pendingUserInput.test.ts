@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { formatInlineContextReference } from "./lib/composerContextReferences";
+import { formatInlineContextReference } from "@onicode/client-runtime/composer-editor/inline-context-references";
 import { threadContextRecord } from "@onicode/shared/composerContextReferences";
 
 import {

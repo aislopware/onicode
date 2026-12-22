@@ -11,15 +11,16 @@ import { resolveCodexArtifactTemplate } from "@onicode/shared/codexArtifactTempl
 import { resolveCodexFileCitationLink } from "@onicode/shared/codexFileCitations";
 import type { ReferenceAutolink } from "@onicode/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@onicode/client-runtime/pull-request-markdown";
-import {
-  resolveChangeRequestFileHref,
-  resolveChangeRequestMediaUrl,
-} from "@onicode/client-runtime/pull-request-references";
+import { resolveChangeRequestMediaUrl } from "@onicode/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@onicode/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@onicode/shared/markdownTaskEdits";
-import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
+import {
+  GITHUB_ALERT_MARKER,
+  GITHUB_ALERT_MARKER_PREFIX,
+} from "@onicode/shared/markdownGithubAlerts";
+import { parseUrl } from "@onicode/shared/url";
 import { isWindowsDrivePath } from "@onicode/shared/path";
-import { absoluteFilePathMatches, escapeFileLinkDollars } from "@onicode/shared/markdownLinks";
+import { absoluteFilePathMatches, literalFileLinkLabel } from "@onicode/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -29,6 +30,7 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import { setBareLinkMeasure } from "@onicode/shared/markdownClipboard";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -52,11 +54,12 @@ export interface MarkdownExtensions {
   };
   /** A change request's body: root-relative media resolve on its host, and references link. */
   readonly changeRequest?: {
-    readonly repositoryUrl: string;
+    readonly provider: string;
+    readonly url: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
-    /** Path-relative links resolve under this forge file URL when no checkout can open them. */
-    readonly fileBase?: string | null;
   };
+  /** An issue's body: root-relative media resolve on its host, with no other forge formatting. */
+  readonly mediaPage?: { readonly provider: string; readonly url: string };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
   /**
@@ -111,41 +114,23 @@ const PARAGRAPH_SCOPE = new Set([
   "template",
   "button",
 ]);
-
-// A start tag an HTML parser takes as the end of open siblings, as `<li>` ends an open `<li>`:
-// the open elements it ends, and those that stop the search (a nested list keeps its parent's).
-// An item's search stops at the parser's special elements other than address, div and p.
-const SPECIAL_SCOPE = new Set(
-  "applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd details dir dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input keygen li link listing main marquee menu meta nav noembed noframes noscript object ol param plaintext pre script search section select source style summary table tbody td template textarea tfoot th thead title tr track ul wbr xmp".split(
+// HTML special elements stop implicit list item closing, except address, div, and p.
+const LIST_ITEM_SCOPE = new Set(
+  "applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd details dir dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input li link listing main marquee menu meta nav noembed noframes noscript object ol param plaintext pre script search section select source style summary table tbody td template textarea tfoot th thead title tr track ul wbr xmp".split(
     " ",
   ),
 );
-const TABLE_SCOPE = new Set(["table"]);
-const PARAGRAPH = new Set(["p"]);
-const cell = { ends: new Set(["td", "th", "caption", "colgroup"]), scope: TABLE_SCOPE };
-const definition = { ends: new Set(["dd", "dt"]), scope: SPECIAL_SCOPE };
-// A row group, caption, or column group closes the open section, row, cell, caption, and colgroup under its table.
-const section = {
-  ends: new Set(["tbody", "thead", "tfoot", "tr", "td", "th", "caption", "colgroup"]),
-  scope: TABLE_SCOPE,
-};
-const IMPLIED_END = new Map<string, { ends: ReadonlySet<string>; scope: ReadonlySet<string> }>([
-  ["li", { ends: new Set(["li"]), scope: SPECIAL_SCOPE }],
-  ["dd", definition],
-  ["dt", definition],
-  ["td", cell],
-  ["th", cell],
-  ["tr", { ends: new Set(["tr", "td", "th", "caption", "colgroup"]), scope: TABLE_SCOPE }],
-  ["tbody", section],
-  ["thead", section],
-  ["tfoot", section],
-  ["caption", section],
-  ["colgroup", section],
-]);
+
 // What a new ruby base or annotation container, or else a new reading or bracket, closes.
 const RUBY_PARTS = new Set(["rb", "rp", "rt", "rtc"]);
 const RUBY_READINGS = new Set(["rb", "rp", "rt"]);
 const isRuby = (node: Root | Element) => node.type === "element" && node.tagName === "ruby";
+
+// Where implicit cell and row closing stops, so a table inside a cell keeps its own.
+const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
+const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
+// A caption or column group left open closes at the next row, cell or table part, as in HTML.
+const CAPTION_AND_COLGROUP = new Set(["caption", "colgroup"]);
 const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
@@ -153,12 +138,17 @@ type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
-// Browsers can disable WebAssembly (JIT off by policy, CSP); renderToHtml then falls back below.
-try {
-  initWords(new WebAssembly.Module(wordsWasm));
-} catch {}
+let wordsInitAttempted = false;
 
 function renderToHtml(markdown: string, options: RenderOptions, fallback = markdown): Uint8Array {
+  // Compiled on the first render, not at startup. Browsers can disable WebAssembly (JIT off by
+  // policy, CSP); the render below then throws and falls back.
+  if (!wordsInitAttempted) {
+    wordsInitAttempted = true;
+    try {
+      initWords(new WebAssembly.Module(wordsWasm));
+    } catch {}
+  }
   try {
     return wordsRenderToHtml(markdown, options);
   } catch {
@@ -198,8 +188,6 @@ interface Tokenized {
   readonly root: Root;
   /** Elements with a `data-sourcepos`, which raw HTML can write too. */
   readonly positioned: Element[];
-  /** Each `<p>` start tag's element, in order. */
-  readonly paragraphs: Element[];
   /** `<br />` elements followed by `\n`; raw `<br />\n` can match this shape until filtered. */
   readonly hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }>;
 }
@@ -209,6 +197,35 @@ const markdownHardBreaks = new WeakSet<Element>();
 /** Whether `node` is a Markdown hard line break from Words, not a raw HTML `<br>`. */
 export function isMarkdownHardBreak(node: ElementContent | undefined): boolean {
   return node?.type === "element" && markdownHardBreaks.has(node);
+}
+
+const escapedAlertQuotes = new WeakSet<Element>();
+
+/** Whether `quote` opens with an alert marker its source escaped or entity-encoded. */
+export function isEscapedAlertQuote(quote: Element): boolean {
+  return escapedAlertQuotes.has(quote);
+}
+
+const WRITTEN_ALERT_MARKER = /(?<!\\)\[!(?=(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])/gi;
+
+// A loop, not recursion: raw HTML can nest deeper than the call stack.
+function blockquotes(root: Root): Element[] {
+  const found: Element[] = [];
+  const pending: Array<Root | Element> = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.type === "element" && node.tagName === "blockquote") found.push(node);
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      const child = node.children[index]!;
+      if (child.type === "element") pending.push(child);
+    }
+  }
+  return found;
+}
+
+function opensWithAlertMarker(quote: Element): boolean {
+  const paragraph = quote.children.find((child) => child.type === "element");
+  const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
+  return first?.type === "text" && GITHUB_ALERT_MARKER_PREFIX.test(first.value);
 }
 
 /**
@@ -222,7 +239,6 @@ function tokenize(
 ): Tokenized {
   const root: Root = { type: "root", children: [] };
   const positioned: Element[] = [];
-  const paragraphs: Element[] = [];
   const hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }> = [];
   const stack: Array<Root | Element> = [root];
   let svgDepth = 0;
@@ -263,7 +279,7 @@ function tokenize(
     const endBreak = Boolean(match[1]) && tagName === "br" && svgDepth === 0;
     if (match[1] && !endBreak) {
       const anchor = tagName === "a" ? popAnchor() : undefined;
-      if (tagName === "p" && openSibling(stack, PARAGRAPH, PARAGRAPH_SCOPE) < 0) {
+      if (tagName === "p" && openParagraph(stack) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
         (stack.at(-1)!.children as ElementContent[]).push({
           type: "element",
@@ -308,19 +324,46 @@ function tokenize(
     ) {
       continue;
     }
+    if (!inSvg && (tagName === "li" || tagName === "dd" || tagName === "dt")) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (tagName === "li" ? openTag === "li" : openTag === "dd" || openTag === "dt") {
+          stack.length = index;
+          break;
+        }
+        if (LIST_ITEM_SCOPE.has(openTag)) break;
+      }
+    }
+    // A new cell closes the open cell and a new row the open row, as an HTML parser does.
+    if (!inSvg && (tagName === "td" || tagName === "th" || tagName === "tr")) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (tagName === "tr" ? openTag === "tr" : openTag === "td" || openTag === "th") {
+          stack.length = index;
+          break;
+        }
+        if (CAPTION_AND_COLGROUP.has(openTag)) stack.length = index;
+        if (TABLE_SCOPE.has(openTag) || CAPTION_AND_COLGROUP.has(openTag)) break;
+      }
+    }
+    // A new section, caption or column group closes the open section, row and cell in its table.
+    if (!inSvg && (TABLE_SECTIONS.has(tagName) || CAPTION_AND_COLGROUP.has(tagName))) {
+      for (let index = stack.length - 1; index > 0; index--) {
+        const openTag = (stack[index] as Element).tagName;
+        if (TABLE_SECTIONS.has(openTag)) stack.length = index;
+        // Rows written straight in the table sat in an implicit section, which this closes too.
+        else if (openTag === "table") stack.length = index + 1;
+        if (TABLE_SECTIONS.has(openTag) || openTag === "table") break;
+      }
+    }
     // A ruby base, reading or bracket ends the open one inside its ruby, as an HTML parser does.
     if (!inSvg && RUBY_PARTS.has(tagName) && stack.some(isRuby)) {
       const parts = tagName === "rb" || tagName === "rtc" ? RUBY_PARTS : RUBY_READINGS;
       while (parts.has((stack.at(-1) as Element).tagName)) stack.pop();
     }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
-      const paragraph = openSibling(stack, PARAGRAPH, PARAGRAPH_SCOPE);
+      const paragraph = openParagraph(stack);
       if (paragraph > 0) stack.length = paragraph;
-    }
-    const implied = inSvg ? undefined : IMPLIED_END.get(tagName);
-    if (implied) {
-      const open = openSibling(stack, implied.ends, implied.scope);
-      if (open > 0) stack.length = open;
     }
     // A heading start tag closes the heading it opens in, as `<h1>Title<h2>` does in an HTML parser.
     const current = stack.at(-1)!;
@@ -354,7 +397,6 @@ function tokenize(
       };
       positioned.push(element);
     }
-    if (tagName === "p") paragraphs.push(element);
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (
@@ -417,22 +459,8 @@ function tokenize(
     end.value = end.value.replace(/\n$/, "");
     if (end.value.trim() === "") root.children.pop();
   }
-  return { root, positioned, paragraphs, hardBreaks };
+  return { root, positioned, hardBreaks };
 }
-
-/** Paragraphs written as raw HTML that look like the bare `<p>` Words writes for Markdown. */
-const rawParagraphs = new WeakSet<Element>();
-const RAW_PARAGRAPH_TAG = /<p(?=\s*\/?>)/i;
-const RAW_PARAGRAPH_TAGS = /<p(?=\s*\/?>)/gi;
-
-const hasLineBreak = (node: Element): boolean =>
-  node.children.some((child) =>
-    child.type === "text"
-      ? child.value.includes("\n")
-      : child.type === "element" && hasLineBreak(child),
-  );
-const breaksLines = (paragraph: Element) =>
-  Object.keys(paragraph.properties).length === 0 && hasLineBreak(paragraph);
 
 const positionKey = (node: Element) =>
   `${node.tagName.toLowerCase()}:${node.position!.start.offset}-${node.position!.end.offset}`;
@@ -461,42 +489,33 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
 function parse(markdown: string, options: RenderOptions): Root {
-  const original = parseSource(markdown, options);
-  if (!options.math) return original;
-  const escaped = escapeFileLinkDollars(markdown, (links) => mathRanges(original, links));
-  return escaped ? parseSource(markdown, options, escaped) : original;
-}
-
-function parseSource(
-  markdown: string,
-  options: RenderOptions,
-  escaped?: ReturnType<typeof escapeFileLinkDollars>,
-): Root {
-  const source = escaped ? escaped.source : markdown;
-  const utf16 = utf16Offsets(source);
-  const offsetOf = escaped ? (byte: number) => escaped.toOriginal(utf16(byte)) : utf16;
-  const html = (input: string, escapeHtml?: true) =>
-    decoder.decode(
-      renderToHtml(
-        input,
-        {
+  const offsetOf = utf16Offsets(markdown);
+  const render = (escapeHtml?: true) =>
+    tokenize(
+      decoder.decode(
+        renderToHtml(markdown, {
           ...options,
           ...(escapeHtml ? { escapeHtml } : {}),
           sourcePositions: true,
-        },
-        markdown,
+        }),
       ),
+      offsetOf,
     );
-  const render = (input: string, escapeHtml?: true) => tokenize(html(input, escapeHtml), offsetOf);
-  const { root, positioned, paragraphs, hardBreaks } = render(source);
+  const { root, positioned, hardBreaks } = render();
   // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
-  if (hardBreaks.length > 0 && source.includes("[!")) {
-    if (options.escapeHtml || options.skipHtml || !source.includes("<br />")) {
+  if (hardBreaks.length > 0 && markdown.includes("[!")) {
+    if (options.escapeHtml || options.skipHtml || !markdown.includes("<br />")) {
       for (const { element } of hardBreaks) markdownHardBreaks.add(element);
     } else {
       const rawBreakTag = `<br data-oni-raw-br-${Math.random().toString(36).slice(2)} />`;
       const probed = tokenize(
-        html(source.replaceAll("<br />", rawBreakTag)),
+        decoder.decode(
+          renderToHtml(
+            markdown.replaceAll("<br />", rawBreakTag),
+            { ...options, sourcePositions: true },
+            markdown,
+          ),
+        ),
         offsetOf,
         rawBreakTag,
       ).hardBreaks;
@@ -505,24 +524,44 @@ function parseSource(
       }
     }
   }
-  if (options.escapeHtml || options.skipHtml) return root;
-  // Words writes its own `<p>` in lower case and passes raw HTML on as written, and case never
-  // changes how Markdown reads a line. So with each `<p>` in the source upper-cased, the
-  // paragraphs pair up with the ones above, and the raw ones are those written `<P>`.
-  if (RAW_PARAGRAPH_TAG.test(source) && paragraphs.some(breaksLines)) {
-    const raw: boolean[] = [];
-    for (const match of html(source.replace(RAW_PARAGRAPH_TAGS, "<P")).matchAll(TAG)) {
-      if (!match[1] && match[2]?.toLowerCase() === "p") raw.push(match[2] === "P");
-    }
-    if (raw.length === paragraphs.length) {
-      for (const [index, paragraph] of paragraphs.entries()) {
-        if (raw[index]) rawParagraphs.add(paragraph);
-      }
+  const quotes = markdown.includes(">") ? blockquotes(root) : [];
+  if (quotes.some(opensWithAlertMarker)) {
+    // Escaped and entity-written markers render as the same text. Respelling each marker written
+    // as is leaves the block structure alone, so a quote still showing one got it from an escape.
+    const probed = blockquotes(
+      tokenize(
+        decoder.decode(
+          renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
+            ...options,
+            sourcePositions: true,
+          }),
+        ),
+        offsetOf,
+      ).root,
+    );
+    quotes.forEach((quote, index) => {
+      const twin = probed[index];
+      if (twin && opensWithAlertMarker(twin) && opensWithAlertMarker(quote))
+        escapedAlertQuotes.add(quote);
+    });
+  }
+  if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
+    verifyPositions(positioned, render(true).positioned);
+  }
+  if (options.math && markdown.includes("$")) {
+    for (const node of positioned) {
+      if (node.tagName !== "a" || !node.position || typeof node.properties.href !== "string")
+        continue;
+      const value = literalFileLinkLabel(markdown, node.properties.href, node.children);
+      if (value !== null) node.children = [{ type: "text", value }];
     }
   }
-  if (!/data-sourcepos/i.test(source)) return root;
+  return root;
+}
+
+function verifyPositions(positioned: Element[], escaped: Element[]) {
   const generated = new Map<string, number>();
-  for (const node of render(source, true).positioned) {
+  for (const node of escaped) {
     const key = positionKey(node);
     generated.set(key, (generated.get(key) ?? 0) + 1);
   }
@@ -535,22 +574,16 @@ function parseSource(
     const key = positionKey(node);
     if (claimed.get(key)! > (generated.get(key) ?? 0)) delete node.position;
   }
-  return root;
 }
 
 /** The stack index of the `<p>` an HTML parser would close, or -1 when none is in scope. */
-function openSibling(
-  stack: ReadonlyArray<Root | Element>,
-  ends: ReadonlySet<string>,
-  scope: ReadonlySet<string>,
-): number {
-  let open = -1;
+function openParagraph(stack: ReadonlyArray<Root | Element>): number {
   for (let index = stack.length - 1; index > 0; index--) {
     const tagName = (stack[index] as Element).tagName;
-    if (ends.has(tagName)) open = index;
-    else if (scope.has(tagName)) break;
+    if (tagName === "p") return index;
+    if (PARAGRAPH_SCOPE.has(tagName)) return -1;
   }
-  return open;
+  return -1;
 }
 
 /** parse5 puts a raw HTML table's rows in a `<tbody>`; Words' own tables start with `<thead>`. */
@@ -590,12 +623,36 @@ const UNSAFE_URL_CHARACTERS = /[\\[\]`{}|^"<> ]/g;
 const normalizeUri = (value: string) =>
   value.replace(UNSAFE_URL_CHARACTERS, (character) => encodeURIComponent(character));
 
+// Words also escapes the brackets delimiting an IPv6 host. Restore only those, not URL data.
+const restoreIpv6Host = (href: string) => {
+  const restored = href.replace(
+    /^(https?:\/\/)%5B([\da-f:.]+)%5D(?=(?::\d+)?(?:[/?#]|$))/i,
+    "$1[$2]",
+  );
+  return restored !== href && parseUrl(restored) ? restored : href;
+};
+
 const windowsPath = (url: string) => {
   const path = url.replace(/%5C/gi, "\\");
   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
 };
 
-const driveFileUrl = (path: string) => `file:///${path.replaceAll("\\", "/")}`;
+const normalizeDriveSegment = (value: string) => {
+  const escaped = value.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
+  try {
+    decodeURIComponent(escaped);
+    return normalizeUri(escaped);
+  } catch {
+    return normalizeUri(value.replaceAll("%", "%25"));
+  }
+};
+
+const driveFileUrl = (path: string) =>
+  `file:///${path
+    .replaceAll("\\", "/")
+    .split(/([?#])/)
+    .map(normalizeDriveSegment)
+    .join("")}`;
 
 const isElement = (node: unknown, tagName?: string): node is Element =>
   (node as Element | undefined)?.type === "element" &&
@@ -637,78 +694,6 @@ const MATH_PROPERTIES = new Set([
   "textAnchor",
 ]);
 const MATH_STYLE = /^(?:display|vertical-align|overflow|margin|white-space)$/;
-
-/**
- * Escapes each `%` written right after other text, as in `\text{3.18% yield}`.
- * A `%` at a line start or after whitespace stays a comment. Skips escapes and
- * `\verb` like KaTeX's lexer, in one linear pass.
- */
-function escapeLiteralPercents(tex: string): string {
-  let repaired = "";
-  let copied = 0;
-  let index = 0;
-  while (index < tex.length) {
-    const char = tex[index];
-    if (char === "\\") {
-      if (tex.startsWith("\\verb", index)) {
-        const starred = tex[index + 5] === "*";
-        const delimiter = tex[index + (starred ? 6 : 5)];
-        if (delimiter !== undefined && (starred || !/[*a-zA-Z]/.test(delimiter))) {
-          const bodyStart = index + (starred ? 7 : 6);
-          let close = bodyStart;
-          while (close < tex.length && ![delimiter, "\n", "\r"].includes(tex[close]!)) close++;
-          // KaTeX rejects a \verb that does not close on its own line.
-          if (tex[close] !== delimiter) return tex;
-          index = close + 1;
-          continue;
-        }
-      }
-      // A control symbol such as `\%` or `\\` is two characters.
-      index += 2;
-    } else if (char === "%" && index > 0 && !/\s/.test(tex[index - 1]!)) {
-      repaired += `${tex.slice(copied, index)}\\%`;
-      copied = ++index;
-    } else if (char === "%") {
-      const newline = tex.indexOf("\n", index);
-      index = newline === -1 ? tex.length : newline + 1;
-    } else {
-      index++;
-    }
-  }
-  return copied === 0 ? tex : repaired + tex.slice(copied);
-}
-
-const firstSvg = (node: Root | Element): Element | undefined => {
-  for (const child of node.children) {
-    if (child.type !== "element") continue;
-    const svg = child.tagName === "svg" ? child : firstSvg(child);
-    if (svg) return svg;
-  }
-  return undefined;
-};
-
-/** Words reads every `%` as a comment; one written right after text is drawn as a percent sign. */
-function withLiteralPercents(svg: Element): Element {
-  const tex = String(svg.properties.ariaLabel ?? "");
-  const repaired = escapeLiteralPercents(tex);
-  if (repaired === tex) return svg;
-  const display = /display:\s*block/.test(String(svg.properties.style ?? ""));
-  // A `$$` fence keeps a display formula's lines literal, and a `\]` in one of its comments.
-  const redrawn = firstSvg(
-    parse(display ? `$$\n${repaired}\n$$` : `\\(${repaired}\\)`, {
-      math: true,
-      texDelimiters: true,
-    }),
-  );
-  // Kept only when Words read the whole formula again, not one its delimiters cut short.
-  return redrawn && String(redrawn.properties.ariaLabel ?? "").trim() === repaired.trim()
-    ? {
-        ...redrawn,
-        properties: { ...redrawn.properties, ariaLabel: tex },
-        position: svg.position,
-      }
-    : svg;
-}
 
 function sanitizeMath(node: Element): Element | null {
   if (!MATH_ELEMENTS.has(node.tagName)) return null;
@@ -949,12 +934,14 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   let offset = 0;
   for (const { index, path } of absoluteFilePathMatches(value)) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
+    // A path in prose holds no escapes: `%20` in it is part of the file's name.
+    const href = path.replaceAll("%", "%25");
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
       isWindowsDrivePath(path)
-        ? link(driveFileUrl(path), path, { dataBareDrivePath: "" })
-        : link(path, path),
+        ? link(driveFileUrl(href), path, { dataBareDrivePath: "" })
+        : link(href, path),
     );
     offset = index + path.length;
   }
@@ -983,10 +970,31 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   return parts.length === 1 && parts[0]!.type === "text" ? null : parts;
 }
 
+// Copy untouched runs only when the next expansion arrives, so intervening edits stay visible.
+function expandChildren(children: ElementContent[]) {
+  const output: ElementContent[] = [];
+  let next = 0;
+  function copyUntil(end: number) {
+    while (next < end) output.push(children[next++]!);
+  }
+  return {
+    replace(index: number, parts: ElementContent[]) {
+      copyUntil(index);
+      next = index + 1;
+      for (const part of parts) output.push(part);
+    },
+    finish() {
+      copyUntil(children.length);
+      return output;
+    },
+  };
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];
+  let expanded: ReturnType<typeof expandChildren> | undefined;
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type === "text") {
@@ -997,8 +1005,8 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       if (inLink) continue;
       const parts = linkText(child.value, walk);
       if (!parts) continue;
-      children.splice(index, 1, ...parts);
-      index += parts.length - 1;
+      if (parts.length === 1) children[index] = parts[0]!;
+      else (expanded ??= expandChildren(children)).replace(index, parts);
       continue;
     }
     if (child.type !== "element") continue;
@@ -1011,8 +1019,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     const { tagName, properties: props } = child;
     if (tagName === "svg") {
       // Sanitizing drops SVG, so math waits under a placeholder until after it.
-      const clean =
-        walk.mathEnabled && child.position ? sanitizeMath(withLiteralPercents(child)) : null;
+      const clean = walk.mathEnabled && child.position ? sanitizeMath(child) : null;
       if (clean) {
         const key = `${walk.mathKey}-${walk.math.size}`;
         walk.math.set(key, clean);
@@ -1049,16 +1056,15 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
-      const fileBase = walk.options.extensions.changeRequest?.fileBase;
-      const href = resolveChangeRequestFileHref(props.href, fileBase) ?? props.href;
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
-      const path = windowsPath(href);
+      const path = windowsPath(props.href);
+      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
+      const href = page ? resolveChangeRequestMediaUrl(props.href, page) : props.href;
       props.href = path ? driveFileUrl(path) : normalizeUri(href);
+      if (child.position) props.href = restoreIpv6Host(props.href);
     } else if (tagName === "img" && typeof props.src === "string") {
-      const changeRequest = walk.options.extensions.changeRequest;
-      const src = changeRequest
-        ? resolveChangeRequestMediaUrl(props.src, changeRequest.repositoryUrl)
-        : props.src;
+      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
+      const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
@@ -1108,13 +1114,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         if (node.type === "element") node.properties.className = ["contains-task-list"];
       }
       if (child.position) breakLines(child, walk.options.breaks);
-    } else if (
-      tagName === "p" &&
-      Object.keys(child.properties).length === 0 &&
-      !rawParagraphs.has(child)
-    ) {
-      // Words writes a Markdown paragraph bare; one with attributes is raw HTML. Raw HTML keeps its
-      // lines as written, as remark-breaks never touched it.
+    } else if (tagName === "p" && Object.keys(child.properties).length === 0) {
+      // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
+      // lines as written, as remark-breaks never touched raw HTML.
       breakLines(child, walk.options.breaks);
     } else if ((tagName === "h1" || tagName === "h2") && walk.breakHeadings) {
       // An underlined heading can span lines; a raw HTML one keeps its lines as written.
@@ -1140,6 +1142,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         const match = insight
           ? ([insight[0], "insight"] as const)
           : alert &&
+              !escapedAlertQuotes.has(child) &&
               (hardBreak ||
                 (leadingSpace === 0 &&
                   (alert[0].endsWith("\n") || paragraph.children.length === 1)))
@@ -1175,6 +1178,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       inCode || tagName === "code" || tagName === "pre",
     );
   }
+  if (expanded) node.children = expanded.finish();
 }
 
 /**
@@ -1234,6 +1238,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
       if (!beforeTrailing.value) items.splice(trailing - 1, 1);
     }
   }
+  let expanded: ReturnType<typeof expandChildren> | undefined;
   for (let at = 0; at < items.length; at++) {
     const item = items[at]!;
     if (
@@ -1284,13 +1289,14 @@ function breakLines(paragraph: Element, breaks: boolean) {
       if (part.type === "text" && previous?.type === "text") previous.value += part.value;
       else merged.push(part);
     }
-    items.splice(at, 1, ...merged);
-    at += merged.length - 1;
+    if (merged.length === 1) items[at] = merged[0]!;
+    else (expanded ??= expandChildren(items)).replace(at, merged);
   }
+  if (expanded) paragraph.children = expanded.finish();
 }
 
 /**
- * The wrapper copying reads (markdown-clipboard's MATH_SELECTOR): the formula's TeX, as the source
+ * The wrapper copying reads (markdownClipboard's MATH_SELECTOR): the formula's TeX, as the source
  * Words drew it from, so copying any part of a formula copies the whole of it.
  */
 // A formula wider than its block scrolls, with room for the glyphs that reach past its box; in a
@@ -1300,10 +1306,6 @@ const MATH_SCROLL = [
   "overflow-x-auto",
   "overflow-y-hidden",
   "py-0.75",
-  "focus-visible:outline-1",
-  "focus-visible:outline-solid",
-  "focus-visible:-outline-offset-1",
-  "focus-visible:outline-border",
   "in-[.chat-markdown-table-container]:max-w-none",
   "in-[.chat-markdown-table-container]:overflow-visible",
 ];
@@ -1321,6 +1323,8 @@ function mathWrapper(svg: Element): Element {
     tagName: "span",
     properties: {
       ...source,
+      // An inherited rtl direction misplaces and clips the SVG's glyphs.
+      dir: "ltr",
       ...(display
         ? {
             className: ["chat-markdown-math-display", "block", "px-0.5", ...MATH_SCROLL],
@@ -1330,8 +1334,6 @@ function mathWrapper(svg: Element): Element {
         : {
             // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
             className: ["inline-block", "align-middle", "px-[0.25em]", ...MATH_SCROLL],
-            // An inherited rtl direction misplaces and clips the SVG's glyphs.
-            dir: "ltr",
             dataMarkdownMath: "inline",
             dataMarkdownCopy: `\\(${tex}\\)`,
           }),
@@ -1588,12 +1590,14 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
 /** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
+  let expanded: ReturnType<typeof expandChildren> | undefined;
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "element") continue;
     if (child.tagName === "a") {
-      children.splice(index, 1, ...child.children);
-      index--;
+      makeInert(child);
+      if (child.children.length === 1) children[index] = child.children[0]!;
+      else (expanded ??= expandChildren(children)).replace(index, child.children);
       continue;
     }
     if (child.tagName === "img") {
@@ -1612,6 +1616,7 @@ function makeInert(node: Root | Element) {
     }
     makeInert(child);
   }
+  if (expanded) node.children = expanded.finish();
 }
 
 function isFootnotesSection(node: Root["children"][number]): boolean {
@@ -1676,8 +1681,9 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {
     math: mathEnabled,
-    // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
-    texDelimiters: mathEnabled,
+    // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
+    // escaped brackets, so change request bodies keep them as text.
+    texDelimiters: mathEnabled && !extensions.changeRequest,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
@@ -1835,15 +1841,10 @@ export function markdownTree(
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
-  return mathRanges(parse(text, { math: true, texDelimiters: true }));
-}
-
-function mathRanges(tree: Root, linkStarts?: Set<number>) {
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      if (child.tagName === "a" && child.position) linkStarts?.add(child.position.start.offset!);
       if (child.tagName === "svg") {
         if (child.position) {
           ranges.push({ start: child.position.start.offset!, end: child.position.end.offset! });
@@ -1853,7 +1854,7 @@ function mathRanges(tree: Root, linkStarts?: Set<number>) {
       visit(child);
     }
   };
-  visit(tree);
+  visit(parse(text, { math: true, texDelimiters: true }));
   return ranges;
 }
 
@@ -1990,3 +1991,10 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   visit(parse(probe, { windowsPaths: true }));
   return definitions;
 }
+
+// Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.
+setBareLinkMeasure((text) => {
+  const [paragraph] = markdownTree(text, { singleTilde: false }).children;
+  const link = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+  return link?.type === "element" && link.tagName === "a" ? link.position?.end.offset : undefined;
+});

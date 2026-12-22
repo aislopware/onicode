@@ -2,28 +2,15 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
-  OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
   ThreadId,
   ThreadPullRequestLink,
 } from "@onicode/contracts";
-import { isOrchestrationV2WorkActive, RUN_CODE_TOOL_NAME, RunId } from "@onicode/contracts";
+import { isOrchestrationV2WorkActive, RunId } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveOniMcpToolId } from "./oniMcpToolPresentation.ts";
-import { graphemeFloor } from "./String.ts";
-
-const BACKGROUND_WORK_TEXT_MAX_CHARS = 1_000;
-
-/**
- * Pending background work rides every roster update and thread-list row, so a command or
- * prompt taken from tool input keeps only a preview. The timeline item holds the full text.
- */
-export function backgroundWorkTextPreview(text: string): string {
-  if (text.length <= BACKGROUND_WORK_TEXT_MAX_CHARS) return text;
-  return `${text.slice(0, graphemeFloor(text, BACKGROUND_WORK_TEXT_MAX_CHARS - 1))}…`;
-}
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "command_execution",
@@ -76,7 +63,6 @@ export function turnItemUpdateCanStartBackgroundWork(
 export function deriveBlockedOnThreadWait(input: {
   readonly activeRun: Pick<OrchestrationV2Run, "id" | "status"> | null;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
-  readonly isCodeModeItemWaiting?: (item: OrchestrationV2TurnItem) => boolean;
 }): boolean {
   if (input.activeRun?.status !== "running") return false;
   let hasWait = false;
@@ -92,11 +78,7 @@ export function deriveBlockedOnThreadWait(input: {
     }
     if (item.type !== "dynamic_tool") return false;
     const tool = resolveOniMcpToolId(item.toolName);
-    const isCodeModeWait =
-      tool === RUN_CODE_TOOL_NAME &&
-      (item.codeModeProgress?.waiting === true || input.isCodeModeItemWaiting?.(item) === true);
     if (
-      !isCodeModeWait &&
       tool !== "oni_thread_wait" &&
       !(
         tool === "delegate_task" &&
@@ -123,24 +105,6 @@ export function hasPendingBackgroundSubagent(
   );
 }
 
-/**
- * The settled latest run a background subagent of `providerInstanceId` still works under, so its
- * tool calls and scripts are admitted as the active run's would be.
- */
-export function backgroundSubagentLiveRunId(
-  shell: Pick<
-    OrchestrationV2ThreadShell,
-    "activeRunId" | "latestRunId" | "providerInstanceId" | "pendingBackgroundTasks"
-  >,
-  providerInstanceId: OrchestrationV2ProviderThread["providerInstanceId"] | undefined,
-) {
-  return shell.activeRunId === null &&
-    shell.providerInstanceId === providerInstanceId &&
-    hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId)
-    ? shell.latestRunId
-    : null;
-}
-
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {
@@ -160,11 +124,8 @@ export function backgroundWorkNeedsUserAction(
 export function backgroundWorkUserActionId(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "taskId" | "needsUserAction">>,
 ): string | null {
-  for (let index = tasks.length - 1; index >= 0; index -= 1) {
-    const task = tasks[index];
-    if (task?.needsUserAction === true) return `bg:${task.taskId}`;
-  }
-  return null;
+  const task = tasks.findLast((candidate) => candidate.needsUserAction === true);
+  return task === undefined ? null : `bg:${task.taskId}`;
 }
 
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
@@ -229,9 +190,17 @@ type PendingBackgroundWorkTurnItem = {
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
-  readonly origin?: string | undefined;
-  readonly subagentId?: string | undefined;
+  readonly remoteChild?: { readonly environmentId: string; readonly threadId: string } | undefined;
+  readonly origin?: string;
+  readonly subagentId?: string;
 };
+
+/** Follow-ups sent to one child thread, here or on a linked environment, are one agent. */
+function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
+  if (item.childThreadId != null) return item.childThreadId;
+  const remote = item.remoteChild;
+  return remote === undefined ? null : `${remote.environmentId}:${remote.threadId}`;
+}
 
 function isLatestRunSettledForBackgroundWait(
   latestRun: PendingBackgroundWorkRun | null | undefined,
@@ -250,11 +219,6 @@ function isPersistentDynamicToolInput(input: unknown): boolean {
 }
 
 function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
-  const description = fullDescriptionFromTurnItem(item);
-  return description === undefined ? undefined : backgroundWorkTextPreview(description);
-}
-
-function fullDescriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
   if (typeof item.title === "string" && item.title.trim().length > 0) {
     return item.title.trim();
   }
@@ -294,8 +258,7 @@ function pendingTaskFromTurnItem(
       return {
         ...named,
         kind: "subagent",
-        // An app-owned task is Onicode's, so it keeps no provider's background agent alive.
-        ...(item.owningProviderInstanceId === undefined || item.origin === "app_owned"
+        ...(item.owningProviderInstanceId === undefined
           ? {}
           : { providerInstanceId: item.owningProviderInstanceId }),
         ...(item.childThreadId == null ? {} : { childThreadId: item.childThreadId }),
@@ -317,73 +280,6 @@ function nativeTaskIdFromTurnItem(item: PendingBackgroundWorkTurnItem): string {
     return nativeId;
   }
   return String(item.id);
-}
-
-const FINISHED_TASK_STATUSES = new Set<OrchestrationV2Subagent["status"]>([
-  "completed",
-  "interrupted",
-  "failed",
-  "cancelled",
-]);
-
-const ACTIVE_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
-  "preparing",
-  "starting",
-  "running",
-]);
-
-/**
- * A finished delegate's result commits before its wake run exists, and a delivery run ends before
- * the next delivery is claimed, so a task still owed to its open cohort reads as waiting while that
- * cohort has a delivery reserved. Mirrors the ProjectionStore shell read; a live run is delivering.
- */
-export function withOwedDelegateHolds<
-  Item extends {
-    readonly type: OrchestrationV2TurnItem["type"];
-    readonly status: OrchestrationV2TurnItem["status"];
-    readonly threadId: ThreadId;
-    readonly nodeId: OrchestrationV2TurnItem["nodeId"];
-  },
->(input: {
-  readonly turnItems: ReadonlyArray<Item>;
-  readonly subagents: ReadonlyArray<
-    Pick<
-      OrchestrationV2Subagent,
-      "id" | "threadId" | "runId" | "origin" | "status" | "completionDelivery"
-    >
-  >;
-  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "delegatedCompletion">>;
-}): ReadonlyArray<Item> {
-  if (input.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status))) return input.turnItems;
-  const owed = new Map<string, ThreadId>();
-  for (const task of input.subagents) {
-    const state = task.completionDelivery?.state;
-    if (
-      task.origin !== "app_owned" ||
-      !FINISHED_TASK_STATUSES.has(task.status) ||
-      (state !== "pending" && state !== "claimed")
-    ) {
-      continue;
-    }
-    const run = input.runs.find((candidate) => candidate.id === task.runId);
-    if (
-      run !== undefined &&
-      run.status !== "rolled_back" &&
-      run.delegatedCompletion?.disposition === "open" &&
-      run.delegatedCompletion.delivery !== null
-    ) {
-      owed.set(task.id, task.threadId);
-    }
-  }
-  if (owed.size === 0) return input.turnItems;
-  return input.turnItems.map((item) =>
-    item.type === "subagent" &&
-    item.nodeId !== null &&
-    owed.get(item.nodeId) === item.threadId &&
-    FINISHED_TASK_STATUSES.has(item.status)
-      ? { ...item, status: "waiting" as const }
-      : item,
-  );
 }
 
 /** Items Stop ends, without the pending list's settled-run gate. */
@@ -416,7 +312,11 @@ export function derivePendingBackgroundWork(input: {
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
-    input.hasActiveRun ?? input.runs?.some((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? false;
+    input.hasActiveRun ??
+    input.runs?.some(
+      (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
+    ) ??
+    false;
   if (hasActiveRun) {
     return [];
   }
@@ -437,7 +337,19 @@ export function derivePendingBackgroundWork(input: {
 
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
-      if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
+      if (task.taskId.length === 0) {
+        continue;
+      }
+      const existing = byTaskId.get(task.taskId);
+      if (existing !== undefined) {
+        if (
+          existing.kind === "subagent" &&
+          task.kind === "subagent" &&
+          existing.childThreadId === undefined &&
+          task.childThreadId != null
+        ) {
+          byTaskId.set(task.taskId, { ...existing, childThreadId: task.childThreadId });
+        }
         continue;
       }
       const { description: rawDescription, ...named } = task;
@@ -447,31 +359,51 @@ export function derivePendingBackgroundWork(input: {
         ...(task.kind === "subagent"
           ? { providerInstanceId: providerThread.providerInstanceId }
           : {}),
-        ...(task.command === undefined ? {} : { command: backgroundWorkTextPreview(task.command) }),
-        ...(description === undefined || description.length === 0
-          ? {}
-          : { description: backgroundWorkTextPreview(description) }),
+        ...(description === undefined || description.length === 0 ? {} : { description }),
       });
     }
   }
 
+  const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
-    if (byTaskId.has(taskId)) {
+    const existing = byTaskId.get(taskId);
+    if (existing !== undefined) {
+      if (
+        existing.kind === "subagent" &&
+        item.type === "subagent" &&
+        existing.childThreadId === undefined &&
+        !remoteChildKeyByTaskId.has(taskId)
+      ) {
+        if (item.childThreadId != null) {
+          byTaskId.set(taskId, { ...existing, childThreadId: item.childThreadId });
+        } else {
+          const childKey = subagentChildKey(item);
+          if (childKey !== null) {
+            remoteChildKeyByTaskId.set(taskId, childKey);
+          }
+        }
+      }
       continue;
     }
 
     byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
+    const childKey = item.type === "subagent" ? subagentChildKey(item) : null;
+    if (childKey !== null && item.childThreadId == null) {
+      remoteChildKeyByTaskId.set(taskId, childKey);
+    }
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
-  const childThreadIds = new Set<ThreadId>();
+  const childKeys = new Set<string>();
   return Array.from(byTaskId.values()).filter((task) => {
-    if (task.kind !== "subagent" || task.childThreadId == null) return true;
-    if (childThreadIds.has(task.childThreadId)) return false;
-    childThreadIds.add(task.childThreadId);
+    if (task.kind !== "subagent") return true;
+    const childKey = task.childThreadId ?? remoteChildKeyByTaskId.get(task.taskId);
+    if (childKey === undefined) return true;
+    if (childKeys.has(childKey)) return false;
+    childKeys.add(childKey);
     return true;
   });
 }
@@ -489,7 +421,7 @@ export function deriveRunningSubagentCount(input: {
     return 0;
   }
 
-  const byTaskId = new Map<string, ThreadId | null>();
+  const byTaskId = new Map<string, string | null>();
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
@@ -515,19 +447,18 @@ export function deriveRunningSubagentCount(input: {
     }
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
-    if (existing === undefined) {
-      byTaskId.set(taskId, item.childThreadId ?? null);
-    } else if (existing === null && item.childThreadId != null) {
-      byTaskId.set(taskId, item.childThreadId);
+    const childKey = subagentChildKey(item);
+    if (existing === undefined || (existing === null && childKey !== null)) {
+      byTaskId.set(taskId, childKey);
     }
   }
 
-  const childThreadIds = new Set<ThreadId>();
+  const childKeys = new Set<string>();
   let count = 0;
-  for (const childThreadId of byTaskId.values()) {
-    if (childThreadId !== null) {
-      if (childThreadIds.has(childThreadId)) continue;
-      childThreadIds.add(childThreadId);
+  for (const childKey of byTaskId.values()) {
+    if (childKey !== null) {
+      if (childKeys.has(childKey)) continue;
+      childKeys.add(childKey);
     }
     count += 1;
   }
@@ -564,46 +495,4 @@ function pullRequestWatchTasks(
           },
         ],
   );
-}
-
-/** A background script's timeline item: a server-owned `run_code` item keyed `exec:<execId>`. */
-export const CODE_EXEC_NATIVE_ID_PREFIX = "exec:";
-
-/** The exec id of a background script's item, or undefined for any other item. */
-export function codeExecIdOfTurnItem(
-  item: Pick<OrchestrationV2TurnItem, "type" | "nativeItemRef">,
-): string | undefined {
-  const nativeId = item.nativeItemRef?.nativeId;
-  return item.type === "dynamic_tool" &&
-    typeof nativeId === "string" &&
-    nativeId.startsWith(CODE_EXEC_NATIVE_ID_PREFIX) &&
-    nativeId.length > CODE_EXEC_NATIVE_ID_PREFIX.length
-    ? nativeId.slice(CODE_EXEC_NATIVE_ID_PREFIX.length)
-    : undefined;
-}
-
-export interface ActiveCodeExec {
-  readonly execId: string;
-  /** Waiting for a background slot. */
-  readonly queued: boolean;
-  /** Refreshed at most every 30 s while the script runs; absent when the client holds no output. */
-  readonly callCount?: number;
-}
-
-/** A background script that is still queued or running, read from its timeline item. */
-export function activeCodeExecOfTurnItem(
-  item: Pick<OrchestrationV2TurnItem, "type" | "nativeItemRef" | "status"> & {
-    readonly output?: unknown;
-  },
-): ActiveCodeExec | undefined {
-  const execId = codeExecIdOfTurnItem(item);
-  if (execId === undefined || !isOrchestrationV2WorkActive(item.status)) return undefined;
-  const callCount = Predicate.isObject(item.output)
-    ? Reflect.get(item.output, "callCount")
-    : undefined;
-  return {
-    execId,
-    queued: item.status === "pending",
-    ...(typeof callCount === "number" ? { callCount } : {}),
-  };
 }

@@ -4,21 +4,17 @@ import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
-  type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-  type ServerSettings,
-  type ThreadToolOverrides,
 } from "@onicode/contracts";
-import { isSkillDisabled } from "@onicode/shared/agentTools";
-import { mergeProjectDisabledSkills } from "@onicode/shared/projectSettings";
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
+import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
 
 export function providerSkillInstructions(
@@ -26,6 +22,11 @@ export function providerSkillInstructions(
 ): string | null {
   if (file.exists === false || file.truncated) return null;
   return maskMarkdownFrontmatter(file.contents).trim() || null;
+}
+
+/** A provider names a skill it keeps in memory with a URI (`acp://`, OpenCode's `skill://`). */
+export function providerSkillHasFile(skill: Pick<ServerProviderSkill, "path">): boolean {
+  return !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path);
 }
 
 export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
@@ -92,16 +93,6 @@ export function getProviderSlashCommandsForSlashMenu(
 
   const skillNames = new Set(skills.filter(isProviderSkillUserInvocable).map(skillNameKey));
   return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
-}
-
-/** The SKILL.md a client may open, or none for a URL or a member of a plugin zip. */
-export function providerSkillInstructionsPath(skill: {
-  readonly path?: string | undefined;
-}): string | undefined {
-  const path = skill.path;
-  if (!path || /^[a-z][a-z\d+.-]*:\/\//i.test(path)) return undefined;
-  // Claude Code loads `--plugin-dir` zips without unpacking them, so their skills have no file.
-  return /\.zip\//i.test(normalizePathSeparators(path)) ? undefined : path;
 }
 
 export function dedupeSlashMenuItems<
@@ -193,31 +184,26 @@ export function resolveProviderSkillsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
 }
 
-/** The skills a composer offers: one switched off where the thread runs never reaches its agent. */
-export function withoutDisabledSkills(
-  skills: ServerProvider["skills"],
-  settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides">,
-  thread: {
-    readonly projectId: ProjectId | null;
-    readonly toolOverrides?: ThreadToolOverrides | undefined;
-  },
-): ServerProvider["skills"] {
-  if (skills.length === 0) return skills;
-  const project = mergeProjectDisabledSkills(
-    settings.disabledSkills,
-    thread.projectId === null
-      ? undefined
-      : settings.projectSettingsOverrides[thread.projectId]?.disabledSkills,
+/** A skill a sent message can name. Only the name is known until the thread's folder is scanned. */
+export type ProviderMentionSkill = Pick<ServerProviderSkill, "name"> &
+  Partial<Pick<ServerProviderSkill, "displayName" | "description" | "shortDescription" | "path">>;
+
+/**
+ * The skills sent messages show as chips. A provider that lists skills per folder has none before
+ * the folder's scan answers, so the names kept from its last scan stand in until then. Never offer
+ * these as commands: the folder's own skills and overrides are not known yet.
+ */
+export function resolveProviderMentionSkillsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+  retained: ReadonlyArray<RetainedSkillMentions>,
+): ReadonlyArray<ProviderMentionSkill> {
+  const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (snapshot !== undefined) return snapshot.skills;
+  if (provider.skills.length > 0) return provider.skills;
+  return (
+    retained.find((entry) => entry.instanceId === provider.instanceId)?.skills ?? provider.skills
   );
-  const disabledSkills = mergeProjectDisabledSkills(
-    project,
-    Object.fromEntries(
-      Object.entries(thread.toolOverrides?.skills ?? {}).map(([name, on]) => [name, !on]),
-    ),
-  );
-  if (disabledSkills.length === 0) return skills;
-  const kept = skills.filter((skill) => !isSkillDisabled(disabledSkills, skill.name));
-  return kept.length === skills.length ? skills : kept;
 }
 
 export function resolveProviderSlashCommandsForCwd(

@@ -1,9 +1,6 @@
 import type {
   EnvironmentId,
-  IssueRef,
   IssueTrackerConnectionList,
-  IssueTrackerKind,
-  ProjectId,
   ScopedThreadRef,
 } from "@onicode/contracts";
 import { resolveIssueLinkTarget } from "@onicode/client-runtime/issue-links";
@@ -11,28 +8,10 @@ import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
-import { issuePanelReference } from "../components/issue/useIssueIntentPrefetch";
-import {
-  ISSUES_PANEL_REF,
-  PULL_REQUESTS_PANEL_REF,
-  type IssueSurface,
-  useRightPanelStore,
-} from "../rightPanelStore";
+import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects, readThreadShell } from "../state/entities";
-import { environmentPresentations } from "../state/presentation";
-
-/** What an issue tab reads, keeping the workspace its link named. */
-export function issueSurfaceRef(surface: IssueSurface): IssueRef {
-  return issuePanelReference({
-    projectId: surface.projectId as ProjectId,
-    tracker: surface.tracker as IssueTrackerKind,
-    host: surface.host,
-    scope: surface.scope,
-    key: surface.key,
-    url: surface.url,
-  });
-}
+import { readProjects } from "../state/entities";
+import { environmentServerConfigsAtom } from "../state/server";
 
 /**
  * Opens an issue link beside the thread, and says whether it did. Anything else — a host no
@@ -61,16 +40,15 @@ export function useOpenIssueLink(
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;
-    // Read at click time: every message renders this hook, and both change with any environment.
-    const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
-    if (!configs.has(environmentId)) return false;
+    // Read at click time so config/project pushes do not re-render every mounted markdown block.
+    const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+    if (serverConfigs.get(environmentId)?.environment.capabilities.issues !== true) return false;
     const target = resolveIssueLinkTarget({
       url: targetUrl,
       projects: readProjects().filter((project) => project.environmentId === environmentId),
-      preferredProjectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
       trackers,
     });
-    if (target === null || target.namesPlace) return false;
+    if (target === null) return false;
     event.preventDefault();
     event.stopPropagation();
     const surface = {
@@ -93,7 +71,6 @@ export function useOpenIssueLink(
         tracker: target.ref.tracker,
         scope: target.ref.scope,
         key: target.ref.key,
-        selectedIssueUrl: targetUrl,
       };
       // Already on the Issues page, the list keeps the filters it is showing.
       if (window.location.pathname === "/issues") {

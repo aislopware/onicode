@@ -11,7 +11,6 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("registry")),
       Schema.annotateKey({
         title: "ACP source",
-        profileSyncRule: "approval",
         providerSettingsForm: {
           control: "select",
           options: [
@@ -23,14 +22,13 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     ),
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
-      Schema.annotateKey({ profileSyncRule: "local", providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     agentId: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Registry agent ID",
         description: "Agent identifier from the official ACP Registry, for example 'devin'.",
-        profileSyncRule: "approval",
         providerSettingsForm: { placeholder: "devin", clearWhenEmpty: "persist" },
       }),
     ),
@@ -40,13 +38,12 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
         title: "Executable override",
         description:
           "Executable on this environment. For registry agents, this overrides the distribution executable while keeping its arguments and environment.",
-        profileSyncRule: "local",
         providerSettingsForm: { placeholder: "Registry default", clearWhenEmpty: "omit" },
       }),
     ),
     commandArgs: Schema.Array(Schema.String).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ profileSyncRule: "local", providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     authMethodId: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
@@ -54,17 +51,16 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
         title: "Authentication method",
         description:
           "Optional ACP authentication method ID. By default, the first agent-managed method is selected.",
-        profileSyncRule: "shared",
         providerSettingsForm: { placeholder: "auto", clearWhenEmpty: "omit" },
       }),
     ),
     distribution: AcpRegistryDistributionPreference.pipe(
       Schema.withDecodingDefault(Effect.succeed("auto")),
-      Schema.annotateKey({ profileSyncRule: "approval", providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ profileSyncRule: "shared", providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {

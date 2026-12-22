@@ -36,22 +36,11 @@ export function* enabledEnvironmentIds(
 }
 
 /** The user switched this environment off; an environment the catalog lacks is not off. */
-function environmentTurnedOff(
+export function environmentTurnedOff(
   catalog: EnvironmentCatalogState,
   environmentId: EnvironmentIdType,
 ): boolean {
   return catalog.entries.get(environmentId)?.enabled === false;
-}
-
-/**
- * Whether a moved thread's copy may follow to `environmentId`. Waits until the catalog has
- * hydrated so a cached shell does not redirect or auto-pair a machine the user switched off.
- */
-export function canFollowDepartedThread(
-  catalog: EnvironmentCatalogState,
-  environmentId: EnvironmentIdType,
-): boolean {
-  return catalog.isReady && !environmentTurnedOff(catalog, environmentId);
 }
 
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({
@@ -182,6 +171,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.remove(environmentId)),
       ),
   });
+  const removeRelayEnvironments = createRuntimeCommand(runtime, {
+    label: "environment-catalog:remove-relay-environments",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (_input: void) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.removeRelayEnvironments()),
+      ),
+  });
   const setEnabled = createRuntimeCommand(runtime, {
     label: "environment-catalog:set-enabled",
     scheduler: commandScheduler,
@@ -245,6 +243,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     remove,
     removeRoute,
     reorderRoutes,
+    removeRelayEnvironments,
     retryNow,
     checkHttpOrigin,
     setEnabled,

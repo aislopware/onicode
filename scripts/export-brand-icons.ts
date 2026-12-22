@@ -1,16 +1,11 @@
 #!/usr/bin/env node
 
-// Draws every tracked brand image from the pixel art in `lib/pixel-brand.ts` and the shared mark
-// and splash scene. The output is a pure function of that code, so `--check` can compare bytes.
+// Draws every tracked brand image from the pixel art in `lib/pixel-brand.ts` and the shared mark.
+// The output is a pure function of that code, so `--check` can compare bytes.
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ONI_MARK_HEIGHT, ONI_MARK_PATHS, ONI_MARK_WIDTH } from "@onicode/shared/oniMark";
-import {
-  createOniSplashScene,
-  oniSplashSettled,
-  type OniSplashLayer,
-} from "@onicode/shared/oniSplashScene";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -19,7 +14,7 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import sharp from "sharp";
 
-import { BRAND_ASSET_PATHS, MOBILE_SPLASH_LAYER_PATHS } from "./lib/brand-assets.ts";
+import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
 import { encodePngIco, WINDOWS_ICON_SIZES } from "./lib/icon-export.ts";
 import {
   icon16,
@@ -117,29 +112,6 @@ const adaptiveLayer = (pixel: (x: number, y: number) => number) =>
     ADAPTIVE.scale,
   );
 
-// The mobile splash scene, laid out for a 120 × 260 phone frame and drawn far past it so a tablet
-// in either orientation still sees landscape. The frame's centre, where the oni stands, is the
-// centre of the layer.
-const SPLASH_FRAME = { width: 120, height: 260, unit: 2 } as const;
-const SPLASH_WORLD = 480;
-const SPLASH_LAYERS: ReadonlyArray<OniSplashLayer> = ["sky", "back", "mid", "front"];
-function splashLayers() {
-  const left = Math.round((SPLASH_FRAME.width - SPLASH_WORLD) / 2);
-  const top = Math.round((SPLASH_FRAME.height - SPLASH_WORLD) / 2);
-  const scene = createOniSplashScene({
-    ...SPLASH_FRAME,
-    extent: { left, right: left + SPLASH_WORLD, bottom: top + SPLASH_WORLD },
-  });
-  const settled = oniSplashSettled();
-  return SPLASH_LAYERS.map(
-    (name) =>
-      [
-        name,
-        raster(SPLASH_WORLD, SPLASH_WORLD, (x, y) => scene.layer(name, x + left, y + top, settled)),
-      ] as const,
-  );
-}
-
 const markSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ONI_MARK_WIDTH} ${ONI_MARK_HEIGHT}"><path fill="#000000" d="${ONI_MARK_PATHS.body}"/></svg>\n`;
 
 // Full bleed, so it renders as large as other apps' status bar icons.
@@ -196,10 +168,6 @@ async function renderBrandAssets() {
     outputs.set(`${project}/Assets/scene.png`, sceneLayer);
     outputs.set(`${project}/Assets/oni.png`, oniLayer);
   }
-  for (const [name, layer] of splashLayers()) {
-    const contents = await png(layer);
-    for (const file of MOBILE_SPLASH_LAYER_PATHS(name)) outputs.set(file, contents);
-  }
   return outputs;
 }
 
@@ -240,7 +208,7 @@ export const exportBrandIconsCommand = Command.make(
     ),
   },
   ({ check }) => exportBrandIcons(check),
-).pipe(Command.withDescription("Draw the brand's icons, splash layers, and marks from pixel art."));
+).pipe(Command.withDescription("Draw the brand's icons and marks from pixel art."));
 
 if (import.meta.main) {
   Command.run(exportBrandIconsCommand, { version: "0.0.0" }).pipe(

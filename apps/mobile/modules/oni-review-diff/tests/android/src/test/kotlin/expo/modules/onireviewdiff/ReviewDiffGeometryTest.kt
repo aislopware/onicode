@@ -152,18 +152,15 @@ class ReviewDiffGeometryTest {
   }
 
   @Test
-  fun viewedCheckboxHitTargetSpansTheHeaderHeightAndTrailingEdgeButNotTheCounts() {
+  fun viewedCheckboxHitTargetSpansTheHeaderHeightAndTrailingEdge() {
     val drawing = ReviewDiffCanvasDrawing(RuntimeEnvironment.getApplication())
     val style = DiffStyle.defaults(1f)
     val glyph = drawing.fileHeaderCheckboxRect(100, 144, 320, style)
     val hit = drawing.fileHeaderCheckboxHitRect(100, 144, 320, style)
     assertTrue(hit.contains(glyph))
-    assertTrue(hit.contains(glyph.left - 8f, 101f))
+    assertTrue(hit.contains(glyph.left - 13f, 101f))
     assertTrue(hit.contains(319f, 143f))
-    assertTrue(
-      "the end of the +N count must stay a collapse tap",
-      !hit.contains(glyph.left - 12f, 122f)
-    )
+    assertTrue(!hit.contains(glyph.left - 15f, 122f))
   }
 
   @Test
@@ -273,21 +270,6 @@ class ReviewDiffGeometryTest {
         assertEquals("$case crossing right", caret("LP.", 2), crossingBox.right, 0.5f)
       }
     }
-    // drawText reorders right-to-left text, so edges measured left to right would be mirrored.
-    val hebrew = "x = \"שלום\";"
-    val word = hebrew.indexOf("שלום")
-    boxes.clear()
-    drawing.drawWordDiffRanges(
-      canvas,
-      row("line", hebrew).copy(wordDiffRanges = listOf(DiffWordDiffRange(word, word + 4))),
-      null,
-      10f,
-      0,
-      40,
-      lines,
-      DiffStyle.defaults(1f),
-    )
-    assertEquals(0, boxes.size)
     bitmap.recycle()
   }
 
@@ -490,19 +472,6 @@ class ReviewDiffGeometryTest {
 
   private fun field(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name)
     .apply { isAccessible = true }.get(target)
-
-  @Test
-  fun fileHeaderCountsFollowTheFormattingLocale() {
-    val cache = FileHeaderCountCache(0f)
-    val header = row("big.txt:header", "").copy(kind = "file", additions = 1234, deletions = 1500)
-    cache.setLocaleTag("en-US")
-    assertEquals("+1,234", cache.get(header, Paint()).additions)
-
-    assertTrue(cache.setLocaleTag("de-DE"))
-    val counts = cache.get(header, Paint())
-    assertEquals("+1.234", counts.additions)
-    assertEquals("−1.500", counts.deletions)
-  }
 
   private fun row(id: String, content: String) = DiffRow(
     kind = "line", id = id, fileId = "file", filePath = "test.ts", previousPath = null,

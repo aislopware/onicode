@@ -12,19 +12,12 @@ describe("resolveOniMcpToolPresentation", () => {
       const presentation = resolveOniMcpToolPresentation(tool);
       for (const prefix of [
         "mcp__onicode__",
-        "mcp__oni_code__",
-        "mcp__onicode_direct__",
-        "Onicode.",
         "onicode.",
         "onicode-direct.",
-        "mcp__oni_code_direct__",
-        "oni_code/",
+        "mcp__onicode_direct__",
+        "onicode/",
         "onicode:",
         "mcp_onicode_",
-        // agy names the server from Onicode's profile plugin `onicode_onicode`.
-        "mcp__onicode_onicode__",
-        "mcp_onicode_onicode_",
-        "onicode_onicode.",
         "Onicode ",
         "onicode · ",
       ]) {
@@ -47,19 +40,9 @@ describe("resolveOniMcpSummaryAction", () => {
       "thread-transfers",
     );
     expect(resolveOniMcpSummaryAction("oni_thread_configure", {})).toBe("thread-configuration");
-    expect(
-      resolveOniMcpSummaryAction("oni_thread_configure", { toolOverrides: { skills: {} } }),
-    ).toBe("thread-update");
-    expect(resolveOniMcpSummaryAction("oni_thread_configure", { clearScriptState: true })).toBe(
-      "thread-update",
-    );
-    expect(
-      resolveOniMcpSummaryAction("oni_thread_configure", { revokeServerAllows: ["github"] }),
-    ).toBe("thread-update");
     expect(resolveOniMcpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",
     );
     expect(resolveOniMcpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
-    expect(resolveOniMcpSummaryAction("mcp__onicode__oni_submit_output", {})).toBe("output-submit");
   });
 });

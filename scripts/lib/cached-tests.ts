@@ -51,18 +51,6 @@ export async function cachedTestInclude(
 const runTask = "test-cache:run";
 const runCommand = (run: string) => `node -e "" ${run}`;
 
-// `vp run` dispatches ready tasks in descending lexical task-name order. Hex SHA-256 digests
-// start with `0-9` or `a-f`, so `p1-`..`p4-` strictly outrank unprefixed tasks (`p4 > p3 > p2 >
-// p1 > hex`) and run the heaviest tests first without depending on list indices (keeping cache
-// keys stable when unrelated test files are added or removed).
-export function weightPriorityPrefix(seconds: number): string {
-  if (seconds >= 90) return "p4-";
-  if (seconds >= 40) return "p3-";
-  if (seconds >= 15) return "p2-";
-  if (seconds >= 5) return "p1-";
-  return "";
-}
-
 export function readRunSummary(cacheRoot: string, run: string): TaskRunSummary | undefined {
   try {
     for (const entry of NodeFS.readdirSync(cacheRoot, { withFileTypes: true })) {
@@ -88,12 +76,14 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+// The request arrives as a file because Linux caps one environment string at 128 KiB, which the
+// checkout's full test list nearly fills.
 export function cachedTestTasks(
-  raw: string | undefined,
+  requestFile: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),
 ): Record<string, CachedTestTask> {
-  if (!raw) return {};
-  const request: unknown = JSON.parse(raw);
+  if (!requestFile) return {};
+  const request: unknown = JSON.parse(NodeFS.readFileSync(requestFile, "utf8"));
   if (
     typeof request !== "object" ||
     request === null ||
@@ -113,22 +103,6 @@ export function cachedTestTasks(
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
-  const weights: Record<string, number> = {};
-  if ("weights" in request && request.weights !== undefined) {
-    if (
-      typeof request.weights !== "object" ||
-      request.weights === null ||
-      Array.isArray(request.weights)
-    ) {
-      throw new Error("Invalid test weights");
-    }
-    for (const [file, seconds] of Object.entries(request.weights)) {
-      if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) {
-        throw new Error("Invalid test weight");
-      }
-      weights[file.replaceAll("\\", "/")] = seconds;
-    }
-  }
   const files: Array<string> = [];
   for (const file of request.files) {
     if (
@@ -144,10 +118,16 @@ export function cachedTestTasks(
   const tasks: Record<string, CachedTestTask> = {};
   const sorted = [...new Set(files)].sort();
   const packages = new Map<string, Array<string>>();
+  const owners = new Map<string, string>();
   for (const file of sorted) {
-    let directory = NodePath.dirname(NodePath.join(root, file));
-    while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
-      directory = NodePath.dirname(directory);
+    const folder = NodePath.dirname(NodePath.join(root, file));
+    let directory = owners.get(folder);
+    if (directory === undefined) {
+      directory = folder;
+      while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
+        directory = NodePath.dirname(directory);
+      }
+      owners.set(folder, directory);
     }
     const entries = packages.get(directory) ?? [];
     entries.push(file);
@@ -178,12 +158,7 @@ export function cachedTestTasks(
     }
     groups.push(...entries.filter((file) => uncached.includes(file)).map((file) => [file]));
     for (const group of groups) {
-      const hash = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
-      const groupSeconds = group.reduce(
-        (total, file) => total + (weights[file.replaceAll("\\", "/")] ?? 0),
-        0,
-      );
-      const key = `${weightPriorityPrefix(groupSeconds)}${hash}`;
+      const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const cached = !uncached.includes(group[0]!);
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],

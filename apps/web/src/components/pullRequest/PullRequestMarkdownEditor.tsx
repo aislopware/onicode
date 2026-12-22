@@ -16,7 +16,6 @@ import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { isImeKeyDown } from "../../lib/imeKeyDown";
 
 export function PullRequestMarkdownEditor({
   value,
@@ -63,7 +62,7 @@ export function PullRequestMarkdownEditor({
     <div
       className={cn("space-y-2", className)}
       onKeyDown={(event) => {
-        if (isImeKeyDown(event.nativeEvent)) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (
           event.key === "Enter" &&
           (event.metaKey || event.ctrlKey) &&
@@ -104,7 +103,7 @@ export function PullRequestMarkdownEditor({
         </Toggle>
       </ToggleGroup>
       {preview ? (
-        <div className="rounded-lg border border-border px-3 py-2">
+        <div className="rounded-lg border border-border/60 px-3 py-2">
           {empty ? (
             <p className="text-xs text-muted-foreground">
               <T>Nothing to preview.</T>
@@ -151,7 +150,7 @@ export function PullRequestMarkdownEditor({
             onSave(draft);
           }}
         >
-          {saving ? gt`Saving…` : gt`Save`}
+          {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </div>
     </div>

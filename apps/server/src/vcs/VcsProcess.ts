@@ -132,17 +132,26 @@ const gitMetricOperations = new Set([
  * then update every spelling because Node may keep any one.
  * Leave invalid counts untouched so Git reports them.
  */
-export const gitConfigEnv = (
+const gitConfigEntriesEnv = (
   env: NodeJS.ProcessEnv,
-  key: string,
-  value: string,
+  entries: ReadonlyArray<readonly [string, string]>,
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
-  const countKeys = Object.keys(env).filter((name) =>
-    platform === "win32" ? name.toUpperCase() === "GIT_CONFIG_COUNT" : name === "GIT_CONFIG_COUNT",
-  );
-  const countKey = countKeys.at(-1) ?? "GIT_CONFIG_COUNT";
-  const inherited = env[countKey];
+  if (entries.length === 0) return {};
+  const isWin = platform === "win32";
+  let countKey: string | undefined;
+  let extraCountKeys: string[] | undefined;
+  for (const name in env) {
+    if (isWin ? name.toUpperCase() === "GIT_CONFIG_COUNT" : name === "GIT_CONFIG_COUNT") {
+      if (countKey !== undefined) {
+        extraCountKeys ??= [countKey];
+        extraCountKeys.push(name);
+      }
+      countKey = name;
+    }
+  }
+  const resolvedCountKey = countKey ?? "GIT_CONFIG_COUNT";
+  const inherited = countKey === undefined ? undefined : env[countKey];
   if (
     inherited !== undefined &&
     inherited !== "" &&
@@ -152,12 +161,29 @@ export const gitConfigEnv = (
     return {};
   }
   const count = inherited === undefined || inherited === "" ? 0 : Number.parseInt(inherited, 10);
-  return {
-    ...Object.fromEntries([...countKeys, countKey].map((name) => [name, String(count + 1)])),
-    [`GIT_CONFIG_KEY_${count}`]: key,
-    [`GIT_CONFIG_VALUE_${count}`]: value,
-  };
+  const nextCount = String(count + entries.length);
+  const result: NodeJS.ProcessEnv = {};
+  if (extraCountKeys !== undefined) {
+    for (const name of extraCountKeys) {
+      result[name] = nextCount;
+    }
+  } else {
+    result[resolvedCountKey] = nextCount;
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const [key, value] = entries[i]!;
+    result[`GIT_CONFIG_KEY_${count + i}`] = key;
+    result[`GIT_CONFIG_VALUE_${count + i}`] = value;
+  }
+  return result;
 };
+
+export const gitConfigEnv = (
+  env: NodeJS.ProcessEnv,
+  key: string,
+  value: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => gitConfigEntriesEnv(env, [[key, value]], platform);
 
 /**
  * A project can contain a fake bare repository whose config runs commands such as `core.fsmonitor`.
@@ -172,15 +198,13 @@ const SERVER_GIT_CONFIG = [
   ["safe.bareRepository", "explicit"],
   ["maintenance.auto", "false"],
   ["gc.auto", "0"],
+  // A fetch checks the HEAD of every worktree, and up to Git 2.43 it fails at one that is still
+  // being made. Git before 2.41 ignores this setting.
+  ["fetch.hideRefs", "worktrees"],
 ] as const;
 
-export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
-  const added: NodeJS.ProcessEnv = {};
-  for (const [key, value] of SERVER_GIT_CONFIG) {
-    Object.assign(added, gitConfigEnv({ ...env, ...added }, key, value, platform));
-  }
-  return added;
-};
+export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+  gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
 
 /**
  * Stops Git's repository discovery at the Onicode home, so No project folders under it never resolve
@@ -191,14 +215,12 @@ export const ceilingDirectoriesEnv = (
   ceiling: string,
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
-  const keys = Object.keys(env).filter((name) =>
-    platform === "win32"
-      ? name.toUpperCase() === "GIT_CEILING_DIRECTORIES"
-      : name === "GIT_CEILING_DIRECTORIES",
-  );
-  const inherited = keys.length > 0 ? env[keys.at(-1)!] : undefined;
-  const value = inherited ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}` : ceiling;
-  return Object.fromEntries([...keys, "GIT_CEILING_DIRECTORIES"].map((name) => [name, value]));
+  const inherited = env.GIT_CEILING_DIRECTORIES;
+  return {
+    GIT_CEILING_DIRECTORIES: inherited
+      ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}`
+      : ceiling,
+  };
 };
 
 const REPOSITORY_SELECTORS = new Set([
@@ -217,12 +239,16 @@ const REPOSITORY_SELECTORS = new Set([
 export const unsetInheritedRepositoryEnv = (
   inherited: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
-): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.keys(inherited)
-      .filter((name) => REPOSITORY_SELECTORS.has(platform === "win32" ? name.toUpperCase() : name))
-      .map((name) => [name, undefined]),
-  );
+): NodeJS.ProcessEnv => {
+  const isWin = platform === "win32";
+  const result: NodeJS.ProcessEnv = {};
+  for (const name in inherited) {
+    if (REPOSITORY_SELECTORS.has(isWin ? name.toUpperCase() : name)) {
+      result[name] = undefined;
+    }
+  }
+  return result;
+};
 
 const classifyNonZeroExit = (
   stderr: string,
@@ -270,30 +296,6 @@ const WRITEOUT_ONLY_FSYNC_ARG = "core.fsyncMethod=writeout-only";
 const canRetryFullFsync = (stderr: string) =>
   /fsync error on [^\r\n]+: operation not supported\r?$/im.test(stderr) ||
   /cannot update ref [^\r\n]+: couldn't write '[^\r\n]+\.lock'\r?$/im.test(stderr);
-const gitSubcommand = (args: ReadonlyArray<string>) => {
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index];
-    if (arg === "-c") index++;
-    else if (arg !== undefined && !arg.startsWith("-")) return arg;
-  }
-  return undefined;
-};
-// Batch fsync moves its temporary objects away before Git renames a large file's bulk-checkin
-// pack, so an add that streams one and then runs a clean filter fails (Git 2.54 and 2.56).
-const isBatchFsyncPackRename = (args: ReadonlyArray<string>, stderr: string) =>
-  args.includes(BATCH_FSYNC_ARG) &&
-  gitSubcommand(args) === "add" &&
-  /^fatal: unable to rename temporary file to '[^\r\n]*\/pack\/pack-[0-9a-f]+\.pack'\r?$/im.test(
-    stderr,
-  );
-const fsyncRetryArgs = (args: ReadonlyArray<string>, stderr: string) =>
-  isBatchFsyncPackRename(args, stderr)
-    ? args.map((arg) => (arg === BATCH_FSYNC_ARG ? FULL_FSYNC_ARG : arg))
-    : (args.includes(FULL_FSYNC_ARG) || args.includes(BATCH_FSYNC_ARG)) && canRetryFullFsync(stderr)
-      ? args.map((arg) =>
-          arg === FULL_FSYNC_ARG || arg === BATCH_FSYNC_ARG ? WRITEOUT_ONLY_FSYNC_ARG : arg,
-        )
-      : undefined;
 
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
@@ -412,18 +414,25 @@ export const make = Effect.gen(function* () {
 
     let result = yield* spawn(input, baseError);
 
-    const retriesFsync =
+    if (
       hostPlatform === "darwin" &&
       input.operation === CHECKPOINT_CAPTURE_OPERATION &&
       !input.allowNonZeroExit &&
-      input.command === "git";
-    // A batch pack-rename failure retries with full fsync, which can then hit an unsupported flush.
-    let args = input.args;
-    while (result.code !== null && result.code !== 0) {
-      const retryArgs = retriesFsync ? fsyncRetryArgs(args, result.stderr) : undefined;
-      if (retryArgs === undefined) break;
-      args = retryArgs;
-      result = yield* spawn({ ...input, args }, baseError);
+      result.code !== null &&
+      result.code !== 0 &&
+      input.command === "git" &&
+      (input.args.includes(FULL_FSYNC_ARG) || input.args.includes(BATCH_FSYNC_ARG)) &&
+      canRetryFullFsync(result.stderr)
+    ) {
+      result = yield* spawn(
+        {
+          ...input,
+          args: input.args.map((arg) =>
+            arg === FULL_FSYNC_ARG || arg === BATCH_FSYNC_ARG ? WRITEOUT_ONLY_FSYNC_ARG : arg,
+          ),
+        },
+        baseError,
+      );
     }
 
     if (result.code === null) {

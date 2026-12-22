@@ -25,10 +25,10 @@ import {
   readManagedPolicyFile,
 } from "@onicode/shared/managedPolicyFile";
 
-import { releaseChannel } from "../config.ts";
+import { telemetryChannel } from "../config.ts";
+import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
-import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -70,43 +70,23 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
  */
 export function deniedBy(
   policy: Pick<ManagedPolicy["Service"], "document">,
-  capability: "webhookTasks" | "previewTunnel" | "worktreeLayoutCommands",
+  capability: "webhookTasks" | "telemetry" | "previewTunnel" | "worktreeLayoutCommands",
 ): string | undefined {
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
 /** Links were once a setting; a policy that locked it off still switches them off. */
-const withRetiredLinksSetting = (
-  path: string,
-  document: ManagedPolicyDocument,
-): Effect.Effect<ManagedPolicyDocument, ManagedPolicyFileError> => {
+const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
   const retired = document.settings?.linkedEnvironmentsEnabled;
-  if (retired === undefined) return Effect.succeed(document);
-  if (typeof retired.value !== "boolean") {
-    return Effect.fail(
-      new ManagedPolicyFileError({
-        path,
-        reason: "Policy setting linkedEnvironmentsEnabled must be a boolean.",
-      }),
-    );
-  }
-  if (retired.locked && retired.value === false && document.limits?.linkedEnvironments === true) {
-    return Effect.fail(
-      new ManagedPolicyFileError({
-        path,
-        reason:
-          "Policy conflicts: settings.linkedEnvironmentsEnabled locks links off while limits.linkedEnvironments allows them.",
-      }),
-    );
-  }
+  if (retired === undefined) return document;
   const { linkedEnvironmentsEnabled: _retired, ...settings } = document.settings ?? {};
-  return Effect.succeed({
+  return {
     ...document,
     settings,
     ...(retired.locked && retired.value === false
-      ? { limits: { ...document.limits, linkedEnvironments: false } }
+      ? { limits: { linkedEnvironments: false, ...document.limits } }
       : {}),
-  });
+  };
 };
 
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
@@ -114,7 +94,7 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
   input: ManagedPolicyDocument | undefined,
 ) {
-  const document = input === undefined ? undefined : yield* withRetiredLinksSetting(path, input);
+  const document = input === undefined ? undefined : withRetiredLinksSetting(input);
   if (document === undefined) {
     return ManagedPolicy.of({
       path,
@@ -128,19 +108,6 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
   if (settings._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
-  }
-  if (settings.retiredIgnoredPaths.length > 0 || settings.legacyClearedPaths.length > 0) {
-    yield* Effect.logWarning(
-      "Ignored retired legacy secret provider policy entries or cleared legacy secret references.",
-      {
-        path,
-        retiredIgnoredPaths: settings.retiredIgnoredPaths,
-        legacyClearedPaths: settings.legacyClearedPaths,
-      },
-    );
-    yield* FeatureMetrics.count(FeatureMetrics.vaultLegacyReferencesCleared, {
-      surface: "policy",
-    });
   }
   // A ceiling alone also shapes providers: their launch configuration becomes the administrator's.
   const providerLimits = document.limits?.providers;
@@ -181,22 +148,24 @@ function summarizeLimits(
     maxRuntimeMode,
     clients,
     webhookTasks,
+    telemetry,
     browserCookieImport,
     previewTunnel,
     worktreeLayoutCommands,
-    sync,
     linkedEnvironments,
     providers,
     updates,
   } = document.limits ?? {};
+  const connect = ManagedLimits.allowsConnect({ document });
   return {
     ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
     ...(clients === undefined ? {} : { clients }),
+    ...(connect ? {} : { connect: false }),
     ...(webhookTasks === undefined ? {} : { webhookTasks }),
+    ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
     ...(previewTunnel === undefined ? {} : { previewTunnel }),
     ...(worktreeLayoutCommands === undefined ? {} : { worktreeLayoutCommands }),
-    ...(sync === undefined ? {} : { sync }),
     ...(linkedEnvironments === undefined ? {} : { linkedEnvironments }),
     ...(providers?.allowedDrivers === undefined && Object.keys(lockedInstanceFields).length === 0
       ? {}
@@ -211,7 +180,10 @@ function summarizeLimits(
     ...(updates === undefined
       ? {}
       : {
-          updates: { mode: updates.mode },
+          updates: {
+            mode: updates.mode,
+            ...(updates.allowNightly === undefined ? {} : { allowNightly: updates.allowNightly }),
+          },
         }),
   };
 }
@@ -225,7 +197,7 @@ const make = Effect.gen(function* () {
   // Source builds may read a policy from elsewhere so it can be tried without root. Release
   // builds never do: any override a user can set is a way around the policy.
   const devPath =
-    releaseChannel === "dev"
+    telemetryChannel === "dev"
       ? yield* Config.option(Config.String("ONICODE_DEV_MANAGED_POLICY_PATH")).pipe(
           Effect.orElseSucceed(() => Option.none<string>()),
         )

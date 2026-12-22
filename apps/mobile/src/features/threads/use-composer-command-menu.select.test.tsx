@@ -21,7 +21,6 @@ vi.mock("../../state/threads", async () => {
   };
 });
 vi.mock("../../state/queries", () => ({
-  useComposerFolderSearch: () => ({ entries: [], isPending: false }),
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
   useThreadSearch: () => undefined,
@@ -39,14 +38,11 @@ vi.mock("../../state/use-composer-drafts", async () => {
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
 vi.mock("../../state/server", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const config = Atom.make(null);
-  const providers = Atom.make(null);
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
   return {
-    environmentServerConfigsAtom: Atom.make(new Map()),
+    environmentServerConfigsAtom: ReactivityAtom.make(new Map()),
     serverEnvironment: {
-      configValueAtom: vi.fn(() => config),
-      providersValueAtom: vi.fn(() => providers),
+      providersValueAtom: vi.fn(),
       refreshProviders: {
         label: "refresh-providers",
         run: () => Effect.succeed({ providers: [] }),
@@ -80,7 +76,7 @@ it.each([":", "$", ":range", ":timeout"])(
       appAtomRegistry.set(composerContextImportsAtom, pending ? { [key]: true } : {});
       if (!pending) importFinished.resolve();
     });
-    vi.mocked(serverEnvironment.configValueAtom).mockReturnValue(Atom.make(null));
+    vi.mocked(serverEnvironment.providersValueAtom).mockReturnValue(Atom.make(null));
     vi.mocked(getComposerDraftSnapshot).mockReturnValue({ text: draftMessage, attachments: [] });
     const file = Promise.withResolvers<void>();
     vi.mocked(projectEnvironment.readFile).mockReturnValue(
@@ -309,4 +305,43 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     act(() => root.unmount());
     appAtomRegistry.set(visibleThreadShellsAtom, []);
   }
+});
+
+it.each([
+  ["an image", { attachments: [{ id: "image-1" }] }],
+  ["context", { context: { version: 1, records: [] } }],
+])("/fork from the menu leaves a draft with %s alone, as sending /fork does", async (_, extra) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(getComposerDraftSnapshot).mockReturnValue({
+    text: "/fork",
+    attachments: [],
+    ...extra,
+  } as unknown as ReturnType<typeof getComposerDraftSnapshot>);
+  let consumed: boolean | undefined;
+  const onForkLatest = vi.fn(async (consumeCommand: () => boolean) => {
+    consumed = consumeCommand();
+  });
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe() {
+    menu = useComposerCommandMenu({
+      draftMessage: "/fork",
+      ownerKey: "draft",
+      environmentId: null,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+      onForkLatest,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe />));
+  const fork = menu?.items.find((item) => item.id === "cmd:fork");
+  if (!fork) throw new Error("Expected /fork in the slash menu");
+  await act(async () => menu?.onSelect(fork));
+  expect(consumed).toBe(false);
+  act(() => root.unmount());
 });

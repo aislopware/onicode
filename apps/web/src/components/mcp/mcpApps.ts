@@ -1,5 +1,6 @@
 import chatgptLogo from "./logos/chatgpt.png";
 import claudeLogo from "./logos/claude.png";
+import geminiLogo from "./logos/gemini.png";
 import grokBotLogo from "./logos/grokbot.png";
 import hermesLogo from "./logos/hermes.png";
 import instinctLogo from "./logos/instinct.png";
@@ -8,8 +9,7 @@ import openClawLogo from "./logos/openclaw.png";
 import pokeLogo from "./logos/poke.png";
 import { mSource, msg } from "gt-react";
 
-import { type MessageResolver } from "~/i18n/messages";
-import { ClaudeAI, type Icon, OpenAI } from "../Icons";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** How the Connect step hands Onicode's MCP URL to an app. Every `link` is https. */
 export type McpAppHandoff =
@@ -21,75 +21,52 @@ export type McpAppHandoff =
   | {
       readonly kind: "copy-message";
       readonly link: string;
+      /**
+       * Opens the installed app first, given the message; `link` is the fallback. The desktop
+       * app opens only the link shapes `isAppLaunchUrl` in ElectronShell accepts.
+       */
+      readonly appLink?: (message: string) => string;
       readonly message: (mcpUrl: string) => string;
     }
   /** Commands to run where the app runs. */
   | { readonly kind: "commands"; readonly commands: (mcpUrl: string) => readonly string[] };
 
-/**
- * Where the app calls Onicode from. A cloud app reaches only a public address, so it needs
- * public agents on; an app on a device of yours can use the address this device uses.
- */
-export type McpAppReach = "cloud" | "device";
-
 export interface McpApp {
   readonly id: string;
   readonly name: string;
-  readonly logo: string | Icon;
-  readonly reach: McpAppReach;
+  readonly logo: string;
   readonly handoff: McpAppHandoff;
   /** "Set up another way", next to the URL. `msg()` strings. */
   readonly steps: readonly string[];
   /** One line under the primary action. A `msg()` string. */
   readonly note?: string;
   readonly docs?: string;
+  /** Kept out of the grid until its sign-in works. */
+  readonly hidden?: boolean;
 }
 
 const encoded = encodeURIComponent;
 
 export const MCP_APPS: readonly McpApp[] = [
   {
-    id: "claude-code",
-    name: "Claude Code",
-    logo: ClaudeAI,
-    reach: "device",
+    id: "poke",
+    name: "Poke",
+    logo: pokeLogo,
     handoff: {
-      kind: "commands",
-      commands: (url) => [
-        `claude mcp add --transport http onicode ${url}`,
-        "claude mcp login onicode",
-      ],
+      kind: "open",
+      link: (url) => `https://poke.com/integrations/new?name=Onicode%20Code&url=${encoded(url)}`,
     },
-    steps: [
-      msg("Add a remote MCP server named onicode with the URL."),
-      msg("Run claude mcp login onicode, or /mcp inside Claude Code."),
-    ],
-    docs: "https://code.claude.com/docs/en/mcp",
-  },
-  {
-    id: "codex",
-    name: "Codex",
-    logo: OpenAI,
-    reach: "device",
-    handoff: {
-      kind: "commands",
-      commands: (url) => [`codex mcp add onicode --url ${url}`, "codex mcp login onicode"],
-    },
-    steps: [
-      msg("Add onicode under mcp_servers in ~/.codex/config.toml, with the URL."),
-      msg("Run codex mcp login onicode."),
-    ],
-    docs: "https://developers.openai.com/codex/mcp",
+    steps: [msg("Open poke.com/integrations/new."), msg("Paste the URL and add the integration.")],
+    docs: "https://poke.com/docs/mcp-servers",
   },
   {
     id: "claude",
     name: "Claude",
     logo: claudeLogo,
-    reach: "cloud",
     handoff: {
       kind: "open",
       link: (url) =>
-        `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Onicode&connectorUrl=${encoded(url)}`,
+        `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Onicode%20Code&connectorUrl=${encoded(url)}`,
     },
     steps: [
       msg("In Claude, open Customize, then Connectors."),
@@ -102,7 +79,6 @@ export const MCP_APPS: readonly McpApp[] = [
     id: "chatgpt",
     name: "ChatGPT",
     logo: chatgptLogo,
-    reach: "cloud",
     handoff: { kind: "copy-url", link: "https://chatgpt.com/plugins" },
     steps: [
       msg("Open chatgpt.com/plugins on the web, then + and Add custom MCP server."),
@@ -112,25 +88,14 @@ export const MCP_APPS: readonly McpApp[] = [
     docs: "https://developers.openai.com/api/docs/guides/custom-mcp-server",
   },
   {
-    id: "poke",
-    name: "Poke",
-    logo: pokeLogo,
-    reach: "cloud",
-    handoff: {
-      kind: "open",
-      link: (url) => `https://poke.com/integrations/new?name=Onicode&url=${encoded(url)}`,
-    },
-    steps: [msg("Open poke.com/integrations/new."), msg("Paste the URL and add the integration.")],
-    docs: "https://poke.com/docs/mcp-servers",
-  },
-  {
     id: "grok-bot",
     name: "Grok Bot",
     logo: grokBotLogo,
-    reach: "cloud",
+    // No web chat. The app link prefills the message only into an empty box, so it is copied too.
     handoff: {
       kind: "copy-message",
       link: "https://x.ai/bot",
+      appLink: (message) => `grokbot://app/v1/prompt?text=${encoded(message)}`,
       message: (url) => `Add the MCP server ${url} and connect it.`,
     },
     steps: [msg("Send this message to any of your Grok Bots.")],
@@ -138,10 +103,22 @@ export const MCP_APPS: readonly McpApp[] = [
     docs: "https://docs.x.ai/grok-bot/computer-and-apps",
   },
   {
+    id: "gemini",
+    name: "Gemini",
+    logo: geminiLogo,
+    handoff: { kind: "copy-url", link: "https://gemini.google.com/apps" },
+    steps: [
+      msg("In Gemini, open Settings, then Connected apps."),
+      msg("Choose Custom apps, then Add, and paste the URL."),
+    ],
+    docs: "https://support.google.com/gemini/answer/17209137",
+    // Gemini's sign-in and its tool schema checks do not work with Onicode yet.
+    hidden: true,
+  },
+  {
     id: "muse",
     name: "Muse",
     logo: museLogo,
-    reach: "cloud",
     handoff: {
       kind: "copy-message",
       link: "https://muse.ai",
@@ -154,7 +131,6 @@ export const MCP_APPS: readonly McpApp[] = [
     id: "instinct",
     name: "Instinct",
     logo: instinctLogo,
-    reach: "cloud",
     handoff: {
       kind: "copy-message",
       link: "https://app.instinct.com",
@@ -166,7 +142,6 @@ export const MCP_APPS: readonly McpApp[] = [
     id: "openclaw",
     name: "OpenClaw",
     logo: openClawLogo,
-    reach: "device",
     handoff: {
       kind: "commands",
       commands: (url) => [
@@ -188,11 +163,11 @@ export const MCP_APPS: readonly McpApp[] = [
     id: "hermes-agent",
     name: "Hermes Agent",
     logo: hermesLogo,
-    reach: "device",
     handoff: {
       kind: "commands",
       commands: (url) => [
-        // `add` signs in on its first connection; the default 30 s is too short to approve.
+        // `add` signs in on its first connection (30 s by default, too short to get a code);
+        // `login` would clear that sign-in and need a second code.
         `hermes mcp add onicode --url ${url} --auth oauth --connect-timeout 315`,
       ],
     },
@@ -205,20 +180,12 @@ export const MCP_APPS: readonly McpApp[] = [
   },
 ];
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** MCP clients send OAuth credentials only over https or to this computer. */
-export function signInWorksAt(mcpUrl: string): boolean {
-  const url = URL.parse(mcpUrl);
-  return url !== null && (url.protocol === "https:" || LOOPBACK_HOSTS.has(url.hostname));
-}
-
 /** The "Something else…" choice: the URL and general steps only. */
 export const OTHER_MCP_APP_STEPS = [msg("Add a remote MCP server with OAuth.")] as const;
 
 /**
  * The primary button for `app`: its label, the https page it opens, and what it copies first.
- * Null for apps set up with commands.
+ * Null for apps set up with commands. It never copies the approval code.
  */
 export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageResolver = mSource) {
   const { handoff } = app;
@@ -227,12 +194,14 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
       return {
         label: resolve(msg`Open in ${{ app: app.name }}`),
         link: handoff.link(mcpUrl),
+        appLink: null,
         copy: null,
       };
     case "copy-url":
       return {
         label: resolve(msg`Copy URL and open ${{ app: app.name }}`),
         link: handoff.link,
+        appLink: null,
         copy: { text: mcpUrl, title: resolve(msg("URL copied")) },
       };
     case "copy-message": {
@@ -240,6 +209,7 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
       return {
         label: resolve(msg`Copy message and open ${{ app: app.name }}`),
         link: handoff.link,
+        appLink: handoff.appLink?.(message) ?? null,
         copy: { text: message, title: resolve(msg("Message copied")) },
       };
     }

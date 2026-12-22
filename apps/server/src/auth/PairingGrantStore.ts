@@ -1,8 +1,17 @@
 import {
+  AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
+  type AuthClientMetadata,
+  type AuthConnectDevice,
   type AuthEnvironmentScope,
+  type AuthMcpClientAccess,
   type AuthPairingLink,
+  mcpApprovalCode,
+  PAIRING_CODE_ALPHABET,
+  PAIRING_CODE_LENGTH,
+  parseMcpApprovalCode,
   type ServerAuthBootstrapMethod,
+  connectDeviceVerificationCode,
 } from "@onicode/contracts";
 import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
@@ -22,6 +31,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 
 export interface BootstrapGrant {
@@ -29,6 +39,7 @@ export interface BootstrapGrant {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly subject: string;
   readonly label?: string;
+  readonly proofKeyThumbprint?: string;
   readonly expiresAt: DateTime.DateTime;
 }
 
@@ -77,11 +88,24 @@ export class BootstrapCredentialScopeNotGrantedError extends Schema.TaggedError<
   }
 }
 
+/** The credential is valid but its T3 Connect device key still waits for approval. */
+export class BootstrapCredentialConnectApprovalPendingError extends Schema.TaggedError<BootstrapCredentialConnectApprovalPendingError>()(
+  "BootstrapCredentialConnectApprovalPendingError",
+  {
+    pairingLinkId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return "This T3 Connect device is waiting for approval.";
+  }
+}
+
 export const BootstrapCredentialInvalidError = Schema.Union([
   UnknownBootstrapCredentialError,
   ExpiredBootstrapCredentialError,
   BootstrapCredentialProofKeyMismatchError,
   UnavailableBootstrapCredentialError,
+  BootstrapCredentialConnectApprovalPendingError,
 ]);
 export type BootstrapCredentialInvalidError = typeof BootstrapCredentialInvalidError.Type;
 
@@ -105,17 +129,6 @@ export class PairingLinkRevokeError extends Schema.TaggedError<PairingLinkRevoke
 ) {
   override get message(): string {
     return `Failed to revoke pairing link '${this.pairingLinkId}'.`;
-  }
-}
-
-export class UnspentPairingLinksRevokeError extends Schema.TaggedError<UnspentPairingLinksRevokeError>()(
-  "UnspentPairingLinksRevokeError",
-  {
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return "Failed to revoke unspent pairing links.";
   }
 }
 
@@ -167,6 +180,18 @@ export class BootstrapCredentialConsumeAvailableError extends Schema.TaggedError
   }
 }
 
+export class ConnectDevicesError extends Schema.TaggedError<ConnectDevicesError>()(
+  "ConnectDevicesError",
+  {
+    operation: Schema.Literals(["list", "trust", "revoke", "record-request"]),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Failed to ${this.operation} T3 Connect devices.`;
+  }
+}
+
 export class BootstrapCredentialLookupError extends Schema.TaggedError<BootstrapCredentialLookupError>()(
   "BootstrapCredentialLookupError",
   {
@@ -181,12 +206,12 @@ export class BootstrapCredentialLookupError extends Schema.TaggedError<Bootstrap
 export const BootstrapCredentialInternalError = Schema.Union([
   ActivePairingLinksLoadError,
   PairingLinkRevokeError,
-  UnspentPairingLinksRevokeError,
   PairingCredentialIssueError,
   PairingCredentialRandomGenerationError,
   BootstrapCredentialConsumeError,
   BootstrapCredentialConsumeAvailableError,
   BootstrapCredentialLookupError,
+  ConnectDevicesError,
 ]);
 export type BootstrapCredentialInternalError = typeof BootstrapCredentialInternalError.Type;
 export const isBootstrapCredentialInternalError = Schema.is(BootstrapCredentialInternalError);
@@ -202,6 +227,7 @@ export interface IssuedBootstrapCredential {
   readonly id: string;
   readonly credential: string;
   readonly label?: string;
+  readonly proofKeyThumbprint?: string;
   readonly expiresAt: DateTime.Utc;
 }
 
@@ -213,6 +239,9 @@ export type BootstrapCredentialChange =
   | {
       readonly type: "pairingLinkRemoved";
       readonly id: string;
+    }
+  | {
+      readonly type: "connectDevicesChanged";
     };
 
 export class PairingGrantStore extends Context.Service<
@@ -223,23 +252,56 @@ export class PairingGrantStore extends Context.Service<
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly subject?: string;
       readonly label?: string;
+      readonly proofKeyThumbprint?: string;
       readonly purpose?: "startup";
+      /** Issues a hidden `<LEVEL>-` code that only an agent sign-in at this level can spend. */
+      readonly mcpApproval?: AuthMcpClientAccess;
+      /** Spendable only after someone trusts `proofKeyThumbprint` as a T3 Connect device. */
+      readonly requiresConnectApproval?: boolean;
     }) => Effect.Effect<IssuedBootstrapCredential, BootstrapCredentialInternalError>;
+    /** A device's open or denied request, reused so retries keep one request and one code. */
+    readonly findPendingConnect: (
+      proofKeyThumbprint: string,
+    ) => Effect.Effect<Option.Option<IssuedBootstrapCredential>, BootstrapCredentialInternalError>;
+    /** Shows approvers what a waiting device says it is. Only its first description sticks. */
+    readonly recordConnectRequestClient: (
+      pairingLinkId: string,
+      client: AuthClientMetadata,
+    ) => Effect.Effect<void, BootstrapCredentialInternalError>;
+    /** Trusts the device key behind a waiting request. False when it is gone or not a request. */
+    readonly approveConnectRequest: (
+      pairingLinkId: string,
+    ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
+    readonly isConnectDeviceTrusted: (
+      proofKeyThumbprint: string,
+    ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
+    readonly trustConnectDevice: (
+      proofKeyThumbprint: string,
+      client: AuthClientMetadata,
+    ) => Effect.Effect<void, BootstrapCredentialInternalError>;
+    readonly listConnectDevices: () => Effect.Effect<
+      ReadonlyArray<AuthConnectDevice>,
+      BootstrapCredentialInternalError
+    >;
+    readonly revokeConnectDevice: (
+      proofKeyThumbprint: string,
+    ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
+    readonly revokeConnectDevicesExcept: (
+      keepProofKeyThumbprint: string | null,
+    ) => Effect.Effect<number, BootstrapCredentialInternalError>;
     readonly listActive: () => Effect.Effect<
       ReadonlyArray<AuthPairingLink>,
       BootstrapCredentialInternalError
     >;
     readonly streamChanges: Stream.Stream<BootstrapCredentialChange>;
     readonly revoke: (id: string) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
-    readonly revokeUnspent: () => Effect.Effect<void, BootstrapCredentialInternalError>;
-    readonly isDesktopBootstrapCredential: (credential: string) => Effect.Effect<boolean>;
     readonly consume: (
       credential: string,
       input?: {
+        readonly proofKeyThumbprint?: string;
         readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
         /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
         readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
-        /** Also spends a purpose-bound code with exactly this subject; others refuse them. */
         readonly allowedSubject?: string;
       },
     ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError>;
@@ -262,15 +324,30 @@ type ConsumeResult =
     };
 
 const DEFAULT_ONE_TIME_TOKEN_TTL_MINUTES = Duration.minutes(5);
+
+const toPairingLink = (row: AuthPairingLinks.AuthPairingLinkRecord): AuthPairingLink => ({
+  id: row.id,
+  scopes: row.scopes,
+  subject: row.subject,
+  ...(row.label ? { label: row.label } : {}),
+  createdAt: row.createdAt,
+  expiresAt: row.expiresAt,
+  ...(row.requiresConnectApproval === 1 && row.proofKeyThumbprint
+    ? {
+        connectDeviceRequest: {
+          verificationCode: connectDeviceVerificationCode(row.proofKeyThumbprint),
+          ...(row.requestedClient ? { client: row.requestedClient } : {}),
+        },
+      }
+    : {}),
+});
 const DESKTOP_BOOTSTRAP_TTL_HOURS = Duration.hours(24);
 const DEV_STARTUP_TTL_HOURS = Duration.hours(24);
-const PAIRING_TOKEN_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-const PAIRING_TOKEN_LENGTH = 12;
 const PAIRING_TOKEN_REJECTION_LIMIT =
-  Math.floor(256 / PAIRING_TOKEN_ALPHABET.length) * PAIRING_TOKEN_ALPHABET.length;
+  Math.floor(256 / PAIRING_CODE_ALPHABET.length) * PAIRING_CODE_ALPHABET.length;
 
 const PAIRING_TOKEN_PATTERN = new RegExp(
-  `^[${PAIRING_TOKEN_ALPHABET}]{${PAIRING_TOKEN_LENGTH}}$`,
+  `^[${PAIRING_CODE_ALPHABET}]{${PAIRING_CODE_LENGTH}}$`,
   "i",
 );
 
@@ -278,13 +355,14 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const config = yield* ServerConfig.ServerConfig;
   const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
+  const connectDevices = yield* AuthConnectDevices.AuthConnectDeviceRepository;
   const seededGrantsRef = yield* Ref.make(new Map<string, StoredBootstrapGrant>());
   const changesPubSub = yield* PubSub.unbounded<BootstrapCredentialChange>();
   const generatePairingToken = Effect.gen(function* () {
     let credential = "";
-    while (credential.length < PAIRING_TOKEN_LENGTH) {
+    while (credential.length < PAIRING_CODE_LENGTH) {
       const bytes = yield* random
-        .randomBytes(PAIRING_TOKEN_LENGTH)
+        .randomBytes(PAIRING_CODE_LENGTH)
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -295,8 +373,8 @@ const make = Effect.gen(function* () {
         if (byte >= PAIRING_TOKEN_REJECTION_LIMIT) {
           continue;
         }
-        credential += PAIRING_TOKEN_ALPHABET[byte % PAIRING_TOKEN_ALPHABET.length]!;
-        if (credential.length === PAIRING_TOKEN_LENGTH) {
+        credential += PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length]!;
+        if (credential.length === PAIRING_CODE_LENGTH) {
           return credential;
         }
       }
@@ -337,7 +415,7 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     yield* seedGrant(config.desktopBootstrapToken, {
       method: "desktop-bootstrap",
-      scopes: AuthStandardClientScopes,
+      scopes: AuthAdministrativeClientScopes,
       subject: "desktop-bootstrap",
       expiresAt: DateTime.add(now, {
         milliseconds: Duration.toMillis(DESKTOP_BOOTSTRAP_TTL_HOURS),
@@ -353,25 +431,10 @@ const make = Effect.gen(function* () {
     function* () {
       const now = yield* DateTime.now;
       const rows = yield* pairingLinks.listActive({ now });
-
-      return rows.map((row) =>
-        row.label?.trim()
-          ? ({
-              id: row.id,
-              scopes: row.scopes,
-              subject: row.subject,
-              label: row.label,
-              createdAt: row.createdAt,
-              expiresAt: row.expiresAt,
-            } satisfies AuthPairingLink)
-          : ({
-              id: row.id,
-              scopes: row.scopes,
-              subject: row.subject,
-              createdAt: row.createdAt,
-              expiresAt: row.expiresAt,
-            } satisfies AuthPairingLink),
-      );
+      // An approved request only waits for its device to come back and spend it.
+      return rows
+        .filter((row) => !(row.requiresConnectApproval === 1 && row.connectApproved === 1))
+        .map(toPairingLink);
     },
     Effect.mapError((cause) => new ActivePairingLinksLoadError({ cause })),
   );
@@ -392,16 +455,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const revokeUnspent: PairingGrantStore["Service"]["revokeUnspent"] = Effect.fn(
-    "PairingGrantStore.revokeUnspent",
-  )(function* () {
-    const revokedAt = yield* DateTime.now;
-    const ids = yield* pairingLinks
-      .revokeUnspent({ revokedAt })
-      .pipe(Effect.mapError((cause) => new UnspentPairingLinksRevokeError({ cause })));
-    yield* Effect.forEach(ids, emitRemoved, { discard: true });
-  });
-
   const issueOneTimeToken: PairingGrantStore["Service"]["issueOneTimeToken"] = Effect.fn(
     "PairingGrantStore.issueOneTimeToken",
   )(function* (input) {
@@ -413,22 +466,25 @@ const make = Effect.gen(function* () {
             new PairingCredentialRandomGenerationError({ operation: "generate-id", cause }),
         ),
       );
-    const credential = yield* generatePairingToken;
-    const isDevStartupToken = config.dev && input?.purpose === "startup";
+    const token = yield* generatePairingToken;
+    const mcpApproval = input?.mcpApproval;
+    const credential = mcpApproval ? mcpApprovalCode(mcpApproval, token) : token;
+    const isDevStartupToken = config.devUrl !== undefined && input?.purpose === "startup";
     const ttl =
       input?.ttl ??
       (isDevStartupToken ? DEV_STARTUP_TTL_HOURS : DEFAULT_ONE_TIME_TOKEN_TTL_MINUTES);
     const now = yield* DateTime.now;
     const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(ttl) });
-    // A blank label would fail to encode for every client reading the list.
-    const label = input?.label?.trim() ? input.label : undefined;
     const issued: IssuedBootstrapCredential = {
       id,
       credential,
-      ...(label ? { label } : {}),
+      ...(input?.label ? { label: input.label } : {}),
+      ...(input?.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
       expiresAt,
     };
-    const subject = input?.subject ?? "one-time-token";
+    const subject = mcpApproval
+      ? `${AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX}${mcpApproval}`
+      : (input?.subject ?? "one-time-token");
     yield* pairingLinks
       .create({
         id,
@@ -436,8 +492,9 @@ const make = Effect.gen(function* () {
         method: "one-time-token",
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject,
-        label: label ?? null,
-        proofKeyThumbprint: null,
+        label: input?.label ?? null,
+        proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
+        ...(input?.requiresConnectApproval ? { requiresConnectApproval: true } : {}),
         createdAt: now,
         expiresAt: expiresAt,
       })
@@ -447,7 +504,7 @@ const make = Effect.gen(function* () {
             new PairingCredentialIssueError({
               pairingLinkId: id,
               subject,
-              ...(label ? { label } : {}),
+              ...(input?.label ? { label: input.label } : {}),
               cause,
             }),
         ),
@@ -458,9 +515,16 @@ const make = Effect.gen(function* () {
         id,
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject,
-        ...(label ? { label } : {}),
+        ...(input?.label ? { label: input.label } : {}),
         createdAt: now,
         expiresAt,
+        ...(input?.requiresConnectApproval && input.proofKeyThumbprint
+          ? {
+              connectDeviceRequest: {
+                verificationCode: connectDeviceVerificationCode(input.proofKeyThumbprint),
+              },
+            }
+          : {}),
       });
     }
     return issued;
@@ -472,7 +536,7 @@ const make = Effect.gen(function* () {
       if (yield* consumeRotatingDesktopToken(credential, now.epochMilliseconds)) {
         return {
           method: "desktop-bootstrap",
-          scopes: AuthStandardClientScopes,
+          scopes: AuthAdministrativeClientScopes,
           subject: "desktop-bootstrap",
           expiresAt: DateTime.add(now, {
             milliseconds: DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
@@ -502,6 +566,17 @@ const make = Effect.gen(function* () {
                 _tag: "error",
                 reason: "expired",
                 error: new ExpiredBootstrapCredentialError({}),
+              },
+              next,
+            ];
+          }
+
+          if (grant.proofKeyThumbprint && grant.proofKeyThumbprint !== input?.proofKeyThumbprint) {
+            return [
+              {
+                _tag: "error",
+                reason: "not-found",
+                error: new BootstrapCredentialProofKeyMismatchError({}),
               },
               next,
             ];
@@ -543,6 +618,9 @@ const make = Effect.gen(function* () {
                 scopes: grant.scopes,
                 subject: grant.subject,
                 ...(grant.label ? { label: grant.label } : {}),
+                ...(grant.proofKeyThumbprint
+                  ? { proofKeyThumbprint: grant.proofKeyThumbprint }
+                  : {}),
                 expiresAt: grant.expiresAt,
               } satisfies BootstrapGrant,
             },
@@ -558,18 +636,18 @@ const make = Effect.gen(function* () {
         return yield* seededResult.error;
       }
 
-      // Only credentials in the issued pairing-code format are case-insensitive.
+      // Only credentials in the issued pairing-code formats are case-insensitive.
       // People type codes in groups such as XXXX-XXXX-XXXX.
       const compactCredential = credential.replace(/[\s-]/g, "");
       const pairingCredential = PAIRING_TOKEN_PATTERN.test(compactCredential)
         ? compactCredential.toUpperCase()
-        : credential;
+        : (parseMcpApprovalCode(credential)?.code ?? credential);
 
       // Check scopes in the UPDATE so rejected requests cannot spend one-time links.
       const consumed = yield* pairingLinks
         .consumeAvailable({
           credential: pairingCredential,
-          proofKeyThumbprint: null,
+          proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
           ...(input?.requestedScopes !== undefined
             ? { requestedScopes: input.requestedScopes }
             : {}),
@@ -589,6 +667,9 @@ const make = Effect.gen(function* () {
           scopes: consumed.value.scopes,
           subject: consumed.value.subject,
           ...(consumed.value.label ? { label: consumed.value.label } : {}),
+          ...(consumed.value.proofKeyThumbprint
+            ? { proofKeyThumbprint: consumed.value.proofKeyThumbprint }
+            : {}),
           expiresAt: consumed.value.expiresAt,
         } satisfies BootstrapGrant;
       }
@@ -612,7 +693,10 @@ const make = Effect.gen(function* () {
         return yield* new ExpiredBootstrapCredentialError({});
       }
 
-      if (matching.value.proofKeyThumbprint !== null) {
+      if (
+        matching.value.proofKeyThumbprint !== null &&
+        matching.value.proofKeyThumbprint !== input?.proofKeyThumbprint
+      ) {
         return yield* new BootstrapCredentialProofKeyMismatchError({});
       }
 
@@ -625,38 +709,161 @@ const make = Effect.gen(function* () {
         return yield* new BootstrapCredentialScopeNotGrantedError({});
       }
 
+      if (matching.value.requiresConnectApproval === 1 && matching.value.connectApproved === 0) {
+        return yield* new BootstrapCredentialConnectApprovalPendingError({
+          pairingLinkId: matching.value.id,
+        });
+      }
+
       return yield* new UnavailableBootstrapCredentialError({});
     },
   );
 
-  const isDesktopBootstrapCredential: PairingGrantStore["Service"]["isDesktopBootstrapCredential"] =
-    Effect.fn("PairingGrantStore.isDesktopBootstrapCredential")(function* (credential) {
+  const emitConnectDevicesChanged = PubSub.publish(changesPubSub, {
+    type: "connectDevicesChanged",
+  }).pipe(Effect.asVoid);
+
+  const findPendingConnect: PairingGrantStore["Service"]["findPendingConnect"] = Effect.fn(
+    "PairingGrantStore.findPendingConnect",
+  )(
+    function* (proofKeyThumbprint) {
       const now = yield* DateTime.now;
-      if (yield* consumeRotatingDesktopToken(credential, now.epochMilliseconds)) {
-        return true;
-      }
-      const seeded = yield* Ref.get(seededGrantsRef);
-      const grant = seeded.get(credential);
-      return (
-        grant !== undefined &&
-        grant.method === "desktop-bootstrap" &&
-        DateTime.isLessThan(now, grant.expiresAt)
-      );
+      const row = yield* pairingLinks.findPendingConnect({ proofKeyThumbprint, now });
+      return Option.map(row, (link): IssuedBootstrapCredential => ({
+        id: link.id,
+        credential: link.credential,
+        ...(link.label ? { label: link.label } : {}),
+        proofKeyThumbprint,
+        expiresAt: link.expiresAt,
+      }));
+    },
+    Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })),
+  );
+
+  const recordConnectRequestClient: PairingGrantStore["Service"]["recordConnectRequestClient"] =
+    Effect.fn("PairingGrantStore.recordConnectRequestClient")(function* (pairingLinkId, client) {
+      const recorded = yield* pairingLinks
+        .recordConnectRequestClient({ id: pairingLinkId, client })
+        .pipe(
+          Effect.mapError(
+            (cause) => new ConnectDevicesError({ operation: "record-request", cause }),
+          ),
+        );
+      if (!recorded) return;
+      const now = yield* DateTime.now;
+      const row = yield* pairingLinks
+        .getActiveById({ id: pairingLinkId, now })
+        .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
+      if (Option.isSome(row)) yield* emitUpsert(toPairingLink(row.value));
+    });
+
+  const trustConnectDevice: PairingGrantStore["Service"]["trustConnectDevice"] = Effect.fn(
+    "PairingGrantStore.trustConnectDevice",
+  )(function* (proofKeyThumbprint, client) {
+    const approvedAt = yield* DateTime.now;
+    yield* connectDevices
+      .trust({ proofKeyThumbprint, client, approvedAt })
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
+    yield* emitConnectDevicesChanged;
+  });
+
+  const approveConnectRequest: PairingGrantStore["Service"]["approveConnectRequest"] = Effect.fn(
+    "PairingGrantStore.approveConnectRequest",
+  )(function* (pairingLinkId) {
+    const now = yield* DateTime.now;
+    const approved = yield* connectDevices
+      .trustFromActiveConnectRequest({ pairingLinkId, approvedAt: now })
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
+    if (!approved) {
+      return false;
+    }
+    yield* emitRemoved(pairingLinkId);
+    yield* emitConnectDevicesChanged;
+    return true;
+  });
+
+  const isConnectDeviceTrusted: PairingGrantStore["Service"]["isConnectDeviceTrusted"] = (
+    proofKeyThumbprint,
+  ) =>
+    connectDevices
+      .isTrusted(proofKeyThumbprint)
+      .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
+
+  const listConnectDevices: PairingGrantStore["Service"]["listConnectDevices"] = () =>
+    connectDevices.list().pipe(
+      Effect.map((rows) =>
+        rows.map((row): AuthConnectDevice => ({
+          proofKeyThumbprint: row.proofKeyThumbprint,
+          verificationCode: connectDeviceVerificationCode(row.proofKeyThumbprint),
+          ...(row.client ? { client: row.client } : {}),
+          approvedAt: row.approvedAt,
+        })),
+      ),
+      Effect.mapError((cause) => new ConnectDevicesError({ operation: "list", cause })),
+    );
+
+  // A credential minted before revocation is still spendable; it must die with the trust,
+  // or exchanging it would trust the key again without approval.
+  const revokeUnspentLinks = Effect.fn("PairingGrantStore.revokeUnspentLinks")(function* (
+    input: Omit<AuthPairingLinks.RevokeUnspentByProofKeyInput, "revokedAt">,
+  ) {
+    const revokedAt = yield* DateTime.now;
+    const ids = yield* pairingLinks
+      .revokeUnspentByProofKey({ ...input, revokedAt })
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
+    yield* Effect.forEach(ids, emitRemoved, { discard: true });
+  });
+
+  const revokeConnectDevice: PairingGrantStore["Service"]["revokeConnectDevice"] = Effect.fn(
+    "PairingGrantStore.revokeConnectDevice",
+  )(function* (proofKeyThumbprint) {
+    yield* revokeUnspentLinks({
+      proofKeyThumbprint,
+      keepProofKeyThumbprint: null,
+      includeUnbound: false,
+    });
+    const removed = yield* connectDevices
+      .remove(proofKeyThumbprint)
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
+    if (removed) yield* emitConnectDevicesChanged;
+    return removed;
+  });
+
+  const revokeConnectDevicesExcept: PairingGrantStore["Service"]["revokeConnectDevicesExcept"] =
+    Effect.fn("PairingGrantStore.revokeConnectDevicesExcept")(function* (keepProofKeyThumbprint) {
+      // "Revoke all others" promises every other way in is gone, so unspent codes go too.
+      yield* revokeUnspentLinks({
+        proofKeyThumbprint: null,
+        keepProofKeyThumbprint,
+        includeUnbound: true,
+      });
+      const removed = yield* connectDevices
+        .removeAllExcept(keepProofKeyThumbprint)
+        .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
+      if (removed > 0) yield* emitConnectDevicesChanged;
+      return removed;
     });
 
   return PairingGrantStore.of({
     issueOneTimeToken,
+    findPendingConnect,
+    recordConnectRequestClient,
+    approveConnectRequest,
+    isConnectDeviceTrusted,
+    trustConnectDevice,
+    listConnectDevices,
+    revokeConnectDevice,
+    revokeConnectDevicesExcept,
     listActive,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
     revoke,
-    revokeUnspent,
-    isDesktopBootstrapCredential,
     consume,
   });
 });
 
 export const layer = Layer.effect(PairingGrantStore, make).pipe(
   Layer.provideMerge(AuthPairingLinks.layer),
+  Layer.provideMerge(AuthConnectDevices.layer),
 );

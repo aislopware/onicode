@@ -111,10 +111,6 @@ export interface ServerProviderPresentation {
   readonly badgeLabel?: string;
   readonly showInteractionModeToggle?: boolean;
   readonly reportsContextWindow?: boolean;
-  readonly reportsContextUsage?: boolean;
-  readonly managesMcpServers?: boolean;
-  readonly managesSessionSettings?: boolean;
-  readonly acceptsDraftActivity?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly supportsConversationRollback?: boolean;
 }
@@ -321,10 +317,6 @@ export function buildServerProvider(input: {
     ...(typeof input.presentation.reportsContextWindow === "boolean"
       ? { reportsContextWindow: input.presentation.reportsContextWindow }
       : {}),
-    ...(input.presentation.reportsContextUsage === true ? { reportsContextUsage: true } : {}),
-    ...(input.presentation.managesMcpServers === true ? { managesMcpServers: true } : {}),
-    ...(input.presentation.managesSessionSettings === true ? { managesSessionSettings: true } : {}),
-    ...(input.presentation.acceptsDraftActivity === true ? { acceptsDraftActivity: true } : {}),
     ...(input.presentation.supportedRuntimeModes === undefined
       ? {}
       : { supportedRuntimeModes: [...input.presentation.supportedRuntimeModes] }),

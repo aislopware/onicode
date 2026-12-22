@@ -8,29 +8,33 @@ The JavaScript contract is intentionally small:
 - resize from the native surface is emitted as `{ cols: number, rows: number }`
 - remote PTY output is delivered by the existing `WsRpcClient.terminal` RPC stream
 
-Both platforms use upstream `libghostty-vt` for terminal state, parsing, reflow, and scrollback.
-`cpp/oni_terminal_core.{h,cpp}` wraps it in a small C API that both platforms compile: Android
-through JNI (`android/src/main/cpp`), iOS from Swift through the pod. The core produces compact
-viewport snapshots, and each platform draws them itself (an Android Canvas view, a CoreText
-`UIView` on iOS), so the React Native screen and RPC code stay platform-neutral.
+Both platforms use upstream `libghostty-vt` for terminal state, parsing, reflow, and scrollback,
+pinned to the same revision as the web terminal (`native/libghostty-vt/VERSION`). iOS links the
+official XCFramework and draws the render state in UIKit (`VTTerminalViewport`). Android renders
+compact snapshots produced by its JNI bridge on a Canvas view. Either way, the React Native screen
+and RPC code stay platform-neutral.
 
-The vendored libraries and headers are pinned to the revision in `native/libghostty-vt/VERSION` at
-the repository root. License details are in `THIRD_PARTY_NOTICES.md`.
+Vendored Ghostty revision and license details are in `THIRD_PARTY_NOTICES.md`.
 
-## Rebuilding libghostty-vt
+## Refreshing libghostty-vt for iOS
 
-The scripts download Zig 0.17.1 when needed and check out the pinned upstream Ghostty revision.
+The checked-in `Vendor/libghostty-vt/ghostty-vt.xcframework` holds the iOS slices of the official
+libghostty-vt release. To refresh it, run:
 
-Android rebuilds all four ABIs with 16 KB page-size support and refreshes the shared headers. Set
-`ANDROID_NDK_HOME` and run:
+```bash
+apps/mobile/modules/oni-terminal/scripts/vendor-libghostty-vt-ios.sh
+```
+
+The script verifies the upstream ZIP checksum and checks the release revision against the shared pin.
+
+## Rebuilding libghostty-vt for Android
+
+The checked-in Android shared libraries and headers are pinned to the revision recorded in
+`native/libghostty-vt/VERSION` at the repository root. Set `ANDROID_NDK_HOME` and run:
 
 ```bash
 apps/mobile/modules/oni-terminal/scripts/build-libghostty-android.sh
 ```
 
-iOS rebuilds `Vendor/libghostty-vt.xcframework` (static, arm64 device and simulator) on macOS
-with Xcode:
-
-```bash
-apps/mobile/modules/oni-terminal/scripts/build-libghostty-vt-ios.sh
-```
+The script downloads Zig 0.17.0 when needed, checks out the pinned upstream Ghostty revision, and
+rebuilds all four Android ABIs with 16 KB page-size support.

@@ -7,19 +7,15 @@ import type {
   EnvironmentId,
   FarmDeviceHostConfig,
   FarmIosMode,
-  SettingsSecretValue,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { XIcon } from "~/icons";
+import { XIcon } from "lucide-react";
 import { T, type M, useGT, useMessages, plural, part } from "gt-react";
 
 import { deviceFarmDiscoverQuery, deviceFarmIdentityCheck } from "../../state/device";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 
 import { Button } from "../ui/button";
 import {
@@ -402,7 +398,7 @@ function FarmTokenField(props: {
   hubUrl: string | null;
   label: ReactNode;
   token: FarmTokenEntry;
-  saved: SettingsSecretValue;
+  saved: string;
   busy: boolean;
   onChange: (token: FarmTokenEntry) => void;
 }) {

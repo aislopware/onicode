@@ -14,7 +14,9 @@ vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
 }));
 vi.mock(import("../state/projectClones"), async (original) => ({
   ...(await original()),
-  useEnvironmentProjectClones: snapshots,
+  // Clones land on the target machine only.
+  useEnvironmentProjectClones: (environmentId) =>
+    environmentId === "environment-2" ? snapshots() : [],
 }));
 
 const project = vi.hoisted(() => {
@@ -51,9 +53,31 @@ vi.mock(import("../state/entities"), async (original) => {
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({
-    environments: [{ environmentId: EnvironmentId.make("environment-2") }],
+    environments: [
+      { environmentId: EnvironmentId.make("environment-2") },
+      {
+        environmentId: EnvironmentId.make("environment-3"),
+        serverConfig: {
+          environment: {
+            platform: { machine: "linux" },
+            capabilities: { ignoredFileListing: true, ignoredFileSearch: true },
+          },
+        },
+      },
+    ],
   })) as never,
 }));
+vi.mock(import("../state/projects"), async (original) => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const listing = Atom.make(
+    AsyncResult.success({ files: [{ path: ".env", byteLength: 12 }], truncated: true }),
+  );
+  return {
+    ...actual,
+    projectEnvironment: { ...actual.projectEnvironment, listIgnoredFiles: () => listing },
+  };
+});
 vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => () => undefined) as never,
@@ -75,7 +99,6 @@ vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
 vi.mock(import("../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
-
 import {
   AddProjectToMachineDialogHost,
   openAddProjectToMachine,

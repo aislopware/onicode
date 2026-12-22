@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeProjectRef } from "@onicode/client-runtime/environment";
-import { threadTitleText } from "@onicode/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import { filterSearchableThreads } from "@onicode/client-runtime/state/thread-search";
+import {
+  threadLinkCandidates,
+  threadLinkMatcher,
+  threadLinkPickerNotice,
+} from "@onicode/client-runtime/thread-link-picker";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -15,17 +19,16 @@ import {
   threadIssueKeysEqual,
 } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
-import { CheckIcon, MessageSquareIcon } from "~/icons";
-import { T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { CheckIcon, MessageSquareIcon } from "lucide-react";
+import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useProjects } from "~/state/entities";
-import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentLabel } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
 import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 
-import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 import { PickerRowContent } from "./ui/picker-row-content";
 
@@ -110,12 +113,10 @@ export function ThreadLinkPicker({
   onSelect: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
-  const locale = useLocale();
   const threads = useAtomValue(threadLinkPickerThreadsAtomFamily(environmentId));
   const projects = useProjects();
   const otherEnvironmentIds = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
-  const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
+  const environmentLabel = useEnvironmentLabel(environmentId) ?? gt`this environment`;
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
   const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });
@@ -128,46 +129,46 @@ export function ThreadLinkPicker({
   );
   const projectNameFor = (thread: EnvironmentThreadShell) =>
     projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
-  const matches = threadLinkMatcher(query, locale);
+  const matches = threadLinkMatcher(query);
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
-    matches(`${threadTitleText(thread.title, m)} ${projectNameFor(thread) ?? ""}`),
+    matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
-  // An older match elsewhere only reaches the shells once its environment's search answers.
-  const searchStatus = localSearch.isPending
-    ? gt`Searching…`
-    : localSearch.failed
-      ? gt`Search failed`
-      : otherSearch.isPending && !matchesElsewhere
-        ? gt`Searching…`
-        : null;
+  const notice = threadLinkPickerNotice({
+    localPending: localSearch.isPending,
+    localFailed: localSearch.failed,
+    otherPending: otherSearch.isPending,
+    matchesElsewhere,
+  });
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
-      <CommandInput placeholder={gt`Search threads or projects…`} disabled={pending} />
+      <CommandInput placeholder={gt`Search threads or projects...`} disabled={pending} />
       <CommandList className="max-h-80 overflow-y-auto">
         {candidates.length === 0 ? (
           <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
-            {searchStatus ??
-              (matchesElsewhere ? (
-                query.trim() === "" ? (
-                  <T>
-                    No active threads on <Var>{environmentLabel}</Var>. Threads on other
-                    environments can't be linked here.
-                  </T>
-                ) : (
-                  <T>
-                    No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
-                    environments can't be linked here.
-                  </T>
-                )
+            {notice === "searching" ? (
+              gt`Searching…`
+            ) : notice === "failed" ? (
+              gt`Search failed`
+            ) : notice === "elsewhere" ? (
+              query.trim() === "" ? (
+                <T>
+                  No active threads on <Var>{environmentLabel}</Var>. Threads on other environments
+                  can't be linked here.
+                </T>
               ) : (
-                <T>No active threads found.</T>
-              ))}
+                <T>
+                  No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
+                  environments can't be linked here.
+                </T>
+              )
+            ) : (
+              <T>No active threads found.</T>
+            )}
           </div>
         ) : (
           candidates.map((thread) => {
             const linked = isLinked(thread);
             const projectName = projectNameFor(thread);
-            const title = threadTitleText(thread.title, m);
             return (
               <CommandItem
                 key={thread.id}
@@ -178,8 +179,8 @@ export function ThreadLinkPicker({
                 <PickerRowContent
                   icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
                   title={
-                    <span className="truncate" dir={textDirection(title)}>
-                      {title}
+                    <span className="truncate" dir={textDirection(thread.title)}>
+                      {thread.title || gt`Untitled thread`}
                     </span>
                   }
                   description={

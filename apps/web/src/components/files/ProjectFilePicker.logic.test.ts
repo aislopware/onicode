@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vite-plus/test";
 
-import { fileMatchesQuery, getProjectFilePickerMatches } from "./ProjectFilePicker.logic";
+import { getProjectFilePickerMatches } from "./ProjectFilePicker.logic";
 
 function pathsForQuery(entries: Parameters<typeof getProjectFilePickerMatches>[0], query: string) {
   return getProjectFilePickerMatches(entries, query).map(({ name, path }) => ({ name, path }));
@@ -28,14 +28,5 @@ describe("getProjectFilePickerMatches", () => {
       path: "src/TestFlags.tsx",
       pathMatchIndices: [4, 6, 8, 9],
     });
-  });
-});
-
-describe("fileMatchesQuery", () => {
-  it("tells which rows kept from an earlier search the newer query still matches", () => {
-    assert.isTrue(fileMatchesQuery("src/appView.tsx", "appv"));
-    assert.isFalse(fileMatchesQuery("src/app.ts", "appv"));
-    assert.isTrue(fileMatchesQuery("logs/events.csv", "@./events.csv"));
-    assert.isTrue(fileMatchesQuery("logs/events.csv", ""));
   });
 });

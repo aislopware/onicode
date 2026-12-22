@@ -5,18 +5,17 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { renderBootServicePlist, renderBootServiceUnit } from "./service/bootService.ts";
-import { ServiceLauncherHostProcess } from "./service/serviceLauncherClient.ts";
+import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootService.ts";
+import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
   type SupportedLauncherProtocol,
-} from "./service/serviceProtocol.ts";
+} from "./cloud/serviceProtocol.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeState from "./serverRuntimeState.ts";
@@ -159,7 +158,7 @@ describe("server ownership", () => {
     Layer.succeed(HostProcess.Environment, {}),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   const makeState = ServerRuntimeState.makePersistedServerRuntimeState({
-    config: { host: undefined, dev: false },
+    config: { host: undefined, devUrl: undefined },
     port: 3773,
   });
 
@@ -179,6 +178,27 @@ describe("server ownership", () => {
       assert.equal(attempts.filter((result) => result._tag === "Success").length, 1);
       const refused = attempts.find((result) => result._tag === "Failure");
       assert.equal(refused?.failure._tag, "ServerAlreadyRunningError");
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.effect("reports a server running on the other state directory of a base directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-owner-base-" });
+      const userdata = path.join(baseDir, "userdata");
+      const dev = path.join(baseDir, "dev");
+      assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* ServerOwnership.holdServerOwnershipLock(
+            path.join(userdata, "server-runtime.json"),
+          );
+          assert.isTrue(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+          assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, userdata));
+        }),
+      );
+      assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
     }).pipe(Effect.provide(layerOwnership)),
   );
 
@@ -228,26 +248,6 @@ describe("server ownership", () => {
         state: { ...state, pid: 0 },
       });
       yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
-    }).pipe(Effect.provide(layerOwnership)),
-  );
-
-  it.effect("clears a crashed owner's record when it takes the lock", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-owner-crashed-" });
-      const statePath = path.join(root, "server-runtime.json");
-      yield* ServerRuntimeState.persistServerRuntimeState({
-        path: statePath,
-        state: { ...(yield* makeState), pid: process.pid, ownerId: "crashed-owner" },
-      });
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* ServerOwnership.acquireServerOwnership(statePath, { clearCrashedRecord: true });
-          const record = yield* ServerRuntimeState.readPersistedServerRuntimeState(statePath);
-          assert.isTrue(Option.isNone(record));
-        }),
-      );
     }).pipe(Effect.provide(layerOwnership)),
   );
 

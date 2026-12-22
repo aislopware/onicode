@@ -3,9 +3,10 @@ import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { Navigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
+import { isElectron } from "~/env";
 import { textDirection } from "~/textDirection";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironmentConnected, useEnvironmentLabel } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { SidebarInset } from "../ui/sidebar";
@@ -26,8 +27,8 @@ export function LinkedThreadPage(props: {
 }) {
   const { viaEnvironmentId, environmentId, threadId } = props;
   const gt = useGT();
-  const own = useEnvironment(environmentId);
-  const connected = own?.connection.phase === "connected";
+  const ownLabel = useEnvironmentLabel(environmentId);
+  const connected = useEnvironmentConnected(environmentId);
   const linkedLabel = useLinkedEnvironments(connected ? null : viaEnvironmentId, environmentId).get(
     environmentId,
   );
@@ -44,7 +45,7 @@ export function LinkedThreadPage(props: {
     viaEnvironmentId,
     environmentId,
     threadId,
-    label: own?.label ?? linkedLabel ?? gt`a linked environment`,
+    label: ownLabel ?? linkedLabel ?? gt`a linked environment`,
     title: null,
   });
   return (
@@ -56,7 +57,7 @@ export function LinkedThreadPage(props: {
         visible
         autoConnect={props.autoConnect === true}
         renderHeader={(title) => (
-          <WorkspacePageHeader className="relative bg-background">
+          <WorkspacePageHeader electron={isElectron} className="relative bg-background">
             <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`}>
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate" dir={textDirection(title)}>

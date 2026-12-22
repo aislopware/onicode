@@ -4,6 +4,7 @@ import {
   splitsSurrogatePair,
 } from "@onicode/shared/assistantCitations";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
+import { scriptNumber } from "@onicode/shared/scriptNumber";
 import { parseThreadLinkHref } from "@onicode/shared/threadLinks";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -12,7 +13,7 @@ import {
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
-import { isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
+import { isEscapedAlertQuote, isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
@@ -122,8 +123,6 @@ const BLOCK_CHILDREN = new Set([
   "dl",
   "table",
   "details",
-  "hr",
-  "section",
   "h1",
   "h2",
   "h3",
@@ -132,10 +131,43 @@ const BLOCK_CHILDREN = new Set([
   "h6",
 ]);
 
+function isInlineImage(node: Nodes | undefined): boolean {
+  if (node?.type !== "element") return false;
+  if (node.tagName === "img") return true;
+  if (node.tagName !== "a") return false;
+  const children = node.children.filter(
+    (child) => child.type !== "text" || child.value.trim() !== "",
+  );
+  const child = children[0];
+  return children.length === 1 && child?.type === "element" && child.tagName === "img";
+}
+
+// Labels of neighbouring badge images get a space; an empty image neither adds nor breaks one.
+function inlineChildrenText(children: ReadonlyArray<Nodes>): string {
+  let text = "";
+  let afterLabeledImage = false;
+  for (const child of children) {
+    const value = markdownNodeText(child);
+    if (child.type === "element" && BLOCK_CHILDREN.has(child.tagName)) {
+      text += ` ${value} `;
+      afterLabeledImage = false;
+      continue;
+    }
+    const image = isInlineImage(child);
+    if (image && value === "") continue;
+    text += image && afterLabeledImage ? ` ${value}` : value;
+    afterLabeledImage = image;
+  }
+  return text;
+}
+
 function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "br") return " ";
   if (node.type === "element" && node.tagName === "img") return String(node.properties.alt ?? "");
+  if (node.type === "element" && node.tagName === "input" && node.properties.type === "checkbox") {
+    return node.properties.checked ? "[x]" : "[ ]";
+  }
   if (node.type !== "element" && node.type !== "root") return "";
   // Footnote markers and the footnote list are not part of the message's prose.
   if (
@@ -152,6 +184,7 @@ function markdownNodeText(node: Nodes): string {
     if (
       opening?.type === "text" &&
       alert &&
+      !isEscapedAlertQuote(node) &&
       (alert[0].endsWith("\n") ||
         first?.children.length === 1 ||
         isMarkdownHardBreak(first?.children[1]))
@@ -161,14 +194,13 @@ function markdownNodeText(node: Nodes): string {
   }
   const text =
     node.type === "element" && INLINE_PARENTS.has(node.tagName)
-      ? node.children
-          .map((child) =>
-            child.type === "element" && BLOCK_CHILDREN.has(child.tagName)
-              ? ` ${markdownNodeText(child)} `
-              : markdownNodeText(child),
-          )
-          .join("")
+      ? inlineChildrenText(node.children)
       : node.children.map(markdownNodeText).join(" ");
+  // Like copied text: 10<sup>6</sup> is not 106.
+  if (node.type === "element" && node.children.every((child) => child.type === "text")) {
+    const scripted = scriptNumber(node.tagName, text);
+    if (scripted !== null) return scripted;
+  }
   // A thread autolink's only text is its URL.
   return node.type === "element" && node.tagName === "a" && parseThreadLinkHref(text) !== null
     ? "a thread"
@@ -191,11 +223,10 @@ function markdownMinimapPreview(
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ) {
   if (markdown === null) return null;
-  // NFC, as file chips show names that macOS writes decomposed.
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
     options,
-  ).normalize("NFC");
+  );
   return compact.length > 0 ? compact : null;
 }
 
@@ -205,7 +236,7 @@ function userMessagePreview(text: string) {
   let code = 0xe000;
   const hide = (literal: string) => {
     while (text.includes(String.fromCharCode(code))) code += 1;
-    hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim().normalize("NFC"));
+    hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim());
     return String.fromCharCode(code++);
   };
   let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));

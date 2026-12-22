@@ -124,6 +124,18 @@ describe("DesktopRemoteUpdates", () => {
         assert.equal(harness.quitAndInstalls(), 0);
         assert.equal(harness.downloadCount(), 1);
 
+        yield* Queue.offer(requests, {
+          ...request("req-other-track"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+        assert.equal(terminalReports(reports)[2]?.outcome, "failed");
+        assert.equal(
+          terminalReports(reports)[2]?.reason,
+          "A prepared desktop update is already in progress.",
+        );
+
         yield* Queue.offer(commits, {
           version: 1,
           type: "commitDesktopUpdate",
@@ -141,53 +153,43 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect("refreshes a cached download behind a 1.2.5 fleet target", () => {
-    const current = "1.2.3";
-    const cached = "1.2.4";
-    const published = "1.2.5";
-    const harness = makeHarness({
-      appVersion: current,
-      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
-      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: published })),
-    });
-    return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const updates = yield* DesktopUpdates.DesktopUpdates;
-          const { changes } = yield* updates.subscribe;
-          harness.emit("update-downloaded", { version: cached });
-          yield* Stream.runHead(changes);
-          yield* Queue.offer(requests, { ...request("newer"), targetVersion: "1.2.5" });
-          yield* TestClock.adjust("1 second");
-          const prepared = yield* takeTerminalReport;
-          assert.equal(prepared.outcome, "ready-to-install");
-          assert.equal(prepared.state.downloadedVersion, published);
-          assert.equal(harness.downloadCount(), 1);
-        }),
-      ),
-    );
-  });
-
-  it.effect("does not reuse a prepared build behind a newer targetVersion", () => {
-    const harness = makeHarness();
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
-      Effect.gen(function* () {
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-        yield* Queue.offer(requests, { ...request("req-old"), targetVersion: "1.2.4" });
-        yield* settle;
-        assert.equal(terminalReports(reports)[0]?.outcome, "ready-to-install");
-
-        yield* Queue.offer(requests, { ...request("req-newer"), targetVersion: "1.2.5" });
-        yield* settle;
-        const second = terminalReports(reports)[1];
-        assert.equal(second?.requestId, "req-newer");
-        assert.equal(second?.outcome, "failed");
-        assert.equal(second?.reason, "A prepared desktop update is already in progress.");
-      }),
-    );
-  });
+  it.effect.each([
+    { current: "1.2.3", cached: "1.2.4", published: "1.2.5" },
+    {
+      current: "1.2.4-nightly.20261001.1",
+      cached: "1.2.4-nightly.20261002.2",
+      published: "1.2.5-nightly.20261003.3",
+    },
+  ])(
+    "refreshes $cached behind a 1.2.5 fleet target without switching tracks",
+    ({ current, cached, published }) => {
+      const harness = makeHarness({
+        appVersion: current,
+        checkForUpdates: Effect.sync(() =>
+          harness.emit("update-available", { version: published }),
+        ),
+        downloadUpdate: Effect.sync(() =>
+          harness.emit("update-downloaded", { version: published }),
+        ),
+      });
+      return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            const { changes } = yield* updates.subscribe;
+            harness.emit("update-downloaded", { version: cached });
+            yield* Stream.runHead(changes);
+            yield* Queue.offer(requests, { ...request("newer"), targetVersion: "1.2.5" });
+            yield* TestClock.adjust("1 second");
+            const prepared = yield* takeTerminalReport;
+            assert.equal(prepared.outcome, "ready-to-install");
+            assert.equal(prepared.state.downloadedVersion, published);
+            assert.equal(harness.downloadCount(), 1);
+          }),
+        ),
+      );
+    },
+  );
 
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
@@ -228,6 +230,158 @@ describe("DesktopRemoteUpdates", () => {
         });
         yield* settle;
         assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    );
+  });
+
+  it.effect("switches to the requested track before preparing its release", () => {
+    // In-memory settings keep the channel write off real disk I/O.
+    const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(requests, {
+          ...request("req-switch"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+        assert.equal((yield* updates.getState).channel, "nightly");
+
+        harness.emit("update-available", { version: "1.2.4-nightly.20261027.1" });
+        yield* settle;
+        harness.emit("update-downloaded", { version: "1.2.4-nightly.20261027.1" });
+        yield* settle;
+
+        const terminals = terminalReports(reports);
+        assert.deepEqual(
+          terminals.map((report) => [report.requestId, report.outcome]),
+          [["req-switch", "ready-to-install"]],
+        );
+        assert.equal(terminals[0]?.state.downloadedVersion, "1.2.4-nightly.20261027.1");
+      }),
+    );
+  });
+
+  it.effect(
+    "refuses a crossing whose feed has only an older build, and never offers it later",
+    () => {
+      const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
+
+      return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const older = "1.2.4-nightly.20261020.1";
+          yield* Queue.offer(requests, {
+            ...request("req-older"),
+            channel: "nightly",
+            targetVersion: "1.2.4-nightly.20261027.1",
+          });
+          yield* settle;
+          // Answers the track change's check, then the request's own check.
+          harness.emit("update-available", { version: older });
+          yield* settle;
+          harness.emit("update-available", { version: older });
+          yield* settle;
+
+          assert.deepEqual(
+            terminalReports(reports).map((report) => [report.outcome, report.reason]),
+            [["failed", "The desktop app found no build of 1.2.4-nightly.20261027.1."]],
+          );
+          // The saved track is the user's intent; a retry picks it up from here.
+          assert.equal((yield* updates.getState).channel, "nightly");
+
+          // A plain update afterwards cannot reach the build the switch refused.
+          yield* Queue.offer(requests, request("req-plain"));
+          yield* settle;
+          harness.emit("update-available", { version: older });
+          yield* settle;
+          assert.isNull((yield* updates.getState).availableVersion);
+          assert.equal(harness.downloadCount(), 0);
+        }),
+      );
+    },
+  );
+
+  it.effect("only saves the track on a host already running the release", () => {
+    const harness = makeHarness({ savedChannel: "nightly" });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(requests, {
+          ...request("req-track-only"),
+          channel: "latest",
+          targetVersion: "1.2.3",
+        });
+        yield* settle;
+        // Even with a newer build on the feed, the host only saves its track.
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => report.outcome),
+          ["up-to-date"],
+        );
+        assert.equal((yield* updates.getState).channel, "latest");
+        assert.equal(harness.downloadCount(), 0);
+      }),
+    );
+  });
+
+  it.effect("fails a crossing to an older-numbered Stable that the feed does not offer", () => {
+    const harness = makeHarness({
+      appVersion: "1.2.4-nightly.20261027.1",
+      beforeSetUpdateChannel: Effect.void,
+    });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, {
+          ...request("req-to-stable"),
+          channel: "latest",
+          targetVersion: "1.2.3",
+        });
+        yield* settle;
+        harness.emit("update-not-available");
+        yield* settle;
+        harness.emit("update-not-available");
+        yield* settle;
+
+        // Still on Nightly, though the target is numbered below this build.
+        assert.deepEqual(
+          terminalReports(reports).map((report) => [report.outcome, report.reason]),
+          [["failed", "The desktop app found no build of 1.2.3."]],
+        );
+      }),
+    );
+  });
+
+  it.effect("accepts a newer build than the checked release on the requested track", () => {
+    const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const newer = "1.2.4-nightly.20261028.2";
+        yield* Queue.offer(requests, {
+          ...request("req-newer"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+        harness.emit("update-available", { version: newer });
+        yield* settle;
+        harness.emit("update-downloaded", { version: newer });
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => [
+            report.outcome,
+            report.state.downloadedVersion,
+          ]),
+          [["ready-to-install", newer]],
+        );
       }),
     );
   });
@@ -350,83 +504,6 @@ describe("DesktopRemoteUpdates", () => {
           ["ready-to-install"],
         );
         assert.equal(harness.quitAndInstalls(), 0);
-      }),
-    );
-  });
-
-  it.effect("downloads a deleted update file again before reporting prepared", () => {
-    const downloadedFile = "/cache/pending/Onicode-1.2.4-arm64.zip";
-    const releaseThirdDownload = Deferred.makeUnsafe<void>();
-    // Two transient failures, then a slow third attempt that a stale retry must not abort.
-    const harness = makeHarness({
-      downloadUpdate: Effect.suspend(() =>
-        harness.downloadCount() < 3
-          ? Effect.fail(
-              new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
-                channel: null,
-                cause: new Error("network"),
-              }),
-            )
-          : Deferred.await(releaseThirdDownload),
-      ),
-    });
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
-      Effect.gen(function* () {
-        harness.emit("update-available", { version: "1.2.4" });
-        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
-        yield* settle;
-        harness.deletedFiles.add(downloadedFile);
-
-        yield* Queue.offer(requests, request("req-lost"));
-        yield* settle;
-        assert.equal(harness.downloadCount(), 3);
-        yield* TestClock.adjust(Duration.seconds(1));
-        yield* settle;
-        assert.deepEqual(terminalReports(reports), []);
-
-        harness.deletedFiles.delete(downloadedFile);
-        yield* Deferred.succeed(releaseThirdDownload, undefined);
-        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
-        yield* settle;
-        assert.deepEqual(
-          terminalReports(reports).map((report) => report.outcome),
-          ["ready-to-install"],
-        );
-      }),
-    );
-  });
-
-  it.effect("prepares again when a prepared update's file was deleted", () => {
-    const downloadedFile = "/cache/pending/Onicode-1.2.4-arm64.zip";
-    const harness = makeHarness();
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-1"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
-        yield* settle;
-        assert.equal(harness.downloadCount(), 1);
-
-        harness.deletedFiles.add(downloadedFile);
-        yield* Queue.offer(requests, request("req-2"));
-        yield* settle;
-        assert.equal(harness.downloadCount(), 2);
-
-        harness.deletedFiles.delete(downloadedFile);
-        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
-        yield* settle;
-        const terminals = terminalReports(reports);
-        assert.deepEqual(
-          terminals.map((report) => [report.requestId, report.outcome, report.preparedRequestId]),
-          [
-            ["req-1", "ready-to-install", undefined],
-            ["req-2", "ready-to-install", undefined],
-          ],
-        );
       }),
     );
   });
@@ -587,32 +664,6 @@ describe("DesktopRemoteUpdates", () => {
       }),
     );
   });
-
-  it.effect(
-    "refuses a remote retry while the same release is still in its apply grace window",
-    () => {
-      const harness = makeHarness({
-        installRecord: JSON.stringify({
-          fromVersion: "1.2.3",
-          targetVersion: "1.2.4",
-          startedAt: 0,
-        }),
-        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
-      });
-      return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
-        Effect.gen(function* () {
-          const checked = yield* (yield* DesktopUpdates.DesktopUpdates).check("poll");
-          assert.equal(checked.state.pendingInstallVersion, "1.2.4");
-          assert.isUndefined(checked.state.notAppliedVersion);
-          yield* Queue.offer(requests, request("req-retry-pending-release"));
-          yield* TestClock.adjust(Duration.seconds(1));
-          const retry = yield* takeTerminalReport;
-          assert.deepEqual([retry.outcome, harness.downloadCount()], ["failed", 0]);
-          assert.include(retry.reason ?? "", "1.2.4 is still applying");
-        }),
-      );
-    },
-  );
 
   it.effect("reports up-to-date without installing when there is no update", () => {
     const harness = makeHarness();

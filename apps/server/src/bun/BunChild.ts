@@ -12,9 +12,9 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const STOP_GRACE = "2 seconds";
+const STOP_GRACE = "2 seconds";
 /** How long stdout and stderr may stay open after Bun exits, held by a stray grandchild. */
-export const CLOSE_GRACE = "1 second";
+const CLOSE_GRACE = "1 second";
 /** Two builds' servers may share a home: another build's runtime goes once unused this long. */
 const RUNTIME_IDLE_MS = 24 * 60 * 60 * 1000;
 
@@ -85,7 +85,7 @@ const sigkill = (pid: number) => {
  * (Bun did not stop) walks the tree first: SIGKILL leaves `--no-orphans` no chance to reach a
  * child in a group of its own, such as one a script blocked in `spawnSync` started detached.
  */
-export const killTree = Effect.fn("BunChild.killTree")(function* (pid: number, forced: boolean) {
+const killTree = Effect.fn("BunChild.killTree")(function* (pid: number, forced: boolean) {
   const platform = yield* HostProcess.Platform;
   if (platform !== "win32") {
     const tree = forced ? processTree(yield* processTable, pid) : undefined;

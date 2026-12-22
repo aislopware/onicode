@@ -55,6 +55,9 @@ const mouse = {
   pointerType: "mouse"
 } as const
 
+const topHalf = { x: 10, y: 5, width: 100, height: 40 }
+const bottomHalf = { x: 10, y: 30, width: 100, height: 40 }
+
 interface Scene {
   readonly current: {
     readonly pending: ReadonlyArray<{ readonly command: unknown }>
@@ -63,16 +66,6 @@ interface Scene {
   readonly get: (locator: Locator.Locator) => Locator.Node
 }
 
-// The list tracks pointer drags with a mount, which runs for the whole test.
-type TrackDrag = Mount.Issued<unknown, never, never, unknown>
-const tracked = (scene: Pick<Scene, "get">): TrackDrag =>
-  (scene.get(list) as unknown as View.Element<unknown>).owned?.find((layer) => layer.mount !== undefined)
-    ?.mount as unknown as TrackDrag
-const makeScene = (props: SortableListProps) =>
-  HtmlScene.make(SortableList, props, standIn).pipe(
-    Effect.map((scene) => scene.expectMount(tracked(scene)))
-  )
-
 const drain = <S extends Scene>(scene: S): S => {
   for (const { command } of scene.current.pending) {
     scene.resolve(command as never, { found: true } as never)
@@ -80,10 +73,28 @@ const drain = <S extends Scene>(scene: S): S => {
   return scene
 }
 
+const dragDataOf = (
+  scene: Scene,
+  locator: Locator.Locator
+): Readonly<Record<string, string>> => {
+  const node = scene.get(locator) as unknown as View.Element<unknown>
+  for (const layer of [node, ...(node.owned ?? [])]) {
+    const options = layer.eventOptions.dragstart as
+      | Html.DragSourceOptions
+      | undefined
+    if (options?.data !== undefined) return options.data
+  }
+  throw new Error(`No draggable data found on ${locator.description}`)
+}
+
 describe("SortableList", () => {
   it.effect("keyboard pickup, stepping, and drop emit one Reordered with indicator attrs and announcements", () =>
     Effect.gen(function*() {
-      const scene = yield* makeScene({ items: ["a", "b", "c"] })
+      const scene = yield* HtmlScene.make(
+        SortableList,
+        { items: ["a", "b", "c"] },
+        standIn
+      )
 
       assert.strictEqual(
         scene.get(list).attrs?.["data-orientation"],
@@ -176,7 +187,11 @@ describe("SortableList", () => {
 
   it.effect("focusout cancels a move unless focus stays in the list or a handle press is in progress", () =>
     Effect.gen(function*() {
-      const scene = yield* makeScene({ items: ["a", "b", "c"] })
+      const scene = yield* HtmlScene.make(
+        SortableList,
+        { items: ["a", "b", "c"] },
+        standIn
+      )
 
       scene.click(handle("a"))
       drain(scene)
@@ -199,7 +214,11 @@ describe("SortableList", () => {
 
   it.effect("prop changes mid-move clamp a shortened list and end invalidated moves", () =>
     Effect.gen(function*() {
-      const scene = yield* makeScene({ items: ["a", "b", "c"] })
+      const scene = yield* HtmlScene.make(
+        SortableList,
+        { items: ["a", "b", "c"] },
+        standIn
+      )
 
       // Removing a trailing row clamps both the indicator and the emitted drop.
       scene.click(handle("a"))
@@ -239,7 +258,17 @@ describe("SortableList", () => {
 
   it.effect("horizontal orientation uses Left/Right arrows and respects DirectionProvider RTL", () =>
     Effect.gen(function*() {
-      const scene = yield* makeScene({ items: ["a", "b", "c"], orientation: "horizontal" })
+      const scene = yield* HtmlScene.make(
+        SortableList,
+        { items: ["a", "b", "c"], orientation: "horizontal" },
+        standIn
+      )
+      // Without a DirectionProvider, a horizontal list tracks CSS `direction`.
+      const trackDirection = (scene.get(list) as unknown as View.Element<unknown>)
+        .owned?.find((layer) => layer.mount !== undefined)
+        ?.mount as unknown as Mount.Issued<unknown, never, never, unknown>
+      scene.expectMount(trackDirection)
+
       assert.strictEqual(
         scene.get(list).attrs?.["data-orientation"],
         "horizontal"
@@ -264,9 +293,60 @@ describe("SortableList", () => {
       scene.expect(status).toHaveText("Moved:a:1/3")
     }))
 
+  it.effect("pointer drag reorders by halves, keeps pending position across list gaps, and ignores no-op halves", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(
+        SortableList,
+        { items: ["a", "b", "c"] },
+        standIn
+      )
+
+      // Upper half of "b" when dragging "a" is a no-op (to === from).
+      const dataA = dragDataOf(scene, item("a"))
+      scene.fire(item("a"), "dragstart")
+      // A drag moves the row but doesn't toggle the handle.
+      assert.strictEqual(scene.get(item("a")).attrs?.["data-moving"], "")
+      assert.strictEqual(
+        scene.get(handle("a")).attrs?.["aria-pressed"],
+        "false"
+      )
+      scene.fire(item("b"), "dragover", topHalf)
+      assert.isUndefined(scene.get(item("b")).attrs?.["data-drop-position"])
+      scene.drop(item("b"), { data: dataA, ...topHalf })
+      assert.deepStrictEqual(scene.current.emitted, [])
+
+      scene.fire(item("a"), "dragstart")
+      scene.fire(item("b"), "dragover", bottomHalf)
+      assert.strictEqual(
+        scene.get(item("b")).attrs?.["data-drop-position"],
+        "after"
+      )
+      scene.drop(item("b"), { data: dataA, ...bottomHalf })
+        .emitted({ _tag: "Reordered", from: 0, to: 1 })
+      drain(scene)
+
+      // Moving from an item into a gap on `list` preserves the pending drop position.
+      const dataC = dragDataOf(scene, item("c"))
+      scene.fire(item("c"), "dragstart")
+      scene.fire(item("a"), "dragover", topHalf)
+      assert.strictEqual(
+        scene.get(item("a")).attrs?.["data-drop-position"],
+        "before"
+      )
+      scene.fire(item("a"), "dragleave")
+      scene.fire(list, "dragenter")
+      scene.drop(list, { data: dataC, x: 10, y: 20, width: 100, height: 120 })
+        .emitted({ _tag: "Reordered", from: 2, to: 0 })
+      drain(scene)
+    }))
+
   it.effect("disabled suppresses reordering and handle rejects non-button elements", () =>
     Effect.gen(function*() {
-      const scene = yield* makeScene({ items: ["a", "b"], disabled: true })
+      const scene = yield* HtmlScene.make(
+        SortableList,
+        { items: ["a", "b"], disabled: true },
+        standIn
+      )
 
       assert.strictEqual(scene.get(list).attrs?.["data-disabled"], "")
       scene.expect(handle("a")).toBeDisabled()

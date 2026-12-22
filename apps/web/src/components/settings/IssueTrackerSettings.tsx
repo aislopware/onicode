@@ -11,7 +11,7 @@ import {
 } from "@onicode/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "~/icons";
+import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState, type ElementType } from "react";
 import type {
   EnvironmentId,
@@ -22,7 +22,7 @@ import type {
 
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
-import { useProjects, useServerConfig } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
@@ -57,9 +57,9 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   const title = gt`Issue trackers`;
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
-    useMessages(),
   );
-  const canAddAccounts = useServerConfig(environmentId, (config) => config != null);
+  const canAddAccounts =
+    useServerConfigs().get(environmentId)?.environment.capabilities.issueTrackerAccounts === true;
   const trackers = query.data?.trackers ?? [];
   const accounts = query.data?.accounts ?? [];
   if (query.data === null && query.isPending) {
@@ -184,7 +184,7 @@ function TrackerRow({
   const summary = issueTrackerSummary(tracker, bindings, messages);
 
   return (
-    <div className="first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-accent/60">
+    <div className="first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20">
       <div className="flex items-center justify-between gap-3 px-3 py-3 sm:px-4">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -210,7 +210,7 @@ function TrackerRow({
               </Badge>
             ) : null}
           </div>
-          <p className="text-xs leading-normal text-muted-foreground">{summary}</p>
+          <p className="text-xs leading-normal text-muted-foreground/80">{summary}</p>
         </div>
         <Button
           size="icon-xs"
@@ -354,7 +354,7 @@ function ProjectBindings({
     }));
     const result = await bind({
       environmentId,
-      input: issueTrackerBindInput(projectId, tracker, binding, bindings[projectId]),
+      input: issueTrackerBindInput(projectId, tracker, binding),
     });
     if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);

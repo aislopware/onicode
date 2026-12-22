@@ -138,6 +138,7 @@ export class CodexAppServerProcessExitedError extends Schema.TaggedError<CodexAp
   "CodexAppServerProcessExitedError",
   {
     code: Schema.optional(Schema.Number),
+    signal: Schema.optionalKey(Schema.String),
     pid: Schema.optionalKey(Schema.Int),
     stderr: Schema.optionalKey(Schema.String),
     cause: Schema.optional(Schema.Defect()),
@@ -145,9 +146,11 @@ export class CodexAppServerProcessExitedError extends Schema.TaggedError<CodexAp
 ) {
   override get message() {
     const base =
-      this.code === undefined
-        ? "Codex App Server process exited"
-        : `Codex App Server process exited with code ${this.code}`;
+      this.signal !== undefined
+        ? `Codex App Server process exited after signal ${this.signal}`
+        : this.code === undefined
+          ? "Codex App Server process exited"
+          : `Codex App Server process exited with code ${this.code}`;
     return this.stderr ? `${base}: ${this.stderr}` : base;
   }
 }
@@ -244,22 +247,6 @@ export class CodexAppServerInputStreamEndedError extends Schema.TaggedError<Code
 ) {
   override get message() {
     return "Codex App Server input stream ended.";
-  }
-}
-
-// The transport had already closed, so Codex never saw the request. `cause` is that closure.
-export class CodexAppServerRequestNotSentError extends Schema.TaggedError<CodexAppServerRequestNotSentError>()(
-  "CodexAppServerRequestNotSentError",
-  {
-    method: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message() {
-    // The closure's own text carries the exit status and stderr.
-    return this.cause instanceof Error
-      ? this.cause.message
-      : `Codex App Server closed before request '${this.method}' was sent.`;
   }
 }
 
@@ -391,7 +378,6 @@ export const CodexAppServerError = Schema.Union([
   CodexAppServerProtocolParseError,
   CodexAppServerTransportError,
   CodexAppServerInputStreamEndedError,
-  CodexAppServerRequestNotSentError,
 ]);
 
 export type CodexAppServerError = typeof CodexAppServerError.Type;

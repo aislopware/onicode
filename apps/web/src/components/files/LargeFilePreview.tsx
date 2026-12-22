@@ -1,21 +1,13 @@
 import type { ScopedThreadRef } from "@onicode/contracts";
-import { splitMarkdown } from "@onicode/shared/markdownChunks";
+import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
-import { lazy, Suspense, useImperativeHandle, useState, type RefObject } from "react";
+import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
 
-import { useClientSettings } from "~/hooks/useSettings";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
-import { useFullFileMarkdown, useFullFileRevealWait, useFullFileText } from "./fullFileText";
-import {
-  estimatedLines,
-  highlightsLargeFile,
-  largeFileEndsPlain,
-  largeFileRevealReady,
-  largeFileStartsPlain,
-  type ShownFileText,
-} from "./largeFilePreviewRoute";
+import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
+import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -38,112 +30,46 @@ export default function LargeFilePreview(props: {
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
-  readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
+  readonly onPostRender?:
+    | ((complete: boolean) => FileOptions<unknown, undefined>["onPostRender"])
+    | undefined;
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;
   readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
-  const lines = estimatedLines(props.preview, props.sizeBytes);
-  const plain = largeFileStartsPlain({
-    preview: props.preview,
-    sizeBytes: props.sizeBytes,
-    estimatedLines: lines,
-    table: props.delimiter !== null,
-    markdown: props.markdownCwd !== null,
-  });
-  return plain ? <PlainViewer {...props} /> : <FullTextPreview {...props} estimatedLines={lines} />;
+  const plain = props.delimiter !== null || props.sizeBytes > FULL_TEXT_MAX_BYTES;
+  return plain ? <PlainViewer {...props} /> : <FullTextPreview {...props} />;
 }
 
-type OnPostRender = NonNullable<FileOptions<unknown, undefined>["onPostRender"]>;
+// Pierre keeps every token of a highlighted file in memory: a 320k-line log took about 280 MB.
+const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 
-// Revealed now, a line past the text so far would stop at its last line and count as revealed.
-const holdReveal =
-  (onPostRender: OnPostRender): OnPostRender =>
-  (node, instance, phase) =>
-    phase === "unmount" ? onPostRender(node, instance, phase) : undefined;
-
-interface RevealState {
-  readonly held: boolean;
-  readonly releases: number;
-  /** The request the reader scrolled away from while it waited: it never scrolls after that. */
-  readonly abandoned: number | null;
-  /** The request the source viewer took unheld, which the plain viewer then does not repeat. */
-  readonly passed: number | null;
+/** Estimates the whole file's lines from the preview, so highlighting is decided once. */
+function estimatedLines(preview: string, sizeBytes: number): number {
+  const lines = 1 + countLineBreaks(preview);
+  return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
 }
 
-function FullTextPreview(
-  props: Parameters<typeof LargeFilePreview>[0] & { readonly estimatedLines: number },
-) {
+function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   const file = useFullFileText(props.src, props.preview);
-  // A changed callback alone may not render again, so the viewer remounts once the line arrives.
-  const [reveal, setReveal] = useState<RevealState>({
-    held: false,
-    releases: 0,
-    abandoned: null,
-    passed: null,
-  });
-  const abandoned = reveal.abandoned === props.revealRequestId;
-  const endsPlain =
-    typeof file !== "string" && largeFileEndsPlain(file, props.markdownCwd !== null);
-  const revealHeld =
-    typeof file !== "string" &&
-    !endsPlain &&
-    props.onPostRender !== undefined &&
-    !largeFileRevealReady(props.revealLine, file);
-  useFullFileRevealWait(props.src, revealHeld && !abandoned ? props.revealLine : null);
-  const plainRevealLine =
-    abandoned || reveal.passed === props.revealRequestId ? null : props.revealLine;
-  if (typeof file === "string") return <PlainViewer {...props} revealLine={plainRevealLine} />;
-  // The worker takes the finished text, so the file does not download again.
-  if (endsPlain) return <PlainViewer {...props} text={file.text} revealLine={plainRevealLine} />;
-  const reachesSource =
-    !revealHeld &&
-    !abandoned &&
-    props.revealLine !== null &&
-    props.onPostRender !== undefined &&
-    props.markdownCwd === null;
-  if (reveal.held !== revealHeld || (reachesSource && reveal.passed !== props.revealRequestId)) {
-    setReveal({
-      ...reveal,
-      held: revealHeld,
-      releases: reveal.releases + (reveal.held && !revealHeld && !abandoned ? 1 : 0),
-      passed: reachesSource ? props.revealRequestId : reveal.passed,
-    });
-  }
-  const onPostRender =
-    (revealHeld || abandoned) && props.onPostRender
-      ? holdReveal(props.onPostRender)
-      : props.onPostRender;
-  const abandonHeldReveal = () => {
-    const requestId = props.revealRequestId;
-    if (revealHeld && !abandoned) setReveal((current) => ({ ...current, abandoned: requestId }));
-  };
+  // Deciding from the full text would highlight the preview, then drop it once the file arrives.
+  const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
+  if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
   return (
     <>
       <CopyText copyContents={props.copyContents} text={file.done ? file.text : null} />
       {props.markdownCwd !== null ? (
         <MarkdownText {...props} markdownCwd={props.markdownCwd} file={file} />
       ) : (
-        <div
-          className="contents"
-          onWheelCapture={abandonHeldReveal}
-          onTouchStartCapture={abandonHeldReveal}
-          onPointerDownCapture={abandonHeldReveal}
-          onKeyDownCapture={abandonHeldReveal}
-        >
-          <SourceFilePreview
-            key={reveal.releases}
-            name={props.name}
-            text={file.text}
-            onPostRender={onPostRender}
-            wordWrap={props.wordWrap}
-            tokenizeMaxLength={
-              highlightsLargeFile(props.estimatedLines, file) ? Number.POSITIVE_INFINITY : 0
-            }
-            {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
-          />
-        </div>
+        <SourceFilePreview
+          name={props.name}
+          text={file.text}
+          onPostRender={props.onPostRender?.(file.done)}
+          wordWrap={props.wordWrap}
+          tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
+          {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
+        />
       )}
     </>
   );
@@ -152,23 +78,12 @@ function FullTextPreview(
 function MarkdownText(
   props: Parameters<typeof LargeFilePreview>[0] & {
     readonly markdownCwd: string;
-    readonly file: ShownFileText;
+    readonly file: { readonly text: string; readonly done: boolean };
   },
 ) {
-  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  // The preview ahead of the download splits once, as its text does not change between swaps.
-  const { chunks, definitions, footnotes } =
-    useFullFileMarkdown(props.src, props.file.text) ??
-    splitMarkdown(props.file.text, undefined, {
-      complete: props.file.done,
-      math,
-      mathHtmlBlocks: true,
-    });
   return (
     <ChunkedMarkdown
-      chunks={chunks}
-      definitions={definitions}
-      footnotes={footnotes}
+      {...useFullFileMarkdown(props.src, props.file.text)}
       loading={!props.file.done}
       cwd={props.markdownCwd}
       relativePath={props.name}
@@ -195,30 +110,12 @@ function CopyText(props: {
   return null;
 }
 
-/** The first megabyte alone, for a draft whose server cannot send the whole file. */
-export function PartialFilePreview(props: {
-  readonly name: string;
-  readonly text: string;
-  readonly delimiter: "," | "\t" | null;
-  readonly revealLine: number | null;
-  readonly revealRequestId: number;
-  readonly wordWrap: boolean;
-}) {
-  return (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <LargeTextViewer {...props} />
-    </Suspense>
-  );
-}
-
-function PlainViewer(
-  props: Parameters<typeof LargeFilePreview>[0] & { readonly text?: string | undefined },
-) {
+function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
       <LargeTextViewer
         name={props.name}
-        {...(props.text === undefined ? { src: props.src } : { text: props.text })}
+        src={props.src}
         {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
         isLocalFile={props.isLocalFile === true}
         copyContents={props.copyContents}

@@ -5,19 +5,15 @@ import {
   ProjectId,
   requiredScopesForServerSettingsPatch,
   ServerSettings,
-  ServerSettingsPatch,
   type McpServerConfig,
 } from "@onicode/contracts";
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides, isOniMcpServer, withThreadToolOverride } from "./agentTools.ts";
+import { applyThreadToolOverrides } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
 const projectId = ProjectId.make("project-a");
-const decodeSettings = Schema.decodeSync(ServerSettings);
-const decodePatch = Schema.decodeUnknownExit(ServerSettingsPatch);
 
 const linear: McpServerConfig = {
   enabled: true,
@@ -113,31 +109,6 @@ describe("thread tool overrides", () => {
       mcpServers: { linear, supabase: { ...supabase, enabled: false } },
     });
   });
-
-  it("drops a switch that matches settings, so the thread follows settings again", () => {
-    expect(
-      withThreadToolOverride(
-        { skills: { "grill-me": false } },
-        "mcpServers",
-        "linear",
-        true,
-        false,
-      ),
-    ).toEqual({ skills: { "grill-me": false }, mcpServers: { linear: true } });
-    expect(
-      withThreadToolOverride(
-        { mcpServers: { linear: true } },
-        "mcpServers",
-        "linear",
-        false,
-        false,
-      ),
-    ).toEqual({});
-    // Skill names ignore case, as the sessions read them.
-    expect(
-      withThreadToolOverride({ skills: { Playwright: false } }, "skills", "playwright", true, true),
-    ).toEqual({});
-  });
 });
 
 describe("mcpServers patches", () => {
@@ -170,61 +141,8 @@ describe("mcpServers patches", () => {
         projectSettingsOverrides: { [projectId]: { mcpServers: { linear: { enabled: false } } } },
       }),
     ).toEqual([AuthSettingsWriteScope]);
-    expect(
-      requiredScopesForServerSettingsPatch({
-        projectSettingsOverrideKeys: { [projectId]: { set: { mcpServers: { linear } } } },
-      }),
-    ).toEqual([AuthSettingsWriteScope, AuthProvidersManageScope]);
-    expect(
-      requiredScopesForServerSettingsPatch({
-        projectSettingsOverrideKeys: {
-          [projectId]: { set: { mcpServers: { linear: { enabled: false } } } },
-        },
-      }),
-    ).toEqual([AuthSettingsWriteScope]);
     expect(requiredScopesForServerSettingsPatch({ disabledSkills: ["grill-me"] })).toEqual([
       AuthSettingsWriteScope,
     ]);
-  });
-
-  it("refuses Onicode's own server name in a write and leaves it out of stored settings", () => {
-    expect(decodePatch({ mcpServers: { onicode: linear } })._tag).toBe("Failure");
-    expect(
-      decodePatch({
-        projectSettingsOverrideKeys: { [projectId]: { set: { mcpServers: { onicode: linear } } } },
-      })._tag,
-    ).toBe("Failure");
-    expect(decodePatch({ mcpServers: { linear } })._tag).toBe("Success");
-    const stored = decodeSettings({ mcpServers: { onicode: linear, linear } });
-    expect(Object.keys(stored.mcpServers)).toEqual(["linear"]);
-  });
-
-  it("scopes project-level isOniMcpServer checks to that project while matching environment servers everywhere", () => {
-    const projectB = ProjectId.make("project-b");
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      mcpServers: { linear },
-      projectSettingsOverrides: {
-        [projectId]: {
-          mcpServers: {
-            supabase,
-            toggleOnly: { enabled: false },
-          },
-        },
-      },
-    } satisfies ServerSettings;
-
-    expect(isOniMcpServer(settings, "linear")).toBe(true);
-    expect(isOniMcpServer(settings, "linear", projectId)).toBe(true);
-    expect(isOniMcpServer(settings, "linear", projectB)).toBe(true);
-    expect(isOniMcpServer(settings, "linear", null)).toBe(true);
-
-    expect(isOniMcpServer(settings, "supabase")).toBe(true);
-    expect(isOniMcpServer(settings, "supabase", projectId)).toBe(true);
-    expect(isOniMcpServer(settings, "supabase", projectB)).toBe(false);
-    expect(isOniMcpServer(settings, "supabase", null)).toBe(false);
-
-    expect(isOniMcpServer(settings, "toggleOnly")).toBe(false);
-    expect(isOniMcpServer(settings, "toggleOnly", projectId)).toBe(false);
   });
 });

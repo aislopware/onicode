@@ -6,14 +6,13 @@ import {
   type AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthRelayConfigureScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
-  CLIENT_VERSION_HEADER,
   type ExecutionEnvironmentDescriptor,
   ProviderInstanceId,
   ThreadId,
 } from "@onicode/contracts";
-import packageJson from "../../package.json" with { type: "json" };
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -44,7 +43,10 @@ import {
 } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = descriptorOf("environment-box", "Box", {
+  linkClientPairing: true,
+  linkPairingForLink: true,
+});
 const NoTools = Toolkit.make();
 
 const serveBox = (descriptor: ExecutionEnvironmentDescriptor = box) =>
@@ -81,7 +83,6 @@ const askBox = (b: ServedPeer, bearer: string | undefined, headers: Record<strin
   HttpClient.execute(
     HttpClientRequest.post(`${b.url}/api/peer-link/client-pairing`).pipe(
       HttpClientRequest.setHeaders({
-        [CLIENT_VERSION_HEADER]: packageJson.version,
         ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}` }),
         ...headers,
       }),
@@ -113,9 +114,8 @@ it.effect(
           AuthOrchestrationReadScope,
           AuthOrchestrationOperateScope,
           AuthAccessWriteScope,
-          // Kept only to decode old credentials, so no pairing code grants it.
-          "review:write",
-        ] as const;
+          AuthRelayConfigureScope,
+        ];
         const phone = yield* a.client(held);
 
         const result = yield* a.pairing.request({ environmentId: box.environmentId }, phone);
@@ -191,11 +191,11 @@ it.effect("only a full-access link's own session reaches the box's pairing route
       yield* linkTo(a.links, b, "full-access");
       const linkToken = yield* linkTokenOf(a);
 
-      // The thread CLI's full-access session is not a link.
+      // An outside agent approved at full access is not a link.
       const agent = yield* b.auth.issueMcpClientSession({
-        label: "Thread CLI",
+        label: "Outside agent",
         access: "full-access",
-        purpose: "thread-cli",
+        peerLink: false,
         client: { deviceType: "bot" },
       });
       expect(yield* askBox(b, agent.token)).toBe(403);
@@ -226,6 +226,28 @@ it.effect("only a full-access link's own session reaches the box's pairing route
       expect(yield* b.auth.listPairingLinks()).toEqual([]);
 
       expect(yield* askBox(b, linkToken)).toBe(200);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked environment from before link pairing is never asked for one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox(
+        descriptorOf("environment-box", "Box", { linkClientPairing: true }),
+      );
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const phone = yield* a.client([AuthAccessWriteScope]);
+
+      // It would read the request as a client's and hand back a client pairing.
+      expect(
+        yield* a.pairing.requestForLink(
+          { environmentId: box.environmentId, access: "auto" },
+          phone,
+        ),
+      ).toMatchObject({ type: "unsupported", reason: "version" });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -4,10 +4,8 @@ import type { AcpSessionModeState } from "@onicode/provider-acp/server/sessionCo
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
 
 export function parseAntigravityVersion(version: string | null | undefined) {
   const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
@@ -28,21 +26,22 @@ export function compareAntigravityVersions(
 // `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
 export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 
-/**
- * Whether a runtime that reported its version can run Onicode's threads: from `PLUGIN_MCP_RELEASE`
- * it loads Onicode's tools from the profile plugin, the only route code mode has.
- */
+/** Whether a runtime that reported its version serves Onicode, not only allowlisted editors. */
 export const antigravityServesOnicode = (version: string) => {
   const parsed = parseAntigravityVersion(version);
-  return parsed === undefined || compareAntigravityVersions(parsed, PLUGIN_MCP_RELEASE) >= 0;
+  return parsed === undefined || compareAntigravityVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
 };
 
 export function antigravitySessionMode(
   modeId: string,
   modeState: AcpSessionModeState | undefined,
 ): string {
-  if (modeId === "yolo") return "default";
-  return modeState?.availableModes.some((mode) => mode.id === modeId) === true ? modeId : "default";
+  if (modeId === "auto") {
+    return modeState?.availableModes.some((mode) => mode.id === "auto") === true
+      ? "auto"
+      : "default";
+  }
+  return modeId === "yolo" || modeId === "auto_edit" ? "default" : modeId;
 }
 
 export function antigravityModelOptions(
@@ -90,116 +89,42 @@ export const AntigravityProviderCapabilities = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-export const antigravityViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 10 * 60 * 1000,
-  invalidated,
-});
+const Configuration = Schema.Record(Schema.String, Schema.Unknown);
+const decodeConfiguration = Schema.decodeEffect(Schema.fromJsonString(Configuration));
+const decodeConfigurationObject = Schema.decodeUnknownEffect(Configuration);
 
-const decodeJsonValue = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-const PluginPreferences = Schema.Struct({
-  plugins: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.Struct({
-        enabled: Schema.optionalKey(Schema.Boolean),
-      }),
-    ),
-  ),
-});
-const decodePluginPreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(PluginPreferences),
-);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-const isEmptyConfigurationFile = Effect.fn("AntigravityConfig.isEmptyConfigurationFile")(function* (
-  configurationPath: string,
-  wrapperKey: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  if (!(yield* fs.exists(configurationPath))) {
-    return true;
-  }
-  const info = yield* fs.stat(configurationPath).pipe(Effect.option);
-  if (Option.isNone(info) || info.value.type !== "File" || info.value.size > 64_000n) {
-    return false;
-  }
-  // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
-  return yield* fs.readFileString(configurationPath).pipe(
-    Effect.flatMap((text) =>
-      text.trim().length === 0
-        ? Effect.succeed(true)
-        : decodeJsonValue(text).pipe(
-            Effect.map((decoded) => {
-              if (Array.isArray(decoded)) return decoded.length === 0;
-              if (!isRecord(decoded)) return false;
-              const target = decoded[wrapperKey] ?? decoded;
-              if (Array.isArray(target)) return target.length === 0;
-              return isRecord(target) && Object.keys(target).length === 0;
-            }),
-          ),
-    ),
-    Effect.orElseSucceed(() => false),
-  );
-});
-
-/** Global and plugin hooks, MCP servers, and sidecars can run before a helper can deny a tool request. */
+/** Global hooks and MCP servers can run before a helper can deny a tool request. */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
 )(function* (profileDirectory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const configDirectory = path.join(profileDirectory, "config");
-  for (const [name, wrapperKey] of [
-    ["hooks.json", "hooks"],
-    ["mcp_config.json", "mcpServers"],
-  ] as const) {
-    if (!(yield* isEmptyConfigurationFile(path.join(configDirectory, name), wrapperKey))) {
+  for (const name of ["hooks.json", "mcp_config.json"]) {
+    const configurationPath = path.join(profileDirectory, "config", name);
+    if (!(yield* fs.exists(configurationPath))) {
+      continue;
+    }
+    const info = yield* fs.stat(configurationPath);
+    if (info.type !== "File" || info.size > 64_000n) {
       return false;
     }
-  }
-
-  const pluginsDirectory = path.join(configDirectory, "plugins");
-  if (!(yield* fs.exists(pluginsDirectory))) {
-    return true;
-  }
-  const pluginsInfo = yield* fs.stat(pluginsDirectory).pipe(Effect.option);
-  if (Option.isNone(pluginsInfo) || pluginsInfo.value.type !== "Directory") {
-    return false;
-  }
-  const configPath = path.join(configDirectory, "config.json");
-  const disabledPlugins = yield* fs.readFileString(configPath).pipe(
-    Effect.map((contents) => {
-      const parsed = decodePluginPreferences(contents);
-      if (Option.isNone(parsed)) return new Set<string>();
-      return new Set(
-        Object.entries(parsed.value.plugins ?? {}).flatMap(([name, plugin]) =>
-          plugin.enabled === false ? [name] : [],
-        ),
-      );
-    }),
-    Effect.orElseSucceed(() => new Set<string>()),
-  );
-  const plugins = yield* fs.readDirectory(pluginsDirectory).pipe(Effect.option);
-  if (Option.isNone(plugins)) {
-    return false;
-  }
-  for (const plugin of plugins.value) {
-    if (disabledPlugins.has(plugin)) continue;
-    const pluginDirectory = path.join(pluginsDirectory, plugin);
-    const pluginInfo = yield* fs.stat(pluginDirectory).pipe(Effect.option);
-    if (Option.isNone(pluginInfo) || pluginInfo.value.type !== "Directory") continue;
-    for (const [name, wrapperKey] of [
-      ["hooks.json", "hooks"],
-      ["mcp_config.json", "mcpServers"],
-      ["sidecars.json", "sidecars"],
-    ] as const) {
-      if (!(yield* isEmptyConfigurationFile(path.join(pluginDirectory, name), wrapperKey))) {
-        return false;
-      }
-    }
+    // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
+    const empty = yield* fs.readFileString(configurationPath).pipe(
+      Effect.flatMap((text) =>
+        text.trim().length === 0
+          ? Effect.succeed(true)
+          : decodeConfiguration(text).pipe(
+              Effect.flatMap((configuration) =>
+                decodeConfigurationObject(
+                  configuration[name === "hooks.json" ? "hooks" : "mcpServers"] ?? configuration,
+                ),
+              ),
+              Effect.map((configuration) => Object.keys(configuration).length === 0),
+            ),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!empty) return false;
   }
   return true;
 });

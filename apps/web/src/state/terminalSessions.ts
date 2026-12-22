@@ -18,20 +18,13 @@ import {
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
-import { registerDraftTerminalCheck, registerDraftTerminalClose } from "../draftTerminalPresence";
-import { closeDraftThreadTerminals } from "../lib/closeDraftThreadTerminals";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
-import {
-  environmentAtomList,
-  environmentIdsKey,
-} from "@onicode/client-runtime/state/environment-atom-list";
+import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import {
   environmentSession,
-  readEnvironmentScope,
   sessionHasScope,
   useEnvironmentScope,
   useEnvironmentsWithScope,
@@ -299,31 +292,19 @@ export function useThreadRunningTerminalIds(input: {
     : (JSON.parse(encoded) as ReadonlyArray<string>);
 }
 
-// A string in thread order so status updates that keep every label notify no one:
-// an upsert moves its terminal to the end of the metadata.
-export const terminalLabelsFamily = Atom.family((environmentId: EnvironmentId) =>
+// A string so status updates that keep every label notify no one.
+const terminalLabelsFamily = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const metadata = get(terminalEnvironment.metadata({ environmentId, input: null }));
     if (metadata._tag !== "Success") return "[]";
     return JSON.stringify(
-      Array.from(terminalMetadataIndex(metadata.value).byThreadId)
-        .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([threadId, summaries]) => [threadId, summaries[0]!.label]),
+      Array.from(terminalMetadataIndex(metadata.value).byThreadId, ([threadId, summaries]) => [
+        threadId,
+        summaries[0]!.label,
+      ]),
     );
   }).pipe(Atom.withLabel(`web-terminal-labels:${environmentId}`)),
 );
-
-/** Whether the client knows of a terminal for this thread, as the sidebar lists it. */
-export function threadHasKnownTerminal(
-  environmentId: EnvironmentId,
-  threadId: string,
-  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
-): boolean {
-  if (!readEnvironmentScope(environmentId, AuthTerminalReadScope)) return false;
-  const encoded = registry.get(terminalLabelsFamily(environmentId));
-  if (encoded === "[]") return false;
-  return (JSON.parse(encoded) as Array<[string, string]>).some(([id]) => id === threadId);
-}
 const terminalLabelsListAtom = environmentAtomList("web-terminal-labels", terminalLabelsFamily);
 const EMPTY_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
@@ -357,8 +338,3 @@ export function useTerminalLabelsByThreadKey(
     ? EMPTY_TERMINAL_LABELS
     : new Map(JSON.parse(encoded) as Array<[string, string]>);
 }
-
-registerDraftTerminalCheck((environmentId, threadId) =>
-  threadHasKnownTerminal(environmentId, threadId),
-);
-registerDraftTerminalClose(closeDraftThreadTerminals);

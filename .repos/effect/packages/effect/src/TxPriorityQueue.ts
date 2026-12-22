@@ -13,7 +13,6 @@
  * @since 4.0.0
  */
 
-import * as Arr from "./Array.ts"
 import type { Chunk } from "./Chunk.ts"
 import * as C from "./Chunk.ts"
 import * as Effect from "./Effect.ts"
@@ -180,7 +179,7 @@ export function fromIterable<A>(
   if (iterable === undefined) {
     return (iterable) => fromIterable(order, iterable)
   }
-  const arr = Arr.sort(iterable, order)
+  const arr = Array.from(iterable).sort((a, b) => order(a, b))
   return Effect.map(
     TxRef.make<Chunk<A>>(C.fromArrayUnsafe(arr)),
     (ref) => makeTxPriorityQueue(ref, order)
@@ -397,7 +396,7 @@ export const offerAll: {
 } = dual(
   2,
   <A>(self: TxPriorityQueue<A>, values: Iterable<A>): Effect.Effect<void> => {
-    const sorted = Arr.sort(values, self.ord)
+    const sorted = Array.from(values).sort(self.ord)
     return TxRef.update(self.ref, (chunk) => mergeSorted(chunk, sorted, self.ord))
   }
 )

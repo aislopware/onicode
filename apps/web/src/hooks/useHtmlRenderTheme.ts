@@ -55,9 +55,11 @@ export function useHtmlRenderTheme() {
 }
 
 const htmlPreviewThemeEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => get(environmentPresentations.serverConfigsAtom).has(environmentId)).pipe(
-    Atom.withLabel(`html-preview-theme:enabled:${environmentId}`),
-  ),
+  Atom.make(
+    (get) =>
+      get(environmentPresentations.serverConfigsAtom).get(environmentId)?.environment.capabilities
+        .htmlPreviewTheme === true,
+  ).pipe(Atom.withLabel(`html-preview-theme:enabled:${environmentId}`)),
 );
 
 export function useThreadHtmlPreviewTheme(threadRef: ScopedThreadRef) {

@@ -11,23 +11,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
-import { vi } from "vite-plus/test";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
-import * as NetworkLinks from "../workspace/networkLinks.ts";
-
-vi.mock("../workspace/networkLinks.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof NetworkLinks>();
-  return { ...actual, networkPathReachedBy: vi.fn(actual.networkPathReachedBy) };
-});
 
 const TEST_BROWSER_ENV = "ONICODE_TEST_HEADLESS_SHELL";
 
@@ -46,12 +38,8 @@ const layerHtmlRender = (
           executable:
             executable === undefined
               ? Effect.die("This test has no preview browser.")
-              : Effect.succeed({ path: executable, version: PreviewBrowser.VERSION }),
-          installed: Effect.map(
-            installed,
-            Option.map((path) => ({ path, version: PreviewBrowser.VERSION })),
-          ),
-          system: Effect.succeedNone,
+              : Effect.succeed(executable),
+          installed,
         }),
       ),
     ),
@@ -75,17 +63,27 @@ describe("HtmlRender", () => {
 
       for (const html of [
         `<img src="${png}">`,
-        `<style>body{background:url(${png})}</style>`,
-        `<script>const p = "${png}";</script>`,
+        `<p title="<head>">"${png}"</p>`,
+        `<math><annotation-xml encoding="application/xml" title='Example encoding="text/html"'><title/></annotation-xml></math><img src="${png}">`,
+        `<svg><mi><title/></mi></svg><img src="${png}">`,
       ]) {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
-      // Onicode's blankNonMarkup ignores `<head>` inside quoted attributes, so visible text stays literal.
-      const literalText = yield* htmlRender.prepare(`<p title="<head>">"${png}"</p>`, false);
-      expect(literalText).toContain(`<p title="<head>">"${png}"</p>`);
-      expect(literalText).not.toContain("data:image/png");
       yield* htmlRender.prepare(`<div title="Saved to '/oni-missing/a.png'"></div>`, false);
+      yield* htmlRender.prepare(`<${"a".repeat(1_000_000)}<p>`, false);
+      yield* htmlRender.prepare(
+        `<svg><foreignObject><textarea>Example: <style></textarea><p>Saved "${png}"</p></foreignObject></svg>`,
+        false,
+      );
+      yield* htmlRender.prepare(
+        `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/oni-missing/a.png'</textarea><plaintext>Saved "${png}"`,
+        false,
+      );
+      yield* htmlRender.prepare(
+        `<svg><foreignObject><textarea/>Example: <img src="${png}"></textarea></foreignObject></svg>`,
+        false,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -106,6 +104,8 @@ describe("HtmlRender", () => {
       const commented = `<!-- 📸\r\n<img src="/oni-missing/shot.png"> -->`;
       const quotedInText = `<p>Saved as "${png}"; delete '/oni-missing/old.png' first.</p>`;
       const quotedInAttr = `<div title="Saved as '${png}' or url(/oni-missing/old.png)" alt="/oni-missing/whole.png">Done</div>`;
+      const quotedInTitle = `<title>Shots "${png}" and '/oni-missing/title.png'</title>`;
+      const quotedInTextareaBody = `Saved as "${png}" and '/oni-missing/body.png'`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -121,19 +121,20 @@ describe("HtmlRender", () => {
 
       const prepared = yield* htmlRender.prepare(
         [
-          "<!doctype html><html><head><title>Shots</title></head><body>",
+          `<!doctype html><html><head>${quotedInTitle}</head><body>`,
           `${commented}<img src="${path.join(directory, "sh&#111;t.png")}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
           `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
           `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<textarea title="Saved to '/oni-missing/attr.png'" style="background:url(${png})">Notes</textarea>`,
-          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
-          `<svg><title data-x/></svg><svg><title data-x="a=b"/></svg>${commented}<img alt="after valueless" src="${png}">`,
+          `<textarea title="Saved to '/oni-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
+          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/oni-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
+          `<svg><title>Icon</svg><img alt="after unclosed svg title" src="${png}">`,
+          `<svg><script/></svg><svg><style data-base=/assets/>.s{background:url(${png})}</style></svg><img alt="after svg script and style" src="${png}">`,
+          `<svg><script><![CDATA[const icon = "<svg></svg>"; new Image().src = "${png}";]]></script></svg>`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
-          `<div data-x=it's>${commented}</div>`,
           "</body></html>",
         ].join(""),
         true,
@@ -156,11 +157,22 @@ describe("HtmlRender", () => {
       );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
       expect(prepared).toContain(
-        `<textarea title="Saved to '/oni-missing/attr.png'" style="background:url(${pngUri})">Notes</textarea>`,
+        `<textarea title="Saved to '/oni-missing/attr.png'" style="background:url(${pngUri})">${quotedInTextareaBody}</textarea>`,
       );
+      expect(prepared).toContain(quotedInTitle);
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
-      expect(prepared).toContain(`${commented}<img alt="after valueless" src="${pngUri}">`);
-      expect(prepared.replace(quotedInText, "").replace(quotedInAttr, "")).not.toContain(directory);
+      expect(prepared).toContain(`<img alt="after unclosed svg title" src="${pngUri}">`);
+      expect(prepared).toContain(
+        `<svg><script/></svg><svg><style data-base=/assets/>.s{background:url(${pngUri})}</style></svg><img alt="after svg script and style" src="${pngUri}">`,
+      );
+      expect(prepared).toContain(`new Image().src = "${pngUri}";]]>`);
+      expect(
+        prepared
+          .replace(quotedInText, "")
+          .replace(quotedInAttr, "")
+          .replace(quotedInTitle, "")
+          .replace(quotedInTextareaBody, ""),
+      ).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="oni-theme">'));
       expect(prepared.indexOf('<style id="oni-theme">')).toBeLessThan(prepared.indexOf("<title>"));
@@ -197,10 +209,6 @@ describe("HtmlRender", () => {
         "<style>.x\\'y{height:100vh;--label:'ok'}</style>",
         `<main style="--a:&quot;'&quot;;height:100vh;--b:&quot;'&quot;">x</main>`,
         `<script>document.write("<style>" + 'main{height:100vh}' + "</style>");</script>`,
-        "<!--><style>main{height:100vh}</style>",
-        "<!-- note --!><style>main{height:100vh}</style>",
-        '<style title="a>/*">main{height:100vh}</style>',
-        "<script>document.write('<!--><style>main{height:100vh}</style>');</script>",
       ]) {
         const error = yield* htmlRender.prepare(page, true).pipe(Effect.flip);
         expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
@@ -234,7 +242,6 @@ describe("HtmlRender", () => {
         `<style>p::after{content:"\\"100vh\\""}</style><p>Unit: </p>`,
         true,
       );
-      yield* htmlRender.prepare("<style>main{background:url(a\\)100vh.png)}</style>", true);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -265,19 +272,10 @@ describe("HtmlRender", () => {
       yield* fileSystem.writeFileString(upper, "<SVG/>API_KEY=abc123");
       const longer = path.join(directory, "longer.svg");
       yield* fileSystem.writeFileString(longer, "<svg\u00e9/>API_KEY=abc123");
-      // A readable image whose path a link carries onto a share.
-      const shared = path.join(directory, "nas", "pic.png");
-      yield* fileSystem.makeDirectory(path.dirname(shared));
-      yield* fileSystem.writeFile(shared, PNG_BYTES);
-      using _share = vi
-        .mocked(NetworkLinks.networkPathReachedBy)
-        .mockImplementation(async (_path, filePath) =>
-          filePath === shared ? "\\\\nas\\share\\pic.png" : null,
-        );
 
       const error = yield* htmlRender
         .prepare(
-          `<img title="<!--" src="${missing}"><img src="${missingSvg}#svgView(viewBox(0,0,64,64))"><img src='${folder}'><img src="C:\\nope\\shot.webp"><img src="${secret}"><img src="${report}"><img src="${config}"><img src="${stalling}"><img src="${unclosed}"><img src="${upper}"><img src="${longer}"><img src="${shared}"><img src="/%2Fattacker/share/shot.png">`,
+          `<img title="<!--" src="${missing}"><img src="${missingSvg}#svgView(viewBox(0,0,64,64))"><img src='${folder}'><img src="C:\\nope\\shot.webp"><img src="${secret}"><img src="${report}"><img src="${config}"><img src="${stalling}"><img src="${unclosed}"><img src="${upper}"><img src="${longer}"><img src="/%2Fattacker/share/shot.png">`,
           true,
         )
         .pipe(Effect.flip);
@@ -295,7 +293,6 @@ describe("HtmlRender", () => {
         unclosed,
         upper,
         longer,
-        shared,
         "/%2Fattacker/share/shot.png",
       ]);
     }).pipe(Effect.provide(layerTest)),
@@ -493,88 +490,6 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "falls back to non-native realPath when FileSystem.realPath reports NotFound or Unknown",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "oni-html-fallback-",
-        });
-        const page = path.join(directory, "page.html");
-        const missing = path.join(directory, "missing.html");
-        yield* fileSystem.writeFileString(page, "<!doctype html><p>Fallback</p>");
-
-        for (const tag of ["NotFound", "Unknown"] as const) {
-          const failingFsLayer = Layer.succeed(
-            FileSystem.FileSystem,
-            FileSystem.FileSystem.of({
-              ...fileSystem,
-              realPath: (requestedPath) =>
-                requestedPath === page || requestedPath === missing
-                  ? Effect.fail(
-                      PlatformError.systemError({
-                        _tag: tag,
-                        module: "FileSystem",
-                        method: "realPath",
-                        pathOrDescriptor: requestedPath,
-                      }),
-                    )
-                  : fileSystem.realPath(requestedPath),
-            }),
-          );
-          const fallbackLayer = HtmlRender.layer.pipe(
-            Layer.provideMerge(ThreadViewers.layer),
-            Layer.provide(
-              Layer.succeed(
-                PreviewBrowser.PreviewBrowser,
-                PreviewBrowser.PreviewBrowser.of({
-                  executable: Effect.die("This test has no preview browser."),
-                  installed: Effect.succeedNone,
-                  system: Effect.succeedNone,
-                }),
-              ),
-            ),
-            Layer.provideMerge(McpProviderSessions.layer),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "oni-html-fallback-cfg-" }),
-            ),
-            Layer.provideMerge(failingFsLayer),
-            Layer.provideMerge(NodeServices.layer),
-          );
-
-          yield* Effect.gen(function* () {
-            const htmlRender = yield* HtmlRender.HtmlRender;
-            const threadId = ThreadId.make(`thread-html-fallback-${tag}`);
-            const published = yield* htmlRender.publish({
-              localImages: true,
-              threadId,
-              path: page,
-              title: "Fallback",
-              height: 200,
-            });
-            expect(published.title).toBe("Fallback");
-
-            const error = yield* htmlRender
-              .publish({
-                localImages: true,
-                threadId,
-                path: missing,
-                title: "Missing",
-                height: 200,
-              })
-              .pipe(Effect.flip);
-            expect(error).toBeInstanceOf(
-              tag === "NotFound"
-                ? HtmlRender.HtmlRenderFileNotFoundError
-                : HtmlRender.HtmlRenderFileError,
-            );
-          }).pipe(Effect.provide(fallbackLayer));
-        }
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect.skipIf(!symlinksSupported)("refuses an .html symlink to another file", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -599,10 +514,6 @@ describe("HtmlRender", () => {
       expect(error).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
     }).pipe(Effect.provide(layerTest)),
   );
-
-  // Windows reports ENOENT asynchronously for this path instead of throwing ENOTDIR.
-
-  // The fake browser is a shebang script, which Windows cannot execute.
 
   it.live("keeps every local file but the page itself out of the browser", (ctx) =>
     Effect.gen(function* () {
@@ -684,5 +595,68 @@ describe("HtmlRender", () => {
       expect(requests).toEqual([]);
       expect(datagrams).toEqual([]);
     }),
+  );
+
+  it.effect("reads HTML files and inlines images from paths with spaces and file:/// URIs", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-html-spaces");
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-html-spaces-" });
+      const spacedDir = path.join(root, "John Doe");
+      yield* fileSystem.makeDirectory(spacedDir, { recursive: true });
+      const png = path.join(spacedDir, "my chart.png");
+      const page = path.join(spacedDir, "my report.html");
+      yield* fileSystem.writeFile(png, PNG_BYTES);
+      const pngFileUrl = NodeURL.pathToFileURL(png).href;
+      const pageFileUrl = NodeURL.pathToFileURL(page).href;
+      const html = `<!doctype html><html><head><style>.a{background:url(${png})}</style></head><body><img src="${pngFileUrl}"></body></html>`;
+      yield* fileSystem.writeFileString(page, html);
+
+      const expectedDataUri = `data:image/png;base64,${Base64.encode(PNG_BYTES)}`;
+      const longUnicodePage = path.join(spacedDir, `${"中".repeat(40)}.html`);
+      yield* fileSystem.writeFileString(longUnicodePage, html);
+      for (const pageRef of [page, pageFileUrl, NodeURL.pathToFileURL(longUnicodePage).href]) {
+        const published = yield* htmlRender.publish({
+          localImages: true,
+          threadId,
+          path: pageRef,
+          title: "Spaced Report",
+          height: 300,
+        });
+        const storedPath = resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: published.attachmentId,
+        });
+        expect(storedPath).not.toBeNull();
+        const storedHtml = yield* fileSystem.readFileString(storedPath!);
+        expect(storedHtml).toContain(`background:url(${expectedDataUri})`);
+        expect(storedHtml).toContain(`<img src="${expectedDataUri}">`);
+      }
+
+      const uncHtml = `<img src="file:///\\server/share/a.png">`;
+      expect(yield* htmlRender.prepare(uncHtml, true)).toContain(uncHtml);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("decodes a file:/// image URL before trying its literal path", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-html-images-" });
+      const spaced = path.join(directory, "a b.png");
+      const GIF_BYTES = new TextEncoder().encode("GIF89a");
+      yield* fileSystem.writeFile(spaced, PNG_BYTES);
+      yield* fileSystem.writeFile(path.join(directory, "a%20b.png"), GIF_BYTES);
+
+      const prepared = yield* htmlRender.prepare(
+        `<img src="${NodeURL.pathToFileURL(spaced).href}">`,
+        true,
+      );
+      expect(prepared).toContain(`<img src="data:image/png;base64,${Base64.encode(PNG_BYTES)}">`);
+    }).pipe(Effect.provide(layerTest)),
   );
 });

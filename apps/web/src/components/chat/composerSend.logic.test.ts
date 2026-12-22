@@ -5,9 +5,6 @@ import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@onicode/shared/composerContextReferences";
 import {
   composerDraftContentChanged,
-  composerDraftHoldsOnlyText,
-  composerHoldsNoAttachedContext,
-  composerPanelCommand,
   environmentsReadingEveryThread,
   multipleModelSendBlock,
 } from "./composerSend.logic";
@@ -101,65 +98,6 @@ describe("multipleModelSendBlock", () => {
     { selectionCount: 0 },
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
-  });
-});
-
-describe("composerHoldsNoAttachedContext", () => {
-  const empty = {
-    images: [],
-    files: [],
-    preparingImageCount: 0,
-    terminalContexts: [],
-    previewAnnotations: [],
-    reviewComments: [],
-    threadContexts: [],
-    environmentContexts: [],
-  };
-  it("counts what a send delivers: compressing images, not expired terminal contexts", () => {
-    expect(composerHoldsNoAttachedContext(empty)).toBe(true);
-    expect(composerHoldsNoAttachedContext({ ...empty, terminalContexts: [{ text: "" }] })).toBe(
-      true,
-    );
-    expect(composerHoldsNoAttachedContext({ ...empty, terminalContexts: [{ text: "$ ls" }] })).toBe(
-      false,
-    );
-    expect(composerHoldsNoAttachedContext({ ...empty, preparingImageCount: 1 })).toBe(false);
-  });
-
-  it("lets a stored draft whose only extra is an expired terminal context open a panel", () => {
-    const draft = { ...empty, terminalContexts: [{ text: "" }], replyTo: null };
-    expect(composerDraftHoldsOnlyText(draft, 0)).toBe(true);
-    expect(composerDraftHoldsOnlyText(draft, 1)).toBe(false);
-    expect(composerDraftHoldsOnlyText({ ...draft, replyTo: {} }, 0)).toBe(false);
-    expect(composerDraftHoldsOnlyText(null, 0)).toBe(true);
-    expect(composerDraftHoldsOnlyText(null, 1)).toBe(false);
-  });
-});
-
-describe("composerPanelCommand", () => {
-  it.each([
-    { usageLimits: true, sessionView: null, expected: { type: "usage-limits" } },
-    {
-      usageLimits: false,
-      sessionView: "status",
-      expected: { type: "session-view", view: "status" },
-    },
-    { usageLimits: false, sessionView: null, expected: null },
-  ])("opens the panel for an attached send (%o)", ({ expected, ...input }) => {
-    expect(composerPanelCommand({ ...input, detached: false })).toEqual(expected);
-  });
-
-  it.each([
-    { usageLimits: true, sessionView: null },
-    { usageLimits: false, sessionView: "status" },
-  ])("keeps a detached send's command in its draft (%o)", (input) => {
-    expect(composerPanelCommand({ ...input, detached: true })).toEqual({ type: "keep-draft" });
-  });
-
-  it("sends a detached prompt that opens no panel", () => {
-    expect(
-      composerPanelCommand({ usageLimits: false, sessionView: null, detached: true }),
-    ).toBeNull();
   });
 });
 

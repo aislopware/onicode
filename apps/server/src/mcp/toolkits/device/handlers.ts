@@ -15,7 +15,6 @@ import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2Pe
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as HubExecControl from "../../../codeMode/HubExecControl.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -99,7 +98,7 @@ const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("dev
       // oxlint-disable-next-line onicode/require-error-cause -- tool failure is encoded to the agent; this instruction replaces the capability denial
       new DeviceToolUnavailableError({
         reason:
-          "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices in the Onicode desktop app (the mobile app does not have this setting); it applies when the agent session next starts, such as in a new thread.",
+          "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices; it applies when the agent session next starts, such as in a new thread.",
       }),
   ),
 );
@@ -174,7 +173,7 @@ const failedHosts = <H extends { readonly id: DeviceHostId }>(
     return status?.status === "failed" && status.detail ? [{ host, detail: status.detail }] : [];
   });
 
-export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
+const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   state: {
     readonly hosts: ReadonlyArray<DeviceHostSummary>;
     readonly hostStatuses: DeviceServiceState["hostStatuses"];
@@ -229,12 +228,7 @@ export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
       reason: "Both iOS and Android devices are available; pass platform or deviceId.",
     });
   }
-  return (
-    candidates.find((device) => device.booted && device.farm?.agentDevice !== false) ??
-    candidates.find((device) => device.farm?.agentDevice !== false) ??
-    candidates.find((device) => device.booted) ??
-    candidates[0]!
-  );
+  return candidates.find((device) => device.booted) ?? candidates[0]!;
 });
 
 /**
@@ -242,29 +236,24 @@ export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
  * run ends. Releases the claims of threads that are no longer running and returns the rest, which
  * may still be using it.
  */
-export const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
+const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   readonly threadId: ThreadId;
   readonly hostId: DeviceHostId;
   readonly deviceId: DeviceId;
 }) {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const execs = yield* HubExecControl.HubExecControl;
   const holders: Array<string> = [];
   for (const claim of yield* devices.agentClaims(opened)) {
     let holder: string | undefined;
     // Read once the device lifecycle lock is held, so a holder that resumed while the release
     // queued for the lock keeps its session. An unreadable thread is treated as running.
-    const idle = Effect.all([
-      threads.getThreadShell(claim.threadId).pipe(Effect.option),
-      // A script left running in the background outlives its turn and may be driving the device.
-      execs.hasActiveExec(claim.threadId),
-    ]).pipe(
-      Effect.map(([shell, scripting]) => {
+    const idle = threads.getThreadShell(claim.threadId).pipe(
+      Effect.option,
+      Effect.map((shell) => {
         const thread = Option.getOrUndefined(shell);
         holder = thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId;
         return (
-          !scripting &&
           Option.isSome(shell) &&
           (!thread ||
             // Work the thread resumes after keeps the device; a dev server left running does not.

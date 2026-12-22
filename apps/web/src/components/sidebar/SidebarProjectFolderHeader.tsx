@@ -1,11 +1,11 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
+import { groupIconFallbacks } from "@onicode/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@onicode/contracts";
-import { ChevronDownIcon, PinIcon, PlusIcon } from "~/icons";
+import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState } from "react";
 
-import { useProjectIconFallbacks } from "~/hooks/useProjectIconFallbacks";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -17,7 +17,7 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const PROJECT_DRAG_TYPE = "application/x-onicode-project-folder";
+const PROJECT_DRAG_TYPE = "application/x-oni-project-folder";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -50,8 +50,6 @@ export function sidebarFolderRowId(projectKey: string) {
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
   collapsed: boolean;
-  /** A closed folder still lists the open thread; its chevron stays open so the row isn't misread. */
-  keepsOpenThread: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
   onDragProject: ((key: string | null) => void) | undefined;
   draggedProject: SidebarProjectSnapshot | undefined;
@@ -67,7 +65,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const gt = useGT();
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
-  const iconFallbacks = useProjectIconFallbacks(group);
   const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const canDrop =
@@ -144,7 +141,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       >
         <ProjectFavicon
           project={group}
-          fallbackProjects={iconFallbacks}
+          fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
           className="pointer-events-none size-4 shrink-0"
         />
         <SharedTooltipTrigger
@@ -156,7 +153,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
                   setCutOffName(name.scrollWidth > name.clientWidth ? group.displayName : null),
                 );
               }}
-              className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground"
+              className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
               dir={textDirection(group.displayName)}
             />
           }
@@ -196,7 +193,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           aria-hidden
           className={cn(
             "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-            collapsed && !props.keepsOpenThread && "-rotate-90",
+            collapsed && "-rotate-90",
           )}
         />
       </button>

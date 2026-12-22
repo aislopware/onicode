@@ -4,48 +4,54 @@
 // different en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
 const root = NodePath.resolve(import.meta.dirname, "..");
-
-const checkApp = (app: string) =>
-  new Promise<{ app: string; status: number; output: string }>((resolve) => {
-    // The gt CLI runs through Node because the `.bin/gt` shim is a shell script Windows cannot spawn.
-    const child = NodeChildProcess.spawn(
-      process.execPath,
-      ["node_modules/gt/bin/main.js", "generate", "--check"],
-      { cwd: NodePath.join(root, app), stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let output = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      output += chunk;
-    });
-    child.stderr.on("data", (chunk: string) => {
-      output += chunk;
-    });
-    child.on("error", (err) => {
-      resolve({ app, status: 1, output: `${output}${err.message}\n` });
-    });
-    child.on("close", (code) => {
-      resolve({ app, status: code ?? 1, output });
-    });
-  });
-
-const results = await Promise.all(APPS.map(checkApp));
 let failed = false;
-for (const { app, status, output } of results) {
-  if (status !== 0) {
+let drifted = false;
+
+const gtCliExists = (cwd: string) =>
+  Effect.runPromise(
+    FileSystem.FileSystem.use((fs) =>
+      fs.exists(NodePath.join(cwd, "node_modules/gt/bin/main.js")),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+for (const app of APPS) {
+  const cwd = NodePath.join(root, app);
+  if (!(await gtCliExists(cwd))) {
     failed = true;
-    console.error(`${app}: catalogs are out of date\n${output}`);
+    console.error(
+      `${app}: GT CLI is missing. Install this app's dependencies before checking catalogs.`,
+    );
+    continue;
+  }
+  // The gt CLI runs through Node because the `.bin/gt` shim is a shell script Windows cannot spawn.
+  const gt = NodeChildProcess.spawnSync(
+    process.execPath,
+    ["node_modules/gt/bin/main.js", "generate", "--check"],
+    { cwd, encoding: "utf8" },
+  );
+  if (gt.status !== 0) {
+    failed = true;
+    if (gt.error || gt.signal) {
+      console.error(`${app}: GT check did not complete: ${gt.error?.message ?? gt.signal}`);
+      continue;
+    }
+    drifted = true;
+    console.error(`${app}: catalog check failed\n${gt.stdout}${gt.stderr}`);
   }
 }
 
 if (failed) {
-  console.error(
-    "\nRun `vp run i18n:generate` in the app, then translate any new keys in every locale catalog.",
-  );
+  if (drifted) {
+    console.error(
+      "\nIf catalogs drifted, run `vp run i18n:generate` in the app and translate any new keys.",
+    );
+  }
   process.exitCode = 1;
 } else {
   console.log(`i18n catalogs match the source in ${APPS.join(", ")}.`);

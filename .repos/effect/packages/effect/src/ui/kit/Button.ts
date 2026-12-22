@@ -85,7 +85,7 @@
  * if (!/<button class="save"[^>]* type="button"/.test(html)) throw new Error("the button isn't a styled plain button")
  * ```
  *
- * @stability experimental
+ * @stability unstable
  * @since 4.2.0
  */
 import type * as Html from "../html/Html.ts"
@@ -105,7 +105,7 @@ import { flag } from "./internal/attributes.ts"
  * - `type`: the native button type, `"button"` by default, so the button
  *   only submits or resets a form when it says so.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -119,7 +119,7 @@ export interface ButtonProps {
  * A `<button>` builder: what `Button` accepts as `element`, from the
  * caller's `h.button`, and what it returns.
  *
- * @stability experimental
+ * @stability unstable
  * @category models
  * @since 4.2.0
  */
@@ -153,7 +153,7 @@ export type ButtonElement<Msg, R = never> = Html.Element<
  * as `onPress`. Given neither, `Button` sets no click handler, so the
  * caller's stays, and without one a click reaches an ancestor's.
  *
- * @stability experimental
+ * @stability unstable
  * @category components
  * @since 4.2.0
  */

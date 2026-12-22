@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { mSource, msg } from "gt-react";
 
-import { type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 import { serverEnvironment } from "./server";
 import { usePrimaryEnvironmentId } from "./environments";

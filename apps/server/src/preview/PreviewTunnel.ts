@@ -7,9 +7,7 @@ import type * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -20,12 +18,11 @@ import { authenticateMediaRequest } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { declineSocketCompression } from "../socketCompression.ts";
 
 const PREVIEW_TUNNEL_ROUTE = "/api/preview/tunnel";
 /**
- * Marks a refusal about the port itself, so the iOS app can tell "nothing listens there" from a
- * proxy in front of the environment answering 502 because the environment is down.
+ * Marks a refusal about the port itself, so a client can tell "nothing listens there" from a proxy
+ * in front of the environment answering 502 because the environment is down.
  */
 export const PREVIEW_TUNNEL_PORT_REFUSED_HEADER = "x-oni-tunnel-port-refused";
 /** Marks a refusal because the tunnel is switched off here, by the setting or by policy. */
@@ -63,13 +60,9 @@ export class PreviewTunnelConnectError extends Schema.TaggedError<PreviewTunnelC
 export class PreviewTunnel extends Context.Service<
   PreviewTunnel,
   {
-    /**
-     * Connects to a loopback port. `host` is a loopback IP the page named; without one, the port is
-     * `localhost`'s. `servedPort` is the port the request arrived on.
-     */
+    /** Connects to a loopback port. `servedPort` is the port the request arrived on. */
     readonly connect: (input: {
       readonly port: number;
-      readonly host?: string | undefined;
       readonly servedPort: number | undefined;
     }) => Effect.Effect<
       { readonly reader: Socket.Reader; readonly writer: Socket.Writer },
@@ -111,18 +104,17 @@ const make = Effect.gen(function* () {
   });
 
   const connect: PreviewTunnel["Service"]["connect"] = Effect.fn("PreviewTunnel.connect")(
-    function* ({ port, host, servedPort }) {
+    function* ({ port, servedPort }) {
       yield* Effect.annotateCurrentSpan({ port });
       if (!(yield* enabled)) return yield* new PreviewTunnelDisabledError();
       // Tunnelling to this server would hand the page an unauthenticated loopback client.
       if (port === servedPort) {
         return yield* new PreviewTunnelPortRefusedError({ port });
       }
-      return yield* (
-        host === undefined
-          ? dial("127.0.0.1", port).pipe(Effect.catch(() => dial("::1", port)))
-          : dial(host, port)
-      ).pipe(Effect.mapError((cause) => new PreviewTunnelConnectError({ port, cause })));
+      return yield* dial("127.0.0.1", port).pipe(
+        Effect.catch(() => dial("::1", port)),
+        Effect.mapError((cause) => new PreviewTunnelConnectError({ port, cause })),
+      );
     },
   );
 
@@ -162,23 +154,15 @@ const pump =
     }
   });
 
-const isLoopbackIp = (host: string) =>
-  Result.match(NetAddress.ipFromString(host), {
-    onSuccess: NetAddress.isLoopback,
-    onFailure: () => false,
-  });
-
 const handler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const params = Option.getOrUndefined(requestUrl(request))?.searchParams;
-  const port = Number(params?.get("port") ?? Number.NaN);
-  const host = params?.get("host") ?? undefined;
+  const url = requestUrl(request);
+  const port = Number(Option.getOrUndefined(url)?.searchParams.get("port") ?? Number.NaN);
   if (
     request.headers.upgrade?.toLowerCase() !== "websocket" ||
     !Number.isInteger(port) ||
     port < 1 ||
-    port > 65_535 ||
-    (host !== undefined && !isLoopbackIp(host))
+    port > 65_535
   ) {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
@@ -187,12 +171,10 @@ const handler = Effect.gen(function* () {
   const tunnel = yield* PreviewTunnel;
   const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
   const servedPort = connection.localPort;
-  // `drained` watches the TCP buffer, and frames waiting on zlib never reach it.
-  declineSocketCompression(request);
   return yield* Effect.gen(function* () {
     const turnedOff = yield* tunnel.watchTurnedOff;
     // Dialled before the upgrade so a dead port fails the handshake instead of an open socket.
-    const upstream = yield* tunnel.connect({ port, host, servedPort });
+    const upstream = yield* tunnel.connect({ port, servedPort });
     const client = yield* request.upgrade;
     const clientReader = yield* client.reader;
     const clientWriter = yield* client.writer;
@@ -203,7 +185,10 @@ const handler = Effect.gen(function* () {
         pump(upstream.reader, clientWriter, drained(connection)),
         pump(clientReader, upstream.writer),
       ),
-      Effect.raceFirst(sessions.awaitInvalidation(session.sessionId), turnedOff),
+      Effect.raceFirst(
+        sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint),
+        turnedOff,
+      ),
     ).pipe(Effect.ignoreCause);
     return HttpServerResponse.empty();
   }).pipe(
@@ -218,7 +203,7 @@ const handler = Effect.gen(function* () {
           HttpServerResponse.text(error.message, { status: 403, headers: PORT_REFUSED_HEADERS }),
         ),
       // Desktop dials a dead port to check for a shared machine, and intrusion filters block on 403.
-      // Not 502: a proxy in front of the server, such as Cloudflare, swaps an origin 502 for its own page.
+      // Not 502: Cloudflare, in front of T3 Connect, swaps an origin 502 for its own page.
       PreviewTunnelConnectError: (error) =>
         Effect.succeed(
           HttpServerResponse.text(error.message, { status: 404, headers: PORT_REFUSED_HEADERS }),

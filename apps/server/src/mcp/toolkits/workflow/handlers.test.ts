@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
-  type ManagedPolicySummary,
   ProviderInstanceId,
   ThreadId,
   type WorkflowHook,
@@ -14,7 +13,6 @@ import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
-import * as ServerSettings from "../../../serverSettings.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -24,25 +22,17 @@ import * as WorkflowHandlers from "./handlers.ts";
 import { WorkflowToolkit } from "./tools.ts";
 
 const fullAccess = { sessionId: "session-1", label: "onicode CLI", access: "full-access" } as const;
-const supervised = {
-  sessionId: "session-2",
-  label: "onicode CLI",
-  access: "approval-required",
-} as const;
+const supervised = { sessionId: "session-2", label: "Bot", access: "approval-required" } as const;
 
 const handlersWith = (
   workflows: Partial<Workflows.Workflows["Service"]>,
-  options: Partial<McpInvocationContext.McpInvocationScope> & {
-    readonly managedPolicy?: ManagedPolicySummary;
-  } = {},
-) => {
-  const { managedPolicy, ...scope } = options;
-  return McpToolAccess.HandlersLayer.layer(WorkflowHandlers.layer).pipe(
+  scope: Partial<McpInvocationContext.McpInvocationScope> = {},
+) =>
+  McpToolAccess.HandlersLayer.layer(WorkflowHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         NodeCrypto.layer,
         McpToolAccessTestkit.liveThreadsLayer,
-        ServerSettings.layerTest({}, managedPolicy),
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId: EnvironmentId.make("environment:workflow"),
           requestNamespace: "client:workflow",
@@ -59,7 +49,6 @@ const handlersWith = (
       ),
     ),
   );
-};
 
 type WorkflowCallInput = { readonly [key: string]: Schema.Json };
 
@@ -85,105 +74,60 @@ const emptyRun = { run: makeRun("run-1"), steps: [], references: [], questions: 
 const call = (input: WorkflowCallInput) =>
   Effect.gen(function* () {
     const toolkit = yield* WorkflowToolkit;
-    return yield* toolkit.handle("oni_workflow", input as never).pipe(
+    return yield* toolkit.handle("oni_workflow", input).pipe(
       Stream.unwrap,
       Stream.runCollect,
       Effect.map((parts) => parts.at(-1)?.result),
     );
   });
-const lastResult = call;
 
-// Agent steps launch at modes the workflow picks, so a narrower client must not drive them.
-it.effect.each([
-  { name: "a Supervised client", client: { access: "approval-required" as const } },
-  {
-    name: "a client narrowed to Auto",
-    client: {
-      access: "full-access" as const,
-      narrowedTo: { runtimeMode: "auto" as const, interactionMode: "default" as const },
-    },
-  },
-  {
-    name: "a client narrowed to plan",
-    client: {
-      access: "full-access" as const,
-      narrowedTo: { runtimeMode: "full-access" as const, interactionMode: "plan" as const },
-    },
-  },
-])(
-  "refuses $name the actions that drive runs, change their store or hand out hook URLs",
-  ({ client }) =>
-    Effect.gen(function* () {
-      const called: Array<string> = [];
-      const record = (name: string) => () =>
-        Effect.sync(() => {
-          called.push(name);
-          return name as never;
-        });
-      const results = yield* Effect.forEach(
-        [
-          { action: "start", workflow: "echo", idempotencyKey: "trial" },
-          { action: "signal", runId: "run-1", wait: "review", value: true },
-          { action: "resume", runId: "run-1" },
-          { action: "cancel", runId: "run-1" },
-          { action: "withdraw", runId: "run-1", wait: "review" },
-          { action: "store_set", key: "seen", value: 1 },
-          { action: "store_delete", key: "seen" },
-          { action: "hooks" },
-        ],
-        lastResult,
-      ).pipe(
-        Effect.provide(
-          handlersWith(
-            {
-              start: record("start"),
-              signal: record("signal"),
-              resume: record("resume"),
-              cancel: record("cancel"),
-              withdraw: record("withdraw"),
-              storeSet: record("storeSet"),
-              storeDelete: record("storeDelete"),
-              hooks: Effect.sync(() => {
-                called.push("hooks");
-                return [];
-              }),
-            },
-            { client: { ...fullAccess, ...client } },
-          ),
-        ),
-      );
-      for (const result of results) expect(result).toMatchObject({ code: "capability_denied" });
-      expect(called).toEqual([]);
-    }),
-);
+const changes: ReadonlyArray<WorkflowCallInput> = [
+  { action: "start", workflow: "release", idempotencyKey: "trial" },
+  { action: "signal", runId: "run-1", wait: "review", value: { choice: "yes" } },
+  { action: "resume", runId: "run-1" },
+  { action: "cancel", runId: "run-1" },
+  { action: "withdraw", runId: "run-1", wait: "review" },
+  { action: "store_set", key: "switch", value: true },
+  { action: "store_delete", key: "switch" },
+];
 
-it.effect("withholds hook URLs when the policy turns webhook tasks off", () =>
+it.effect("a caller below the broadest mode reads runs but does not start or change them", () =>
   Effect.gen(function* () {
-    const result = yield* lastResult({ action: "hooks" }).pipe(
+    const reached: Array<string> = [];
+    const reach = (name: string) => () => Effect.sync(() => void reached.push(name));
+    const results = yield* Effect.forEach(
+      [...changes, { action: "list" as const }, { action: "questions" as const }],
+      call,
+    ).pipe(
       Effect.provide(
         handlersWith(
-          { hooks: Effect.die("hooks must not be read") },
           {
-            managedPolicy: {
-              organization: "Example Corp",
-              lockedSettings: [],
-              limits: { webhookTasks: false },
-            },
+            start: () => Effect.sync(() => (reached.push("start"), { runId: "run-1" })),
+            signal: () => Effect.sync(() => (reached.push("signal"), "delivered" as const)),
+            resume: reach("resume"),
+            cancel: reach("cancel"),
+            withdraw: () => Effect.sync(() => (reached.push("withdraw"), "withdrawn" as const)),
+            storeSet: reach("storeSet"),
+            storeDelete: reach("storeDelete"),
+            list: () => Effect.succeed([]),
+            questions: Effect.succeed([]),
           },
+          { client: supervised },
         ),
       ),
     );
-    expect(result).toMatchObject({
-      code: "capability_denied",
-      message: "Example Corp's policy does not allow webhook tasks.",
-    });
+    for (const result of results.slice(0, changes.length)) {
+      expect(result).toMatchObject({ code: "capability_denied" });
+    }
+    expect(reached).toEqual([]);
+    expect(results.slice(changes.length)).toEqual([{ runs: [] }, { questions: [] }]);
   }),
 );
 
 it.effect("hook paths go only to a caller at the broadest mode", () =>
   Effect.gen(function* () {
     const hooks: ReadonlyArray<WorkflowHook> = [
-      { workflow: "release", name: "push", path: "/api/hooks/wf-release.push/token", url: null },
+      { workflow: "release", name: "push", path: "/api/hooks/wf-release.push/token" },
     ];
     const read = (client: McpInvocationContext.McpClientCaller) =>
       call({ action: "hooks" }).pipe(
@@ -217,7 +161,7 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
     ).toEqual(emptyRun);
     expect(started).toEqual(["release"]);
     expect(
-      yield* lastResult(start).pipe(
+      yield* call(start).pipe(
         Effect.provide(handlersWith(workflows, narrowedTo("approval-required"))),
       ),
     ).toMatchObject({ code: "capability_denied" });
@@ -290,7 +234,6 @@ it.effect(
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
             Layer.provide(NodeCrypto.layer),
             Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-            Layer.provide(ServerSettings.layerTest({})),
             Layer.provide(
               Layer.succeed(
                 Workflows.Workflows,

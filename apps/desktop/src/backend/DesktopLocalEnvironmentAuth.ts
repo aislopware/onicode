@@ -1,9 +1,7 @@
 import { bootstrapRemoteBearerSession } from "@onicode/client-runtime/authorization";
-import { ClientCapabilities } from "@onicode/client-runtime/platform";
 import type { RemoteEnvironmentRequestError } from "@onicode/client-runtime/rpc";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@onicode/contracts";
 import { currentDesktopBootstrapToken } from "@onicode/shared/desktopBootstrapToken";
-import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -72,7 +70,6 @@ export const make = Effect.gen(function* () {
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const httpClient = yield* HttpClient.HttpClient;
   const mac = yield* Mac.Mac;
-  const appVersion = yield* ClientCapabilities.ClientAppVersion;
   const tokenRef = yield* Ref.make(Option.none<string>());
   const mutex = yield* Semaphore.make(1);
 
@@ -100,7 +97,6 @@ export const make = Effect.gen(function* () {
           secret === undefined
             ? config.bootstrap.desktopBootstrapToken
             : yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis).pipe(
-                Effect.annotateSpans(routineSpan),
                 Effect.provideService(Mac.Mac, mac),
               );
         if (!credential) {
@@ -117,12 +113,8 @@ export const make = Effect.gen(function* () {
             clientMetadata: {
               label: "Onicode Desktop",
               deviceType: "desktop",
-              appVersion,
             },
-          }).pipe(
-            Effect.provideService(HttpClient.HttpClient, httpClient),
-            Effect.provideService(ClientCapabilities.ClientAppVersion, appVersion),
-          );
+          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
         });
         const session = yield* exchange.pipe(
           Effect.retry({

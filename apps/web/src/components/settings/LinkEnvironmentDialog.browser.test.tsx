@@ -52,17 +52,6 @@ vi.mock(import("~/state/session"), async (original) => ({
   usePreparedConnection: (() => Option.none()) as never,
   useEnvironmentScope: (() => false) as never,
 }));
-vi.mock(import("~/state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: { links: [] },
-    error: null,
-    isPending: false,
-    isInitialLoading: false,
-    isRefreshing: false,
-    refresh: () => {},
-  })) as never,
-}));
 
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 

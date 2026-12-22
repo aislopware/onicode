@@ -1,7 +1,7 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import { trimAsciiWhitespace, type EnvironmentId } from "@onicode/contracts";
 import type { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages, plural, part } from "gt-react";
-import { ChevronDownIcon, GitBranchIcon } from "~/icons";
+import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { usePaginatedBranches } from "../state/queries";
@@ -11,7 +11,7 @@ import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
 import {
   resolveBranchTriggerLabel,
-  resolveNewBranchName,
+  sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
 } from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
@@ -67,7 +67,7 @@ export function WorktreeBaseBranchPicker({
     {
       environmentId,
       cwd: open ? cwd : null,
-      query: resolveNewBranchName(query),
+      query: sanitizeNewRefName(query),
     },
     messages,
   );
@@ -96,7 +96,7 @@ export function WorktreeBaseBranchPicker({
   );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = [...branchByName.keys()];
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
   const filteredItems = items.filter((itemValue) =>
     shouldIncludeBranchPickerItem({
       itemValue,
@@ -110,19 +110,15 @@ export function WorktreeBaseBranchPicker({
   const total = branches.data?.totalCount ?? 0;
   const statusText =
     branches.error ??
-    (branches.isLoadingFirstPage
-      ? gt`Loading refs…`
-      : branches.isFetchingNextPage
-        ? gt`Loading more refs…`
-        : hasNextPage
-          ? gt`${plural(
-              { total },
-              {
-                one: part`Showing ${{ shown }} of ${{ total }} refs`,
-                other: part`Showing ${{ shown }} of ${{ total }} refs`,
-              },
-            )}`
-          : null);
+    (hasNextPage
+      ? gt`${plural(
+          { total },
+          {
+            one: part`Showing ${{ shown }} of ${{ total }} refs`,
+            other: part`Showing ${{ shown }} of ${{ total }} refs`,
+          },
+        )}`
+      : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) setQuery("");

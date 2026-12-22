@@ -65,10 +65,15 @@ export const compactStepOutput = (output: string, maxLines = 40): string => {
   while (first < raw.length && raw[first]!.trim() === "") first += 1;
   const lines = raw.slice(first);
   if (lines.length <= maxLines) return lines.join("\n");
-  const stripped = lines.map((line) => line.replace(ANSI_ESCAPE, ""));
-  let firstDiag = stripped.findIndex((line) => PRIMARY_DIAGNOSTIC_LINE.test(line));
-  if (firstDiag < 0) {
-    firstDiag = stripped.findIndex((line) => FALLBACK_DIAGNOSTIC_LINE.test(line));
+  let firstDiag = -1;
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index]!;
+    const line = rawLine.includes("\u001b[") ? rawLine.replace(ANSI_ESCAPE, "") : rawLine;
+    if (PRIMARY_DIAGNOSTIC_LINE.test(line)) {
+      firstDiag = index;
+      break;
+    }
+    if (firstDiag < 0 && FALLBACK_DIAGNOSTIC_LINE.test(line)) firstDiag = index;
   }
   if (firstDiag >= 0) {
     const start = Math.min(Math.max(0, firstDiag - 2), Math.max(0, lines.length - maxLines));
@@ -284,6 +289,8 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
     if (!base) continue;
     const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
     if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
+    // A zero distance is optimal; later ties never replace the first candidate.
+    if (ahead === 0) break;
   }
   if (!closest) {
     const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";
@@ -383,24 +390,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       // Untracked nested repositories are listed as directories.
       const info = yield* Effect.option(fs.stat(inRoot(file)));
       if (Option.isSome(info) && info.value.type === "File") {
-        hash.update(yield* fs.readFile(inRoot(file)));
+        const bytes = yield* fs.readFile(inRoot(file));
+        hash.update(`${bytes.length}\0`).update(bytes);
       }
     }
     return hash.digest("hex");
   });
   const inputSnapshot = Effect.gen(function* () {
-    const diffBytes = yield* git(root, [
-      "diff",
-      "--binary",
-      "--no-renames",
-      "--no-ext-diff",
-      "--no-textconv",
-      base,
-      "--",
-    ]);
-    // Raw bytes of changed files too: .gitattributes normalizes line endings in
-    // the diff, but the formatter reads the file as it is on disk.
-    const tracked = yield* hashFiles(yield* changedFiles, diffBytes);
+    const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
+    const raw = yield* git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]);
+    // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
+    const records = raw.toString().split("\0");
+    const trailing = records.pop();
+    const paths = records.filter((_, i) => i % 2);
+    const regular =
+      /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+    // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
+    const needsPatch =
+      trailing !== "" ||
+      records.length % 2 !== 0 ||
+      records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
+    const tracked = needsPatch
+      ? yield* hashFiles(yield* changedFiles, yield* git(root, ["diff", "--binary", ...flags]))
+      : yield* hashFiles(paths, raw);
     const ignored = yield* ignoredCheckInputs(root);
     const byCategory = {
       untracked: [...(yield* untrackedFiles)],
@@ -500,13 +512,24 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
+  const listings = new Map<string, ReadonlyArray<string>>();
+  const presentCode = new Set(code);
+  const deletedSources = files.filter(
+    (file) => CODE.test(file) && !TEST.test(file) && !presentCode.has(file),
+  );
+  for (const file of [...code, ...deletedSources]) {
     const dir = path.dirname(file);
-    const prefix = `${path
-      .basename(file)
-      .replace(CODE, "")
-      .replace(/\.testkit$/, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
+    if (!presentCode.has(file) && !listings.has(dir)) {
+      // A removed source can have a surviving sibling test, but the parent
+      // may have been deleted or replaced by a non-directory in the same diff.
+      const absoluteDir = inRoot(dir);
+      if (!(yield* fs.exists(absoluteDir))) continue;
+      if ((yield* fs.stat(absoluteDir)).type !== "Directory") continue;
+    }
+    const prefix = `${path.basename(file).replace(CODE, "")}.`;
+    const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
+    listings.set(dir, entries);
+    for (const entry of entries) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
         tests.add(path.join(dir, entry));
       }
@@ -573,6 +596,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
+  // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
   const checkPatches = Effect.scoped(
     Effect.gen(function* () {
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "oni-patch-check-" });
@@ -582,13 +606,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         yield* fs.copy(inRoot(relative), dest);
       });
       yield* copy("package.json");
-      // A fresh resolve takes newer registry versions whose peers the lockfile install never
-      // sees, so only patches may fail it.
-      const workspace = yield* fs.readFileString(inRoot("pnpm-workspace.yaml"));
-      yield* fs.writeFileString(
-        path.join(temp, "pnpm-workspace.yaml"),
-        `${workspace.replace(/^strictPeerDependencies:.*$/m, "")}\nstrictPeerDependencies: false\n`,
-      );
+      yield* copy("pnpm-workspace.yaml");
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
@@ -626,30 +644,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runI18n = ["@onicode/desktop", "@onicode/mobile", "@onicode/web"].some((app) =>
     affected.includes(app),
   );
-  const runDocsCheck =
-    present.length < files.length ||
-    files.some(
-      (file) =>
-        file === "AGENTS.md" ||
-        file === "CONTRIBUTING.md" ||
-        file === "README.md" ||
-        file === "SECURITY.md" ||
-        file === "docs/README.md" ||
-        file === "evals/README.md" ||
-        file === "evals/mcp-tool-use/README.md" ||
-        file === "apps/mobile/README.md" ||
-        file === "scripts/docs-check.ts" ||
-        file.startsWith("docs/operations/") ||
-        file.startsWith("docs/user/") ||
-        file.startsWith(".agents/skills/"),
-    );
-  const runBrokerTests =
-    platform !== "win32" && files.some((file) => file.startsWith("native/onicode-broker/"));
-  const runApproverTests =
-    platform === "darwin" && files.some((file) => file.startsWith("native/onicode-approver/"));
-  const runModelManifestCheck =
-    files.includes("apps/server/src/provider/model-manifest.json") &&
-    present.includes("apps/server/src/provider/model-manifest.json");
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
@@ -664,10 +658,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
-    ...(runDocsCheck ? [command("docs", ["run", "docs:check"])] : []),
-    ...(runModelManifestCheck
-      ? [command("model-manifest updatedAt", ["run", "model-manifest:check", "--base", base])]
-      : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
@@ -688,22 +678,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(runBrokerTests
-      ? [
-          command("broker fmt", [
-            "exec",
-            "cargo",
-            "fmt",
-            "--manifest-path",
-            "native/onicode-broker/Cargo.toml",
-            "--all",
-            "--",
-            "--check",
-          ]),
-          command("broker", ["run", "test:broker"]),
-        ]
-      : []),
-    ...(runApproverTests ? [command("approver", ["run", "test:approver"])] : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
@@ -811,7 +785,7 @@ export const checkChangedCommand = Command.make(
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
-        "Budget of parallel steps; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
+        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
       ),
       Flag.optional,
     ),

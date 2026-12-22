@@ -1,9 +1,15 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
-} from "./markdown-clipboard";
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+  serializeTableElementToMarkdown,
+} from "@onicode/shared/markdownClipboard";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -14,41 +20,11 @@ describe("restoring pasted Markdown links", () => {
       expected: "Guide: [Guide](https://example.com/start), [Guide](https://example.com/end).",
     },
     {
-      case: "line breaks within a link",
-      plain: "First\nSecond",
-      html: '<a href="https://example.com/">First<br>Second</a>',
-      expected: "[First](https://example.com/)\n[Second](https://example.com/)",
-    },
-    {
-      case: "a backslash immediately before a link",
-      plain: "\\Guide",
-      html: '\\<a href="https://example.com/">Guide</a>',
-      expected: "\\\\[Guide](https://example.com/)",
-    },
-    {
       case: "nested labels, punctuation and native clipboard line breaks",
       plain: "First line\n\nRead [the guide] & notes",
       html: '<p>First line</p><p>Read <a href="https://example.com/guide(part)?a=1&amp;b=2"><strong>[the guide]</strong></a> &amp; notes</p>',
       expected:
-        "First line\n\nRead [&#91;the guide&#93;](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
-    },
-    {
-      case: "visible labels surrounded by hidden content",
-      plain: "Read the guide.",
-      html: '<span hidden>Skip</span>Read <a href="https://example.com/guide">the <span style="display: none">hidden </span>guide</a>.',
-      expected: "Read [the guide](https://example.com/guide).",
-    },
-    {
-      case: "visible link overrides inside a hidden ancestor",
-      plain: "Guide",
-      html: '<span style="visibility:hidden">Skip <a style="visibility:visible" href="https://example.com/"><span style="display:none;visibility:visible">Skip </span>Guide</a></span>',
-      expected: "[Guide](https://example.com/)",
-    },
-    {
-      case: "destinations without an external link scheme and anchors with no label",
-      plain: "Local, unavailable, and !Guide",
-      html: '<a href="/local">Local</a>, <a>unavailable</a>, and !<a href="https://example.com/guide">Guide</a><a href="https://example.com/empty"></a>',
-      expected: "Local, unavailable, and \\![Guide](https://example.com/guide)",
+        "First line\n\nRead [\\[the guide\\]](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
     },
     {
       case: "linked identifiers inside code samples as code",
@@ -60,7 +36,7 @@ describe("restoring pasted Markdown links", () => {
       case: "mailto links whose address has spaces",
       plain: "Email Jane today",
       html: '<p><a href="mailto:Jane Doe &lt;jane@example.com&gt;">Email Jane</a> today</p>',
-      expected: "[Email Jane](mailto:Jane%20Doe%20%3Cjane@example.com%3E) today",
+      expected: "[Email Jane](mailto:Jane%20Doe%20<jane@example.com>) today",
     },
     {
       case: "query-like text outside a pasted link",
@@ -75,14 +51,6 @@ describe("restoring pasted Markdown links", () => {
       html: '<p>See <a href="https://example.com/">https://example.com</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://example.com/docs">https://EXAMPLE.COM/docs</a>, <a href="https://example.com/docs">https://example.com:443/docs</a>, <a href="http://example.com/docs">http://example.com:80/docs</a>, <a href="https://example.com/?q=1">https://example.com?q=1</a>, and <a href="https://example.com/#top">https://example.com#top</a>.</p>',
       expected:
         "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
-    },
-    {
-      case: "URL-shaped labels whose destination differs or cannot autolink bare",
-      plain:
-        "Check https://example.com, https://example.com/docs, http://example.com, https://EXAMPLE.COM/docs., and https://example.com/a b.",
-      html: '<p>Check <a href="https://example.org/other">https://example.com</a>, <a href="https://example.com/docs/">https://example.com/docs</a>, <a href="https://example.com/">http://example.com</a>, <a href="https://example.com/docs.">https://EXAMPLE.COM/docs.</a>, and <a href="https://example.com/a%20b">https://example.com/a b</a>.</p>',
-      expected:
-        "Check [https://example.com](https://example.org/other), [https://example.com/docs](https://example.com/docs/), [http://example.com](https://example.com/), [https://EXAMPLE.COM/docs.](https://example.com/docs.), and [https://example.com/a b](https://example.com/a%20b).",
     },
     {
       case: "links inside a numbered list whose plain text writes the numbers",
@@ -101,7 +69,65 @@ describe("restoring pasted Markdown links", () => {
   });
 });
 
+describe("copying tables with raised and lowered numbers", () => {
+  it("keeps 10<sup>9</sup> and H<sub>2</sub>O apart from plain digits in every table copy", () => {
+    const root = document.createElement("div");
+    const markdown = "| Value | Formula |\n| --- | --- |\n| 10<sup>9</sup> | H<sub>2</sub>O |";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    const table = root.querySelector("table")!;
+    expect(serializeTableElementToMarkdown(table)).toContain("| 10⁹ | H₂O |");
+    expect(serializeTableElementToCsv(table)).toBe("Value,Formula\n10⁹,H₂O");
+    expect(serializeTableElementForChat(table).text).toContain("10⁹    H₂O");
+    expect(serializeTableElementToHtml(table)).toContain(">10⁹</td>");
+  });
+
+  it("keeps ion charges such as Ca<sup>2+</sup> and Na<sup>+</sup> raised when copied", () => {
+    const root = document.createElement("div");
+    const markdown =
+      "Ca<sup>2+</sup>, Na<sup>+</sup>, Cl<sup>-</sup> and SO<sub>4</sub><sup>2-</sup>";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    expect(serializeRenderedMarkdownFragment(root)).toBe("Ca²⁺, Na⁺, Cl⁻ and SO₄²⁻");
+  });
+});
+
 describe("copying rendered links", () => {
+  it.each([
+    { cell: "<ops@example.com>+<admin@example.com>", text: "ops@example.com+admin@example.com" },
+    { cell: "<ops@example.com><admin@example.com>", text: "ops@example.comadmin@example.com" },
+    {
+      cell: "<ops@example.com> + <admin@example.com>",
+      text: "ops@example.com + admin@example.com",
+    },
+    { cell: "<admin@example.com>.team", text: "admin@example.com.team" },
+  ])("keeps email destinations in a copied table cell $cell", ({ cell, text }) => {
+    const root = document.createElement("div");
+    const render = (markdown: string) => {
+      root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
+    };
+    render(`| Team |\n| --- |\n| ${cell} |`);
+    const hrefs = () => [...root.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    const expected = hrefs();
+    render(serializeTableElementToMarkdown(root.querySelector("table")!));
+    expect(root.querySelector("td")?.textContent).toBe(text);
+    expect(hrefs()).toEqual(expected);
+  });
+
   it("keeps query-like text after chat's link wrapper outside the URL", () => {
     const container = document.createElement("div");
     container.innerHTML =

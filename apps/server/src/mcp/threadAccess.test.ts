@@ -4,11 +4,8 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
-  ExecId,
-  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
-  RunId,
   ThreadId,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -24,12 +21,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import {
-  assertTargetWithinLimits,
-  backgroundSubagentRunId,
-  isLiveCallerShell,
-  readThread,
-} from "./threadAccess.ts";
+import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
 
 const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
 const claudeCode: McpInvocationContext.McpClientCaller = {
@@ -137,35 +129,6 @@ it.effect("identifies the target and effective caller ceiling when a thread writ
     }
   }),
 );
-
-it("a code-mode exec stays a live caller after its run settles and under another provider", () => {
-  const codex = ProviderInstanceId.make("codex");
-  const claude = ProviderInstanceId.make("claude");
-  const codeExec = { execId: ExecId.make("exec-live") };
-  const settled = {
-    ...liveThreadShell(bareId, { activeRunId: null }),
-    latestRunId: RunId.make("run:latest"),
-  };
-  const active = liveThreadShell(bareId);
-  const archived = { ...settled, archivedAt: settled.updatedAt };
-  const rows: ReadonlyArray<
-    readonly [string, OrchestrationV2ThreadShell | null, ProviderInstanceId, boolean, boolean]
-  > = [
-    ["settled, provider call", settled, codex, false, false],
-    ["settled, exec", settled, codex, true, true],
-    ["another provider's run, provider call", active, claude, false, false],
-    ["another provider's run, exec", active, claude, true, true],
-    ["archived, exec", archived, codex, true, false],
-    ["missing thread, exec", null, codex, true, false],
-  ];
-  for (const [name, shell, instance, exec, live] of rows) {
-    expect(isLiveCallerShell(shell, instance, exec ? codeExec : undefined), name).toBe(live);
-  }
-  // Its delegations after the run settled join the latest run, as a background subagent's do.
-  expect(backgroundSubagentRunId(settled, claude, codeExec)).toBe("run:latest");
-  expect(backgroundSubagentRunId(settled, claude)).toBeUndefined();
-  expect(backgroundSubagentRunId(active, claude, codeExec)).toBeUndefined();
-});
 
 it.effect("tells callers when an environmentId was passed as threadId", () =>
   Effect.gen(function* () {

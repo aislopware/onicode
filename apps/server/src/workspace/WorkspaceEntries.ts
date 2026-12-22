@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
@@ -29,8 +30,6 @@ import { PATH_QUERY_PREFIX_PATTERN } from "@onicode/shared/searchRanking";
 
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { MAX_PENDING_LINK_TARGET_PROBES, resolveLinkTarget } from "./linkTargets.ts";
-import { networkPathReachedBy } from "./networkLinks.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
@@ -127,6 +126,13 @@ const IGNORE_CHECK_CHUNK_SIZE = 1000;
 
 /** Below this many files, another Git process can cost more than the index lookups it saves. */
 const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
+
+/** A branch HEAD is `ref: refs/heads/<name>`; a longer file is not one to trust. */
+const HEAD_READ_LIMIT = 512;
+
+/** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
+const SYMLINK_RESOLVE_BATCH_SIZE = 64;
+
 const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(function* (
   input: FilesystemBrowseInput,
   path: Path.Path,
@@ -155,15 +161,84 @@ const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(fu
   );
 });
 
+// A link to an unresponsive network share must not hold up the local entries beside it.
+const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
+// A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
+// so cap target stats in flight to leave most of the pool to other fs work.
+const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 // Passive post-turn refreshes rescan live indexes; retire variants not searched recently
 // instead of rebuilding them after every turn for the full idle TTL.
 const PASSIVE_REFRESH_ACTIVE_WINDOW = Duration.minutes(2);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
+  let pendingSymlinkTargetStats = 0;
+  const statSymlinkTarget = (candidate: { readonly name: string; readonly fullPath: string }) => {
+    if (pendingSymlinkTargetStats >= MAX_PENDING_SYMLINK_TARGET_STATS) {
+      return Promise.resolve(null);
+    }
+    pendingSymlinkTargetStats++;
+    return NodeFSP.stat(candidate.fullPath)
+      .then(
+        (stats) => (stats.isDirectory() ? candidate : null),
+        () => null,
+      )
+      .finally(() => {
+        pendingSymlinkTargetStats--;
+      });
+  };
   const vcsProcess = yield* VcsProcess.VcsProcess;
+
+  // Git uses `cwd/.git` once it holds HEAD, objects and refs. `worktree list` then lists cwd
+  // itself plus registrations under `.git/worktrees`, so with neither that nor a `commondir`
+  // redirect there is no nested worktree. Anything unusual falls back to asking Git, whose
+  // call has a timeout; so nothing here follows a symlink, which may lead to a hung mount.
+  const isPlainMainCheckout = async (cwd: string) => {
+    const gitDir = path.join(cwd, ".git");
+    const isMissing = (name: string) =>
+      NodeFSP.lstat(path.join(gitDir, name)).then(
+        () => false,
+        (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+      );
+    const isSearchableDirectory = async (name: string) => {
+      const directory = path.join(gitDir, name);
+      if (!(await NodeFSP.lstat(directory)).isDirectory()) return false;
+      await NodeFSP.access(directory, NodeFSP.constants.X_OK);
+      return true;
+    };
+    try {
+      if (
+        !(await NodeFSP.lstat(gitDir)).isDirectory() ||
+        !(await isMissing("worktrees")) ||
+        !(await isMissing("commondir")) ||
+        !(await isSearchableDirectory("objects")) ||
+        !(await isSearchableDirectory("refs"))
+      ) {
+        return false;
+      }
+      // Windows has no O_NOFOLLOW or O_NONBLOCK, so lstat first keeps open off a symlink.
+      const headPath = path.join(gitDir, "HEAD");
+      if (!(await NodeFSP.lstat(headPath)).isFile()) return false;
+      const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFSP.constants;
+      const head = await NodeFSP.open(headPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+      try {
+        if (!(await head.stat()).isFile()) return false;
+        const buffer = Buffer.alloc(HEAD_READ_LIMIT);
+        const { bytesRead } = await head.read(buffer, 0, HEAD_READ_LIMIT, 0);
+        return (
+          bytesRead < HEAD_READ_LIMIT &&
+          /^ref: refs\/heads\/[^\0\n]+\n?$/.test(buffer.toString("utf8", 0, bytesRead))
+        );
+      } finally {
+        await head.close();
+      }
+    } catch {
+      return false;
+    }
+  };
 
   const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
     cwd: string,
@@ -263,11 +338,12 @@ export const make = Effect.gen(function* () {
       const entries: Array<{ readonly name: string; readonly fullPath: string }> = [];
       const symlinkCandidates: Array<{ readonly name: string; readonly fullPath: string }> = [];
       for (const dirent of dirents) {
-        // A whitespace-only name cannot cross the wire: listed names are non-blank.
+        if (!dirent.isDirectory() && !dirent.isSymbolicLink()) continue;
+        // Project workspace roots are trimmed on decode, so a trailing-space folder would add a different path.
         if (
           !dirent.name.toLowerCase().startsWith(lowerPrefix) ||
           (!showHidden && dirent.name.startsWith(".")) ||
-          dirent.name.trim() === ""
+          dirent.name.trimEnd() !== dirent.name
         ) {
           continue;
         }
@@ -279,15 +355,14 @@ export const make = Effect.gen(function* () {
         }
       }
       if (symlinkCandidates.length > 0) {
-        // Browsing a share the user typed allows links to elsewhere on that share.
-        const root = isNetworkPath(parentPath) ? path.parse(parentPath).root : parentPath;
         const resolvedSymlinks = yield* Effect.forEach(
           symlinkCandidates,
           (candidate) =>
-            resolveLinkTarget(candidate.fullPath, { link: true, within: { path, root } }).pipe(
-              Effect.map((target) => (target?.kind === "directory" ? candidate : null)),
+            Effect.promise(() => statSymlinkTarget(candidate)).pipe(
+              Effect.timeoutOption(SYMLINK_TARGET_STAT_TIMEOUT),
+              Effect.map(Option.getOrNull),
             ),
-          { concurrency: MAX_PENDING_LINK_TARGET_PROBES },
+          { concurrency: MAX_PENDING_SYMLINK_TARGET_STATS },
         );
         for (const candidate of resolvedSymlinks) {
           if (candidate !== null) entries.push(candidate);
@@ -334,11 +409,10 @@ export const make = Effect.gen(function* () {
     query: string,
     indexed: ReadonlyArray<ProjectEntry>,
   ) {
-    // Like the index query, `./src/a.ts` names `src/a.ts`.
-    const relativePath = query
-      .trim()
-      .replaceAll("\\", "/")
-      .replace(/^(?:\.\/)+/, "");
+    // Like the index query, ./src/a.ts names src/a.ts. Only Windows treats \ as a separator.
+    const trimmed = query.trim();
+    const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
+    const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
@@ -353,6 +427,7 @@ export const make = Effect.gen(function* () {
     ) {
       return [];
     }
+    if (yield* Effect.promise(() => isPlainMainCheckout(cwd))) return [];
     const listWorktrees = (args: ReadonlyArray<string>) =>
       vcsProcess
         .run({
@@ -391,25 +466,14 @@ export const make = Effect.gen(function* () {
         : [relativeRoot.split(path.sep).join("/")];
     });
     const isFile = (candidate: string) =>
-      resolveLinkTarget(path.join(realCwd, candidate), {
-        within: { path, root: realCwd },
-      }).pipe(Effect.map((target) => (target?.kind === "file" ? candidate : null)));
+      Effect.promise(async () => {
+        const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
+        return stat?.isFile() ? candidate : null;
+      });
     // A pasted workspace-relative path may already name the worktree. A checkout can also
     // hold a directory of its own name, so a miss still searches inside each worktree.
     if (
-      !relativePath.split("/").includes(".git") &&
-      worktreeRoots.some((root) => {
-        const relativeCandidate = path.relative(
-          path.join(realCwd, root),
-          path.join(realCwd, relativePath),
-        );
-        return (
-          relativeCandidate !== "" &&
-          relativeCandidate !== ".." &&
-          !relativeCandidate.startsWith(`..${path.sep}`) &&
-          !path.isAbsolute(relativeCandidate)
-        );
-      }) &&
+      worktreeRoots.some((root) => relativePath.startsWith(`${root}/`)) &&
       (yield* isFile(relativePath)) !== null
     ) {
       return [{ path: relativePath, kind: "file" } satisfies ProjectEntry];
@@ -417,9 +481,7 @@ export const make = Effect.gen(function* () {
     const matches = yield* Effect.forEach(
       worktreeRoots,
       (root) => isFile(`${root}/${relativePath}`),
-      {
-        concurrency: MAX_PENDING_LINK_TARGET_PROBES,
-      },
+      { concurrency: "unbounded" },
     );
     return matches
       .filter((candidate) => candidate !== null)
@@ -459,108 +521,99 @@ export const make = Effect.gen(function* () {
                   relativePath: directoryPath,
                 })
                 .pipe(Effect.mapError(toError));
-        const isSameOrInside = (parent: string, child: string) => {
-          const relativeChild = path.relative(parent, child);
-          return (
-            relativeChild !== ".." &&
-            !relativeChild.startsWith(`..${path.sep}`) &&
-            !path.isAbsolute(relativeChild)
-          );
-        };
-        // `filesystem:read` covers the whole OS account, so links may lead out of the
-        // root, but not onto a share: Windows signs in to it with the user's credentials.
-        const isListable = (root: string, resolved: string) =>
-          isSameOrInside(root, resolved)
-            ? !path.relative(root, resolved).split(path.sep).includes(".git")
-            : !isNetworkPath(resolved) && !resolved.split(path.sep).includes(".git");
-        const { root, directory, children, throughSymlink } = yield* Effect.tryPromise({
+        const { entries, throughSymlink, nestedGitRoots } = yield* Effect.tryPromise({
           try: async () => {
-            const refusal = new Error("Directory must not be a network share or inside .git.");
             const root = await NodeFSP.realpath(normalizedCwd);
-            const reached = await networkPathReachedBy(path, target.relativePath, {
-              from: root,
-              allowedRoot: root,
-            });
-            if (reached !== null || target.relativePath.split("/").includes(".git")) throw refusal;
+            const isSameOrInside = (parent: string, child: string) => {
+              const relativeChild = path.relative(parent, child);
+              return (
+                relativeChild !== ".." &&
+                !relativeChild.startsWith(`..${path.sep}`) &&
+                !path.isAbsolute(relativeChild)
+              );
+            };
+            // `filesystem:read` covers the whole OS account, so links may lead out of the
+            // root, but not onto a share: Windows signs in to it with the user's credentials.
+            const isListable = (resolved: string) =>
+              isSameOrInside(root, resolved)
+                ? !path.relative(root, resolved).split(path.sep).includes(".git")
+                : !isNetworkPath(resolved) && !resolved.split(path.sep).includes(".git");
             const directory = await NodeFSP.realpath(target.absolutePath);
             const relative = path.relative(root, directory);
-            if (!isListable(root, directory)) throw refusal;
+            if (!isListable(directory) || target.relativePath.split("/").includes(".git")) {
+              throw new Error("Directory must not be a network share or inside .git.");
+            }
+            const children = await NodeFSP.readdir(directory, { withFileTypes: true });
+            // Reject canonical ancestors so "Expand all folders" cannot follow a cycle.
+            let visitedFolders: Promise<ReadonlyArray<string>> | undefined;
+            const loadVisitedFolders = () =>
+              (visitedFolders ??= (async () => {
+                const folders = [root];
+                let current = normalizedCwd;
+                for (const segment of target.relativePath.split("/").filter(Boolean)) {
+                  current = path.join(current, segment);
+                  folders.push(await NodeFSP.realpath(current));
+                }
+                return folders;
+              })());
+            const resolveSymlinkKind = async (
+              name: string,
+            ): Promise<ProjectEntry["kind"] | undefined> => {
+              const resolved = await NodeFSP.realpath(path.join(directory, name)).catch(
+                () => undefined,
+              );
+              if (resolved === undefined || !isListable(resolved)) return undefined;
+              const stat = await NodeFSP.stat(resolved).catch(() => undefined);
+              if (stat?.isFile()) return "file";
+              if (!stat?.isDirectory()) return undefined;
+              const folders = await loadVisitedFolders();
+              return folders.some((folder) => isSameOrInside(resolved, folder))
+                ? undefined
+                : "directory";
+            };
+            // Bound filesystem work for directories such as pnpm node_modules.
+            const kinds: Array<ProjectEntry["kind"] | undefined> = [];
+            for (let offset = 0; offset < children.length; offset += SYMLINK_RESOLVE_BATCH_SIZE) {
+              kinds.push(
+                // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- already batched; resolveSymlinkKind shares this async function's memoized realpaths
+                ...(await Promise.all(
+                  children
+                    .slice(offset, offset + SYMLINK_RESOLVE_BATCH_SIZE)
+                    .map(async (child): Promise<ProjectEntry["kind"] | undefined> => {
+                      if (child.name === ".git") return undefined;
+                      if (child.isDirectory()) return "directory";
+                      if (child.isFile()) return "file";
+                      return child.isSymbolicLink() ? resolveSymlinkKind(child.name) : undefined;
+                    }),
+                )),
+              );
+            }
+            const nestedGitRoots: Array<string> = [];
+            const segments = target.relativePath.split("/").filter(Boolean);
+            for (let index = 1; index <= segments.length; index += 1) {
+              const candidate = segments.slice(0, index).join("/");
+              const dotGit = await NodeFSP.lstat(path.join(normalizedCwd, candidate, ".git")).catch(
+                () => null,
+              );
+              if (dotGit) nestedGitRoots.push(candidate);
+            }
             return {
-              root,
-              directory,
-              children: await NodeFSP.readdir(directory, { withFileTypes: true }),
+              nestedGitRoots,
+              entries: children.flatMap((child, index): ProjectEntry[] => {
+                const kind = kinds[index];
+                if (kind === undefined) return [];
+                return [
+                  {
+                    path: target.relativePath ? `${target.relativePath}/${child.name}` : child.name,
+                    kind,
+                  },
+                ];
+              }),
               // Git refuses to classify paths beyond a symbolic link.
               throughSymlink: relative !== target.relativePath.split("/").join(path.sep),
             };
           },
           catch: toError,
-        });
-        // Reject canonical ancestors so "Expand all folders" cannot follow a cycle.
-        let visitedFolders: Promise<ReadonlyArray<string>> | undefined;
-        const loadVisitedFolders = () =>
-          (visitedFolders ??= (async () => {
-            const folders = [root];
-            let current = normalizedCwd;
-            for (const segment of target.relativePath.split("/").filter(Boolean)) {
-              current = path.join(current, segment);
-              folders.push(await NodeFSP.realpath(current));
-            }
-            return folders;
-          })());
-        const linkKinds = new Map(
-          yield* Effect.forEach(
-            children.filter((child) => child.name !== ".git" && child.isSymbolicLink()),
-            (child) =>
-              Effect.gen(function* () {
-                const linkTarget = yield* resolveLinkTarget(path.join(directory, child.name), {
-                  link: true,
-                  within: { path, root },
-                });
-                const realPath = linkTarget?.realPath;
-                if (!linkTarget || realPath === undefined || !isListable(root, realPath)) {
-                  return undefined;
-                }
-                if (linkTarget.kind === "file") return "file" as const;
-                const folders = yield* Effect.tryPromise({
-                  try: loadVisitedFolders,
-                  catch: toError,
-                });
-                return folders.some((folder) => isSameOrInside(realPath, folder))
-                  ? undefined
-                  : ("directory" as const);
-              }).pipe(Effect.map((kind) => [child.name, kind] as const)),
-            { concurrency: MAX_PENDING_LINK_TARGET_PROBES },
-          ),
-        );
-        const entries = children.flatMap((child): ProjectEntry[] => {
-          if (child.name === ".git") return [];
-          const kind = child.isDirectory()
-            ? "directory"
-            : child.isFile()
-              ? "file"
-              : linkKinds.get(child.name);
-          const entryPath = target.relativePath
-            ? `${target.relativePath}/${child.name}`
-            : child.name;
-          if (kind === undefined || entryPath.trim() === "") return [];
-          return [
-            {
-              path: entryPath,
-              kind,
-            },
-          ];
-        });
-        const nestedGitRoots = yield* Effect.promise(async () => {
-          const roots: Array<string> = [];
-          const segments = target.relativePath.split("/").filter(Boolean);
-          for (let index = 1; index <= segments.length; index += 1) {
-            const candidate = segments.slice(0, index).join("/");
-            const dotGit = await NodeFSP.lstat(path.join(normalizedCwd, candidate, ".git")).catch(
-              () => null,
-            );
-            if (dotGit) roots.push(candidate);
-          }
-          return roots;
         });
         let gitRoot = "";
         let gitPrefix = "";
@@ -709,12 +762,17 @@ export const make = Effect.gen(function* () {
               .filter((record) => record.startsWith(`!! ${statusPrefix}`))
               .map((record) => record.slice(3 + statusPrefix.length)),
           );
-          const ignoredFolders = [...ignoredPaths].filter((p) => p.endsWith("/"));
+          // A matching folder must be the entry itself or one of its parents.
           for (const gitPath of batch) {
-            if (
-              ignoredPaths.has(gitPath) ||
-              ignoredFolders.some((folder) => `${gitPath}/`.startsWith(folder))
+            let ignoredEntry = ignoredPaths.has(gitPath) || ignoredPaths.has(`${gitPath}/`);
+            for (
+              let slash = gitPath.indexOf("/");
+              !ignoredEntry && slash >= 0;
+              slash = gitPath.indexOf("/", slash + 1)
             ) {
+              ignoredEntry = ignoredPaths.has(gitPath.slice(0, slash + 1));
+            }
+            if (ignoredEntry) {
               ignored.add(gitPrefix + gitPath);
             }
           }

@@ -1,5 +1,3 @@
-import type { OniSplashLayer } from "@onicode/shared/oniSplashScene";
-
 // Development and production share one drawing; the two sets of files stay so each build keeps
 // reading its own paths.
 export const BRAND_ASSET_PATHS = {
@@ -28,10 +26,8 @@ export const BRAND_ASSET_PATHS = {
     "apps/mobile/modules/oni-agent-notifications/android/src/main/res/drawable/agent_activity_mark.xml",
 } as const;
 
-const NATIVE_CONTROLS = "apps/mobile/modules/oni-native-controls";
-
-/** The splash scene's layers ship inside the native module that draws them, once per platform. */
-export const MOBILE_SPLASH_LAYER_PATHS = (layer: OniSplashLayer) => [
-  `${NATIVE_CONTROLS}/ios/Resources/Splash/oni_splash_${layer}.png`,
-  `${NATIVE_CONTROLS}/android/src/main/res/drawable-nodpi/oni_splash_${layer}.png`,
-];
+/** The dev client keeps the shipped web icons; the server CLI's icon override step copies nothing. */
+export const DEVELOPMENT_ICON_OVERRIDES: ReadonlyArray<{
+  readonly sourceRelativePath: string;
+  readonly targetRelativePath: string;
+}> = [];

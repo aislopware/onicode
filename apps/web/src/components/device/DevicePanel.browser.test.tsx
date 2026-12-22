@@ -15,7 +15,7 @@ import { DevicePanel } from "./DevicePanel";
 import "~/index.css";
 
 type CommandResult =
-  | { _tag: "Success"; value: { hostId: string; deviceId: string; openedAt?: string } }
+  | { _tag: "Success"; value: { hostId: string; deviceId: string } }
   | { _tag: "Failure"; cause: unknown };
 const mocks = vi.hoisted(() => ({
   open: vi.fn<(request: unknown) => Promise<CommandResult>>(),
@@ -24,9 +24,6 @@ const mocks = vi.hoisted(() => ({
   shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
-  finishTracking: vi.fn(),
-  panelOpen: true,
-  panelListeners: new Set<(store: { byThreadKey: Record<string, unknown> }) => void>(),
   closeStoppedDevice: vi.fn(),
 }));
 const phone = {
@@ -101,22 +98,17 @@ vi.mock("~/rightPanelStore", () => ({
       closeSurface: mocks.closeSurface,
       closeStoppedDevice: mocks.closeStoppedDevice,
     }),
-    subscribe: (listener: (store: { byThreadKey: Record<string, unknown> }) => void) => {
-      mocks.panelListeners.add(listener);
-      return () => {
-        mocks.panelListeners.delete(listener);
-      };
-    },
+    subscribe: () => () => undefined,
   },
   rightPanelHostRef: (ref: unknown) => ref,
   selectThreadRightPanelState: () => ({
-    isOpen: mocks.panelOpen,
+    isOpen: true,
     activeSurfaceId: "device",
     surfaces: [picker],
   }),
 }));
 vi.mock("~/components/preview/agentOpenedPreviews", () => ({
-  trackUserDeviceOpen: () => mocks.finishTracking,
+  trackUserDeviceOpen: () => () => undefined,
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({
@@ -145,10 +137,7 @@ const switches = [
 const threadB = switches[0][1];
 const picker: Extract<RightPanelSurface, { kind: "device" }> = { id: "device", kind: "device" };
 const phoneTarget = { hostId: "local", deviceId: "phone", platform: "ios", name: "Phone" };
-const opened = {
-  _tag: "Success",
-  value: { hostId: "local", deviceId: "phone", openedAt: "2026-01-01T00:05:00.000Z" },
-} as const;
+const opened = { _tag: "Success", value: { hostId: "local", deviceId: "phone" } } as const;
 const failed = { _tag: "Failure", cause: new Error("boom") } as const;
 
 const deferred = () => {
@@ -159,12 +148,12 @@ const deferred = () => {
 
 let container: HTMLDivElement;
 // Fixed key and a changing threadRef, as RightPanelSurfaceContent mounts it.
-const devicePanel = (threadRef: ScopedThreadRef) => (
+const devicePanel = (threadRef: ScopedThreadRef, surface = picker) => (
   <DevicePanel
     key="device-panel"
     mode="embedded"
     threadRef={threadRef}
-    surface={picker}
+    surface={surface}
     visible
     onDismissSetup={() => undefined}
   />
@@ -178,7 +167,6 @@ const errors = () => container.querySelectorAll('[role="alert"]');
 
 function setup() {
   vi.resetAllMocks();
-  mocks.panelOpen = true;
   mocks.list.mockResolvedValue({ _tag: "Success", value: { hostId: "local", deviceId: "" } });
   currentState = deviceState;
   container = document.createElement("div");
@@ -222,26 +210,6 @@ describe("DevicePanel thread switches", () => {
       [threadB, phoneTarget],
       [threadA, phoneTarget],
     ]);
-  });
-
-  it("does not reopen the right panel when the panel is hidden while a device boots", async () => {
-    setup();
-    mocks.panelOpen = true;
-    const booting = deferred();
-    mocks.open.mockReturnValueOnce(booting.promise);
-    await using _screen = await render(devicePanel(threadA), { container });
-
-    await click(startButton());
-    mocks.panelOpen = false;
-    for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
-    // Even if reopened before boot settles, the dismissal stays in effect.
-    mocks.panelOpen = true;
-    for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
-
-    await act(async () => booting.settle(opened));
-
-    expect(mocks.openDevice).not.toHaveBeenCalled();
-    expect(mocks.finishTracking).toHaveBeenCalledWith(opened.value);
   });
 });
 
