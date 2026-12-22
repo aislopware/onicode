@@ -12055,3 +12055,4 @@ b2e1e550a4	take	perf(shared): scan 3+ char ASCII thread searches without folding
 fa5043560b	take	fix(server): expand tilde paths in CLAUDE_CONFIG_DIR during agent MCP discovery (#61138)
 556edda61d	take	fix(web): find shortcuts by their Always label in Keybindings (#61134)
 63a124aa14	take	fix(server): keep numbers after charset switches in notebook attachments (#61131)
+b34c65b32d	take	fix(server): retire imported and rewound provider sessions compacted past by another provider (#61133)
