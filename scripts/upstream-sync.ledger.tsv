@@ -10885,3 +10885,4 @@ ab64d5e3ec	take	perf(client-runtime): rank each project once when sorting the PR
 b4500d7460	take	fix(server): Antigravity threads moved to a worktree run in the worktree (#58438)
 668eb4a2c6	take	fix(shared): grapheme cuts no longer split CRLF or prepend clusters (#58390)
 321e09cac1	take	fix(scheduled-tasks): webhook filters and dedupe save as shown after a concurrent schedule type change (#58424) (omitted: apps/mobile-nitro/src/features/settings/ScheduledTasksScreen.tsx, apps/mobile-nitro/src/features/settings/scheduledTaskDraft.test.ts, apps/mobile-nitro/src/features/settings/scheduledTaskForm.ts)
+b872c03afd	take	perf(server): traces say why storage cleanup kept a worktree (#58471)
