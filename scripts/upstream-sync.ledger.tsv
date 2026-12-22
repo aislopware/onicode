@@ -12169,3 +12169,4 @@ c85eed6937	take	fix(desktop): dev app reopened by a onicode-dev:// link keeps it
 0ced31f58b	take	fix(client-runtime): save the finished page when a paused thread completes between updates (#61372)
 9f2280b0af	take	fix(mobile): show model switches under the message that changed models (#61227) (omitted: apps/mobile-nitro/src/features/thread/ThreadHandoffRow.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx)
 42bff390ac	take	fix(server): accept ISO BMFF size-0 moov boxes in Codex audio checks (#61391)
+d7dc1c18f8	take	perf(web,mobile-nitro): opening Subagents mounts only the agents in view (#61365) (omitted: apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx, apps/mobile-nitro/src/features/thread/ThreadWorkflowGroup.tsx, apps/mobile-nitro/src/features/thread/useSubagentStop.ts, apps/mobile-nitro/src/ui/TreeRow.tsx)
