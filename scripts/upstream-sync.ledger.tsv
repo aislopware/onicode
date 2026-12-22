@@ -12480,3 +12480,4 @@ e1d44e41b3	take	fix(terminal-ghostty): open spaced source paths in sanitizer sum
 c77e3da42f	take	test(server): rejected-stored-input story requires a fresh native thread (#62106)
 f86a4c9f4b	take	fix(web): keep ThemeJsonEditor syntax overlay aligned on trailing newlines (#62092)
 bea931f065	take	docs: Delete now is in Settings → Maintenance → Cleanup, not Worktrees (#62103)
+bda99363d2	take	fix(web): voice recordings named by another tab's saved draft are no longer pruned (#62110)
