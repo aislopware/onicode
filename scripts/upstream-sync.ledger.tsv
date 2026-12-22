@@ -11111,3 +11111,4 @@ e2b8d72fe4	take	fix(server): Word captions holding a text box no longer drop the
 f07ce912c2	take	fix(shared): Read Aloud starts after an Arabic question mark with no space (#58940)
 588073aadb	take	fix(server): ACP MCP stdio bridge sends 2026-07-28 protocol and method headers (#58956)
 05e40ecf02	take	fix(server): omit hidden equation padding from Word and PowerPoint text (#58955)
+1cca1f9136	take	fix(mobile-nitro): show unsent new threads in Chats after going back (#58639) (omitted: apps/mobile-nitro/src/App.tsx, apps/mobile-nitro/src/features/home/HomeScreen.tsx, apps/mobile-nitro/src/features/home/PendingTaskRow.tsx, apps/mobile-nitro/src/features/newChat/NewChatScreen.tsx, apps/mobile-nitro/src/features/newChat/newChatContext.ts, apps/mobile-nitro/src/features/thread/Composer.tsx and 8 more)
