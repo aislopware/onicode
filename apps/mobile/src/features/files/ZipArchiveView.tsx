@@ -15,6 +15,13 @@ import {
 } from "@onicode/client-runtime/zip/bounded-zip";
 import { isZipError } from "@onicode/client-runtime/zip/error";
 import { zipErrorText } from "@onicode/client-runtime/zip/error-messages";
+import {
+  buildZipTree,
+  flattenZipTree,
+  zipFolderLabel,
+  type ZipEntry,
+  type ZipTreeRow,
+} from "@onicode/client-runtime/zip/tree";
 import type { EnvironmentId } from "@onicode/contracts";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@onicode/shared/delimitedPreview";
 import {
@@ -66,14 +73,7 @@ import {
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
-import {
-  buildZipTree,
-  flattenZipTree,
-  zipDownloadTimeLeft,
-  zipFolderLabel,
-  type ZipEntry,
-  type ZipTreeRow,
-} from "./zipTree";
+import { zipDownloadTimeLeft } from "./zipFile";
 
 export function isZipFile(file: { readonly name: string; readonly mimeType: string }) {
   const mime = file.mimeType.split(";", 1)[0]?.trim().toLowerCase();

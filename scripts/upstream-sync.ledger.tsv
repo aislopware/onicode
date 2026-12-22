@@ -12647,3 +12647,4 @@ b77f904a64	take	fix(review): order CommonJS JSON dependencies before their impor
 3ee59b29ed	take	fix(server): remote follow-ups wait for their own reply after Send now requeues them (#62553)
 88f00ef48f	take	fix(web): SQLite file previews show blob cells in the app language (#62561)
 b2c846d040	take	fix(server): html_preview reports what a page threw (#62567)
+13b5d1472a	take	perf(mobile): cache ZIP tree builds and flatten in place (#62519) (omitted: apps/mobile-nitro/src/features/files/FileScreen.tsx, apps/mobile-nitro/src/features/files/ZipArchiveView.tsx, apps/mobile-nitro/src/features/files/attachmentViewer.ts, apps/mobile-nitro/src/features/files/zipFile.ts, apps/mobile-nitro/src/features/files/zipTree.ts)
