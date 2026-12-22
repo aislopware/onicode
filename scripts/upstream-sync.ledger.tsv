@@ -11548,3 +11548,4 @@ ed6fd4a9ac	take	fix(server): count rewound Codex chats once during import (#6007
 0093be2397	take	fix(web): seek voice messages in usable keyboard increments (#60072)
 444b40a175	take	fix(web): keep open issue and comment ages current (#60070)
 3de829169f	take	fix(opencode): free gateway models without -free suffix count as $0 in Usage (#60083)
+8a0bd0980a	take	fix(web): complete user mentions inside parentheses in PR descriptions (#60074) (omitted: apps/mobile-nitro/src/features/pull-requests/PullRequestCompletions.tsx)
