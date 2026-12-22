@@ -10930,3 +10930,4 @@ b62f467786	take	fix(server): oni_thread_list pages no longer exceed MCP clients'
 1ac7e57323	take	perf(server): named workflow signals use the waits index instead of scanning every wait (#58572)
 c4f3181dee	take	perf(web): reuse bounded scrollback text while the terminal search query changes (#58512)
 241e9e9410	take	fix(web): focus composer when clicking a suggestion hint (#58529)
+0d5bd56ebb	take	perf(server): Pi rewinds match runs to native turns in linear time (#58580)
