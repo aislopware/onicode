@@ -11413,3 +11413,4 @@ e655f25e56	take	fix(web): keep citation comments visible when Cite is clicked in
 acf4c66d58	take	fix(clips): create missing output directories before encoding (#59748)
 93479bda56	take	fix(scenarios): strip carriage returns from uploaded capture URLs (#59751)
 1a8be56ba3	take	perf(server): compress hashed build assets once instead of on every fresh page load (#59744)
+d244900df4	take	fix(server): keep spaced numbers distinct in EPUB and ODT equations (#59745)
