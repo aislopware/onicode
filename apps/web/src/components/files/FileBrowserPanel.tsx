@@ -11,6 +11,7 @@ import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@onicode/co
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@onicode/shared/composerTrigger";
+import { resolveEventKeys } from "@onicode/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
@@ -674,7 +675,7 @@ export default function FileBrowserPanel({
       onKeyDown={(event) => {
         stopFollowingReveal();
         const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-        if (!isModPressed || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f")
+        if (!isModPressed || event.altKey || event.shiftKey || !resolveEventKeys(event).has("f"))
           return;
         event.preventDefault();
         focusSearch();

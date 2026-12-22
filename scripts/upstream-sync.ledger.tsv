@@ -12344,3 +12344,4 @@ db115d6acd	take	fix(web): a panel picked while the turn's diff waits for its che
 8928ec08a0	take	perf(provider-opencode): send a streaming part's running node once per change (#61777)
 4f64af7083	take	perf(web): compare browser profiles structurally before reporting (#61775)
 eaeade25bd	take	fix(terminal-ghostty): link ChkTeX files whose path has a space (#61787)
+c731db3713	take	fix(web): Cmd/Ctrl+F focuses Files search on non-Latin keyboard layouts (#61832)
