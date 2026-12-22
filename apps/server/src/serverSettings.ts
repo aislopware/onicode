@@ -434,6 +434,14 @@ export class ServerSettingsService extends Context.Service<
       ServerSettingsError | ProviderPoolMutationRejected
     >;
 
+    /**
+     * Saves the instances and pools `plan` derives from the latest settings, in one locked write,
+     * and returns what else it derived.
+     */
+    readonly updateProviderSetup: <A>(
+      plan: (current: ServerSettings) => ProviderSetupPlan<A>,
+    ) => Effect.Effect<A, ServerSettingsError>;
+
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
     readonly updateProjectMcpServer: (
       projectId: ProjectId,
@@ -470,10 +478,41 @@ export class ProviderPoolMutationRejected extends Schema.TaggedError<ProviderPoo
   { message: Schema.String },
 ) {}
 
+export interface ProviderSetupPlan<A> {
+  readonly instances: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly instance: ProviderInstanceConfig;
+  }>;
+  readonly providerPools: ServerSettings["providerPools"];
+  readonly result: A;
+}
+
 /** Runs an update on the latest settings and saves it, holding the write lock throughout. */
 type LockedSave = <E>(
   update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
 ) => Effect.Effect<ServerSettings, ServerSettingsError | E>;
+
+const providerSetupWith =
+  (save: LockedSave, settingsPath: string) =>
+  <A>(
+    plan: (current: ServerSettings) => ProviderSetupPlan<A>,
+  ): Effect.Effect<A, ServerSettingsError> =>
+    Effect.suspend(() => {
+      let result: A;
+      return save((current) =>
+        Effect.gen(function* () {
+          const planned = plan(current);
+          let next = current;
+          for (const { instanceId, instance } of planned.instances) {
+            const mutation = { operation: "upsert", instanceId, instance } as const;
+            yield* ensureProviderInstanceMutationAllowed(next, mutation, settingsPath);
+            next = applyProviderInstanceMutation(next, mutation);
+          }
+          result = planned.result;
+          return { ...next, providerPools: planned.providerPools };
+        }),
+      ).pipe(Effect.map(() => result));
+    }).pipe(Effect.withSpan("ServerSettingsService.updateProviderSetup"));
 
 const poolMutationWith =
   (save: LockedSave) =>
@@ -564,6 +603,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         }),
       ),
     mutateProviderPool: poolMutationWith(updateTestSettings),
+    updateProviderSetup: providerSetupWith(updateTestSettings, "test settings"),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
@@ -1915,6 +1955,10 @@ const make = Effect.gen(function* () {
         }),
       ),
     mutateProviderPool: poolMutationWith((update) => updateAndPersistSettings({}, update)),
+    updateProviderSetup: providerSetupWith(
+      (update) => updateAndPersistSettings({}, update),
+      settingsPath,
+    ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

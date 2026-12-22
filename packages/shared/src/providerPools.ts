@@ -160,7 +160,7 @@ export function stableTieBreakHash(seed: string): number {
   return hash >>> 0;
 }
 
-export function legacyRoleForTier(tier: ProviderPoolMemberTier): ProviderPoolMemberRole {
+function legacyRoleForTier(tier: ProviderPoolMemberTier): ProviderPoolMemberRole {
   switch (tier) {
     case "burn_first":
     case "balanced":

@@ -34,7 +34,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 
-import { ServerSettingsService, applyProviderInstanceMutation } from "../serverSettings.ts";
+import {
+  type ProviderSetupPlan,
+  ServerSettingsService,
+  applyProviderInstanceMutation,
+} from "../serverSettings.ts";
 import * as PoolHealthTrackerModule from "./PoolHealthTracker.ts";
 import * as ProviderPoolRouter from "./ProviderPoolRouter.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
@@ -137,6 +141,20 @@ function makeTestLayer(input: {
           Ref.updateAndGet(settingsRef, (current) =>
             applyProviderInstanceMutation(current, mutation),
           ),
+        updateProviderSetup: <A>(plan: (current: ServerSettings) => ProviderSetupPlan<A>) =>
+          Ref.modify(settingsRef, (current) => {
+            const { instances, providerPools, result } = plan(current);
+            const next = instances.reduce(
+              (settings, { instanceId, instance }) =>
+                applyProviderInstanceMutation(settings, {
+                  operation: "upsert",
+                  instanceId,
+                  instance,
+                }),
+              current,
+            );
+            return [result, { ...next, providerPools }];
+          }),
         mutateProviderPool: (
           mutation: ProviderPoolMutationInput,
           providers?: ReadonlyArray<ServerProvider>,
