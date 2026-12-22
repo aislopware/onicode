@@ -11012,3 +11012,4 @@ cde9d54ffd	take	fix(server): reinstall works after uninstalling during a pending
 e69b4cb9d1	take	fix(web): encode a single non-BMP terminal key as UTF-8 (#58733)
 74a14be5c0	take	fix(server): keep matrix entries separate in Word and PowerPoint attachments (#58752)
 18468af444	take	fix(client-runtime): hide PR media in a comment that opens after prose (#58755)
+51c0606f6a	take	fix(mobile-nitro): clear stale viewed marks when PR files change (#58729) (omitted: apps/mobile-nitro/src/features/pull-requests/PullRequestDiffScreen.tsx, apps/mobile-nitro/src/features/pull-requests/pullRequestDiff.ts, apps/mobile-nitro/src/state/forge.ts)
