@@ -12336,3 +12336,4 @@ ee860a633c	take	fix(provider-muse): Muse on Windows waits longer for its version
 4e6b40db42	take	perf(web): Files panel lists the root once when it opens (#61789)
 5d15666cfe	take	fix(shared): recognize non-ASCII and combining-mark dotfiles in Markdown links (#61766)
 1e9499f3fa	take	fix(web): omit empty icon wrapper in picker rows when icon is null (#61771)
+76143fe695	take	fix(client-runtime): rank exact model IDs ahead of partial favorites (#61763)
