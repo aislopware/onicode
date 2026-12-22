@@ -11969,3 +11969,4 @@ beb79fddbf	take	perf(desktop): scan Niri KDL tokens by offset without per-token 
 2719012a22	take	fix(terminal-ghostty): link spaced file of pydocstyle messages (#60902)
 c5be61f0bb	take	fix(web): open favorite editor shortcut works in thread pop-outs (#60890)
 1207078db5	take	perf(server): short accented search words skip the accent pattern on ASCII messages (544 → 194 ms) (#60916)
+62d7b8c390	take	perf(web): index remote refs once in buildBaseRefChoices (#60919)
