@@ -10961,3 +10961,4 @@ a80ad0b2e3	take	fix(web): let keyboard users follow links in XLSX previews (#586
 b6c01d4ad7	take	perf(provider-acp): skip re-encoding unchanged tool output on input-only updates (#58634)
 f1e22739aa	take	perf(server): applying a prepared Claude compaction parses each transcript once (#58636)
 5d530b3106	take	fix(server): a bare /compact no longer displaces the latest instruction in a provider handoff (#58638)
+bf9fc43ee1	take	fix(web): go to the previous matching PDF page with Shift+Enter (#58596)
