@@ -11784,3 +11784,4 @@ e1effd7cea	take	fix(server): stop orphaned branch rename fiber when thread prepa
 68fa6fba6f	take	fix(server): hold workspace lease in TaskFolders.removeWorktree and recheck thread in addRepository (#59586)
 3108bc7bf1	take	fix(server): wait for repository additions when cancelling worktree setup (#60658)
 7ada8de34e	take	fix(client-runtime): refresh diff previews when HEAD moves with unchanged totals (#60665) (omitted: apps/mobile-nitro/src/features/review/ThreadReviewScreen.tsx)
+dea1b23f12	take	fix(server): preserve existing branches when retrying a failed worktree layout (#60663)
