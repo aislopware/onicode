@@ -52,6 +52,19 @@ export type PoolContinuationPlan =
     }
   | { readonly type: "stop"; readonly reason: string };
 
+/** Whether a waiting run starts soon enough that its failure is not worth reporting. */
+export function continuationIsClose(
+  plan: Exclude<PoolContinuationPlan, { readonly type: "start" }>,
+  nowMs: number,
+): boolean {
+  return (
+    plan.type === "wait" &&
+    (plan.reason === "background-work" ||
+      plan.reason === "restart-continuation" ||
+      (plan.untilMs !== null && plan.untilMs - nowMs <= CONTINUE_WITHIN_MS))
+  );
+}
+
 /** Runs at the end of the chain that continued the request without getting anything done. */
 function fruitlessContinuations(chain: ProjectionFailoverCandidate["chain"]): number {
   let count = 0;

@@ -1061,8 +1061,6 @@ export function rankPoolMembers(input: {
       Math.min(minCostByTier.get(candidate.tierClass) ?? Infinity, cost),
     );
   }
-  const keepsMemberOrder =
-    pool.mode === "priority_drain" && !pool.members.some((m) => m.tier === "burn_first");
   const prefersZoneInBalanced =
     purpose === "failover" || purpose === "recovery" || purpose === "next_turn";
 
@@ -1078,11 +1076,6 @@ export function rankPoolMembers(input: {
       return a.sameZone ? -1 : 1;
     }
     if (reserve) return left.order - right.order;
-    if (keepsMemberOrder) {
-      return purpose === "delegate" && a.activeRuns !== b.activeRuns
-        ? a.activeRuns - b.activeRuns
-        : left.order - right.order;
-    }
 
     // Weekly quota that is about to be lost goes first.
     if (left.expiringWeeklyMs !== right.expiringWeeklyMs) {
@@ -1143,6 +1136,8 @@ export function decideThreadAccount(input: {
   readonly continuesNatively: (instanceId: ProviderInstanceId) => boolean;
   /** Whether a handoff to a new session carries the whole conversation. */
   readonly handoffKeepsContext: boolean;
+  /** The current session still runs agents or commands that a move would end. */
+  readonly mustKeepSession?: boolean | undefined;
 }): ThreadAccountDecision {
   const { pool, currentInstanceId, nowMs } = input;
   const stay = (
@@ -1165,6 +1160,8 @@ export function decideThreadAccount(input: {
       input.promptCacheWarm ? "warm_cache_kept" : (current?.reasonCode ?? "warm_cache_kept"),
     );
   }
+
+  if (input.mustKeepSession === true) return stay("warm_cache_kept");
 
   const tierGap = TIER_RANK[best.member.tier] - TIER_RANK[current.member.tier];
   const betterTier = tierGap < 0 || (best.tierClass === 0 && current.tierClass === 0);

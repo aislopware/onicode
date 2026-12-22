@@ -16,7 +16,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@onicode/shared/observability";
 import {
-  CONTINUE_WITHIN_MS,
+  continuationIsClose,
   planPoolContinuation,
   poolContinuationCommand,
 } from "./poolContinuation.ts";
@@ -156,11 +156,8 @@ const makeSweep = Effect.gen(function* () {
       if (
         candidate.isSubagent &&
         !settledChildRuns.has(runId) &&
-        (plan.type === "stop" ||
-          (plan.type === "wait" &&
-            plan.reason !== "background-work" &&
-            plan.reason !== "restart-continuation" &&
-            (plan.untilMs === null || plan.untilMs - nowMs > CONTINUE_WITHIN_MS)))
+        plan.type !== "start" &&
+        !continuationIsClose(plan, nowMs)
       ) {
         if (settledChildRuns.size > 1_000) settledChildRuns.clear();
         settledChildRuns.add(runId);

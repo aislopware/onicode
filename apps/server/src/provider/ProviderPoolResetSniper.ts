@@ -6,8 +6,6 @@ import {
 import {
   IMPLICIT_ANTIGRAVITY_POOL_ID,
   IMPLICIT_CLAUDE_PERSONAL_POOL_ID,
-  computeProviderIdentityHash,
-  hasResolvedAccountIdentity,
   isProviderEligibleForAutoPool,
   providerAccountIdentityKey,
   resolveEffectiveProviderPools,
@@ -115,8 +113,11 @@ export const layer = Layer.effectDiscard(
         const pool = explicitPools[spec.poolId];
         if (pool === undefined) continue;
         const existingIds = new Set(pool.members.map((m) => m.instanceId));
-        const existingHashes = new Set(
-          pool.members.map((m) => m.identityHash).filter((h): h is string => Boolean(h)),
+        // Two instances signed in to one account share its quota, so the second adds nothing.
+        const existingAccounts = new Set(
+          providers
+            .filter((provider) => existingIds.has(provider.instanceId))
+            .map(providerAccountIdentityKey),
         );
         for (const provider of providers) {
           if (!newlyAuthenticatedIds.has(provider.instanceId)) continue;
@@ -125,8 +126,7 @@ export const layer = Layer.effectDiscard(
           if (!isProviderEligibleForAutoPool(provider)) continue;
           if (existingIds.has(provider.instanceId)) continue;
           const identityKey = providerAccountIdentityKey(provider);
-          const identityHash = computeProviderIdentityHash(identityKey);
-          if (hasResolvedAccountIdentity(provider) && existingHashes.has(identityHash)) continue;
+          if (existingAccounts.has(identityKey)) continue;
           yield* poolRouter
             .mutatePool({
               op: "enrollMember",
@@ -136,7 +136,7 @@ export const layer = Layer.effectDiscard(
             })
             .pipe(Effect.ignore);
           existingIds.add(provider.instanceId);
-          existingHashes.add(identityHash);
+          existingAccounts.add(identityKey);
         }
       }
     });

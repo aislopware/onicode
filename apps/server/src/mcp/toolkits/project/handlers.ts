@@ -672,11 +672,7 @@ const launchesThread = McpToolAccess.startsThreads(
         );
         const scope = poolMeterScopeForModel(pool.driver, pool.members[0]?.provider, model);
         const healthByIdentity = Option.isSome(poolHealthOption)
-          ? yield* poolHealthOption.value.getHealthViewForScope({
-              scope,
-              driver: pool.driver,
-              nowMs,
-            })
+          ? yield* poolHealthOption.value.getHealthView({ scope, nowMs })
           : undefined;
         const activeRunsByInstance = Option.isSome(projectionStoreOption)
           ? yield* projectionStoreOption.value

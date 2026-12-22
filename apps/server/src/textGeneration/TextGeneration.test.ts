@@ -417,13 +417,13 @@ it.effect.each([
       for (const provider of outOfQuota ?? []) {
         yield* health.recordFailure({
           identityKey: providerAccountIdentityKey(provider),
-          driver: provider.driver,
           scope: poolMeterScopeForModel(
             provider.driver,
             provider,
             provider.driver === "antigravity" ? chosen.model : haiku,
           ),
-          kind: "quota_hard",
+          kind: "quota",
+          failedAtMs: 0,
           resetAtMs: 60 * 60_000,
         });
       }

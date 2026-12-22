@@ -2231,7 +2231,7 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** The pool account a new child starts on; its reservation is freed unless a run takes it. */
+  /** The pool account a new child starts on; its slot is held until the scope ends. */
   const acquirePoolAccount = Effect.fn("OrchestratorMcpService.acquirePoolAccount")(
     function* (input: {
       readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
@@ -2248,7 +2248,6 @@ const make = Effect.gen(function* () {
         inheritsFromParentPool: false,
         /** The routing to store, given the account the target resolved to. */
         routingFor: (_instanceId: ProviderInstanceId): ThreadAccountRouting | null => null,
-        bindToRun: (_runId: RunId) => Effect.void,
       };
       if (input.replays) return unrouted;
       const pools = yield* loadPools({ providers, projectId: thread.projectId });
@@ -2342,7 +2341,7 @@ const make = Effect.gen(function* () {
           ),
           activeRunsByInstance,
         }),
-        // A no-op once a run took the reservation.
+        // By then the child's run is stored and counts as active by itself.
         (selected) =>
           selected === null
             ? Effect.void
@@ -2360,8 +2359,6 @@ const make = Effect.gen(function* () {
         target: { ...target, providerInstanceId: selection.instanceId },
         inheritsFromParentPool: inheritsParent,
         routingFor: () => selection.accountRouting,
-        bindToRun: (runId: RunId) =>
-          poolRouter.bindReservationToRun(selection.reservationId, runId).pipe(Effect.ignore),
       };
     },
   );
@@ -3618,9 +3615,7 @@ const make = Effect.gen(function* () {
                       "open",
                   );
                   const healthState =
-                    states.find((state) => state === "open") ??
-                    states.find((state) => state === "unproven") ??
-                    ("closed" as const);
+                    states.find((state) => state === "open") ?? ("closed" as const);
                   const closedScopes =
                     healthState === "closed"
                       ? []
@@ -3896,9 +3891,6 @@ const make = Effect.gen(function* () {
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
           );
-          if (childRunEvent?.event.type === "run.created") {
-            yield* account.bindToRun(childRunEvent.event.payload.id);
-          }
           if (
             childThreadId !== null &&
             childRunEvent?.event.type === "run.created" &&
@@ -4322,7 +4314,6 @@ const make = Effect.gen(function* () {
               }
               const projection = yield* loadThreadRecords(threadId, ["runs"]);
               const run = projection.runs.at(-1);
-              if (run !== undefined) yield* account.bindToRun(run.id);
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",

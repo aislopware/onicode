@@ -176,9 +176,9 @@ const cases: ReadonlyArray<Case> = [
     routing: pinned,
   },
   {
-    name: "a bare target of an unrouted parent stays on its account",
-    on: ["claudeTeam"],
-    routing: pinned,
+    name: "a bare target of an unrouted parent is routed by the pool",
+    on: claude,
+    routing: auto,
   },
   {
     name: "a bare target never follows a stale pool id to another driver",

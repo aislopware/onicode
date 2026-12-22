@@ -83,6 +83,8 @@ export interface NewThreadPoolSelection {
 
 export interface NextTurnPoolSelection extends NewThreadPoolSelection {
   readonly suggestSnapBackBanner: boolean;
+  /** The thread's account can no longer run, so staying was not an option. */
+  readonly forced: boolean;
 }
 
 export interface DelegationPoolSelection {
@@ -167,6 +169,8 @@ export interface ProviderPoolRouterShape {
     readonly nativeThreadInstanceIds?: ReadonlySet<ProviderInstanceId> | undefined;
     /** Whether a handoff to a new session would carry the whole conversation. */
     readonly handoffKeepsContext?: boolean | undefined;
+    /** Its session still runs agents or commands, which only a forced move may end. */
+    readonly mustKeepSession?: boolean | undefined;
   }) => Effect.Effect<NextTurnPoolSelection>;
 
   readonly selectForDelegation: (input: {
@@ -633,6 +637,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       switched: false,
       reasonCode,
       suggestSnapBackBanner,
+      forced: false,
     });
     if (accountRouting?.mode === "pinned") return stay("pinned", accountRouting);
     const nowMs = yield* Clock.currentTimeMillis;
@@ -700,6 +705,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
           promptCacheWarm,
           continuesNatively,
           handoffKeepsContext: input.handoffKeepsContext ?? true,
+          mustKeepSession: input.mustKeepSession ?? false,
         });
         return {
           instanceId: decision.move ? decision.candidate.member.instanceId : null,
@@ -729,6 +735,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       switched: true,
       reasonCode: decision.reasonCode,
       suggestSnapBackBanner: false,
+      forced: decision.forced,
       reservationId: settled.reservationId,
     };
   });
@@ -738,9 +745,10 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   )(function* (input) {
     if (input.accountRouting?.mode === "pinned") return null;
     const { pools, providers } = yield* loadPools(input.projectId);
-    const candidates = pools.filter(
-      (entry) => input.driver === undefined || entry.driver === input.driver,
-    );
+    const driver =
+      input.driver ??
+      providers.find((provider) => provider.instanceId === input.preferredInstanceId)?.driver;
+    const candidates = pools.filter((entry) => driver === undefined || entry.driver === driver);
     const pool =
       input.poolId !== undefined
         ? candidates.find((entry) => entry.poolId === input.poolId)
@@ -748,7 +756,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
             ? undefined
             : findPoolForInstance(candidates, input.preferredInstanceId)) ??
           candidates.find((entry) => entry.poolId === input.accountRouting?.poolId) ??
-          (input.driver === undefined ? undefined : candidates[0]));
+          (driver === undefined ? undefined : candidates[0]));
     if (
       pool === undefined ||
       pool.members.length === 0 ||

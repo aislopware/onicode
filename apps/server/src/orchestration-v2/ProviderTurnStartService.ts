@@ -3707,12 +3707,20 @@ export const layer: Layer.Layer<
                     instanceId === run.providerInstanceId &&
                     (model === null || model === run.modelSelection.model),
                 ) &&
-                (yield* poolRouterOption.value.hasEligibleFailoverTarget({
-                  threadId: thread.id,
-                  currentSelection: run.modelSelection,
-                  accountRouting: thread.accountRouting,
-                  projectId: thread.projectId,
-                }));
+                (yield* poolRouterOption.value
+                  .selectFailoverTarget({
+                    currentSelection: run.modelSelection,
+                    accountRouting: thread.accountRouting,
+                    projectId: thread.projectId,
+                    excludeCurrent: true,
+                  })
+                  .pipe(
+                    Effect.tap((target) =>
+                      target === null
+                        ? Effect.void
+                        : poolRouterOption.value.releaseReservation(target.reservationId),
+                    ),
+                  )) !== null;
               if (!canFailOver)
                 admission = yield* launches.acquire(
                   run.providerInstanceId,

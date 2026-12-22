@@ -981,6 +981,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The failed run this one continues, on the same account or on another one of its pool. */
   failoverContinuationOfRunId: Schema.optionalKey(RunId),
   automaticContinuation: Schema.optionalKey(AutomaticContinuation),
+  /** The routing sent with a queued message, applied to its thread when the run starts. */
+  accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),

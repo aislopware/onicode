@@ -162,7 +162,7 @@ export const make = Effect.gen(function* () {
       ((selected.status === "ready" && !isProviderTextGenerationCapable(selected)) ||
         selected.models.find((model) => model.slug === selection.model)?.supportsTextGeneration ===
           false);
-    // Out of quota or signed out. A crash or a lone throttle says nothing about the account.
+    // Out of quota, signed out or without this model.
     const blocked = (provider: ServerProvider, model: string) => {
       const health = derivePoolHealthViewFromProvider(
         provider,
@@ -170,8 +170,8 @@ export const make = Effect.gen(function* () {
         now,
       );
       return (
-        health?.quotaClosed === true ||
-        health?.authBroken === true ||
+        health?.state === "closed" ||
+        health?.unavailableModels?.has(model) === true ||
         exhaustedUsageWindow(provider, now, model) !== undefined
       );
     };
@@ -213,7 +213,6 @@ export const make = Effect.gen(function* () {
                 .selectForUtility({
                   modelSelection,
                   projectId: projectId ?? null,
-                  allowCanary: false,
                 })
                 .pipe(Effect.orElseSucceed(() => null));
         return pick !== null &&

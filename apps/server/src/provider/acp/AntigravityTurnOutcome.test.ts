@@ -299,7 +299,7 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "Resource has been exhausted (e.g. check quota).",
           code: "RESOURCE_EXHAUSTED",
           retryable: true,
-          limitKind: "quota",
+          limitKind: "throttle",
           resetAt: "1970-01-01T00:00:42.000Z",
         }),
       );

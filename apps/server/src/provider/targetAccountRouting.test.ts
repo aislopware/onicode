@@ -48,10 +48,10 @@ describe("target account routing", () => {
     }
   });
 
-  it("keeps the child of a parent without routing on its account", () => {
+  it("lets the pool route the child of a parent without routing", () => {
     for (const accountRouting of [null, undefined])
       expect(inheritedAccountRouting(pools, { ...parent, accountRouting })).toEqual({
-        mode: "pinned",
+        mode: "auto",
         poolId: claudePoolId,
       });
   });
