@@ -10883,3 +10883,4 @@ acfb2c167f	take	perf(client-runtime): cut Past 24h manual refresh RPCs by 46% on
 ab64d5e3ec	take	perf(client-runtime): rank each project once when sorting the PR filter menu (#58441)
 8fd627e328	take	fix(web): keep paths with spaces intact in tsc terminal links (#58435)
 b4500d7460	take	fix(server): Antigravity threads moved to a worktree run in the worktree (#58438)
+668eb4a2c6	take	fix(shared): grapheme cuts no longer split CRLF or prepend clusters (#58390)
