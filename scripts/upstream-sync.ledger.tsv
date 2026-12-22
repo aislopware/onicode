@@ -11781,3 +11781,4 @@ b0907995a1	take	fix(server): keep late viewer lookups from restoring a previous 
 21a0147ce4	take	fix(server): Windows service repair restarts a service whose task was deleted (#60423)
 6f0b47e219	take	fix(server): do not release committed attachments after post-commit thread launch errors (#59541)
 e1effd7cea	take	fix(server): stop orphaned branch rename fiber when thread preparation fails (#59556)
+68fa6fba6f	take	fix(server): hold workspace lease in TaskFolders.removeWorktree and recheck thread in addRepository (#59586)
