@@ -11647,3 +11647,4 @@ c6260c3c4d	take	fix(client-runtime): collapse selection after replacing text wit
 36ec019733	take	fix(web): right-to-left folded agent and automation messages keep their opening words (#60290)
 b5466a74df	take	fix(web): right-to-left titles keep their opening words in the recent threads switcher (#60351)
 34ae391cbe	take	fix(web): right-to-left device tab names read in order (#60314)
+1a86569a21	take	perf(shared): compare checkpoint file summaries directly instead of Schema.toEquivalence (#60131)
