@@ -12660,3 +12660,4 @@ d542563275	take	fix(shared): read aloud highlights the right word after table ce
 2623dbd0db	take	fix(web): dictation reports a mic that is already muted when recording starts (#62609)
 03dad8e8c2	take	fix(shared): keep a details summary in the rich text copy (#62349)
 ad93931a6e	take	fix(server): find fork PRs when the remote name starts with refs/remotes/ (#62549)
+0e6d4946ef	take	fix(server): HTML renders keep image tags as text in a self-closed textarea inside SVG (#62624)
