@@ -11920,3 +11920,4 @@ b082c8812c	take	fix(server): keep confirming thread handoff fenced on link or au
 0f556663a1	take	perf(forgejo): fetch comments and linked pull requests concurrently in getIssue (#60827)
 98bac8e1ae	take	fix(server): keep PowerPoint superscripts raised when the run ends in a space (#60828)
 9ed7a43470	take	fix(server): keep position tabs in RTF attachment text (#60825)
+a299781874	take	fix(shared): a repeated /btw no longer stops the side chat before it answers (#60839)
