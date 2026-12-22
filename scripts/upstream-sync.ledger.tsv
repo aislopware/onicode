@@ -12159,3 +12159,4 @@ ba721d1d6e	take	perf(client-runtime): reuse server config on unchanged usage-lim
 1be6f98433	take	fix(web): allow clearing cache rates on shared rows with mapped environments (#61376)
 b7b59ded6a	take	perf(server): speed up resource telemetry merging and history aggregation (#61357)
 a18bb574b5	take	feat(mobile): add the MCP gateway switch to Labs on mobile (#61213) (omitted: apps/mobile-nitro/src/features/settings/LabsScreen.tsx)
+202d1247e8	take	feat(mobile): add the Suggest next prompt switch to Settings > Threads (#61215) (omitted: apps/mobile-nitro/src/features/settings/ServerSettingsScreen.tsx, apps/mobile-nitro/src/features/settings/SettingsScreen.tsx)
