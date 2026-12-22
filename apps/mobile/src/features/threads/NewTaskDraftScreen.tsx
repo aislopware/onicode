@@ -72,9 +72,9 @@ import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
+import { isSendModelUnavailable } from "../../lib/accountRoute";
 import {
   describeUnavailableModelSelection,
-  isModelSelectionUnavailable,
   resolveSelectableModelSelection,
 } from "../../lib/modelOptions";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
@@ -653,10 +653,11 @@ export function NewTaskDraftScreen(props: {
     }
     if (
       environmentConnected &&
-      isModelSelectionUnavailable(
+      isSendModelUnavailable(
         selectedEnvironmentServerConfig,
         modelSelection,
         selectedProject.id,
+        flow.accountRouting,
       )
     ) {
       const { title, detail } = describeUnavailableModelSelection(

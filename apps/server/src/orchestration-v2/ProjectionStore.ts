@@ -10,10 +10,7 @@ import {
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
-import {
-  classifyPoolFailureSignal,
-  TOOL_PERMISSION_DENIED_CODE,
-} from "../provider/poolFailureClassifier.ts";
+import { classifyPoolFailureSignal } from "../provider/poolFailureClassifier.ts";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
@@ -37,6 +34,8 @@ import {
   usageLimitRunPresentedAsLatest,
 } from "@onicode/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { CONTINUE_WITHIN_MS, shellRunRecovery } from "./runRecovery.ts";
 import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
@@ -77,7 +76,9 @@ import type {
   ThreadAccountRouting,
   ModelSelection,
   OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ProviderLimitKind,
+  OrchestrationV2ProviderFailure,
+  RunRecovery,
+  SettledRunRecovery,
 } from "@onicode/contracts";
 import {
   IDLE_COMPACTION_TEXT,
@@ -125,6 +126,7 @@ import {
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -278,25 +280,45 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly refusedContinuationOfRunId?: RunId;
 };
 
+/** One run of an automatic continuation chain. */
+export interface ProjectionContinuationLink {
+  readonly runId: RunId;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly completedAtMs: number | null;
+  /** The agent finished some work: a retry after it starts counting again. */
+  readonly progressed: boolean;
+}
+
+/** A thread whose latest run failed, with what decides whether the server continues it. */
 export interface ProjectionFailoverCandidate {
   readonly id: ThreadId;
   readonly projectId: ProjectId;
+  readonly isSubagent: boolean;
+  readonly providerInstanceId: ProviderInstanceId;
   readonly modelSelection: ModelSelection;
-  readonly accountRouting: ThreadAccountRouting;
-  readonly latestRunId: RunId;
-  readonly latestRunCompletedAt: DateTime.Utc | null;
-  readonly updatedAt: DateTime.Utc;
-  readonly usageLimitResetAt: string | null;
-  readonly limitKind: OrchestrationV2ProviderLimitKind;
-  readonly failureClass?: OrchestrationV2ProviderFailureClass | undefined;
-  readonly failureCode?: string | null | undefined;
-  readonly failureMessage?: string | undefined;
-  readonly failureVerificationUrl?: string | undefined;
-  readonly visitedInstanceIds?: ReadonlyArray<ProviderInstanceId> | undefined;
-  readonly hopsSoFar?: number | undefined;
-  readonly hasPendingBackgroundTasks: boolean;
+  readonly accountRouting: ThreadAccountRouting | null;
+  readonly worktreePath: string | null;
   readonly limitRecovery: OrchestrationV2ThreadShell["limitRecovery"];
+  /** What a sweep last settled on for this thread's failed run. */
+  readonly runRecovery: SettledRunRecovery | null;
+  /** Why the server leaves this run alone whatever its failure says. */
+  readonly blockedBy: string | null;
   readonly snoozedUntil: DateTime.Utc | null;
+  readonly failedRun: OrchestrationV2Run;
+  readonly failedAtMs: number;
+  readonly failure: OrchestrationV2ProviderFailure;
+  /** Oldest first; the last one is the failed run. */
+  readonly chain: ReadonlyArray<ProjectionContinuationLink>;
+  /** The provider returned something for this run, so its prompt arrived. */
+  readonly promptAnswered: boolean;
+  /** The failed run's own message. */
+  readonly message: OrchestrationV2ConversationMessage | null;
+  /** The message that started the chain, which the later ones only continue. */
+  readonly requestMessage: OrchestrationV2ConversationMessage | null;
+  readonly stopRequested: boolean;
+  /** A server restart already continues this run. */
+  readonly continuationPending: boolean;
+  readonly hasPendingBackgroundTasks: boolean;
 }
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -866,6 +888,10 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** When the thread's session last changed to the account it is on, if it ever ran on another. */
+  readonly getLastAccountSwitchAt: (
+    thread: Pick<OrchestrationV2AppThread, "id" | "providerInstanceId">,
+  ) => Effect.Effect<DateTime.Utc | null, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -1019,9 +1045,14 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
-  /** Threads in Auto pool routing whose latest executed run failed on confirmed quota exhaustion. */
-  readonly getFailoverCandidates: (options?: {
-    readonly now?: DateTime.Utc;
+  /**
+   * Threads whose latest executed run failed recently on something the server may continue by
+   * itself. A quota failure stays listed until a day after its reset, and one that is
+   * `blockedBy` something only while clients may still show it as recovering.
+   */
+  readonly getFailoverCandidates: (options: {
+    readonly now: DateTime.Utc;
+    readonly threadId?: ThreadId;
   }) => Effect.Effect<ReadonlyArray<ProjectionFailoverCandidate>, ProjectionStoreV2Error>;
   /** Live active run counts grouped by provider instance ID, used by pool concurrency routing. */
   readonly countActiveRunsByProviderInstance: () => Effect.Effect<
@@ -1766,7 +1797,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "latestRunId"
     | "hasActionableProposedPlan"
     | "accountRouting"
-    | "limitRecovery"
+    | "runRecovery"
   > & {
     readonly lastErrorClass?: OrchestrationV2ProviderFailureClass | null | undefined;
     readonly lastErrorCode?: string | null | undefined;
@@ -2804,6 +2835,7 @@ type ShellThreadState = {
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
+  readonly runRecovery: RunRecovery | null;
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
@@ -2939,6 +2971,7 @@ function shellFromState(input: {
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     lastTitleRegeneration: input.state.thread.lastTitleRegeneration ?? null,
     limitRecovery: input.state.thread.limitRecovery ?? null,
+    ...(input.state.runRecovery === null ? {} : { runRecovery: input.state.runRecovery }),
     deletedAt: input.state.thread.deletedAt,
   };
 }
@@ -7324,22 +7357,120 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    const MAX_FAILOVER_AGE_MS = 24 * 60 * 60 * 1000;
+    const FAILOVER_LISTED_MS = 24 * 60 * 60 * 1000;
+    /** Past the longest quota window, so a thread that waits for its reset stays listed. */
+    const FAILOVER_WAIT_MAX_MS = 35 * FAILOVER_LISTED_MS;
 
-    const getFailoverCandidates = Effect.fn("ProjectionStore.getFailoverCandidates")(
-      function* (options?: { readonly now?: DateTime.Utc }) {
-        const now = options?.now ?? (yield* DateTime.now);
+    // Agents print the error that ended a turn as a reply (see `isProviderErrorReply`).
+    const isErrorReply = sql`(
+      item.type = 'assistant_message' AND EXISTS (
+        SELECT 1 FROM (
+          SELECT ltrim(CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.text') END, char(10, 13, 32)) AS text
+        ) reply
+        WHERE reply.text GLOB '⚠ *' OR reply.text GLOB 'API Error:*'
+          OR reply.text GLOB 'Failed to authenticate. *' OR reply.text GLOB 'You''ve hit your *limit*'
+      )
+    )`;
+
+    const readContinuationChain = Effect.fnUntraced(function* (failedRunId: RunId) {
+      const rows = yield* sql<{
+        readonly depth: number;
+        readonly run_id: string;
+        readonly user_message_id: string | null;
+        readonly provider_instance_id: string | null;
+        readonly completed_at: string | null;
+        readonly answered: number;
+        readonly progressed: number;
+      }>`
+        WITH RECURSIVE chain(depth, run_id) AS (
+          SELECT 0, ${failedRunId}
+          UNION ALL
+          SELECT chain.depth + 1, json_extract(run.payload_json, '$.failoverContinuationOfRunId')
+          FROM chain
+          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = chain.run_id
+          WHERE chain.depth < 50
+            AND json_extract(run.payload_json, '$.failoverContinuationOfRunId') IS NOT NULL
+        )
+        SELECT chain.depth, run.run_id, run.provider_instance_id, run.completed_at,
+          json_extract(run.payload_json, '$.userMessageId') AS user_message_id,
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items item
+            WHERE item.thread_id = run.thread_id AND item.run_id = run.run_id
+              AND item.type NOT IN ('user_message', 'notification', 'error', 'run_interrupt_request', 'checkpoint', 'handoff')
+              AND NOT ${isErrorReply}
+          ) AS answered,
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items item
+            WHERE item.thread_id = run.thread_id AND item.run_id = run.run_id
+              AND item.status = 'completed'
+              AND item.type IN ('assistant_message', 'command_execution', 'file_change', 'dynamic_tool', 'subagent', 'web_search', 'file_search', 'proposed_plan')
+              AND NOT ${isErrorReply}
+          ) AS progressed
+        FROM chain
+        INNER JOIN orchestration_v2_projection_runs run ON run.run_id = chain.run_id
+        ORDER BY chain.depth DESC
+      `;
+      return rows;
+    });
+
+    const getFailoverCandidates: ProjectionStoreV2Shape["getFailoverCandidates"] = Effect.fn(
+      "ProjectionStore.getFailoverCandidates",
+    )(
+      function* ({ now, threadId }) {
         const nowMs = DateTime.toEpochMillis(now);
+        const listedSince = DateTime.formatIso(DateTime.makeUnsafe(nowMs - FAILOVER_LISTED_MS));
+        const failedSince = DateTime.formatIso(DateTime.makeUnsafe(nowMs - FAILOVER_WAIT_MAX_MS));
         const rows = yield* sql<{
           readonly thread_id: string;
           readonly payload_json: string;
-          readonly updated_at: string;
-          readonly run_id: string;
-          readonly completed_at: string | null;
+          readonly run_payload_json: string;
           readonly failure_payload_json: string;
+          readonly stop_requested: number;
+          readonly continuation_pending: number;
+          readonly blocked_by: string | null;
         }>`
-          SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at,
-            item.payload_json AS failure_payload_json
+          SELECT t.thread_id, t.payload_json, r.payload_json AS run_payload_json,
+            item.payload_json AS failure_payload_json,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items stop
+              WHERE stop.thread_id = t.thread_id AND stop.run_id = r.run_id
+                AND stop.type = 'run_interrupt_request' AND stop.status <> 'cancelled'
+            ) AS stop_requested,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox effect
+              WHERE effect.effect_id = 'effect:restart-continuation:' || r.run_id
+                AND effect.status IN ('pending', 'running')
+            ) AS continuation_pending,
+            CASE
+              WHEN t.archived_at IS NOT NULL THEN 'archived'
+              WHEN CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END IS 'settled' THEN 'settled'
+              WHEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+              ) THEN 'pending-request'
+              WHEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads parent
+                WHERE CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END = 'subagent'
+                  AND parent.thread_id = CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END
+                  AND (
+                    CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.settledOverride') END = 'settled'
+                    OR CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.archivedAt') END IS NOT NULL
+                    OR parent.deleted_at IS NOT NULL
+                  )
+              ) THEN 'parent-ended'
+              -- A parent that already heard how this run's task ended must not see it start again.
+              WHEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents task
+                WHERE task.child_thread_id = t.thread_id
+                  AND task.origin = 'app_owned'
+                  AND task.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+                  AND task.completed_at >= r.completed_at
+                  AND task.subagent_id = COALESCE(
+                    CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.delegatedTaskId') END,
+                    CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.forkedFrom.nodeId') END
+                  )
+              ) THEN 'result-reported'
+            END AS blocked_by
           FROM orchestration_v2_projection_threads t
           INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
             SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -7362,157 +7493,60 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
-            AND t.archived_at IS NULL
-            AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END IS NOT 'settled'
-            AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.accountRouting.mode') END = 'auto'
-            -- Partial-index semi-join (169_ProviderPoolHealth) so sweeps never scan every Auto thread.
+            AND (
+              item.updated_at >= ${listedSince}
+              OR CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.resetAt') END >= ${listedSince}
+              OR CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.runRecovery.waitingUntil') END >= ${listedSince}
+            )
+            -- Repeats the condition of index 169, so a sweep reads only the few failed error items.
             AND t.thread_id IN (
-              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
-              WHERE failure.type = 'error' AND failure.status = 'failed'
-                AND CASE WHEN json_valid(failure.payload_json) THEN
-                  json_extract(failure.payload_json, '$.failure.class') IN (
+              SELECT failed.thread_id
+              FROM orchestration_v2_projection_turn_items failed
+              WHERE failed.type = 'error'
+                AND failed.status = 'failed'
+                AND CASE WHEN json_valid(failed.payload_json) THEN
+                  json_extract(failed.payload_json, '$.failure.class') IN (
                     'usage_limit',
                     'permission_error',
                     'provider_error',
                     'transport_error'
                   )
                 ELSE 0 END
-            )
-            AND CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.class') END IN (
-              'usage_limit',
-              'permission_error',
-              'provider_error',
-              'transport_error'
-            )
-            AND COALESCE(CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.failure.code') END, '') <> ${TOOL_PERMISSION_DENIED_CODE}
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_threads parent
-              WHERE CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END = 'subagent'
-                AND parent.thread_id = CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END
-                AND (
-                  CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.settledOverride') END = 'settled'
-                  OR CASE WHEN json_valid(parent.payload_json) THEN json_extract(parent.payload_json, '$.archivedAt') END IS NOT NULL
-                  OR parent.deleted_at IS NOT NULL
-                )
-            )
-            AND NOT (
-              CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END = 'subagent'
-              AND EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_subagents s
-                WHERE s.child_thread_id = t.thread_id
-                  AND s.origin = 'app_owned'
-                  AND s.status IN ('completed', 'failed', 'cancelled', 'interrupted')
-              )
+                ${threadId === undefined ? sql`` : sql`AND failed.thread_id = ${threadId}`}
+                AND failed.updated_at >= ${failedSince}
             )
           ORDER BY t.thread_id
         `;
-        const eligible: Array<{
-          readonly row: (typeof rows)[number];
-          readonly thread: OrchestrationV2AppThread;
-          readonly accountRouting: ThreadAccountRouting;
-          readonly completedAt: DateTime.Utc | null;
-        }> = [];
-        for (const row of rows) {
-          const thread = yield* decodeThreadPayload(row.payload_json).pipe(
-            Effect.orElseSucceed(() => undefined),
-          );
-          if (thread === undefined) continue;
-          const accountRouting = thread.accountRouting;
-          if (accountRouting?.mode !== "auto") continue;
-          const completedAt =
-            row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at);
-          const failedAtMs = DateTime.toEpochMillis(completedAt ?? thread.updatedAt);
-          if (nowMs - failedAtMs > MAX_FAILOVER_AGE_MS) continue;
-          eligible.push({ row, thread, accountRouting, completedAt });
-        }
         const candidates: Array<ProjectionFailoverCandidate> = [];
-        for (const { row, thread, accountRouting, completedAt } of eligible) {
-          const item = yield* decodeTurnItemPayload(row.failure_payload_json);
-          if (
-            item.type !== "error" ||
-            item.failure === undefined ||
-            classifyPoolFailureSignal(item.failure) === null
-          ) {
-            continue;
-          }
-          // Walk persisted failover continuation chain in SQLite so multi-hop failover works
-          // across 3+ accounts AND survives server restarts (fixes D3 + D4).
-          const chainRows = yield* sql<{
-            readonly run_id: string;
-            readonly provider_instance_id: string | null;
-            readonly failover_of: string | null;
-          }>`
-            SELECT run_id, provider_instance_id,
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.failoverContinuationOfRunId') END AS failover_of
-            FROM orchestration_v2_projection_runs
-            WHERE thread_id = ${row.thread_id}
-          `;
-          const runById = new Map(chainRows.map((entry) => [entry.run_id, entry]));
-          const visitedInstanceIds: Array<ProviderInstanceId> = [];
-          let hopsSoFar = 0;
-          let cursorId: string | null = row.run_id;
-          const seenChainIds = new Set<string>();
-          while (cursorId !== null && !seenChainIds.has(cursorId)) {
-            seenChainIds.add(cursorId);
-            const chainEntry = runById.get(cursorId);
-            if (chainEntry === undefined) break;
-            if (chainEntry.provider_instance_id) {
-              visitedInstanceIds.push(ProviderInstanceId.make(chainEntry.provider_instance_id));
-            }
-            if (chainEntry.failover_of) {
-              const parentEntry = runById.get(chainEntry.failover_of);
-              if (
-                parentEntry !== undefined &&
-                parentEntry.provider_instance_id !== chainEntry.provider_instance_id
-              ) {
-                hopsSoFar += 1;
-              }
-              cursorId = chainEntry.failover_of;
-            } else {
-              cursorId = null;
-            }
-          }
-          const ptRows = yield* sql<{ readonly payload_json: string }>`
-            SELECT payload_json
-            FROM orchestration_v2_projection_provider_threads
-            WHERE thread_id = ${row.thread_id}
-          `;
-          let hasBlockingBackgroundTasks = false;
-          for (const ptRow of ptRows) {
-            const pt = yield* decodeProviderThreadPayload(ptRow.payload_json).pipe(
-              Effect.orElseSucceed(() => null),
-            );
-            if (pt !== null && backgroundWorkHoldsCompletion(pt.pendingBackgroundTasks ?? [])) {
-              hasBlockingBackgroundTasks = true;
-              break;
-            }
-          }
-          candidates.push({
-            id: thread.id,
-            projectId: thread.projectId,
-            modelSelection: thread.modelSelection,
-            accountRouting,
-            latestRunId: RunId.make(row.run_id),
-            latestRunCompletedAt: completedAt,
-            updatedAt: thread.updatedAt,
-            usageLimitResetAt: item.failure.resetAt ?? null,
-            limitKind: item.failure.limitKind ?? "unknown",
-            failureClass: item.failure.class,
-            failureCode: item.failure.code,
-            failureMessage: item.failure.message,
-            ...(item.failure.verificationUrl === undefined
-              ? {}
-              : { failureVerificationUrl: item.failure.verificationUrl }),
-            visitedInstanceIds,
-            hopsSoFar,
-            hasPendingBackgroundTasks: hasBlockingBackgroundTasks,
-            limitRecovery: thread.limitRecovery ?? null,
-            snoozedUntil: thread.snoozedUntil ?? null,
-          });
+        for (const row of rows) {
+          // One row that no longer decodes must not stop recovery for every other thread.
+          const candidate = yield* readFailoverCandidate(row).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.failover-candidate.unreadable", {
+                threadId: row.thread_id,
+                cause,
+              }).pipe(Effect.as(null)),
+            ),
+          );
+          if (candidate === null) continue;
+          // Clients were told when a waiting run resumes, so it is kept until then.
+          const waitingUntil =
+            candidate.runRecovery?.runId === candidate.failedRun.id
+              ? candidate.runRecovery.waitingUntil
+              : null;
+          // A compaction stays listed up to its reset, so that nothing resumes it then.
+          const isLongListed =
+            candidate.blockedBy === null ||
+            (candidate.message !== null && isNativeMaintenanceCommand(candidate.message));
+          const listedFrom = isLongListed
+            ? Math.max(
+                candidate.failedAtMs,
+                Date.parse(candidate.failure.resetAt ?? "") || 0,
+                Date.parse(waitingUntil ?? "") || 0,
+              )
+            : candidate.failedAtMs;
+          const listedMs = isLongListed ? FAILOVER_LISTED_MS : CONTINUE_WITHIN_MS;
+          if (nowMs - listedFrom <= listedMs) candidates.push(candidate);
         }
         return candidates;
       },
@@ -7521,6 +7555,68 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           .withTransaction(effect)
           .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause }))),
     );
+
+    const readFailoverCandidate = Effect.fnUntraced(function* (row: {
+      readonly payload_json: string;
+      readonly run_payload_json: string;
+      readonly failure_payload_json: string;
+      readonly stop_requested: number;
+      readonly continuation_pending: number;
+      readonly blocked_by: string | null;
+    }) {
+      const item = yield* decodeTurnItemPayload(row.failure_payload_json);
+      if (item.type !== "error" || classifyPoolFailureSignal(item.failure) === null) return null;
+      const thread = yield* decodeThreadPayload(row.payload_json);
+      const failedRun = yield* decodeRunPayload(row.run_payload_json);
+      const chain = yield* readContinuationChain(failedRun.id);
+      const requestMessageId = chain[0]?.user_message_id ?? failedRun.userMessageId;
+      const messageRows = yield* sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_messages
+        WHERE thread_id = ${thread.id} AND message_id IN (${failedRun.userMessageId}, ${requestMessageId})
+      `;
+      const messages = yield* Effect.forEach(messageRows, (entry) =>
+        decodeMessagePayload(entry.payload_json),
+      );
+      const providerThreadRows = yield* sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_provider_threads
+        WHERE thread_id = ${thread.id}
+      `;
+      const providerThreads = yield* Effect.forEach(providerThreadRows, (entry) =>
+        decodeProviderThreadPayload(entry.payload_json),
+      );
+      return {
+        id: thread.id,
+        projectId: thread.projectId,
+        isSubagent: thread.lineage.relationshipToParent === "subagent",
+        providerInstanceId: thread.providerInstanceId,
+        modelSelection: thread.modelSelection,
+        accountRouting: thread.accountRouting ?? null,
+        worktreePath: thread.worktreePath,
+        limitRecovery: thread.limitRecovery ?? null,
+        runRecovery: thread.runRecovery ?? null,
+        blockedBy: row.blocked_by,
+        snoozedUntil: thread.snoozedUntil ?? null,
+        failedRun,
+        failedAtMs: DateTime.toEpochMillis(failedRun.completedAt ?? item.updatedAt),
+        failure: item.failure,
+        chain: chain.map((link) => ({
+          runId: RunId.make(link.run_id),
+          providerInstanceId: ProviderInstanceId.make(
+            link.provider_instance_id ?? failedRun.providerInstanceId,
+          ),
+          completedAtMs: link.completed_at === null ? null : Date.parse(link.completed_at),
+          progressed: link.progressed === 1,
+        })),
+        promptAnswered: chain.at(-1)?.answered === 1,
+        message: messages.find((message) => message.id === failedRun.userMessageId) ?? null,
+        requestMessage: messages.find((message) => message.id === requestMessageId) ?? null,
+        stopRequested: row.stop_requested === 1,
+        continuationPending: row.continuation_pending === 1,
+        hasPendingBackgroundTasks: providerThreads.some((providerThread) =>
+          backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? []),
+        ),
+      } satisfies ProjectionFailoverCandidate;
+    });
 
     const countActiveRunsByProviderInstance = Effect.fn(
       "ProjectionStore.countActiveRunsByProviderInstance",
@@ -7532,7 +7628,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }>`
           SELECT provider_instance_id, COUNT(DISTINCT thread_id) AS active_count
           FROM orchestration_v2_projection_runs
-          WHERE provider_instance_id IS NOT NULL
+          -- Repeats the partial index's own condition, which the OR below hides from SQLite.
+          WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            AND provider_instance_id IS NOT NULL
             AND (
               status IN ('preparing', 'starting', 'running')
               OR (status = 'queued' AND COALESCE(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END, 0) = 0)
@@ -9880,6 +9978,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const getLastAccountSwitchAt: ProjectionStoreV2Shape["getLastAccountSwitchAt"] = (thread) => {
+      // The condition of `orchestration_v2_projection_runs_main_session_idx`.
+      const executed = sql`run.thread_id = ${thread.id} AND run.scheduled_session = 0
+        AND json_valid(run.payload_json) AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL`;
+      return sql<{ readonly started_at: string }>`
+        SELECT json_extract(run.payload_json, '$.startedAt') AS started_at
+        FROM orchestration_v2_projection_runs run
+        WHERE ${executed} AND run.ordinal > (
+          SELECT run.ordinal FROM orchestration_v2_projection_runs run
+          WHERE ${executed} AND run.provider_instance_id <> ${thread.providerInstanceId}
+          ORDER BY run.ordinal DESC LIMIT 1
+        )
+        ORDER BY run.ordinal LIMIT 1
+      `.pipe(
+        Effect.map((rows) =>
+          rows[0] === undefined ? null : DateTime.makeUnsafe(rows[0].started_at),
+        ),
+        Effect.mapError(controlReadError(thread.id)),
+      );
+    };
     const getSubagentCount: ProjectionStoreV2Shape["getSubagentCount"] = (threadId) =>
       sql<{
         count: number;
@@ -13649,6 +13767,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : DateTime.makeUnsafe(row.blocking_run_completed_at);
           }
         }
+        const failure = terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null;
         const providerThreads = providerThreadsByThreadId.get(thread.id) ?? [];
         const pendingTurnItems = pendingTurnItemsByThreadId.get(thread.id) ?? [];
         const latestRunForBackground =
@@ -13695,10 +13814,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
           handoffBlocked: row.handoff_blocked === 1,
           ...shellActivity(row),
-          ...threadErrorSummary(
-            terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
-            row.last_error,
-          ),
+          ...threadErrorSummary(failure, row.last_error),
+          runRecovery: shellRunRecovery({
+            runId: latestRunId,
+            status: latestRunStatus,
+            completedAt: latestRunCompletedAt,
+            stopRequested: latestRunStopRequested,
+            failure,
+            settled: thread.runRecovery,
+            nowMs: yield* Clock.currentTimeMillis,
+          }),
           pendingRuntimeRequest,
           latestUserMessageAt:
             row.latest_user_message_at === null
@@ -14105,9 +14230,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(state.thread.accountRouting == null
                 ? {}
                 : { accountRouting: state.thread.accountRouting }),
-              ...(state.thread.limitRecovery == null
-                ? {}
-                : { limitRecovery: state.thread.limitRecovery }),
+              ...(state.runRecovery === null ? {} : { runRecovery: state.runRecovery }),
               ...(state.lastErrorClass == null ? {} : { lastErrorClass: state.lastErrorClass }),
               ...(state.lastErrorCode == null ? {} : { lastErrorCode: state.lastErrorCode }),
               ...(state.usageLimitResetAt == null
@@ -14608,6 +14731,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
+      getLastAccountSwitchAt: readOnReader(getLastAccountSwitchAt),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),

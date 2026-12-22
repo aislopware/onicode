@@ -417,13 +417,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
               draft: {
                 ...draft,
-                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
-                usageLimits: cliRead
-                  ? probed
-                  : resolveUsageLimitsAfterProbe({
-                      published: draft.usageLimits,
-                      probed,
-                    }),
+                // A read that names no account does not unname the known one.
+                auth:
+                  cliRead && cliEmail !== undefined
+                    ? { ...draft.auth, email: cliEmail }
+                    : draft.auth,
+                usageLimits:
+                  cliRead && cliEmail !== undefined && isOtherAccount(draft, cliEmail)
+                    ? probed
+                    : resolveUsageLimitsAfterProbe({
+                        published: draft.usageLimits,
+                        probed,
+                        keepMissingWindows: true,
+                      }),
               },
             };
           }),

@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderPoolId,
@@ -17,6 +18,27 @@ import {
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import {
+  POOL_TIER_ORDER,
+  addPendingPoolMutation,
+  addablePoolProviders,
+  applyPendingPoolMutations,
+  computeReorderedMemberIds,
+  computeSetTierTargetIndex,
+  findDuplicateProviderAccountGroups,
+  formatCompactCountdown,
+  isFlatBalancedPool,
+  poolHasMultipleEgressZones,
+  poolReserveTicks,
+  poolSupportsBurnFirst,
+  pruneSavedPoolMutations,
+  resolveMemberHealthStatus,
+  resolveMemberScopedLimits,
+  resolveMemberUsageMeters,
+  savePendingPoolMutation,
+  type PendingPoolMutation,
+} from "@onicode/client-runtime/state/provider-pool-ui";
+import { usageLimitDisplayPercent } from "@onicode/shared/usageLimits";
+import {
   resolveEffectiveProviderPools,
   type ResolvedProviderPool,
   type ResolvedProviderPoolMember,
@@ -25,7 +47,6 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { T, part, plural, useGT, useMessages } from "gt-react";
 import { type DragEvent, type KeyboardEvent, useContext, useEffect, useRef, useState } from "react";
 import {
-  CheckIcon,
   ChevronDownIcon,
   GripVerticalIcon,
   PauseIcon,
@@ -40,14 +61,21 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { usePrimarySettings } from "../../hooks/useSettings";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { useClientSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -56,21 +84,7 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { nextUnusedProviderAccentColor } from "./ProviderAccentColorPicker";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
-import {
-  POOL_TIER_ORDER,
-  applyPendingPoolMutations,
-  computeReorderedMemberIds,
-  computeSetTierTargetIndex,
-  findDuplicateProviderAccountGroups,
-  formatCompactCountdown,
-  isFlatBalancedPool,
-  poolHasMultipleEgressZones,
-  poolSupportsBurnFirst,
-  pruneReconciledPendingPoolMutations,
-  resolveMemberHealthStatus,
-  resolveMemberUsageMeters,
-  type PendingPoolMutation,
-} from "./providerPoolCards.logic";
+import { usePoolMemberText } from "./usePoolMemberText";
 
 const OVERAGE_ACK_STORAGE_KEY = "onicode.pool.burnFirstOverageAck";
 const ONBOARDING_DISMISSED_STORAGE_KEY = "onicode.pool.onboardingDismissed";
@@ -129,20 +143,20 @@ function nextAntigravityInstanceSlot(existingIds: ReadonlySet<string>): {
   return { index, instanceId: ProviderInstanceId.make(`antigravity-${index}`) };
 }
 
-function meterToneClass(percent: number | null, blocked: boolean): string {
-  if (blocked || (percent !== null && percent <= 0)) return "bg-destructive";
-  if (percent === null) return "bg-muted-foreground/30";
-  if (percent <= 12) return "bg-warning";
+function meterToneClass(remaining: number): string {
+  if (remaining <= 0) return "bg-destructive";
+  if (remaining <= 12) return "bg-warning";
   return "bg-foreground/75";
 }
 
 function MiniUsageBar(props: {
   readonly label: string;
-  readonly remaining: number | null;
-  readonly barrierRemainingPercent?: number | undefined;
-  readonly blocked: boolean;
+  readonly remaining: number;
+  readonly reserveTick?: number | undefined;
+  readonly showUsed: boolean;
 }) {
-  const width = props.remaining === null ? 0 : Math.max(0, Math.min(100, props.remaining));
+  const gt = useGT();
+  const percent = usageLimitDisplayPercent(props.remaining, props.showUsed);
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-4 shrink-0 text-right text-2xs text-muted-foreground">{props.label}</span>
@@ -150,27 +164,25 @@ function MiniUsageBar(props: {
         <div
           className={cn(
             "h-full rounded-full transition-[width] duration-150",
-            meterToneClass(props.remaining, props.blocked),
+            meterToneClass(props.remaining),
           )}
-          style={{ width: `${width}%` }}
+          style={{ width: `${percent}%` }}
         />
-        {props.barrierRemainingPercent !== undefined ? (
+        {props.reserveTick !== undefined ? (
           <span
             aria-hidden
             className="pointer-events-none absolute top-0 bottom-0 w-px bg-foreground/35"
-            style={{ left: `${props.barrierRemainingPercent}%` }}
+            style={{ left: `${usageLimitDisplayPercent(props.reserveTick, props.showUsed)}%` }}
           />
         ) : null}
       </div>
       <span
         className={cn(
-          "w-7 shrink-0 text-right text-2xs tabular-nums",
-          props.blocked || (props.remaining !== null && props.remaining <= 0)
-            ? "font-medium text-destructive"
-            : "text-muted-foreground",
+          "min-w-13 shrink-0 text-right text-2xs whitespace-nowrap tabular-nums",
+          props.remaining <= 0 ? "font-medium text-destructive" : "text-muted-foreground",
         )}
       >
-        {props.remaining === null ? "-" : `${props.remaining}%`}
+        {props.showUsed ? gt`${{ percent }}% used` : gt`${{ percent }}% left`}
       </span>
     </div>
   );
@@ -202,9 +214,9 @@ export function ProviderPoolsSettings(props: {
   readonly settings: ServerSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly readOnly: boolean;
-  readonly canWriteSettings: boolean;
+  /** Pool changes, syncing and sign-in all need the server's provider permission. */
+  readonly canManageProviders: boolean;
   readonly canAddProvider: boolean;
-  readonly onUpdateSettings?: ((patch: Pick<ServerSettings, "providerPools">) => void) | undefined;
   readonly onCreateInstance: (
     instanceId: ProviderInstanceId,
     instance: ProviderInstanceConfig,
@@ -213,7 +225,8 @@ export function ProviderPoolsSettings(props: {
 }) {
   const gt = useGT();
   const resolveNow = useMessages();
-  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const canManage = props.canManageProviders && !props.readOnly;
   const minuteNowMs = Date.parse(`${useNowMinute()}:00Z`);
   const [secondNowMs, setSecondNowMs] = useState<number | null>(null);
   const [syncingManaged, setSyncingManaged] = useState(false);
@@ -230,6 +243,7 @@ export function ProviderPoolsSettings(props: {
     readonly poolId: ProviderPoolId;
     readonly instanceId: ProviderInstanceId;
   } | null>(null);
+  const [reorderNotice, setReorderNotice] = useState("");
   const opSeqRef = useRef(0);
   const registry = useContext(RegistryContext);
 
@@ -246,10 +260,7 @@ export function ProviderPoolsSettings(props: {
     reportFailure: false,
   });
 
-  const activePendingOps = pruneReconciledPendingPoolMutations(
-    pendingOps,
-    props.settings.providerPools,
-  );
+  const activePendingOps = pruneSavedPoolMutations(pendingOps, props.settings.providerPools);
 
   const optimisticProviderPools =
     activePendingOps.length > 0
@@ -271,6 +282,7 @@ export function ProviderPoolsSettings(props: {
   }).filter((pool) => pool.members.length >= 2 || !pool.isImplicit);
 
   const nowMs = secondNowMs !== null && secondNowMs > minuteNowMs ? secondNowMs : minuteNowMs;
+  const memberText = usePoolMemberText(nowMs);
   const needsSecondTick = pools.some((pool) =>
     pool.members.some((member) => resolveMemberHealthStatus(member, nowMs).needsSecondTick),
   );
@@ -297,31 +309,25 @@ export function ProviderPoolsSettings(props: {
   }
 
   const dispatchMutation = (mutation: ProviderPoolMutationInput) => {
-    if (!props.canWriteSettings || props.readOnly) return;
+    if (!canManage) return;
     const clientOpId = `pool-op-${Date.now()}-${++opSeqRef.current}`;
     const readLatestServerPools = () =>
       registry.get(serverEnvironment.configValueAtom(props.environmentId))?.settings
         .providerPools ?? props.settings.providerPools;
-    const createdWithPools = readLatestServerPools();
-    setPendingOps((current) => [
-      ...pruneReconciledPendingPoolMutations(current, createdWithPools),
-      { clientOpId, input: mutation, createdWithPools },
-    ]);
+    const serverPools = readLatestServerPools();
+    setPendingOps((current) =>
+      addPendingPoolMutation(current, { clientOpId, input: mutation, serverPools }),
+    );
     void mutatePoolCommand({
       environmentId: props.environmentId,
       input: mutation,
     }).then((result) => {
       if (result._tag === "Success") {
-        const settledWithPools = readLatestServerPools();
-        const expectedPoolJson = JSON.stringify(result.value.pool ?? null);
+        const latestServerPools = readLatestServerPools();
         setPendingOps((current) =>
-          pruneReconciledPendingPoolMutations(
-            current.map((entry) =>
-              entry.clientOpId === clientOpId
-                ? { ...entry, settled: true, settledWithPools, expectedPoolJson }
-                : entry,
-            ),
-            settledWithPools,
+          pruneSavedPoolMutations(
+            savePendingPoolMutation(current, clientOpId, result.value.pool),
+            latestServerPools,
           ),
         );
         return;
@@ -447,7 +453,7 @@ export function ProviderPoolsSettings(props: {
     tierMembers: ReadonlyArray<ResolvedProviderPoolMember>,
     indexInTier: number,
   ) => {
-    if (!props.canWriteSettings || props.readOnly) return;
+    if (!canManage) return;
     const isGrabbed =
       keyboardGrabbed?.poolId === pool.poolId && keyboardGrabbed.instanceId === member.instanceId;
     if (event.key === " " || event.key === "Enter") {
@@ -478,11 +484,14 @@ export function ProviderPoolsSettings(props: {
         poolId: pool.poolId,
         orderedInstanceIds: [...nextOrder],
       });
+      setReorderNotice(
+        gt`${{ account: resolveProviderInstanceDisplayName(member.provider) }}, position ${{ position: indexInTier + delta + 1 }} of ${{ count: tierMembers.length }}`,
+      );
     }
   };
 
   const handleReauthInstance = async (instanceId: ProviderInstanceId) => {
-    if (reauthingInstanceId !== null || props.readOnly) return;
+    if (reauthingInstanceId !== null || !canManage) return;
     setReauthingInstanceId(instanceId);
     props.onSelectInstance(instanceId);
     const result = await startAuthCommand({
@@ -502,14 +511,14 @@ export function ProviderPoolsSettings(props: {
           description:
             error instanceof Error
               ? (errorDisplayMessage(error, resolveNow) ?? error.message)
-              : gt`Open the account below to finish signing in.`,
+              : gt`Open the account in the list above to finish signing in.`,
         }),
       );
     }
   };
 
   const handleSyncManagedClaude = async () => {
-    if (syncingManaged || props.readOnly) return;
+    if (syncingManaged || !canManage) return;
     setSyncingManaged(true);
     const result = await syncManagedCommand({
       environmentId: props.environmentId,
@@ -560,7 +569,7 @@ export function ProviderPoolsSettings(props: {
   };
 
   const handleAddGoogleAccount = async () => {
-    if (addingGoogle || props.readOnly || !props.canAddProvider) return;
+    if (addingGoogle || !canManage || !props.canAddProvider) return;
     setAddingGoogle(true);
     const existingIds = new Set<string>([
       ...Object.keys(props.settings.providerInstances ?? {}),
@@ -609,7 +618,7 @@ export function ProviderPoolsSettings(props: {
           description:
             lastFailure instanceof Error
               ? (errorDisplayMessage(lastFailure, resolveNow) ?? lastFailure.message)
-              : gt`Open the new account below to finish signing in.`,
+              : gt`Open the new account in the list above to finish signing in.`,
         }),
       );
     }
@@ -642,88 +651,38 @@ export function ProviderPoolsSettings(props: {
     }
   };
 
-  const formatHealthLine = (
-    member: ResolvedProviderPoolMember,
-  ): {
-    readonly text: string | null;
-    readonly tone: "muted" | "warning" | "destructive";
-    readonly showSignIn: boolean;
-  } => {
+  const formatHealthLine = (member: ResolvedProviderPoolMember) => {
+    const { provider } = member;
     const status = resolveMemberHealthStatus(member, nowMs);
-    switch (status.kind) {
-      case "healthy":
-        return { text: null, tone: "muted", showSignIn: false };
-      case "auth_broken":
-        return {
-          text: gt`Sign-in expired`,
-          tone: "destructive",
-          showSignIn: !props.readOnly,
-        };
-      case "unproven_canary":
-        return {
-          text: gt`Checking reset…`,
-          tone: "muted",
-          showSignIn: false,
-        };
-      case "unproven_ready":
-        return {
-          text: gt`Reset window open · ready for next turn`,
-          tone: "muted",
-          showSignIn: false,
-        };
-      case "paused_circuit": {
-        if (status.resetsAtMs !== null) {
-          const countdown = formatCompactCountdown(status.resetsAtMs - nowMs);
-          return {
-            text: gt`Temporarily paused · retrying in ${{ time: countdown }}`,
-            tone: "warning",
-            showSignIn: false,
-          };
-        }
-        return {
-          text: gt`Temporarily paused`,
-          tone: "warning",
-          showSignIn: false,
-        };
-      }
-      case "exhausted_weekly": {
-        const formatted = status.resetsAtIso
-          ? formatUpcomingTimestamp(
-              status.resetsAtIso,
-              timestampFormat,
-              undefined,
-              undefined,
-              resolveNow,
-            )
-          : null;
-        return {
-          text: formatted
-            ? status.isBurnFirst
-              ? gt`Weekly limit · auto-reclaiming ${{ time: formatted }}`
-              : gt`Weekly limit · resets ${{ time: formatted }}`
-            : gt`Weekly limit reached`,
-          tone: "destructive",
-          showSignIn: false,
-        };
-      }
-      case "exhausted_short": {
-        if (status.resetsAtMs !== null) {
-          const countdown = formatCompactCountdown(status.resetsAtMs - nowMs);
-          return {
-            text: status.isBurnFirst
-              ? gt`Exhausted · auto-reclaiming in ${{ time: countdown }}`
-              : gt`Exhausted · resets in ${{ time: countdown }}`,
-            tone: "destructive",
-            showSignIn: false,
-          };
-        }
-        return {
-          text: status.isBurnFirst ? gt`Exhausted · waiting for reset` : gt`Exhausted`,
-          tone: "destructive",
-          showSignIn: false,
-        };
-      }
+    if (status.kind !== "healthy") {
+      const signsInHere = provider.setup?.canAuthenticate === true;
+      return {
+        text:
+          status.kind === "auth_broken" && !signsInHere
+            ? gt`Sign-in expired · sign in with ${{ provider: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver }} on ${{ environment: props.environmentLabel }}`
+            : memberText.status(status),
+        tone:
+          status.kind === "disabled" || status.kind === "checking_account"
+            ? "text-muted-foreground"
+            : status.kind === "throttled" || status.kind === "pay_per_use"
+              ? "text-warning"
+              : "text-destructive",
+        showSignIn: status.kind === "auth_broken" && signsInHere && canManage,
+      };
     }
+    const scoped = resolveMemberScopedLimits(provider, nowMs).map(memberText.scopedLimit);
+    if (scoped.length > 0) {
+      return { text: scoped.join(" · "), tone: "text-warning", showSignIn: false };
+    }
+    const { checkedAtMs, stale } = resolveMemberUsageMeters(provider, nowMs);
+    return {
+      text:
+        stale && checkedAtMs !== null
+          ? gt`Usage read ${{ time: formatCompactCountdown(nowMs - checkedAtMs) }} ago`
+          : null,
+      tone: "text-muted-foreground",
+      showSignIn: false,
+    };
   };
 
   return (
@@ -731,7 +690,7 @@ export function ProviderPoolsSettings(props: {
       title={gt`Account pools`}
       description={gt`Pick models without managing accounts. Set shared accounts to Burn First, balance personal accounts, and keep backups in Reserve.`}
       headerAction={
-        !props.readOnly ? (
+        canManage ? (
           <div className="flex flex-wrap items-center gap-1.5">
             {hasManagedClaude ? (
               <Button
@@ -763,6 +722,9 @@ export function ProviderPoolsSettings(props: {
         ) : null
       }
     >
+      <span aria-live="polite" className="sr-only">
+        {reorderNotice}
+      </span>
       {duplicateGroups.length > 0 ? (
         <div className="mb-3 flex flex-col gap-1.5 rounded-lg border border-warning/35 bg-warning/8 px-3 py-2 text-xs text-foreground">
           {duplicateGroups.map((group) => {
@@ -799,8 +761,7 @@ export function ProviderPoolsSettings(props: {
             flatBalanced &&
             pool.members.length >= 2 &&
             !dismissedOnboarding.has(pool.poolId) &&
-            props.canWriteSettings &&
-            !props.readOnly;
+            canManage;
           const isDraggingThisPool = dragState?.poolId === pool.poolId;
 
           const membersByTier = new Map<
@@ -849,14 +810,15 @@ export function ProviderPoolsSettings(props: {
                 : member.tier === "reserve"
                   ? `R${indexInTier + 1}`
                   : null;
-            const showBarrierTicks = member.tier === "balanced";
+            const ticks =
+              member.tier === "balanced" ? poolReserveTicks(pool, meters, nowMs) : undefined;
 
             return (
               <div
                 key={member.instanceId}
-                draggable={props.canWriteSettings && !props.readOnly}
+                draggable={canManage}
                 onDragStart={(event: DragEvent<HTMLDivElement>) => {
-                  if (!props.canWriteSettings || props.readOnly) return;
+                  if (!canManage) return;
                   event.dataTransfer.effectAllowed = "move";
                   event.dataTransfer.setData("text/plain", member.instanceId);
                   setDragState({
@@ -870,6 +832,8 @@ export function ProviderPoolsSettings(props: {
                   event.preventDefault();
                   const rect = event.currentTarget.getBoundingClientRect();
                   const position = event.clientY - rect.top > rect.height / 2 ? "after" : "before";
+                  if (dropHover?.targetId === member.instanceId && dropHover.position === position)
+                    return;
                   setDropHover({
                     poolId: pool.poolId,
                     targetId: member.instanceId,
@@ -901,7 +865,7 @@ export function ProviderPoolsSettings(props: {
                 )}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {props.canWriteSettings && !props.readOnly ? (
+                  {canManage ? (
                     <button
                       type="button"
                       aria-label={gt`Reorder ${{ account: label }}. Press Space then Arrow keys.`}
@@ -956,27 +920,10 @@ export function ProviderPoolsSettings(props: {
                           {gt`${{ count: accountCount }}×`}
                         </span>
                       ) : null}
-                      {member.identityMismatch ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-warning/12 px-1.5 py-0.5 text-2xs font-medium text-warning">
-                          <TriangleAlertIcon className="size-3" aria-hidden />
-                          <T>Different account</T>
-                        </span>
-                      ) : null}
                     </div>
                     {healthLine.text ? (
                       <div className="mt-0.5 flex items-center gap-2 text-xs">
-                        <span
-                          className={cn(
-                            "truncate",
-                            healthLine.tone === "destructive"
-                              ? "text-destructive"
-                              : healthLine.tone === "warning"
-                                ? "text-warning"
-                                : "text-muted-foreground",
-                          )}
-                        >
-                          {healthLine.text}
-                        </span>
+                        <span className={cn("min-w-0", healthLine.tone)}>{healthLine.text}</span>
                         {healthLine.showSignIn ? (
                           <Button
                             size="micro"
@@ -994,28 +941,28 @@ export function ProviderPoolsSettings(props: {
 
                 <div className="flex shrink-0 items-center gap-3">
                   <div className="hidden flex-col gap-0.5 sm:flex">
-                    {meters.sessionRemaining !== null ? (
+                    {meters.session !== null ? (
                       <MiniUsageBar
                         label={gt({ context: "5-hour usage window abbreviation" })`5h`}
-                        remaining={meters.sessionRemaining}
-                        barrierRemainingPercent={showBarrierTicks ? 12 : undefined}
-                        blocked={meters.quotaBlocked && meters.sessionRemaining <= 0}
+                        remaining={meters.session.remaining}
+                        reserveTick={ticks?.session}
+                        showUsed={showUsed}
                       />
                     ) : null}
-                    {meters.weeklyRemaining !== null ? (
+                    {meters.weekly !== null ? (
                       <MiniUsageBar
                         label={gt({ context: "7-day usage window abbreviation" })`7d`}
-                        remaining={meters.weeklyRemaining}
-                        barrierRemainingPercent={showBarrierTicks ? 3 : undefined}
-                        blocked={meters.quotaBlocked && meters.weeklyRemaining <= 0}
+                        remaining={meters.weekly.remaining}
+                        reserveTick={ticks?.weekly}
+                        showUsed={showUsed}
                       />
                     ) : null}
                   </div>
 
                   <Menu>
                     <MenuTrigger
-                      disabled={!props.canWriteSettings || props.readOnly}
-                      aria-label={gt`Priority tier for ${{ account: label }}`}
+                      disabled={!canManage}
+                      aria-label={gt`Priority tier for ${{ account: label }}: ${{ tier: tierLabel(member.tier) }}`}
                       render={<Button size="xs" variant="outline" />}
                     >
                       {tierIcon(member.tier)}
@@ -1023,44 +970,23 @@ export function ProviderPoolsSettings(props: {
                       <ChevronDownIcon className="size-3 text-muted-foreground" aria-hidden />
                     </MenuTrigger>
                     <MenuPopup align="end" sideOffset={4}>
-                      {supportsBurnFirst ? (
-                        <MenuItem onClick={() => requestSetTier(pool, member, "burn_first")}>
-                          <ZapIcon className="size-3.5 text-warning" aria-hidden />
-                          <span className="flex-1">
-                            <T>Burn First</T>
-                          </span>
-                          {member.tier === "burn_first" ? (
-                            <CheckIcon className="size-3.5" aria-hidden />
-                          ) : null}
-                        </MenuItem>
-                      ) : null}
-                      <MenuItem onClick={() => requestSetTier(pool, member, "balanced")}>
-                        <ScaleIcon className="size-3.5 text-muted-foreground" aria-hidden />
-                        <span className="flex-1">
-                          <T>Balanced</T>
-                        </span>
-                        {member.tier === "balanced" ? (
-                          <CheckIcon className="size-3.5" aria-hidden />
-                        ) : null}
-                      </MenuItem>
-                      <MenuItem onClick={() => requestSetTier(pool, member, "reserve")}>
-                        <ShieldIcon className="size-3.5 text-muted-foreground" aria-hidden />
-                        <span className="flex-1">
-                          <T>Reserve</T>
-                        </span>
-                        {member.tier === "reserve" ? (
-                          <CheckIcon className="size-3.5" aria-hidden />
-                        ) : null}
-                      </MenuItem>
-                      <MenuItem onClick={() => requestSetTier(pool, member, "paused")}>
-                        <PauseIcon className="size-3.5 text-muted-foreground" aria-hidden />
-                        <span className="flex-1">
-                          <T>Paused</T>
-                        </span>
-                        {member.tier === "paused" ? (
-                          <CheckIcon className="size-3.5" aria-hidden />
-                        ) : null}
-                      </MenuItem>
+                      <MenuRadioGroup
+                        value={member.tier}
+                        onValueChange={(tier: ProviderPoolMemberTier) =>
+                          requestSetTier(pool, member, tier)
+                        }
+                      >
+                        {POOL_TIER_ORDER.filter(
+                          (tier) => supportsBurnFirst || tier !== "burn_first",
+                        ).map((tier) => (
+                          <MenuRadioItem key={tier} value={tier}>
+                            <span className="flex items-center gap-2">
+                              {tierIcon(tier)}
+                              {tierLabel(tier)}
+                            </span>
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
                       <MenuSeparator />
                       <MenuItem onClick={() => props.onSelectInstance(member.instanceId)}>
                         <Settings2Icon className="size-3.5 text-muted-foreground" aria-hidden />
@@ -1092,20 +1018,13 @@ export function ProviderPoolsSettings(props: {
             );
           };
 
-          const poolIsManaged = pool.members.some(
-            (member) => member.provider.managedPool !== undefined,
-          );
-          const poolMemberIds = new Set(pool.members.map((member) => member.instanceId));
-          const addableProviders = !pool.isImplicit
-            ? liveProviders.filter(
-                (provider) =>
-                  provider.driver === pool.driver &&
-                  provider.enabled &&
-                  provider.auth.status === "authenticated" &&
-                  (provider.managedPool !== undefined) === poolIsManaged &&
-                  !poolMemberIds.has(provider.instanceId),
-              )
-            : [];
+          const addableProviders = pool.isImplicit
+            ? []
+            : addablePoolProviders({
+                pool,
+                storedPool: effectiveSettings.providerPools[pool.poolId],
+                providers: liveProviders,
+              });
 
           return (
             <SettingsGroup key={pool.poolId} divided>
@@ -1133,12 +1052,14 @@ export function ProviderPoolsSettings(props: {
                   </span>
                 }
                 description={
-                  hasBurnFirst
-                    ? gt`Drains Burn First accounts completely, then balances remaining accounts automatically.`
-                    : gt`Balances new threads, subagents, and failovers automatically across healthy accounts.`
+                  pool.mode === "manual"
+                    ? gt`Threads stay on the account you pick. Only threads set to Auto move.`
+                    : hasBurnFirst
+                      ? gt`Uses up Burn First accounts in order, then the Balanced account with the most quota left, then Reserve.`
+                      : gt`Starts work on the Balanced account with the most quota left. Reserve is used when those run low.`
                 }
                 control={
-                  props.canWriteSettings && !props.readOnly && addableProviders.length > 0 ? (
+                  canManage && addableProviders.length > 0 ? (
                     <Menu>
                       <MenuTrigger
                         render={
@@ -1157,7 +1078,6 @@ export function ProviderPoolsSettings(props: {
                                 op: "enrollMember",
                                 poolId: pool.poolId,
                                 instanceId: provider.instanceId,
-                                tier: "balanced",
                               })
                             }
                           >
@@ -1305,11 +1225,11 @@ export function ProviderPoolsSettings(props: {
               {pool.mode === "manual" ? (
                 <SettingsRow
                   title={gt`Automatic routing`}
-                  description={gt`Default new threads to Auto across this pool instead of keeping Manual mode.`}
+                  description={gt`Choose an account for each new thread automatically.`}
                   control={
                     <Switch
                       checked={false}
-                      disabled={!props.canWriteSettings || props.readOnly}
+                      disabled={!canManage}
                       aria-label={gt`Automatic routing for ${{ pool: pool.label }}`}
                       onCheckedChange={(checked) => {
                         if (!checked) return;
@@ -1325,13 +1245,13 @@ export function ProviderPoolsSettings(props: {
               ) : null}
 
               <SettingsRow
-                title={gt`Auto-failover on quota limit`}
-                description={gt`Automatically continue Auto threads on the next account when quota runs out.`}
+                title={gt`Automatic failover`}
+                description={gt`Continue a run on another account when its own runs out, is signed out or keeps failing.`}
                 control={
                   <Switch
                     checked={pool.autoFailover}
-                    disabled={!props.canWriteSettings || props.readOnly}
-                    aria-label={gt`Auto-failover for ${{ pool: pool.label }}`}
+                    disabled={!canManage}
+                    aria-label={gt`Automatic failover: ${{ pool: pool.label }}`}
                     onCheckedChange={(checked) =>
                       dispatchMutation({
                         op: "updatePoolPolicy",
@@ -1361,19 +1281,13 @@ export function ProviderPoolsSettings(props: {
                         });
                       }}
                     >
-                      <Toggle
-                        value="next_turn"
-                        disabled={!props.canWriteSettings || props.readOnly}
-                      >
+                      <Toggle value="next_turn" disabled={!canManage}>
                         <T>Next turn</T>
                       </Toggle>
-                      <Toggle
-                        value="new_threads_only"
-                        disabled={!props.canWriteSettings || props.readOnly}
-                      >
+                      <Toggle value="new_threads_only" disabled={!canManage}>
                         <T>New threads</T>
                       </Toggle>
-                      <Toggle value="off" disabled={!props.canWriteSettings || props.readOnly}>
+                      <Toggle value="off" disabled={!canManage}>
                         <T>Off</T>
                       </Toggle>
                     </ToggleGroup>
@@ -1384,11 +1298,11 @@ export function ProviderPoolsSettings(props: {
               {hasMultiZones ? (
                 <SettingsRow
                   title={gt`Allow cross-region spillover`}
-                  description={gt`Permit failover across different egress regions when all accounts in the current region are exhausted.`}
+                  description={gt`Let new and running threads use accounts in another region. Off keeps each thread in its own region.`}
                   control={
                     <Switch
                       checked={pool.allowCrossZoneSpillover}
-                      disabled={!props.canWriteSettings || props.readOnly}
+                      disabled={!canManage}
                       aria-label={gt`Allow cross-region spillover for ${{ pool: pool.label }}`}
                       onCheckedChange={(checked) =>
                         dispatchMutation({

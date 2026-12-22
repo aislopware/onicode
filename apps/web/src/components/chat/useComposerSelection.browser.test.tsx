@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   RunId,
   ThreadId,
   type ServerProvider,
@@ -51,6 +52,7 @@ function setup() {
 }
 
 const environmentId = EnvironmentId.make("environment-local");
+const poolId = ProviderPoolId.make("cursor-accounts");
 const cursor = ProviderInstanceId.make("cursor");
 const stored = createModelSelection(cursor, "claude-opus-5-5", [{ id: "effort", value: "medium" }]);
 
@@ -83,7 +85,7 @@ function Picker(props: {
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
 }) {
-  const { onProviderModelSelectStable } = useComposerSelection({
+  const { onAccountRoutingChangeStable, onProviderModelSelectStable } = useComposerSelection({
     environmentId,
     composerDraftTarget: props.draftTarget ?? scopeThreadRef(environmentId, props.thread.id),
     draftThread: null,
@@ -103,17 +105,34 @@ function Picker(props: {
     scheduleComposerFocus: () => {},
   });
   return (
-    <button
-      type="button"
-      onClick={() =>
-        onProviderModelSelectStable(
-          props.thread.modelSelection.instanceId,
-          props.model ?? stored.model,
-        )
-      }
-    >
-      Pick the model
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          onProviderModelSelectStable(
+            props.thread.modelSelection.instanceId,
+            props.model ?? stored.model,
+          )
+        }
+      >
+        Pick the model
+      </button>
+      {(["auto", "pinned"] as const).map((mode) => (
+        <button
+          key={mode}
+          type="button"
+          onClick={() =>
+            onAccountRoutingChangeStable(
+              { mode, poolId },
+              props.thread.modelSelection.instanceId,
+              props.thread.modelSelection.model,
+            )
+          }
+        >
+          {mode}
+        </button>
+      ))}
+    </>
   );
 }
 
@@ -206,4 +225,34 @@ it("keeps a started thread's hidden model when its checked row is picked again",
   for (const [call] of setModelSelection.mock.calls) {
     expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
   }
+});
+
+it("saves Auto at once without the account or model this window last saw", async () => {
+  const { setModelSelection } = setup();
+  setModelSelection.mockResolvedValue(AsyncResult.success(undefined));
+  const thread = {
+    ...cursorThread("thread-routing-only"),
+    accountRouting: { mode: "pinned", poolId },
+    modelSelection: createModelSelection(cursor, "auto-smart"),
+  } as EnvironmentThreadShell;
+  await using _screen = await render(<Picker thread={thread} runtime={null} />);
+
+  await page.getByRole("button", { name: "auto", exact: true }).click();
+  await vi.waitFor(() => expect(setModelSelection).toHaveBeenCalledTimes(1));
+  expect(setModelSelection).toHaveBeenCalledWith({
+    environmentId,
+    input: expect.objectContaining({
+      threadId: thread.id,
+      accountRouting: { mode: "auto", poolId },
+      keepModelSelection: true,
+    }),
+  });
+  // Nothing is left to be sent again with a later message.
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id)),
+  ).toBeNull();
+
+  // The thread is pinned already, so there is nothing to save.
+  await page.getByRole("button", { name: "pinned", exact: true }).click();
+  expect(setModelSelection).toHaveBeenCalledTimes(1);
 });

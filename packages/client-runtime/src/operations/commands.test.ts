@@ -9,6 +9,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
+  ProviderPoolId,
   ProviderDriverKind,
   ProviderSessionId,
   RunId,
@@ -57,6 +58,7 @@ import {
   resumeThreadQueue,
   startThreadTurn,
   stopThreadSession,
+  updateThreadMetadata,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -252,6 +254,34 @@ describe("V2 environment commands", () => {
           threadId: v2ThreadId,
           scopeId,
           checkpointId,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("saves an account routing without the model the window shows", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const modelSelection = v2Projection.thread.modelSelection;
+      const accountRouting = { mode: "auto", poolId: ProviderPoolId.make("pool") } as const;
+
+      yield* updateThreadMetadata({
+        commandId: CommandId.make("routing-only"),
+        threadId: v2ThreadId,
+        modelSelection,
+        accountRouting,
+        keepModelSelection: true,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual([
+        {
+          type: "thread.model-selection.set",
+          commandId: "routing-only",
+          threadId: v2ThreadId,
+          modelSelection,
+          accountRouting,
+          keepModelSelection: true,
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),

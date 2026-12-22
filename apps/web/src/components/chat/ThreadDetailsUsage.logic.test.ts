@@ -4,12 +4,17 @@ import {
   ProviderPoolId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type ThreadAccountRouting,
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import {
+  poolSources,
+  resolveThreadDetailsLimits,
+  resolveThreadPoolAvailability,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -126,93 +131,87 @@ describe("resolveThreadDetailsLimits", () => {
     });
   });
 
-  it("shows aggregated pool headroom for Auto-routed threads and excludes Paused accounts", () => {
-    const agDriver = ProviderDriverKind.make("antigravity");
-    const ag1: ServerProvider = {
-      ...claudeInstance(limitsAt(100)),
-      driver: agDriver,
-      instanceId: ProviderInstanceId.make("antigravity"),
-      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
-      usageLimits: {
+  it("reads an Auto thread's own account, and counts the accounts it can move to", () => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const account = (
+      id: string,
+      windows: ReadonlyArray<readonly ["session" | "weekly", number]>,
+      overrides: Partial<ServerProvider> = {},
+    ): ServerProvider => ({
+      ...claudeInstance({
         checkedAt: "2026-10-30T11:59:00.000Z",
-        windows: [
-          {
-            id: "gemini-5h",
-            kind: "session",
-            label: "Session",
-            usedPercent: 100,
-            windowDurationMins: 300,
-            resetsAt: "2026-10-30T14:00:00.000Z",
-          },
-        ],
-      },
-    };
-    const ag2: ServerProvider = {
-      ...ag1,
-      instanceId: ProviderInstanceId.make("antigravity-2"),
-      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
-      usageLimits: {
-        checkedAt: "2026-10-30T11:59:00.000Z",
-        windows: [
-          {
-            id: "gemini-5h",
-            kind: "session",
-            label: "Session",
-            usedPercent: 20,
-            windowDurationMins: 300,
-            resetsAt: "2026-10-30T15:00:00.000Z",
-          },
-        ],
-      },
-    };
-    const agPaused: ServerProvider = {
-      ...ag1,
-      instanceId: ProviderInstanceId.make("antigravity-paused"),
-      auth: { status: "authenticated", type: "oauth-personal", email: "paused@gmail.com" },
-      usageLimits: {
-        checkedAt: "2026-10-30T11:59:00.000Z",
-        windows: [
-          {
-            id: "gemini-5h",
-            kind: "session",
-            label: "Session",
-            usedPercent: 0,
-            windowDurationMins: 300,
-            resetsAt: "2026-10-30T15:00:00.000Z",
-          },
-        ],
-      },
-    };
-    const poolId = ProviderPoolId.make("antigravity-accounts");
-    const resolved = resolveThreadDetailsLimits(
-      ag1.instanceId,
-      "gemini-4-neon",
-      [ag1, ag2, agPaused],
-      [],
-      Date.parse("2026-10-30T12:00:00.000Z"),
-      {
-        accountRouting: { mode: "auto", poolId },
+        windows: windows.map(([kind, usedPercent]) => ({
+          id: kind === "session" ? "five_hour" : "seven_day",
+          kind,
+          label: kind === "session" ? "Session" : "Weekly",
+          usedPercent,
+          resetsAt: "2026-11-02T00:00:00.000Z",
+        })),
+      }),
+      driver,
+      instanceId: ProviderInstanceId.make(id),
+      auth: { status: "authenticated", type: "oauth" },
+      managedPool: { pool: id, activeAccounts: 1, serverUrl: "https://pool.test" },
+      ...overrides,
+    });
+    const au = account("claudeAu", [["weekly", 29]], {
+      poolHealth: [
+        {
+          scope: "claude",
+          kind: "quota_soft",
+          state: "closed",
+          until: "2026-10-30T12:15:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
+    });
+    const team = account("claudeTeam", [
+      ["session", 7],
+      ["weekly", 40],
+    ]);
+    const signedOut = account("claudeAgent", [["weekly", 5]], {
+      auth: { status: "unauthenticated" },
+    });
+    const paused = account("claudeSpare", [["weekly", 0]]);
+    const providers = [au, team, signedOut, paused];
+    const poolId = ProviderPoolId.make("claude-managed");
+    const now = Date.parse("2026-10-30T12:00:00.000Z");
+
+    const limits = resolveThreadDetailsLimits(au.instanceId, null, providers, [], now);
+    expect(limits?.kind === "instance" && limits.limits.windows).toMatchObject([
+      { label: "Weekly", usedPercent: 29 },
+    ]);
+
+    const availability = (accountRouting: ThreadAccountRouting | null) =>
+      resolveThreadPoolAvailability({
+        instanceId: au.instanceId,
+        model: null,
+        providers,
+        accountRouting,
+        projectId: null,
+        now,
         settings: {
+          projectSettingsOverrides: {},
           providerPools: {
             [poolId]: {
-              driver: agDriver,
-              mode: "priority_drain",
+              driver,
+              mode: "balanced_headroom",
               autoFailover: true,
-              members: [
-                { instanceId: ag1.instanceId, role: "primary", tier: "burn_first" },
-                { instanceId: ag2.instanceId, role: "primary", tier: "balanced" },
-                { instanceId: agPaused.instanceId, role: "manual_only", tier: "paused" },
-              ],
+              members: providers.map(({ instanceId }) => ({
+                instanceId,
+                role: "primary",
+                tier: instanceId === paused.instanceId ? "paused" : "balanced",
+              })),
             },
           },
-          projectSettingsOverrides: {},
         },
-      },
-    );
-    expect(resolved?.kind).toBe("pool");
-    if (resolved?.kind === "pool") {
-      expect(resolved.windows[0]?.members).toHaveLength(2);
-      expect(resolved.windows[0]?.usedPercent).toBe(60);
-    }
+      });
+    expect(availability(null)).toMatchObject({
+      available: 1,
+      total: 3,
+      current: { kind: "exhausted_short", resetsAtMs: Date.parse("2026-10-30T12:15:00.000Z") },
+    });
+    expect(availability({ mode: "pinned", poolId })).toBeNull();
   });
 });

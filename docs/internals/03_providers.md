@@ -39,6 +39,29 @@ ACP text generation and user-hosted HTTP quota sources, are welcome.
 A misleading permission guarantee in Onicode is a Onicode bug. Correct the shared behavior so the capability
 and permission claims match what the protocol can enforce.
 
+## Account pools and automatic continuation
+
+One planner,
+[`poolContinuation.ts`](../../apps/server/src/orchestration-v2/poolContinuation.ts), decides what
+happens to every failed run: start, wait or stop, each with a reason. `UsageLimitRecoveryWorker`
+carries it out. Do not add a second path that retries or moves a run.
+
+- **A failure must accuse the account to close it.** `poolFailureClassifier.ts` separates quota,
+  sign-in and missing-model refusals, which mark the account, from crashes, network errors, hangs
+  and 5xx, which are retried in place. Health marks alone decide which accounts are usable; there is
+  no list of visited accounts.
+- **A healthy, warm thread stays where it is.** A pinned thread never moves, and a user's Stop or
+  cancelled resume beats every automatic start.
+- **Clients never guess.** `runRecovery` on the thread shell says whether the server continues the
+  failed run: `pending`, `waiting` until a time, or absent. A recoverable failure reads as `pending`
+  from the write that ends the run. The worker settles it on the thread once it knows better, and it
+  expires after ten minutes so a crash cannot hide a failure. Status, desktop alerts and push all
+  read it; add no timer or settings check of your own. A thread the planner would not touch, such as
+  an archived one, must still reach the worker as `blockedBy` so it gets settled.
+- **Every decision leaves a trace.** The continuation run carries `automaticContinuation`, stops and
+  waits are logged once per run, and `oni_pool_continuations_total` and
+  `oni_pool_account_closures_total` count them. Metric labels never name an account.
+
 ## Honest capabilities and permissions
 
 - **Declare only what the provider actually supports.** Turn off fork, rollback, steering, or

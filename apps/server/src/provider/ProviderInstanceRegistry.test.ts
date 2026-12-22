@@ -19,6 +19,7 @@ import {
   SecretProviderId,
   SettingsSecretValue,
   type SecretReference,
+  type ServerProviderUsageLimits,
 } from "@onicode/contracts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
@@ -850,6 +851,138 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(layerTest),
     ),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "reads a managed Claude account's usage only from its launcher",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixtures = yield* makeTildeProviderFixtures();
+        const directory = path.dirname(fixtures.claudeHomePath);
+        yield* fs.writeFileString(path.join(directory, ".claude-managed"), "");
+        const resetsAt = "2026-12-27T22:00:00.000Z";
+        const writeStatus = (input: {
+          readonly observedAt: string;
+          readonly week: number;
+          readonly fable?: number;
+          readonly activeAccounts: number;
+        }) =>
+          fs.writeFileString(
+            path.join(directory, "managed-status.json"),
+            JSON.stringify({
+              serverUrl: "https://gateway.example",
+              pools: ["main", "au"].map((name) => ({
+                name,
+                isDefault: name === "main",
+                egressZone: "default",
+                activeAccounts: input.activeAccounts,
+                fleetUsage: {
+                  windows: [{ window: "seven_day", utilization: input.week, resetsAt }],
+                  limits:
+                    input.fable === undefined
+                      ? []
+                      : [
+                          {
+                            kind: "weekly_scoped",
+                            scope: "Fable",
+                            utilization: input.fable,
+                            resetsAt,
+                          },
+                        ],
+                  observedAt: input.observedAt,
+                },
+              })),
+            }),
+          );
+        yield* TestClock.setTime(Date.parse("2026-12-22T07:30:00.000Z"));
+        const entry = (pool: string): ProviderInstanceConfig => ({
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          environment: [{ name: "SCC_POOL", value: pool, sensitive: false }],
+          config: makeClaudeConfig({ enabled: true, binaryPath: fixtures.claudeBinaryPath }),
+        });
+        const { registry } = yield* makeProviderInstanceRegistry({
+          drivers: [ClaudeDriver],
+          configMap: {
+            [ProviderInstanceId.make("claudeMain")]: entry("main"),
+            [ProviderInstanceId.make("claudeAu")]: entry("au"),
+          },
+        });
+        const main = yield* registry.getInstance(ProviderInstanceId.make("claudeMain"));
+        const au = yield* registry.getInstance(ProviderInstanceId.make("claudeAu"));
+        const usage = (provider: {
+          readonly usageLimits?: ServerProviderUsageLimits | undefined;
+        }) => ({
+          checkedAt: provider.usageLimits?.checkedAt,
+          windows: provider.usageLimits?.windows.map(({ id, usedPercent }) => [id, usedPercent]),
+        });
+
+        // The launcher could not reach its gateway when the instance was created.
+        const offline = yield* au!.snapshot.refresh;
+        expect(offline.usageLimits?.unavailable?.reason).toBe("probeFailed");
+        expect(offline.managedPool?.serverUrl).toBeUndefined();
+
+        yield* writeStatus({
+          observedAt: "2026-12-22T07:26:00.000Z",
+          week: 0.2,
+          fable: 1,
+          activeAccounts: 1,
+        });
+        const checked = yield* au!.snapshot.refresh;
+        expect(checked.managedPool).toMatchObject({
+          serverUrl: "https://gateway.example",
+          activeAccounts: 1,
+        });
+        const first = {
+          checkedAt: "2026-12-22T07:26:00.000Z",
+          windows: [
+            ["seven_day", 20],
+            ["seven_day_fable", 100],
+          ],
+        };
+        expect(usage(checked)).toEqual(first);
+        yield* TestClock.adjust("30 seconds");
+        expect(usage(yield* au!.snapshot.refresh)).toEqual(first);
+
+        // The gateway observed this before the last health check, and it is still the newer reading.
+        yield* writeStatus({
+          observedAt: "2026-12-22T07:29:00.000Z",
+          week: 0.3,
+          activeAccounts: 2,
+        });
+        const log = path.join(directory, "managed-status.log");
+        const readsBefore = (yield* fs.readFileString(log)).length;
+        yield* Effect.all([main!.snapshot.refreshUsage!(), au!.snapshot.refreshUsage!()], {
+          concurrency: "unbounded",
+        });
+        expect((yield* fs.readFileString(log)).length - readsBefore).toBe("read\n".length);
+        const second = {
+          checkedAt: "2026-12-22T07:29:00.000Z",
+          windows: [
+            ["seven_day", 30],
+            ["seven_day_fable", 100],
+          ],
+        };
+        expect(usage(yield* au!.snapshot.getSnapshot)).toEqual(second);
+
+        // A gateway clock ahead of this one cannot date the reading after it was requested.
+        yield* writeStatus({
+          observedAt: "2026-12-22T09:00:00.000Z",
+          week: 0.4,
+          fable: 1,
+          activeAccounts: 2,
+        });
+        yield* TestClock.adjust("1 minute");
+        const later = yield* au!.snapshot.refresh;
+        expect(usage(later).checkedAt).toBe("2026-12-22T07:31:30.000Z");
+        expect(later.managedPool?.activeAccounts).toBe(2);
+
+        yield* fs.remove(path.join(directory, "managed-status.json"));
+        yield* TestClock.adjust("5 minutes");
+        expect(usage(yield* au!.snapshot.refresh)).toEqual(usage(later));
+      }).pipe(Effect.provide(layerTest)),
   );
 
   const makeClaudeCacheFixture = Effect.fnUntraced(function* (

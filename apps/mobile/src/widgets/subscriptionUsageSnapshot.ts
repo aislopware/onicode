@@ -305,6 +305,7 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = mSource,
+  nowMs = Date.now(),
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -320,7 +321,7 @@ export function buildSubscriptionUsageSnapshot(
     ),
   );
   const props = subscriptionUsageProps(
-    collectLimitAccounts(presentations),
+    collectLimitAccounts(presentations, nowMs),
     0,
     configuredDrivers,
     maxWindowsPerProvider,

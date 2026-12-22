@@ -108,8 +108,15 @@ export const reorderActive =
 
 // Shown at once, so a composer that releases its accepted pick keeps showing it.
 export const setModelSelection =
-  (input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">>): ThreadShellUpdate =>
-  (thread) => ({ ...thread, modelSelection: input.modelSelection });
+  (
+    input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">> &
+      Pick<UpdateThreadMetadataInput, "accountRouting" | "keepModelSelection">,
+  ): ThreadShellUpdate =>
+  (thread) => ({
+    ...thread,
+    ...(input.keepModelSelection === true ? {} : { modelSelection: input.modelSelection }),
+    ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
+  });
 
 export const rename =
   (input: Pick<UpdateThreadMetadataInput, "title">): ThreadShellUpdate =>

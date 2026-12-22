@@ -135,7 +135,9 @@ import {
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
-import { threadHasStarted } from "../../lib/chatThreadActions";
+import { draftModelSelectionApplies, threadHasStarted } from "../../lib/chatThreadActions";
+import type { FanoutModelSelection } from "./chatViewSend";
+import { autoRoutesPastAccount } from "./modelPickerPools";
 import {
   dataTransferHasComposerMention,
   makeComposerMentionDragHandlers,
@@ -500,7 +502,9 @@ export interface ChatComposerHandle {
     environmentContexts: EnvironmentContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
-    multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+    /** The thread's own account cannot run it, so its pool picks another one. */
+    serverPicksAccount: boolean;
+    multipleModelSelections: ReadonlyArray<FanoutModelSelection> | null;
     providerAvailable: boolean;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
@@ -523,10 +527,10 @@ export interface ChatComposerProps {
   routeKind: "server" | "draft";
   routeThreadRef: ScopedThreadRef;
   draftId: DraftId | null;
-  multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+  multipleModelSelections: ReadonlyArray<FanoutModelSelection> | null;
   supportsMultipleModels: boolean;
   onMultipleModelSelectionsChange: React.Dispatch<
-    React.SetStateAction<ReadonlyArray<ModelSelection> | null>
+    React.SetStateAction<ReadonlyArray<FanoutModelSelection> | null>
   >;
 
   activeThreadId: ThreadId | null;
@@ -1367,11 +1371,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? undefined
       : clampManagedRuntimeMode(managedPolicy, compatibleRuntimeMode, compatibleRuntimeModes);
 
-  const providerSendBlockReason = getAntigravitySendBlockReason(
+  const shownAccountRouting =
+    composerDraft?.accountRouting !== undefined &&
+    draftModelSelectionApplies(composerDraft, threadHasStarted(activeThread))
+      ? composerDraft.accountRouting
+      : (activeThread?.accountRouting ?? null);
+  const accountBlockReason = getAntigravitySendBlockReason(
     selectedProviderEntry?.snapshot,
     selectedModel,
     m,
   );
+  // The server runs an Auto thread on another account of its pool when this one cannot.
+  const providerSendBlockReason =
+    accountBlockReason !== null &&
+    autoRoutesPastAccount({
+      settings,
+      providers: providerStatuses,
+      projectId: activeProjectId,
+      selection: { instanceId: selectedInstanceId, model: selectedModel },
+      accountRouting: shownAccountRouting,
+    })
+      ? null
+      : accountBlockReason;
   const sendDisabledReason =
     externalSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
@@ -3469,11 +3490,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
         selectedModelSelection={selectedModelSelection}
         onProviderModelSelect={onProviderModelSelect}
-        accountRouting={
-          composerDraft?.accountRouting !== undefined
-            ? composerDraft.accountRouting
-            : (activeThread?.accountRouting ?? null)
-        }
+        accountRouting={shownAccountRouting}
         {...(props.onAccountRoutingChange
           ? { onAccountRoutingChange: props.onAccountRoutingChange }
           : {})}
@@ -4821,12 +4838,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentContexts: composerEnvironmentContexts,
         selectedPromptEffort,
         selectedModelSelection,
+        serverPicksAccount:
+          activeThreadModelSelection != null &&
+          autoRoutesPastAccount({
+            settings,
+            providers: providerStatuses,
+            projectId: activeProjectId,
+            selection: activeThreadModelSelection,
+            accountRouting: shownAccountRouting,
+          }),
         multipleModelSelections:
           routeKind === "draft" && multipleModelSelections !== null
             ? multipleModelSelections.map((selection) =>
                 selection.instanceId === selectedModelSelection.instanceId &&
                 selection.model === selectedModelSelection.model
-                  ? selectedModelSelection
+                  ? {
+                      ...selectedModelSelection,
+                      ...(selection.accountRouting === undefined
+                        ? {}
+                        : { accountRouting: selection.accountRouting }),
+                    }
                   : selection,
               )
             : null,
@@ -4916,6 +4947,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedInstanceId,
       reportedModelSelection,
       selectedModelSelection,
+      activeThreadModelSelection,
+      settings,
+      providerStatuses,
+      activeProjectId,
+      shownAccountRouting,
       multipleModelSelections,
       setMultipleModelSelections,
       routeKind,

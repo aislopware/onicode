@@ -1,12 +1,7 @@
 import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
-import {
-  type EnvironmentId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ThreadId,
-} from "@onicode/contracts";
+import { type EnvironmentId, type RuntimeMode, type ThreadId } from "@onicode/contracts";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
@@ -22,9 +17,7 @@ import {
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
-import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -41,6 +34,7 @@ import {
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
+  type FanoutModelSelection,
   type MultipleModelTarget,
   type prepareTurnAttachments,
   restoreComposerDraft,
@@ -111,7 +105,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
     readonly branch: string;
-    readonly selections: ReadonlyArray<ModelSelection>;
+    readonly selections: ReadonlyArray<FanoutModelSelection>;
     readonly targets: ReadonlyArray<MultipleModelTarget>;
     readonly sendSnapshot: ComposerSendSnapshot;
     readonly createdAt: string;
@@ -126,7 +120,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly draftChangedDuringPreparation: () => boolean;
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
-    const failedSelections: ModelSelection[] = [];
+    const failedSelections: FanoutModelSelection[] = [];
     let clearedDraft = false;
     let releasedComposer = false;
     let canRestoreDraft = () => false;
@@ -167,37 +161,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
         environmentId,
       );
-      const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-      const effectivePools =
-        serverConfig !== null && serverConfig !== undefined
-          ? resolveEffectiveProviderPools({
-              settings: serverConfig.settings,
-              providers: serverConfig.providers,
-              projectId: project.id,
-            })
-          : [];
-      const distinctInstancesByPoolId = new Map<string, Set<string>>();
-      for (const target of targets) {
-        const pool = findPoolForInstance(effectivePools, target.selection.instanceId);
-        if (!pool) continue;
-        const set = distinctInstancesByPoolId.get(pool.poolId) ?? new Set<string>();
-        set.add(target.selection.instanceId);
-        distinctInstancesByPoolId.set(pool.poolId, set);
-      }
       const starts = Promise.all(
         targets.map(async (target) => {
-          const targetPool = findPoolForInstance(effectivePools, target.selection.instanceId);
-          const comparesDistinctAccountsInPool =
-            targetPool !== undefined &&
-            (distinctInstancesByPoolId.get(targetPool.poolId)?.size ?? 0) >= 2;
-          const targetAccountRouting =
-            targetPool === undefined
-              ? undefined
-              : comparesDistinctAccountsInPool
-                ? ({ mode: "pinned", poolId: targetPool.poolId } as const)
-                : targetPool.mode !== "manual"
-                  ? ({ mode: "auto", poolId: targetPool.poolId } as const)
-                  : undefined;
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
@@ -224,9 +189,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                     }),
                   },
                   modelSelection: target.selection,
-                  ...(targetAccountRouting === undefined
+                  ...(target.accountRouting === undefined
                     ? {}
-                    : { accountRouting: targetAccountRouting }),
+                    : { accountRouting: target.accountRouting }),
                   titleSeed: title,
                   runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,
@@ -262,7 +227,13 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
               }),
           });
           if (started) startedCount += 1;
-          else failedSelections.push(target.selection);
+          else
+            failedSelections.push({
+              ...target.selection,
+              ...(target.accountRouting === undefined
+                ? {}
+                : { accountRouting: target.accountRouting }),
+            });
         }),
       );
       sendInFlightRef.current = false;

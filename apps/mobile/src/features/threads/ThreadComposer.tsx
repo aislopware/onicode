@@ -62,7 +62,6 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import {
   type ComposerDraftInsertion,
   captureComposerDraftInsertion,
@@ -119,12 +118,8 @@ import {
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
-import {
-  buildModelOptions,
-  findSelectedModel,
-  isModelSelectionUnavailable,
-  serverConfigForCwd,
-} from "../../lib/modelOptions";
+import { accountRouteFor, isSendModelUnavailable } from "../../lib/accountRoute";
+import { buildModelOptions, findSelectedModel, serverConfigForCwd } from "../../lib/modelOptions";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
@@ -388,12 +383,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   const currentModelSelection = props.selectedThread.modelSelection;
   const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
+  const effectiveAccountRouting =
+    draftAccountRouting === undefined ? props.selectedThread.accountRouting : draftAccountRouting;
   const modelUnavailable =
     props.connectionState === "connected" &&
-    isModelSelectionUnavailable(
+    isSendModelUnavailable(
       workspaceConfig,
       currentModelSelection,
       props.selectedThread.projectId,
+      effectiveAccountRouting,
     );
   const selectedProviderStatus =
     workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
@@ -871,30 +869,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.instanceId === currentModelSelection.instanceId &&
         option.selection.model === currentModelSelection.model,
     ) ?? null;
-  const effectiveAccountRouting =
-    draftAccountRouting !== undefined
-      ? draftAccountRouting
-      : (props.selectedThread.accountRouting ?? null);
-  const activePool = props.serverConfig
-    ? findPoolForInstance(
-        resolveEffectiveProviderPools({
-          settings: props.serverConfig.settings,
-          providers: props.serverConfig.providers,
-          projectId: props.selectedThread.projectId,
-        }),
-        currentModelSelection.instanceId,
-      )
-    : undefined;
+  const accountRoute = accountRouteFor({
+    config: props.serverConfig,
+    projectId: props.selectedThread.projectId,
+    instanceId: currentModelSelection.instanceId,
+    accountRouting: effectiveAccountRouting,
+  });
   const isAutoInActivePool =
-    activePool !== undefined &&
-    activePool.members.length >= 2 &&
-    ((effectiveAccountRouting?.mode === "auto" &&
-      effectiveAccountRouting.poolId === activePool.poolId) ||
-      (activePool.mode !== "manual" &&
-        !(
-          effectiveAccountRouting?.mode === "pinned" &&
-          effectiveAccountRouting.poolId === activePool.poolId
-        )));
+    accountRoute.mode === "auto" && (accountRoute.pool?.members.length ?? 0) >= 2;
   const openSettings = () => {
     settingsSheetPresentation.open();
   };

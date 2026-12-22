@@ -5850,7 +5850,7 @@ function providerFailureFromResult(
       apiErrorStatus === null
         ? (message.terminal_reason ?? "sdk_result_error")
         : `api_error_${apiErrorStatus}`,
-    class: failureClass,
+    class: apiErrorStatus === 401 ? "permission_error" : failureClass,
     retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
     resetAt: resetAt ?? null,
   });

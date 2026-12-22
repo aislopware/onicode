@@ -65,6 +65,31 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.url).toBe(deepLink);
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
+  it("shows the measured share again once a limit is over", () => {
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      poolHealth: [
+        {
+          scope: "claude" as never,
+          state: "closed",
+          kind: "quota_hard",
+          until: "2026-09-05T12:05:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
+    });
+    const remainingAt = (at: string) =>
+      buildSubscriptionUsageSnapshot(
+        presentations([claude]),
+        deepLink,
+        undefined,
+        undefined,
+        Date.parse(at),
+      ).providers.find((entry) => entry.name === "Claude")?.windows[0]?.remaining;
+    expect(remainingAt("2026-09-05T12:06:00.000Z")).toBe(60);
+  });
   it("uses the freshest copy of an account across environments before pooling", () => {
     const input = presentations();
     input.set(EnvironmentId.make("other"), {

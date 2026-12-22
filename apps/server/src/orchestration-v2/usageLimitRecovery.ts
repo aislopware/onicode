@@ -57,6 +57,12 @@ export function limitRecoveryCommand(
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
   )
     return null;
+  // A resume that could not start for a day, as on a disabled account, is stale work by then.
+  const dueMs = Math.max(
+    resetMs,
+    thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
+  );
+  if (nowMs - dueMs > MAX_OVERDUE_ARM_MS) return null;
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",

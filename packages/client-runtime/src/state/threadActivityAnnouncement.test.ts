@@ -3,6 +3,7 @@ import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  announcedRun,
   nextThreadAnnouncement,
   offeredPromptSuggestion,
   type ThreadActivitySnapshot,
@@ -57,6 +58,18 @@ describe("nextThreadAnnouncement", () => {
         idle(secondRun, "completed"),
       ]),
     ).toEqual(["Needs approval", "Needs your input", "Done"]);
+  });
+
+  it("says a turn failed only once the server gives up on continuing it", () => {
+    const failed = { runId: secondRun, status: "failed", startedAt: null } as const;
+    const [recovering, settled] = (["pending", "waiting"] as const).map((state) =>
+      announcedRun(failed, [], { state, until: "2999-01-01T00:00:00.000Z" })!,
+    );
+    const heard = [idle(firstRun, "completed"), busy()];
+    heard.push(idle(recovering!.runId, recovering!.status));
+    expect(speak(heard)).toEqual(["Working"]);
+    heard.push(idle(settled!.runId, settled!.status));
+    expect(speak(heard)).toEqual(["Working", "Failed"]);
   });
 });
 

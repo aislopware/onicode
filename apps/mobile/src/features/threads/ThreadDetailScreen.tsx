@@ -28,12 +28,11 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import {
   earliestPoolResetAt,
-  findPoolForInstance,
-  resolveEffectiveProviderPools,
   resolveLimitRecoveryPoolSuggestion,
 } from "@onicode/shared/providerPools";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { MessageId as MessageIdSchema } from "@onicode/contracts";
+import { accountRouteFor } from "../../lib/accountRoute";
 import { uuidv4 } from "../../lib/uuid";
 import { threadHandoffClosesComposer } from "@onicode/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
@@ -2429,22 +2428,13 @@ function ThreadLimitRecoveryCard({
           nowMs,
         })
       : null;
-  const activePool =
-    serverConfig !== null && thread.accountRouting?.mode === "auto"
-      ? (resolveEffectiveProviderPools({
-          settings: serverConfig.settings,
-          providers: serverConfig.providers,
-          projectId: thread.projectId,
-        }).find((pool) => pool.poolId === thread.accountRouting?.poolId) ??
-        findPoolForInstance(
-          resolveEffectiveProviderPools({
-            settings: serverConfig.settings,
-            providers: serverConfig.providers,
-            projectId: thread.projectId,
-          }),
-          thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
-        ))
-      : undefined;
+  const accountRoute = accountRouteFor({
+    config: serverConfig,
+    projectId: thread.projectId,
+    instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+    accountRouting: thread.accountRouting,
+  });
+  const activePool = accountRoute.mode === "auto" ? accountRoute.pool : undefined;
   const earliestPoolReset =
     activePool !== undefined && activePool.autoFailover
       ? (earliestPoolResetAt({
@@ -2476,10 +2466,10 @@ function ThreadLimitRecoveryCard({
               headroomPercent: suggestion.headroomPercent,
               startsFreshSession: suggestion.startsFreshSession,
               onContinueOnAccount: async () => {
-                const accountRouting =
-                  thread.accountRouting?.mode === "auto"
-                    ? thread.accountRouting
-                    : { mode: "pinned" as const, poolId: suggestion.pool.poolId };
+                const accountRouting = {
+                  mode: accountRoute.mode,
+                  poolId: suggestion.pool.poolId,
+                };
                 const result = await startTurn({
                   environmentId,
                   input: {

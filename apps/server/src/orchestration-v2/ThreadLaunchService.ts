@@ -1712,6 +1712,8 @@ const make = Effect.gen(function* () {
       const routedLaunch =
         Option.isNone(launchReceipt) &&
         input.accountRouting?.mode !== "pinned" &&
+        // An imported session exists only on the account it came from.
+        input.importedNativeThread === undefined &&
         Option.isSome(poolRouterOption)
           ? yield* projections.countActiveRunsByProviderInstance().pipe(
               Effect.orElseSucceed(() => undefined),
@@ -1720,7 +1722,6 @@ const make = Effect.gen(function* () {
                   modelSelection: input.modelSelection,
                   accountRouting: input.accountRouting,
                   projectId: input.projectId,
-                  threadId: candidateThreadId,
                   activeRunsByInstance,
                   willRunImmediately: initialMessage !== undefined,
                 }),
@@ -1733,12 +1734,10 @@ const make = Effect.gen(function* () {
         routedLaunch?.accountRouting !== undefined
           ? routedLaunch.accountRouting
           : input.accountRouting;
-      let reservationBound = false;
-      const releaseLaunchReservationIfUnbound = () =>
-        !reservationBound && routedLaunch?.reservationId && Option.isSome(poolRouterOption)
-          ? poolRouterOption.value
-              .releaseReservation(routedLaunch.reservationId)
-              .pipe(Effect.ignore)
+      // The stored run counts as active by itself, and a refused launch needs no slot.
+      const releaseAccountSlot =
+        routedLaunch?.reservationId !== undefined && Option.isSome(poolRouterOption)
+          ? poolRouterOption.value.releaseReservation(routedLaunch.reservationId)
           : Effect.void;
       // A reused draft takes the launch's workspace AND freshly routed model/pool assignment.
       const claimDispatch =
@@ -1780,6 +1779,13 @@ const make = Effect.gen(function* () {
                 : { initialMessage: { ...initialMessage, workspaceStrategy } }),
             });
       const claimed = yield* claimDispatch.pipe(
+        Effect.tap((result) =>
+          initialMessage === undefined ||
+          result.storedEvents.some((stored) => stored.event.type === "run.created")
+            ? releaseAccountSlot
+            : Effect.void,
+        ),
+        Effect.onError(() => releaseAccountSlot),
         Effect.mapError(
           mapError(
             input,
@@ -1842,7 +1848,7 @@ const make = Effect.gen(function* () {
                     interactionMode: input.interactionMode,
                   })
                 : (effect) => effect,
-              Effect.onError(() => releaseLaunchReservationIfUnbound()),
+              Effect.ensuring(releaseAccountSlot),
               Effect.mapError(mapError(input, "dispatch-message", threadId)),
             );
         }
@@ -1860,18 +1866,6 @@ const make = Effect.gen(function* () {
             threadId,
           )("Initial message was accepted without a durable run.");
         }
-        if (routedLaunch?.reservationId && Option.isSome(poolRouterOption)) {
-          if (accepted.replayed === true || messageWasAlreadyAccepted) {
-            yield* releaseLaunchReservationIfUnbound();
-          } else {
-            reservationBound = true;
-            yield* poolRouterOption.value
-              .bindReservationToRun(routedLaunch.reservationId, runId)
-              .pipe(Effect.ignore);
-          }
-        }
-      } else {
-        yield* releaseLaunchReservationIfUnbound();
       }
 
       // Fork preparation before the full projection read; it is only part of the reply.

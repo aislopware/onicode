@@ -33,7 +33,7 @@ import {
   projectThreadAwarenessV2,
   turnItemCanChangeUserWait,
 } from "@onicode/shared/agentAwareness";
-import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
+import { runResumesAt } from "@onicode/shared/runRecovery";
 import { makeDrainableWorker } from "@onicode/shared/DrainableWorker";
 import {
   turnItemUpdateCanEndBackgroundWork,
@@ -84,9 +84,6 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderPoolRouter from "../provider/ProviderPoolRouter.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { TOOL_PERMISSION_DENIED_CODE } from "../provider/poolFailureClassifier.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as PushActivityRelay from "../peer/PushActivityRelay.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PushDevices from "./PushDevices.ts";
@@ -97,9 +94,6 @@ import * as PushSigningKey from "./PushSigningKey.ts";
 const CONFIRM_DELAY_MS = 5_000;
 // Lets a watching client emit `thread.visit-recorded` so a phone does not buzz for a failure in view.
 const FAILED_CONFIRM_DELAY_MS = 2_000;
-// Holds an Auto pool thread smoothly in its prior live state while UsageLimitRecoveryWorker
-// dispatches automatic account failover or arms auto-resume (mirrors pendingCrashContinuation).
-const POOL_FAILOVER_HOLD_MS = 6_000;
 // iOS ends a Live Activity eight hours after it starts, whatever its work is doing. A start may
 // take the gateway's five minutes to reach the phone, and a replacement that arrived before the
 // old card ended would make two live ones.
@@ -420,8 +414,6 @@ const make = Effect.gen(function* () {
   const outboxOption = yield* Effect.serviceOption(EffectOutbox.EffectOutboxV2);
   const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
   const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter.ProviderPoolRouter);
-  const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const providerRegistryOption = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const scope = yield* Effect.scope;
   const environmentId = yield* serverEnvironment.getEnvironmentId;
   const gatewayUrls = (yield* Config.String("ONICODE_PUSH_GATEWAY_URLS").pipe(
@@ -528,67 +520,6 @@ const make = Effect.gen(function* () {
     return Effect.succeed(null);
   };
 
-  const isPoolFailoverEligibleFailure = (thread: AgentAwarenessThread): boolean => {
-    const errorClass = thread.lastErrorClass;
-    if (
-      errorClass !== "usage_limit" &&
-      errorClass !== "provider_error" &&
-      errorClass !== "permission_error" &&
-      errorClass !== "transport_error"
-    ) {
-      return false;
-    }
-    if (errorClass === "permission_error" && thread.lastErrorCode === TOOL_PERMISSION_DENIED_CODE) {
-      return false;
-    }
-    return true;
-  };
-
-  /**
-   * Holds an Auto-routed pool thread in its running Live Activity state for up to 6 seconds after
-   * a failover-eligible failure so automatic failover never flashes red or emits a bogus failure
-   * notification.
-   */
-  const pendingPoolFailover = Effect.fn("PushNotifications.pendingPoolFailover")(function* (
-    thread: AgentAwarenessThread,
-    now: number,
-  ) {
-    if (
-      thread.latestRunStopRequested === true ||
-      thread.accountRouting?.mode !== "auto" ||
-      !isPoolFailoverEligibleFailure(thread)
-    ) {
-      return null;
-    }
-    const completedAtMs =
-      thread.latestRunCompletedAt == null
-        ? null
-        : DateTime.toEpochMillis(thread.latestRunCompletedAt);
-    if (completedAtMs === null || now >= completedAtMs + POOL_FAILOVER_HOLD_MS) {
-      return null;
-    }
-    if (Option.isSome(settingsOption) && Option.isSome(providerRegistryOption)) {
-      const [settings, providers] = yield* Effect.all([
-        settingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => null)),
-        providerRegistryOption.value.getProviders.pipe(Effect.orElseSucceed(() => [])),
-      ]);
-      if (settings !== null) {
-        const pools = resolveEffectiveProviderPools({
-          settings,
-          providers,
-          projectId: thread.projectId,
-        });
-        const pool =
-          pools.find((candidate) => candidate.poolId === thread.accountRouting?.poolId) ??
-          findPoolForInstance(pools, thread.modelSelection.instanceId);
-        if (pool === undefined || !pool.autoFailover || pool.members.length < 2) {
-          return null;
-        }
-      }
-    }
-    return { availableAtMs: completedAtMs + POOL_FAILOVER_HOLD_MS };
-  });
-
   const effectiveUsageLimitResetAt = Effect.fn("PushNotifications.effectiveUsageLimitResetAt")(
     function* (thread: AgentAwarenessThread) {
       const threadReset = thread.usageLimitResetAt ?? null;
@@ -610,29 +541,6 @@ const make = Effect.gen(function* () {
       if (!Number.isFinite(threadMs)) return earliestPool.resetsAt;
       if (!Number.isFinite(poolMs)) return threadReset;
       return poolMs < threadMs ? earliestPool.resetsAt : threadReset;
-    },
-  );
-
-  const isUsageLimitAutoResumeArmed = Effect.fn("PushNotifications.isUsageLimitAutoResumeArmed")(
-    function* (thread: AgentAwarenessThread, failedRunId: string | null, now: number) {
-      if (thread.lastErrorClass !== "usage_limit") return false;
-      // Honor explicit per-run opt-in or opt-out before consulting the global default.
-      if (failedRunId !== null && thread.limitRecovery?.runId === failedRunId) {
-        return thread.limitRecovery.autoResume === true;
-      }
-      if (Option.isSome(settingsOption)) {
-        const settings = yield* settingsOption.value.getSettings.pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        if (settings?.autoResumeLimitedThreads === true) {
-          const resetAt = yield* effectiveUsageLimitResetAt(thread);
-          const resetMs = resetAt !== null ? Date.parse(resetAt) : NaN;
-          if (Number.isFinite(resetMs) && resetMs > now) {
-            return true;
-          }
-        }
-      }
-      return false;
     },
   );
 
@@ -684,7 +592,9 @@ const make = Effect.gen(function* () {
       );
     const topChild = asked[0];
     const isUsageLimitFailure = thread.lastErrorClass === "usage_limit";
-    const failureHeadline = isUsageLimitFailure ? formatUsageLimitFailureHeadline() : undefined;
+    const failureHeadline = isUsageLimitFailure
+      ? formatUsageLimitFailureHeadline(runResumesAt(thread.runRecovery, now), now)
+      : undefined;
     const failureDetail = isUsageLimitFailure
       ? formatUsageLimitFailureDetail(yield* effectiveUsageLimitResetAt(thread), now)
       : undefined;
@@ -696,6 +606,7 @@ const make = Effect.gen(function* () {
       childRequestId: topChild?.requestId ?? null,
       failureHeadline,
       failureDetail,
+      nowMs: now,
     });
     return state === null || snoozedCompletion(thread, state, now) ? null : state;
   });
@@ -1434,10 +1345,7 @@ const make = Effect.gen(function* () {
         ? (thread?.latestRunId ?? next?.latestRunId ?? null)
         : null;
     const pendingContinuation =
-      failedRunId === null
-        ? null
-        : ((yield* pendingCrashContinuation(failedRunId, now)) ??
-          (thread === undefined ? null : yield* pendingPoolFailover(thread, now)));
+      failedRunId === null ? null : yield* pendingCrashContinuation(failedRunId, now);
     if (pendingContinuation !== null && (isLive(previous) || next?.phase === "failed")) {
       const targetDeadline = Math.max(
         now + FAILED_CONFIRM_DELAY_MS,
@@ -1539,26 +1447,24 @@ const make = Effect.gen(function* () {
             next: news.phase,
             runChanged,
             requestChanged,
+            // A run that was recovering until now failed now, however long ago it ended.
             endedAtMs:
-              thread?.latestRunCompletedAt == null
-                ? null
-                : DateTime.toEpochMillis(thread.latestRunCompletedAt),
+              news.phase === "failed" && isLive(previous)
+                ? now
+                : thread?.latestRunCompletedAt == null
+                  ? null
+                  : DateTime.toEpochMillis(thread.latestRunCompletedAt),
             nowMs: now,
           });
     const alertKey =
       news !== null && isTerminal(news.phase) ? terminalAlertKey(thread, news) : null;
     const priorTerminalAlert = alertKey === null ? undefined : alertedTerminalRuns.get(threadId);
-    const suppressUsageLimitFailureAlert =
-      rawKind === "failure" &&
-      thread !== undefined &&
-      (yield* isUsageLimitAutoResumeArmed(thread, failedRunId, now));
     const kind =
-      suppressUsageLimitFailureAlert ||
-      (rawKind !== null &&
-        alertKey !== null &&
-        priorTerminalAlert !== undefined &&
-        priorTerminalAlert.key === alertKey &&
-        now <= priorTerminalAlert.expiresAt)
+      rawKind !== null &&
+      alertKey !== null &&
+      priorTerminalAlert !== undefined &&
+      priorTerminalAlert.key === alertKey &&
+      now <= priorTerminalAlert.expiresAt
         ? null
         : rawKind;
     if (kind !== null && alertKey !== null) {

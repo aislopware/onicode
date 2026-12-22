@@ -8835,6 +8835,7 @@
   "cd358c393d027b01": "스킬을 찾을 수 없습니다. 제공자 명령을 둘러보려면 /를 입력하세요.",
   "9b58ae686ab3c847": "일치하는 파일이나 폴더가 없습니다.",
   "c073826b4a985c97": "일치하는 명령이 없습니다.",
+  "f7985b15778ab8df": [["account"], "에서 실행 중 · 다음 메시지: ", ["next"]],
   "4d6e99a8f2d89906": "제공자 설정 열기",
   "4a2910e1cc245da8": "사용 가능한 제공자 없음",
   "bfe31dadc9126bc6": "Codex 피드백 스레드 ID를 복사하는 중 클립보드 API를 사용할 수 없습니다.",
@@ -19600,6 +19601,8 @@
     "(으)로 전환할 수 있는 머신이 없습니다. 트랙만 저장합니다."
   ],
   "1591611d81463719": "이 연결로는 기기 호스트를 테스트할 수 없습니다.",
+  "f73204733fc52e3e": [["time"], " 후"],
+  "8a50a17c7383c8b9": "비활성화됨",
   "abf442f5d96ccc55": "프로젝트 작업을 저장하지 못했습니다",
   "6e3ed65e6d847101": "사용 가능한 머신이 없거나 다른 작업 변경 사항을 저장하는 중입니다.",
   "6122526b8479a6bd": "작업이 저장되지 않았습니다",
@@ -20246,10 +20249,23 @@
   "59e6cdf357f52c19": "선은 균등하게 사용했을 때의 위치입니다.",
   "82f94ffdb2c10992": "초기화 크레딧을 사용할까요?",
   "2ddc8e12899a5f25": "크레딧 사용",
+  "e2409a74e480d0c1": "차단됨",
+  "c0d0a281821083c0": [["time"], "까지 차단됨"],
+  "c1844838da7b6546": [["model"], " 차단됨"],
+  "e4b44032c4700a6c": [["model"], " ", ["time"], "까지 차단됨"],
   "41f3328940bf1211": ["계정 ", ["initials"]],
   "21fbd82ecb2862c7": "요금제",
   "542b6cc324265cb6": "경유",
   "b542cf2e60ab1a0a": "남음",
+  "9275dc3747f46bed": "풀",
+  "b8d2b580cbb0d4b4": ["계정 ", ["total"], "개 중 ", ["available"], "개 사용 가능"],
+  "f6950fd3104f05de": [
+    "이 스레드에서 Auto는 계정 ",
+    ["total"],
+    "개 중 ",
+    ["available"],
+    "개를 사용할 수 있습니다."
+  ],
   "d842db45f35ec58e": "초기화",
   "e686e0ac1986b577": "균등 속도",
   "9915572f1f5d2fac": ["지금까지 ", ["timeLeft"], "% 남음"],
@@ -20260,6 +20276,9 @@
   "a8a79aa2f38c0d46": "구간",
   "6bbf019322d4310a": "$0 한도",
   "809a44f7d19a7a67": "사용량 관리",
+  "e2b838cb320e7bcc": [["account"], " (일시 중지됨)"],
+  "0ab1da7395214868": [["label"], " ", ["used"], "% 사용됨"],
+  "2a139d5994083a44": [["label"], " ", ["remaining"], "% 남음"],
   "a00e74aaa421c524": "남음",
   "79dc57b3b1a40f91": [
     {
@@ -21829,7 +21848,7 @@
   "0ba7966abb97cdd6": ["onicode@", ["version"], " 업데이트가 롤백되었습니다."],
   "0bd09d089b491a59": "5h",
   "0c558a8fa45cf44b": ["Pinned · ", ["account"]],
-  "0d2a7b7ec315fd17": "Temporarily paused",
+  "6c8997b424fe61f2": [["route"], " · ", ["account"], ": ", ["reason"]],
   "0d556744a727c3ce": ["onicode@", ["version"], " 업데이트가 적용되었습니다."],
   "0ea3475049a7110f": "Slim (빠름)",
   "0edf45c2c023510a": "Onicode의 에이전트가 이 서버를 더 이상 불러오지 않습니다. 원래 설정은 유지됩니다. ‘에이전트에서 찾은 서버’에서 다시 켤 수 있습니다.",
@@ -21849,7 +21868,6 @@
   "141ef3dc34748801": "onicode 명령",
   "1433798d6416fb4a": [["server"], " 서버는 Onicode에서 로그인해야 합니다"],
   "155e701b8cdb7624": "macos xprotect gatekeeper syspolicyd cpu 검사 개인정보 보안 권한",
-  "163065c8831d053d": "Drains Burn First accounts completely, then balances remaining accounts automatically.",
   "16a02f1df86aba14": "적용하려면 서버를 다시 시작하세요.",
   "175b3acf45121de0": "Drop here",
   "18965320f777db0e": [
@@ -21893,7 +21911,6 @@
     }
   ],
   "1a8e90096b0e44a4": "다른 컴퓨터로 가는 암호화되지 않은 HTTP이므로 Onicode가 로그인 정보를 보내지 않습니다.",
-  "1ac324813dc25af7": "Exhausted (live refusal)",
   "1b9be90edf1fb054": "Burn First",
   "1c7cd84ec6559f82": "GitHub 같은 인터넷의 발신자가 예약된 작업과 워크플로의 웹훅 주소에 접근할 수 있게 합니다. 끄면 내 네트워크와 tailnet에서만 작동합니다.",
   "1d567e412aca7715": "설치",
@@ -21918,7 +21935,6 @@
   ],
   "226949f559aa7a79": "Onicode의 해당 사용량은 ChatGPT 요금제를 사용합니다. 공유 사용량과 크레딧 설정은 ChatGPT에서 관리하세요.",
   "22e99236cf2473b9": "아직 액세스 권한이 필요합니다. 방금 허용했다면 Onicode를 종료했다가 다시 연 후 가져오기를 다시 시도하세요.",
-  "22f41ce6c03384bc": "균형",
   "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "23fa9d06fc1c0567": "이미 Onicode에 있습니다.",
   "240b52cedaaf3940": [
@@ -21963,7 +21979,6 @@
       }
     ]
   ],
-  "2bf4f0c0dc7e2db4": "Balances new threads, subagents, and failovers automatically across healthy accounts.",
   "2c8a7420ca9d3335": [
     "Onicode가 ",
     {
@@ -21972,7 +21987,6 @@
     },
     "의 쿠키를 읽도록 허용"
   ],
-  "2d26d3637e0f462f": ["Exhausted · auto-reclaiming in ", ["time"]],
   "2da4dee57ef38881": [
     ["serverLabel"],
     "에서 onicode를 중지한 다음 같은 하위 명령과 옵션으로 `",
@@ -21995,12 +22009,14 @@
   ],
   "2dcc4ad24d2f0989": "허브 저장",
   "2e14d35f158fa83f": "이 기기에서 감지된 허브",
-  "2e6b9b3002dc4f66": "Reset window open · ready for next turn",
   "30576c5f4918a847": ["Onicode에서 관리 · v", ["version"], "."],
   "30cfa3179cc65507": "이슈를 탐색하려면 이 환경의 Onicode 서버를 업데이트하세요.",
   "31ae6ccffc84dfe6": "호스트 이름을 입력하세요.",
   "32434ed6b3439f6e": "Add Google account",
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
+  "8faf155ecd440d70": "자동 장애 조치",
+  "e3b57af805357d99": "실행 중인 계정의 한도가 소진되거나 로그아웃되거나 계속 실패하면 다른 계정에서 이어서 진행합니다.",
+  "8f1622ba1a00c3db": ["자동 장애 조치: ", ["pool"]],
   "347da5d8620720af": "Device Farm 허브에서 실기기, 가상 iPhone, 시뮬레이터 및 에뮬레이터를 임대합니다.",
   "35b0b7f9698cbffd": [
     "이 프로젝트의 ",
@@ -22024,7 +22040,6 @@
   "3ab682cdfdc43699": [["text"]],
   "3be792c1aeeaa437": "개발자 도구 액세스",
   "3c74580fecbdbcf1": "임대됨",
-  "3dc0792a597f29cf": "Permit failover across different egress regions when all accounts in the current region are exhausted.",
   "3e5e9fb0cd8e355d": "버그 보고서를 보냈습니다. 감사합니다.",
   "3f76b13c7f44a84a": [["origin"], "에서 공개 중"],
   "3fcff879b557d0fb": "Device Farm 허브 추가",
@@ -22046,6 +22061,7 @@
     "분 동안 오프라인 상태가 됩니다. 실행 중인 에이전트는 다시 시작할 때 중지됩니다."
   ],
   "4588949a464f302d": "일시 중지됨",
+  "dc2dba10a4ff852d": [["percent"], "% 남음"],
   "4692a3ec60846947": "기기 임대 중…",
   "46bf4e4c65f1b019": "Device Farm 허브 편집",
   "47690dd20fdb87b9": "Bearer 토큰",
@@ -22072,6 +22088,7 @@
   "57bbc40de0fe9cff": "적용하려면 Onicode를 다시 시작하세요.",
   "58968b511292b181": "Onicode가 마음에 드시나요?",
   "58ad6a53aeae3245": "Could not start Google sign-in",
+  "92e167341b9ed2d2": "위 목록에서 새 계정을 열어 로그인을 완료하세요.",
   "58d183261839fa24": "이 앱의 충돌, 오류, 샘플링된 성능 트레이스, 각 오류 전후의 화면 리플레이를 이 Onicode 빌드의 배포자에게 보냅니다. 리플레이는 모든 텍스트, 미디어, 링크를 가립니다.",
   "5a15640bdca901a0": "onicode.json이 잘못되었습니다",
   "5a7585cf661d2f68": "이 서버의 충돌, 오류, 샘플링된 성능 트레이스, 익명 기능 사용 횟수를 해당 Onicode 빌드의 배포자에게 보냅니다.",
@@ -22080,12 +22097,16 @@
   "602cfc47b0fa27ce": "이 기기에서 Onicode를 다시 시작하세요.",
   "60b9d6d0065bc386": "버그 신고",
   "60cdb6f318babe9d": "네이티브 카운터는 어떤 프로세스가 읽거나 쓰는지 식별합니다. 이 애플리케이션 수준 카운터는 알려진 Onicode 작업을 식별하므로 프로세스 급증을 특정 저장 및 로깅 경로와 연관 지을 수 있습니다.",
-  "612751c2a6f74b75": "Weekly limit reached",
+  "612751c2a6f74b75": "주간 한도 도달",
+  "b0fe34b2f3c835de": ["한도 도달 · ", ["time"], " 초기화"],
+  "a945a6b908426a80": "한도 도달",
+  "89cddbdb4b039cbd": ["속도 제한됨 · ", ["time"], " 해제"],
+  "382ed93c22763f2a": ["추가 요금 전 중지됨 · ", ["time"], " 초기화"],
+  "c4098a75acb4c229": "추가 요금 전 중지됨",
+  "7f24aea15f02d1b8": [["model"], " 한도 도달"],
+  "df38013ac5a2f7ee": [["model"], " 한도 · ", ["time"], " 초기화"],
   "618f40aa645e4eeb": "Onicode 도구",
   "61e9fa6e4bc7eff7": "진단 열기",
-  "627dd6e4b14b6d3f": ["Priority tier for ", ["account"]],
-  "636314faf9f5897e": "Different account",
-  "64327ac090326f74": "Auto-failover on quota limit",
   "6538bdf6524ad6e5": [["target"], "이(가) Onicode에서 온라인 상태가 아닙니다."],
   "66b006c50c6d7c80": "Onicode 스레드 생성",
   "97d518b438594b18": "Onicode 스레드 시작",
@@ -22102,6 +22123,7 @@
   "695e6600c8f23fcd": "Onicode가 Tailscale Serve를 켠 상태로 로컬 백엔드를 다시 시작하고, Tailscale에 HTTPS 트래픽을 이 백엔드로 프록시하도록 요청합니다.",
   "696a5f5b3845dca1": ["Account for ", ["pool"]],
   "e29e9bdea318f13b": "자동",
+  "7c07d84a93b5272b": ["다음 메시지: ", ["account"]],
   "69ac96dd5bd18530": [
     "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
     " ",
@@ -22128,9 +22150,7 @@
   "6b1a6e18ca1fd1e8": "Onicode는 시스템 전체에서 각 에이전트의 이 정보를 읽습니다. 허용할 에이전트를 선택하세요.",
   "6c4113c7fe16fdce": "서버 오류 보고서",
   "6d77e7efab4adda5": "Tailscale Funnel을 통해 공개됩니다. tailnet에는 HTTPS 인증서와 funnel 노드 속성이 필요합니다.",
-  "6e1cf7870eb5af9c": "일시 중지됨",
   "6e208356a413a7ee": "Onicode가 Codex를 다운로드하고 관리합니다.",
-  "6e5a46945a7aed3e": ["Weekly limit · auto-reclaiming ", ["time"]],
   "6fd2754fd821798a": [
     "Duplicate account detected: ",
     ["names"],
@@ -22213,7 +22233,6 @@
     ")의 어느 터미널에서나 Onicode의 CLI를 `onicode`로 실행합니다."
   ],
   "7e92ef853cfba0e0": "Tier",
-  "fc711bf0bc4ee866": "Checking reset...",
   "7ebe7f4ddbea7f6b": "예를 들어 onicode 또는 onicode/를 입력하면 onicode/add-search가 됩니다. 접두사를 쓰지 않으려면 비워 두세요.",
   "7ec37be44fa6eb97": [
     "Make sure AI-credit overage is off on ",
@@ -22237,10 +22256,19 @@
   ],
   "819f837867dd9095": "창 캡처를 시작하려면 Onicode SnapShots를 사용하도록 설정하세요.",
   "81c00d7b43567053": "Could not start sign-in",
+  "9842ef899268e4f5": "위 목록에서 계정을 열어 로그인을 완료하세요.",
   "830cf538cac08412": "Mac에서 모든 파일을 쓰는 대신 Onicode 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 불가능하면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
   "83bad22a2d9e76f3": "버그 신고 피드백 문제 충돌 Sentry",
   "86cb3012a70c06d6": "보고서를 보내지 못했습니다. 연결을 확인하고 다시 시도하세요.",
   "88031d1c9215bac0": "Reserve",
+  "5d0fc18e4f4fd03c": [
+    "로그인 만료됨 · ",
+    ["environment"],
+    "에서 ",
+    ["provider"],
+    "(으)로 로그인하세요"
+  ],
+  "cc809411de307cfb": [["time"], " 전에 사용량 확인"],
   "883989f2f06e8af9": "화면 공유를 기본값으로 재설정",
   "20d249b44890239e": "Share this screen",
   "785f682d971b49c1": "Viewers",
@@ -22271,11 +22299,17 @@
   "8ed404c05d0424a0": "Onicode에서 선택함.",
   "8f564c4154ee0c93": "Google처럼 Onicode가 클라이언트를 등록할 수 없는 서버에는 서버에 직접 등록한 클라이언트를 사용합니다.",
   "8f761dd2e82d6d3d": "Syncing…",
-  "8fab58c0c2caaa6c": ["Temporarily paused · retrying in ", ["time"]],
   "8fe3f3096de558ef": "에이전트가 이곳에서 Onicode의 로그와 소스를 읽고, 수정 사항을 적용하거나 무언가를 게시하기 전에 확인을 요청합니다.",
   "902921ef8be25448": "macOS는 로컬 에이전트와 도구의 메모리 사용량을 Onicode의 총 사용량에 포함할 수 있습니다.",
-  "9052ec822facbcc8": "Sign-in expired",
+  "9052ec822facbcc8": "로그인 만료됨",
+  "e4366373cf6bbaca": "아직 확인되지 않은 계정",
+  "3cd1ca75e9211a40": "사용량별 과금 · Auto에서 제외",
+  "ad242c13dbf51b42": "이 모델이 없음",
   "915dd3ea851fc7fd": "7d",
+  "9753bd69ae2878aa": [["account"], " 우선순위: ", ["tier"]],
+  "a19258a31324435c": "스레드는 선택한 계정에 유지됩니다. Auto로 설정된 스레드만 이동합니다.",
+  "8d7bd2c4be228db6": "‘Burn First’ 계정을 순서대로 소진한 뒤 할당량이 가장 많이 남은 ‘균형’ 계정, 그다음 ‘Reserve’ 계정을 사용합니다.",
+  "000fb96bccbae022": "할당량이 가장 많이 남은 ‘균형’ 계정에서 시작합니다. 이 계정들이 부족해지면 ‘Reserve’ 계정을 사용합니다.",
   "924a344c320ff539": [["account"], " recovered (", ["percent"], "%)"],
   "942fe55f3c584f0d": "공개 웹훅",
   "960cc6ace9ed58ee": [
@@ -22296,6 +22330,7 @@
     "단축키를 제거하세요."
   ],
   "98a72bda5f8d979d": "Automatic routing",
+  "3a9fda19753f3d6e": "새 스레드마다 계정을 자동으로 선택합니다.",
   "990acfb1bf3de54a": [["host"], "의 Onicode를 업데이트하세요."],
   "9aec782514508896": "그곳의 공유 및 액세스 또는 onicode pair에서",
   "9c0d9b11e89fe0a4": "명령 스크립트 설정 실행 개발 서버 체크아웃 워크트리 onicode.json 가져오기",
@@ -22402,8 +22437,6 @@
     ["host"],
     ", check Settings > Sharing & access or run `onicode connect status`."
   ],
-  "a8f007e4a1654f13": "Open the account below to finish signing in.",
-  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
   "a9689fc24312a847": "이 서버에서 오류 보고서 보내기",
   "a9fa644afc5f84d0": "이 제공자는 설치되어 있지만 Onicode의 새 세션에서는 사용 안 함으로 설정되어 있습니다.",
   "ac22aee610a507f2": [
@@ -22437,7 +22470,6 @@
     ["path"],
     "에 설치되었지만 아직 PATH에 없습니다. `onicode`를 실행하려면 해당 폴더를 PATH에 추가하세요."
   ],
-  "bb74984ba24c7da9": "Exhausted · waiting for reset",
   "bbe63500e0512e8a": [
     [
       "status",
@@ -22491,7 +22523,6 @@
   "c3c283ec505fc00e": "이 Mac은 Apple Silicon을 사용하지만 Onicode는 아직 Rosetta에서 Intel 빌드로 실행 중입니다. 다운로드한 Apple Silicon 빌드를 설치하려면 다시 시작하세요.",
   "c48924ae36bfed6c": "Auto-reclaim Burn First",
   "c4b6bd6836778a67": "이 탭은 Onicode 데스크톱 앱에서 열려 있습니다.",
-  "c4ca5ba3bd6676de": "Exhausted",
   "c57d8ed0383d025d": "이 창의 스크린샷",
   "c6ede2ac7eccba2b": "공개 에이전트",
   "c71a1488284444f2": "ChatGPT, Claude 같은 클라우드 앱이 /mcp와 해당 로그인에 접근할 수 있게 합니다. 모든 앱은 여전히 사용자의 승인이 필요합니다.",
@@ -22510,7 +22541,6 @@
   "cf8722424b391d9f": "서버의 오류 보고서를 변경할 환경을 하나 선택하세요.",
   "d0331cbeb173a4e0": "Set Burn First",
   "d05a4b5e26c56e2a": "설정에서 꺼져 있습니다. Onicode가 로그인 정보를 계속 보관합니다.",
-  "d0a4b10dfa1114a5": "Checking reset…",
   "d1b8ee036c5a2e9f": "이 머신은 링크에서 복제할 수 없습니다. Onicode를 업데이트하거나 명령 팔레트에서 저장소를 복제하세요.",
   "d1edbdddde0242d3": "Onicode는 이 파일에 포함된 파일도 읽습니다.",
   "d256751d243eb9bd": "Onicode가 이 컴퓨터에서 서버를 실행하지 않은 상태로 다시 시작됩니다. 여기서 실행 중인 에이전트와 터미널은 중지되고, 다른 기기는 더 이상 이 컴퓨터에 연결할 수 없습니다. 프로젝트, 기록, 원격 환경에는 영향이 없습니다.",
@@ -22529,11 +22559,10 @@
   "d5f80bf04f3d1833": "No multi-account pools yet",
   "d628aea1b01afd09": "hermes mcp login onicode를 실행하세요.",
   "d690699f28d1c426": "네트워크 액세스를 끌까요?",
-  "d694f241873cd2f2": "Automatically continue Auto threads on the next account when quota runs out.",
-  "d6bdb17c15012c2a": "Reserve",
   "d6f99a6cf0ad7e88": "활성 리스는 최대 대여 시간까지 연장된 후 팜에 반납됩니다. 저장하면 이 호스트가 재시작되며 활성 리스가 반납됩니다.",
   "d764cfc9c4bc203a": "Onicode에서 풀 리퀘스트 열기",
   "d7e65cbe49fc435f": "Allow cross-region spillover",
+  "dc36647d301ba611": "새 스레드와 실행 중인 스레드가 다른 리전의 계정을 사용할 수 있게 합니다. 끄면 각 스레드가 자기 리전에 유지됩니다.",
   "d88b746dcb0ad0c3": "해당 기기에서 Onicode를 시작한 뒤 다시 연결하면 페어링 코드 없이 연결할 수 있습니다.",
   "d8bbaa221629b96d": "Onicode에서 풀 리퀘스트 열기 기본값으로 재설정",
   "d900895b786f1032": "서버",
@@ -22545,6 +22574,7 @@
   "da4ed820de5e0959": "Onicode가 데스크톱 설정을 읽도록 허용하세요. 저장하기 전에 모든 변경 사항을 여기서 검토합니다.",
   "da5635636d63c36d": ["Connected as ", ["principal"]],
   "da8e695fa5c95747": "The pool change was reverted.",
+  "186efd625fae958d": [["account"], ", ", ["count"], "개 중 ", ["position"], "번째"],
   "db2e49b5742a8e1c": "onicode를 제거할 수 없습니다",
   "db65f6e3b707ee9e": "무슨 일이 있었나요?",
   "dbb9037afdecdce9": "전체",
@@ -22563,7 +22593,6 @@
   "dea5cc2909c8379a": "tailnet 정책에서 이 컴퓨터의 Funnel을 허용하지 않습니다. Tailscale 관리 콘솔의 Access controls에서 이 컴퓨터에 \"funnel\" 노드 속성을 추가하세요.",
   "deb62cccbe72fbd4": "시스템 설정 → 개인정보 보호 및 보안에서 Onicode에 전체 디스크 접근 권한을 준 후 다시 시도하세요.",
   "df109b0c0b06c0c6": "이 서버의 Onicode 빌드는 오류 보고서를 보내지 않습니다.",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
   "df6d4b7ef17a888e": "고정 임대",
   "e141b954e7b99708": "Onicode가 아직 이 조건을 인식하지 못합니다. 저장할 수는 있지만 런타임이 제공하지 않으면 일치하지 않을 수 있습니다.",
   "e1488f19097b6d06": "이 컴퓨터에 Tailscale이 설치되어 있지 않습니다.",
@@ -22617,9 +22646,7 @@
       }
     ]
   ],
-  "f6a8a0a31eb41e8c": "Burn First",
   "f7b332d8070ae36c": "저장소의 onicode.json에서 상속됨",
-  "f8c14cac0b5ba82d": ["Exhausted · resets in ", ["time"]],
   "f91a9ac0bc6fca5c": "한 작업, 예상한 결과, 실제로 일어난 일",
   "f956772c99938d74": "이 링크는 Onicode가 읽을 수 없는 풀 리퀘스트를 가리킵니다.",
   "f9a768e751e25eae": [
@@ -22653,7 +22680,6 @@
   "fcaafd1120c4c4fa": ["Auto-reclaim policy for ", ["pool"]],
   "fcb9c84243c18f65": "노출 백엔드 원격 페어링 로컬 컴퓨터 인터페이스 호스트 다시 시작 lan tailnet tailscale 전용",
   "fd210ac20063ef4c": "에이전트는 내 컴퓨터에서 실행됩니다. 먼저 그 컴퓨터에서 Onicode를 시작하세요.",
-  "fd76e21bfe66a7d7": "Open the new account below to finish signing in.",
   "fe3116527e630449": "GNOME 확장에서 Onicode SnapShots를 확인한 뒤 다시 시도하세요.",
   "fe3198a399c615c5": "이 컴퓨터만 이 주소를 호출할 수 있습니다. 공개 URL을 받으려면 설정의 공개 액세스에서 공개 웹훅을 켜세요."
 }

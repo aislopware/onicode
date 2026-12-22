@@ -217,6 +217,9 @@ const lastStepAfter =
     };
   };
 
+const namesQuotaReset = (text: string) =>
+  RESET_TIMESTAMP.test(text) || RESET_DELAY.test(text) || RESETS_IN.test(text);
+
 function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
   // makeProviderFailure drops a timestamp that does not parse, so fall back to the delay.
   const timestamp = RESET_TIMESTAMP.exec(text)?.[1];
@@ -409,8 +412,8 @@ function turnFailure(
     code: status ?? null,
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
     resetAt,
-    // Only a spent quota names when it resets.
-    ...(rateLimited ? { limitKind: resetAt === null ? "throttle" : "quota" } : {}),
+    // Only a spent quota names when it resets; a plain rate limit says when to retry.
+    ...(rateLimited ? { limitKind: namesQuotaReset(text) ? "quota" : "throttle" } : {}),
   });
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }

@@ -5,6 +5,7 @@ import {
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
+  type ThreadAccountRouting,
   ThreadId,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -41,6 +42,10 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as PoolHealthTracker from "../../../provider/PoolHealthTracker.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import {
+  inheritedAccountRouting,
+  pinnedAccountRouting,
+} from "../../../provider/targetAccountRouting.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
@@ -606,7 +611,6 @@ const launchesThread = McpToolAccess.startsThreads(
       // Validate explicit pool/routing requests and resolve a compatible starting selection from
       // the requested pool when `modelSelection` is omitted, instead of inheriting an unrelated
       // caller driver.
-      const requestedPoolId = input.accountRouting?.poolId ?? input.poolId;
       if (!replaying && input.poolId !== undefined && input.accountRouting === null) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
@@ -624,34 +628,36 @@ const launchesThread = McpToolAccess.startsThreads(
           message: `Conflicting poolId "${input.poolId}" and accountRouting.poolId "${input.accountRouting.poolId}".`,
         });
       }
-      const poolLookupProviders =
-        !replaying && requestedPoolId !== undefined
-          ? yield* ProviderRegistry.ProviderRegistry.pipe(
-              Effect.flatMap((registry) => registry.getProviders),
-            )
-          : undefined;
-      const poolLookupSettings =
-        !replaying && requestedPoolId !== undefined
-          ? (projectSettings ??
-            (yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((svc) => svc.getSettings),
-              Effect.mapError(unavailable),
-            )))
-          : undefined;
+      // As in `delegate_task`: a pool alone routes across its accounts, a named account stays put.
+      const requestedRouting: ThreadAccountRouting | undefined = replaying
+        ? undefined
+        : (input.accountRouting ??
+          (input.poolId === undefined
+            ? undefined
+            : {
+                mode: input.modelSelection === undefined ? "auto" : "pinned",
+                poolId: input.poolId,
+              }));
+      const poolLookupProviders = replaying
+        ? []
+        : yield* ProviderRegistry.ProviderRegistry.pipe(
+            Effect.flatMap((registry) => registry.getProviders),
+          );
+      const pools = replaying
+        ? []
+        : resolveEffectiveProviderPools({
+            settings: projectSettings,
+            providers: poolLookupProviders,
+            projectId,
+          });
       const requestedPool =
-        requestedPoolId !== undefined &&
-        poolLookupProviders !== undefined &&
-        poolLookupSettings !== undefined
-          ? resolveEffectiveProviderPools({
-              settings: poolLookupSettings,
-              providers: poolLookupProviders,
-              projectId,
-            }).find((candidate) => candidate.poolId === requestedPoolId)
-          : undefined;
-      if (!replaying && requestedPoolId !== undefined && requestedPool === undefined) {
+        requestedRouting === undefined
+          ? undefined
+          : pools.find((candidate) => candidate.poolId === requestedRouting.poolId);
+      if (requestedRouting !== undefined && requestedPool === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: `Unknown provider pool "${requestedPoolId}".`,
+          message: `Unknown provider pool "${requestedRouting.poolId}".`,
         });
       }
       let effectiveValidatedModelSelection = validatedModelSelection;
@@ -666,11 +672,7 @@ const launchesThread = McpToolAccess.startsThreads(
         );
         const scope = poolMeterScopeForModel(pool.driver, pool.members[0]?.provider, model);
         const healthByIdentity = Option.isSome(poolHealthOption)
-          ? yield* poolHealthOption.value.getHealthViewForScope({
-              scope,
-              driver: pool.driver,
-              nowMs,
-            })
+          ? yield* poolHealthOption.value.getHealthView({ scope, nowMs })
           : undefined;
         const activeRunsByInstance = Option.isSome(projectionStoreOption)
           ? yield* projectionStoreOption.value
@@ -687,7 +689,7 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       });
       if (!replaying && requestedPool !== undefined && validatedModelSelection !== undefined) {
-        const selectedProvider = poolLookupProviders?.find(
+        const selectedProvider = poolLookupProviders.find(
           (provider) => provider.instanceId === validatedModelSelection.instanceId,
         );
         if (selectedProvider === undefined || selectedProvider.driver !== requestedPool.driver) {
@@ -697,7 +699,7 @@ const launchesThread = McpToolAccess.startsThreads(
           });
         }
         if (
-          input.accountRouting?.mode === "pinned" &&
+          requestedRouting?.mode === "pinned" &&
           !requestedPool.members.some(
             (member) => member.instanceId === validatedModelSelection.instanceId,
           )
@@ -707,11 +709,8 @@ const launchesThread = McpToolAccess.startsThreads(
             message: `Provider instance "${validatedModelSelection.instanceId}" does not belong to pool "${requestedPool.poolId}".`,
           });
         }
-        const requestsAutoInPool =
-          input.accountRouting?.mode === "auto" ||
-          (input.accountRouting === undefined && input.poolId !== undefined);
         if (
-          requestsAutoInPool &&
+          requestedRouting?.mode === "auto" &&
           !requestedPool.members.some(
             (member) => member.instanceId === validatedModelSelection.instanceId,
           )
@@ -751,7 +750,7 @@ const launchesThread = McpToolAccess.startsThreads(
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const callerProvider =
           caller?.modelSelection !== undefined
-            ? poolLookupProviders?.find(
+            ? poolLookupProviders.find(
                 (provider) => provider.instanceId === caller.modelSelection.instanceId,
               )
             : undefined;
@@ -807,20 +806,20 @@ const launchesThread = McpToolAccess.startsThreads(
             providers: yield* ProviderRegistry.ProviderRegistry.pipe(
               Effect.flatMap((registry) => registry.getProviders),
             ),
+            // Without a pool the default's own account is kept, not the pool's best.
+            ...(input.accountRouting === null && projectDefaults.defaultModelSelection !== null
+              ? {
+                  accountRouting: pinnedAccountRouting(
+                    pools,
+                    projectDefaults.defaultModelSelection.instanceId,
+                  ),
+                }
+              : {}),
             settings: projectDefaults,
             projectId,
             now: DateTime.toEpochMillis(yield* DateTime.now),
           })
         : null;
-      const accountRouting =
-        input.accountRouting !== undefined
-          ? input.accountRouting
-          : input.poolId !== undefined
-            ? { mode: "auto" as const, poolId: input.poolId }
-            : (projectDefaultResolution?.accountRouting ??
-              (validatedModelSelection === undefined && launchedModel === undefined
-                ? caller?.accountRouting
-                : undefined));
       const modelSelection =
         launchedModel ??
         effectiveValidatedModelSelection ??
@@ -834,6 +833,21 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      let accountRouting: ThreadAccountRouting | null | undefined = requestedRouting;
+      if (!replaying && requestedRouting === undefined) {
+        const { instanceId } = modelSelection;
+        accountRouting =
+          input.accountRouting === null || validatedModelSelection !== undefined
+            ? pinnedAccountRouting(pools, instanceId)
+            : caller !== undefined
+              ? inheritedAccountRouting(pools, {
+                  instanceId,
+                  driver: poolLookupProviders.find((provider) => provider.instanceId === instanceId)
+                    ?.driver,
+                  accountRouting: caller.accountRouting,
+                })
+              : projectDefaultResolution?.accountRouting;
+      }
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(

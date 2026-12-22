@@ -8928,6 +8928,7 @@
   "cd358c393d027b01": "スキルが見つかりません。/ を入力してプロバイダーのコマンドを参照してください。",
   "9b58ae686ab3c847": "一致するファイルやフォルダーはありません。",
   "c073826b4a985c97": "一致するコマンドはありません。",
+  "f7985b15778ab8df": [["account"], " で実行中 · 次のメッセージ: ", ["next"]],
   "4d6e99a8f2d89906": "プロバイダー設定を開く",
   "4a2910e1cc245da8": "利用できるプロバイダーがありません",
   "bfe31dadc9126bc6": "Codex のフィードバックスレッド ID をコピーする際にクリップボード API を利用できませんでした。",
@@ -19731,6 +19732,8 @@
     " に切り替えられるマシンはありません。トラックの保存のみ行います。"
   ],
   "1591611d81463719": "この接続ではデバイスホストをテストできません。",
+  "f73204733fc52e3e": [["time"], "後"],
+  "8a50a17c7383c8b9": "無効",
   "abf442f5d96ccc55": "プロジェクトのアクションを保存できませんでした",
   "6e3ed65e6d847101": "利用できるマシンがないか、別のアクションの変更を保存中です。",
   "6122526b8479a6bd": "アクションは保存されませんでした",
@@ -20378,10 +20381,23 @@
   "59e6cdf357f52c19": "線は均等に消費した場合の位置です。",
   "82f94ffdb2c10992": "リセットクレジットを使用しますか？",
   "2ddc8e12899a5f25": "クレジットを使用",
+  "e2409a74e480d0c1": "ブロック中",
+  "c0d0a281821083c0": [["time"], " までブロック中"],
+  "c1844838da7b6546": [["model"], " はブロック中"],
+  "e4b44032c4700a6c": [["model"], " は ", ["time"], " までブロック中"],
   "41f3328940bf1211": ["アカウント ", ["initials"]],
   "21fbd82ecb2862c7": "プラン",
   "542b6cc324265cb6": "経由",
   "b542cf2e60ab1a0a": "残り",
+  "9275dc3747f46bed": "プール",
+  "b8d2b580cbb0d4b4": [["total"], " 件中 ", ["available"], " 件のアカウントが利用可能"],
+  "f6950fd3104f05de": [
+    "このスレッドで Auto が使えるアカウントは ",
+    ["total"],
+    " 件中 ",
+    ["available"],
+    " 件です。"
+  ],
   "d842db45f35ec58e": "リセット",
   "e686e0ac1986b577": "均等なペース",
   "9915572f1f5d2fac": ["現時点で残り ", ["timeLeft"], "%"],
@@ -20392,6 +20408,9 @@
   "a8a79aa2f38c0d46": "セグメント",
   "6bbf019322d4310a": "上限 $0",
   "809a44f7d19a7a67": "使用量を管理",
+  "e2b838cb320e7bcc": [["account"], " (一時停止中)"],
+  "0ab1da7395214868": [["label"], " ", ["used"], "% 使用"],
+  "2a139d5994083a44": [["label"], " 残り ", ["remaining"], "%"],
   "a00e74aaa421c524": "残り",
   "79dc57b3b1a40f91": [
     {
@@ -21972,7 +21991,7 @@
   "0ba7966abb97cdd6": ["onicode@", ["version"], " の更新はロールバックされました。"],
   "0bd09d089b491a59": "5h",
   "0c558a8fa45cf44b": ["Pinned · ", ["account"]],
-  "0d2a7b7ec315fd17": "Temporarily paused",
+  "6c8997b424fe61f2": [["route"], " · ", ["account"], ": ", ["reason"]],
   "0d556744a727c3ce": ["onicode@", ["version"], " の更新が確定しました。"],
   "0ea3475049a7110f": "Slim（高速）",
   "0edf45c2c023510a": "Onicode のエージェントはこのサーバーを読み込まなくなります。元の設定は残ります。「エージェントで見つかったサーバー」で再度有効にできます。",
@@ -21992,7 +22011,6 @@
   "141ef3dc34748801": "onicode コマンド",
   "1433798d6416fb4a": [["server"], " は Onicode でのサインインが必要です"],
   "155e701b8cdb7624": "macos xprotect gatekeeper syspolicyd cpu スキャン プライバシー セキュリティ 権限",
-  "163065c8831d053d": "Drains Burn First accounts completely, then balances remaining accounts automatically.",
   "16a02f1df86aba14": "適用するにはサーバーを再起動してください。",
   "175b3acf45121de0": "Drop here",
   "18965320f777db0e": [
@@ -22036,7 +22054,6 @@
     }
   ],
   "1a8e90096b0e44a4": "別のマシンへの暗号化されていない HTTP のため、Onicode はサインイン情報を送りません。",
-  "1ac324813dc25af7": "Exhausted (live refusal)",
   "1b9be90edf1fb054": "Burn First",
   "1c7cd84ec6559f82": "GitHub などインターネット上の送信元が、スケジュールタスクとワークフローの Webhook アドレスにアクセスできるようにします。オフの場合は、自分のネットワークと tailnet でのみ機能します。",
   "1d567e412aca7715": "インストール",
@@ -22061,7 +22078,6 @@
   ],
   "226949f559aa7a79": "Onicode での対象となる使用には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
   "22e99236cf2473b9": "まだアクセス権が必要です。許可したばかりの場合は、Onicode を終了して開き直してから、インポートを再試行してください。",
-  "22f41ce6c03384bc": "バランス",
   "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "23fa9d06fc1c0567": "Onicode に追加済みです。",
   "240b52cedaaf3940": [
@@ -22106,7 +22122,6 @@
       }
     ]
   ],
-  "2bf4f0c0dc7e2db4": "Balances new threads, subagents, and failovers automatically across healthy accounts.",
   "2c8a7420ca9d3335": [
     "Onicode に ",
     {
@@ -22115,7 +22130,6 @@
     },
     " の Cookie の読み取りを許可"
   ],
-  "2d26d3637e0f462f": ["Exhausted · auto-reclaiming in ", ["time"]],
   "2da4dee57ef38881": [
     ["serverLabel"],
     " で onicode を停止してから、同じサブコマンドとオプションで `",
@@ -22138,12 +22152,14 @@
   ],
   "2dcc4ad24d2f0989": "ハブを保存",
   "2e14d35f158fa83f": "このマシンで検出されたハブ",
-  "2e6b9b3002dc4f66": "Reset window open · ready for next turn",
   "30576c5f4918a847": ["Onicode が管理 · v", ["version"], "。"],
   "30cfa3179cc65507": "Issue を参照するには、この環境の Onicode サーバーを更新してください。",
   "31ae6ccffc84dfe6": "ホスト名を入力してください。",
   "32434ed6b3439f6e": "Add Google account",
   "328387a5899b71db": ["Automatic routing for ", ["pool"]],
+  "8faf155ecd440d70": "自動フェイルオーバー",
+  "e3b57af805357d99": "実行中のアカウントが上限に達した、サインアウトした、または失敗を繰り返す場合に、別のアカウントで続けます。",
+  "8f1622ba1a00c3db": ["自動フェイルオーバー: ", ["pool"]],
   "347da5d8620720af": "Device Farm ハブから実機、仮想 iPhone、シミュレーター、エミュレーターをリースします。",
   "35b0b7f9698cbffd": [
     "このプロジェクトの ",
@@ -22167,7 +22183,6 @@
   "3ab682cdfdc43699": [["text"]],
   "3be792c1aeeaa437": "デベロッパーツールへのアクセス",
   "3c74580fecbdbcf1": "リース中",
-  "3dc0792a597f29cf": "Permit failover across different egress regions when all accounts in the current region are exhausted.",
   "3e5e9fb0cd8e355d": "バグレポートを送信しました。ありがとうございます。",
   "3f76b13c7f44a84a": [["origin"], " で公開中"],
   "3fcff879b557d0fb": "Device Farm ハブを追加",
@@ -22189,6 +22204,7 @@
     " 分間オフラインになります。再起動すると実行中のエージェントは停止します。"
   ],
   "4588949a464f302d": "一時停止中",
+  "dc2dba10a4ff852d": ["残り ", ["percent"], "%"],
   "4692a3ec60846947": "デバイスをリース中…",
   "46bf4e4c65f1b019": "Device Farm ハブを編集",
   "47690dd20fdb87b9": "Bearer トークン",
@@ -22215,6 +22231,7 @@
   "57bbc40de0fe9cff": "適用するには Onicode を再起動してください。",
   "58968b511292b181": "Onicode を気に入っていただけましたか？",
   "58ad6a53aeae3245": "Could not start Google sign-in",
+  "92e167341b9ed2d2": "上の一覧で新しいアカウントを開いて、サインインを完了してください。",
   "58d183261839fa24": "このアプリのクラッシュ、エラー、サンプリングしたパフォーマンストレース、各エラー前後の画面リプレイを、この Onicode ビルドの配布元に送信します。リプレイではすべてのテキスト、メディア、リンクがマスクされます。",
   "5a15640bdca901a0": "onicode.json が無効です",
   "5a7585cf661d2f68": "このサーバーのクラッシュ、エラー、サンプリングしたパフォーマンストレース、匿名の機能利用回数を、その Onicode ビルドの配布元に送信します。",
@@ -22223,12 +22240,16 @@
   "602cfc47b0fa27ce": "このデバイスで Onicode を再起動してください。",
   "60b9d6d0065bc386": "バグを報告",
   "60cdb6f318babe9d": "ネイティブカウンターは、どのプロセスが読み書きしているかを特定します。これらのアプリケーションレベルのカウンターは既知の Onicode の操作を特定するため、プロセスの急増を特定の永続化やログの処理と関連付けられます。",
-  "612751c2a6f74b75": "Weekly limit reached",
+  "612751c2a6f74b75": "週間上限に到達",
+  "b0fe34b2f3c835de": ["上限に到達 · ", ["time"], "にリセット"],
+  "a945a6b908426a80": "上限に到達",
+  "89cddbdb4b039cbd": ["レート制限 · ", ["time"], "に解除"],
+  "382ed93c22763f2a": ["追加料金の前に停止 · ", ["time"], "にリセット"],
+  "c4098a75acb4c229": "追加料金の前に停止",
+  "7f24aea15f02d1b8": [["model"], " の上限に到達"],
+  "df38013ac5a2f7ee": [["model"], " の上限 · ", ["time"], "にリセット"],
   "618f40aa645e4eeb": "Onicode ツール",
   "61e9fa6e4bc7eff7": "診断を開く",
-  "627dd6e4b14b6d3f": ["Priority tier for ", ["account"]],
-  "636314faf9f5897e": "Different account",
-  "64327ac090326f74": "Auto-failover on quota limit",
   "6538bdf6524ad6e5": [["target"], " は Onicode でオンラインではありません。"],
   "66b006c50c6d7c80": "Onicode スレッドを作成",
   "97d518b438594b18": "Onicode スレッドを開始",
@@ -22246,6 +22267,7 @@
   "695e6600c8f23fcd": "Onicode は Tailscale Serve を有効にしてローカルバックエンドを再起動し、HTTPS トラフィックをこのバックエンドにプロキシするよう Tailscale に依頼します。",
   "696a5f5b3845dca1": ["Account for ", ["pool"]],
   "e29e9bdea318f13b": "自動",
+  "7c07d84a93b5272b": ["次のメッセージ: ", ["account"]],
   "69ac96dd5bd18530": [
     "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
     " ",
@@ -22272,9 +22294,7 @@
   "6b1a6e18ca1fd1e8": "Onicode はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
   "6c4113c7fe16fdce": "サーバーのエラーレポート",
   "6d77e7efab4adda5": "Tailscale Funnel を通じて公開されます。tailnet には HTTPS 証明書と funnel ノード属性が必要です。",
-  "6e1cf7870eb5af9c": "一時停止中",
   "6e208356a413a7ee": "Onicode が Codex をダウンロードして管理します。",
-  "6e5a46945a7aed3e": ["Weekly limit · auto-reclaiming ", ["time"]],
   "6fd2754fd821798a": [
     "Duplicate account detected: ",
     ["names"],
@@ -22357,7 +22377,6 @@
     ") のどのターミナルからでも、Onicode の CLI を `onicode` として実行できるようにします。"
   ],
   "7e92ef853cfba0e0": "Tier",
-  "fc711bf0bc4ee866": "Checking reset...",
   "7ebe7f4ddbea7f6b": "たとえば onicode または onicode/ を指定すると onicode/add-search になります。プレフィックスなしにするには空欄のままにします。",
   "7ec37be44fa6eb97": [
     "Make sure AI-credit overage is off on ",
@@ -22381,10 +22400,19 @@
   ],
   "819f837867dd9095": "ウィンドウのキャプチャを開始するには、Onicode SnapShots を有効にしてください。",
   "81c00d7b43567053": "Could not start sign-in",
+  "9842ef899268e4f5": "上の一覧でアカウントを開いて、サインインを完了してください。",
   "830cf538cac08412": "Mac では、すべてのファイルを書き込む代わりに、Onicode ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
   "83bad22a2d9e76f3": "バグ 報告 フィードバック 問題 クラッシュ Sentry",
   "86cb3012a70c06d6": "レポートを送信できませんでした。接続を確認してもう一度お試しください。",
   "88031d1c9215bac0": "Reserve",
+  "5d0fc18e4f4fd03c": [
+    "サインインの期限切れ · ",
+    ["environment"],
+    " で ",
+    ["provider"],
+    " にサインイン"
+  ],
+  "cc809411de307cfb": ["使用量は ", ["time"], " 前に取得"],
   "883989f2f06e8af9": "画面共有をデフォルトに戻す",
   "20d249b44890239e": "Share this screen",
   "785f682d971b49c1": "Viewers",
@@ -22415,11 +22443,17 @@
   "8ed404c05d0424a0": "Onicode が選択しました。",
   "8f564c4154ee0c93": "Google など、Onicode によるクライアント登録を許可しないサーバー向けに、サーバーで登録したクライアントを使います。",
   "8f761dd2e82d6d3d": "Syncing…",
-  "8fab58c0c2caaa6c": ["Temporarily paused · retrying in ", ["time"]],
   "8fe3f3096de558ef": "エージェントはここで Onicode のログとソースを読み取り、修正の適用や投稿の前に確認します。",
   "902921ef8be25448": "macOS では、ローカルエージェントとそのツールのメモリ使用量が Onicode の合計に含まれることがあります。",
-  "9052ec822facbcc8": "Sign-in expired",
+  "9052ec822facbcc8": "サインインの期限切れ",
+  "e4366373cf6bbaca": "アカウントは未確認です",
+  "3cd1ca75e9211a40": "従量課金 · Auto は使用しません",
+  "ad242c13dbf51b42": "このモデルはありません",
   "915dd3ea851fc7fd": "7d",
+  "9753bd69ae2878aa": [["account"], " の優先度: ", ["tier"]],
+  "a19258a31324435c": "スレッドは選んだアカウントのままです。Auto のスレッドだけが移動します。",
+  "8d7bd2c4be228db6": "「Burn First」のアカウントを順に使い切り、次に残量が最も多い「バランス」のアカウント、最後に「Reserve」を使います。",
+  "000fb96bccbae022": "残量が最も多い「バランス」のアカウントで開始します。それらが少なくなると「Reserve」を使います。",
   "924a344c320ff539": [["account"], " recovered (", ["percent"], "%)"],
   "942fe55f3c584f0d": "公開 Webhook",
   "960cc6ace9ed58ee": [
@@ -22439,6 +22473,7 @@
     "からショートカットを削除してください。"
   ],
   "98a72bda5f8d979d": "Automatic routing",
+  "3a9fda19753f3d6e": "新しいスレッドごとにアカウントを自動で選びます。",
   "990acfb1bf3de54a": [["host"], " の Onicode を更新してください。"],
   "9aec782514508896": "リンク先の「共有とアクセス」、または onicode pair から",
   "9c0d9b11e89fe0a4": "コマンド スクリプト セットアップ 実行 開発サーバー チェックアウト ワークツリー onicode.json インポート scripts",
@@ -22544,8 +22579,6 @@
     ["host"],
     ", check Settings > Sharing & access or run `onicode connect status`."
   ],
-  "a8f007e4a1654f13": "Open the account below to finish signing in.",
-  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
   "a9689fc24312a847": "このサーバーからエラーレポートを送信",
   "a9fa644afc5f84d0": "このプロバイダーはインストールされていますが、Onicode の新しいセッションでは無効になっています。",
   "ac22aee610a507f2": [
@@ -22579,7 +22612,6 @@
     ["path"],
     " にインストールしましたが、まだ PATH に含まれていません。`onicode` を実行するには、そのフォルダーを PATH に追加してください。"
   ],
-  "bb74984ba24c7da9": "Exhausted · waiting for reset",
   "bbe63500e0512e8a": [
     [
       "status",
@@ -22633,7 +22665,6 @@
   "c3c283ec505fc00e": "この Mac は Apple Silicon ですが、Onicode はまだ Rosetta で Intel ビルドを実行しています。ダウンロードした Apple Silicon ビルドをインストールするには再起動してください。",
   "c48924ae36bfed6c": "Auto-reclaim Burn First",
   "c4b6bd6836778a67": "このタブは Onicode デスクトップアプリで開いています。",
-  "c4ca5ba3bd6676de": "Exhausted",
   "c57d8ed0383d025d": "このウィンドウのスクリーンショット",
   "c6ede2ac7eccba2b": "公開エージェント",
   "c71a1488284444f2": "ChatGPT や Claude などのクラウドアプリが /mcp とそのサインインにアクセスできるようにします。どのアプリにも引き続きあなたの承認が必要です。",
@@ -22652,7 +22683,6 @@
   "cf8722424b391d9f": "サーバーのエラーレポートを変更する環境を 1 つ選んでください。",
   "d0331cbeb173a4e0": "Set Burn First",
   "d05a4b5e26c56e2a": "設定でオフになっています。Onicode はサインインを保持しています。",
-  "d0a4b10dfa1114a5": "Checking reset…",
   "d1b8ee036c5a2e9f": "このマシンはリンクからクローンできません。Onicode を更新するか、コマンドパレットからリポジトリをクローンしてください。",
   "d1edbdddde0242d3": "Onicode は、このファイルがインクルードしているファイルも読み取ります。",
   "d256751d243eb9bd": "Onicode はこのコンピューターでサーバーを実行せずに再起動します。ここで実行中のエージェントとターミナルは停止し、他のデバイスはこのコンピューターに接続できなくなります。プロジェクト、履歴、リモート環境には影響しません。",
@@ -22675,11 +22705,10 @@
   "d5f80bf04f3d1833": "No multi-account pools yet",
   "d628aea1b01afd09": "hermes mcp login onicode を実行します。",
   "d690699f28d1c426": "ネットワークアクセスをオフにしますか？",
-  "d694f241873cd2f2": "Automatically continue Auto threads on the next account when quota runs out.",
-  "d6bdb17c15012c2a": "Reserve",
   "d6f99a6cf0ad7e88": "アクティブなリースは上限時間まで更新された後、ファームに返却されます。保存するとこのホストが再起動され、アクティブなリースが返却されます。",
   "d764cfc9c4bc203a": "プルリクエストを Onicode で開く",
   "d7e65cbe49fc435f": "Allow cross-region spillover",
+  "dc36647d301ba611": "新規および実行中のスレッドが別リージョンのアカウントを使えるようにします。オフでは各スレッドが自分のリージョンに留まります。",
   "d88b746dcb0ad0c3": "そちらで Onicode を起動して再接続すると、ペアリングコードなしでリンクできます。",
   "d8bbaa221629b96d": "「プルリクエストを Onicode で開く」をデフォルトにリセット",
   "d900895b786f1032": "サーバー",
@@ -22691,6 +22720,7 @@
   "da4ed820de5e0959": "Onicode にデスクトップの設定の読み取りを許可してください。変更は保存前にここで確認できます。",
   "da5635636d63c36d": ["Connected as ", ["principal"]],
   "da8e695fa5c95747": "The pool change was reverted.",
+  "186efd625fae958d": [["account"], "、", ["count"], "件中", ["position"], "番目"],
   "db2e49b5742a8e1c": "onicode を削除できませんでした",
   "db65f6e3b707ee9e": "何が起きましたか？",
   "dbb9037afdecdce9": "フル",
@@ -22709,7 +22739,6 @@
   "dea5cc2909c8379a": "tailnet のポリシーで、このマシンでの Funnel が許可されていません。Tailscale 管理コンソールの Access controls で、このマシンに \"funnel\" ノード属性を追加してください。",
   "deb62cccbe72fbd4": "システム設定 → プライバシーとセキュリティで Onicode にフルディスクアクセスを許可してから、再試行してください。",
   "df109b0c0b06c0c6": "このサーバーの Onicode ビルドはエラーレポートを送信しません。",
-  "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],
   "df6d4b7ef17a888e": "スティッキーリース",
   "e141b954e7b99708": "Onicode はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない可能性があります。",
   "e1488f19097b6d06": "このマシンには Tailscale がインストールされていません。",
@@ -22763,9 +22792,7 @@
       }
     ]
   ],
-  "f6a8a0a31eb41e8c": "Burn First",
   "f7b332d8070ae36c": "リポジトリの onicode.json から継承",
-  "f8c14cac0b5ba82d": ["Exhausted · resets in ", ["time"]],
   "f91a9ac0bc6fca5c": "行った操作、期待した結果、実際に起きたこと",
   "f956772c99938d74": "このリンクは Onicode が読み取れないプルリクエストを指しています。",
   "f9a768e751e25eae": [
@@ -22799,7 +22826,6 @@
   "fcaafd1120c4c4fa": ["Auto-reclaim policy for ", ["pool"]],
   "fcb9c84243c18f65": "公開 バックエンド リモート ペアリング ローカル マシン インターフェース ホスト 再起動 lan tailnet tailscale のみ",
   "fd210ac20063ef4c": "エージェントはあなたのコンピューターで実行されます。まずそのコンピューターで Onicode を起動してください。",
-  "fd76e21bfe66a7d7": "Open the new account below to finish signing in.",
   "fe3116527e630449": "GNOME 拡張機能で Onicode SnapShots を確認してから、もう一度お試しください。",
   "fe3198a399c615c5": "このアドレスを呼び出せるのはこのコンピューターだけです。公開 URL を使うには、設定の「公開アクセス」で公開 Webhook をオンにしてください。"
 }

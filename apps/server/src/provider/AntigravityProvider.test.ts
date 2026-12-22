@@ -891,6 +891,39 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect("keeps a quota group one answer leaves out", () =>
+    Effect.gen(function* () {
+      const group = (id: string, usedPercent: number) => ({
+        id,
+        kind: "weekly" as const,
+        label: id,
+        usedPercent,
+        resetsAt: "2026-10-15T00:00:00.000Z",
+      });
+      const gemini = group("gemini-weekly", 10);
+      const thirdParty = group("3p-weekly", 90);
+      let usage = { checkedAt: "2026-10-09T12:00:00.000Z", windows: [gemini, thirdParty] };
+      const harness = yield* makeHarness({
+        probeUsage: Effect.sync(() => ({ ...usage, cliEmail: "a@example.com" })),
+        readAccountEmail: Effect.succeed("a@example.com"),
+      });
+      const first = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      expect((yield* first)?.usageLimits?.windows).toHaveLength(2);
+
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const updated = { ...gemini, usedPercent: 12 };
+      usage = { checkedAt: "2026-10-09T12:05:00.000Z", windows: [updated] };
+      const second = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.checkedAt === usage.checkedAt,
+      );
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+      expect((yield* second)?.usageLimits?.windows).toEqual(
+        expect.arrayContaining([updated, thirdParty]),
+      );
+    }),
+  );
+
   it.effect("never publishes the previous account's limits under a new session email", () =>
     Effect.gen(function* () {
       let email: string | undefined;

@@ -20,6 +20,7 @@ import {
   type ProviderInstanceId,
   ProviderDriverKind,
   type RunId,
+  type ThreadAccountRouting,
   type ThreadId,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
@@ -250,7 +251,12 @@ const make = Effect.gen(function* () {
       readonly inheritedInstanceId: ProviderInstanceId;
     },
   ) {
-    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
+    const { providers, pools = [] } = yield* forwarding.call(
+      scope,
+      RemoteCapabilitiesTool,
+      environmentId,
+      {},
+    );
     if (requested.providerInstanceId !== undefined) {
       const named = providers.find(
         (provider) => provider.providerInstanceId === requested.providerInstanceId,
@@ -261,7 +267,7 @@ const make = Effect.gen(function* () {
           message: `Provider instance ${named.providerInstanceId} there uses driver ${named.driverKind}, not ${requested.driverKind}.`,
         });
       }
-      return requested.providerInstanceId;
+      return { instanceId: requested.providerInstanceId, pools };
     }
     const candidates = providers.filter(
       (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,
@@ -276,7 +282,7 @@ const make = Effect.gen(function* () {
         message: `No instance of driver ${requested.driverKind} there can run a child task. orchestrator_capabilities with this environmentId lists its providers.`,
       });
     }
-    return chosen.providerInstanceId;
+    return { instanceId: chosen.providerInstanceId, pools };
   });
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
@@ -311,6 +317,13 @@ const make = Effect.gen(function* () {
       // When `target.poolId` is specified without a model/instance, defer resolution to the remote
       // environment's `oni_thread_launch` so it picks an eligible member and default model from that pool.
       const inherited = parent.thread.modelSelection;
+      let accountRouting: ThreadAccountRouting | undefined =
+        target.poolId === undefined
+          ? undefined
+          : {
+              mode: target.providerInstanceId === undefined ? "auto" : "pinned",
+              poolId: target.poolId,
+            };
       let remoteModelSelection:
         | {
             readonly instanceId: ProviderInstanceId;
@@ -432,14 +445,37 @@ const make = Effect.gen(function* () {
               : chosenProvider?.models[0]?.id;
           }
         } else {
-          instanceId =
-            target.driverKind === undefined
-              ? (target.providerInstanceId ?? inherited.instanceId)
-              : yield* resolveRemoteInstance(scope, target.environmentId, {
-                  driverKind: target.driverKind,
-                  providerInstanceId: target.providerInstanceId,
-                  inheritedInstanceId: inherited.instanceId,
-                });
+          let remotePools: OrchestratorMcpCapabilitiesResult["pools"];
+          if (target.driverKind === undefined) {
+            instanceId = target.providerInstanceId ?? inherited.instanceId;
+          } else {
+            const resolved = yield* resolveRemoteInstance(scope, target.environmentId, {
+              driverKind: target.driverKind,
+              providerInstanceId: target.providerInstanceId,
+              inheritedInstanceId: inherited.instanceId,
+            });
+            instanceId = resolved.instanceId;
+            remotePools = resolved.pools;
+          }
+          // The launch there pins the account it is given, as this thread pins its own. One that
+          // nobody named says so, with the id that environment gives the pool.
+          if (
+            target.providerInstanceId === undefined &&
+            (instanceId !== inherited.instanceId || parent.thread.accountRouting?.mode === "auto")
+          ) {
+            remotePools ??= (yield* forwarding.call(
+              scope,
+              RemoteCapabilitiesTool,
+              target.environmentId,
+              {},
+            )).pools;
+            const remotePool = remotePools?.find((pool) =>
+              pool.members.some((member) => member.providerInstanceId === instanceId),
+            );
+            // A manual pool there leaves the choice of account to people.
+            if (remotePool !== undefined && remotePool.mode !== "manual")
+              accountRouting = { mode: "auto", poolId: remotePool.poolId };
+          }
         }
         const model =
           target.model ??
@@ -504,14 +540,8 @@ const make = Effect.gen(function* () {
           projectId,
           title,
           ...(remoteModelSelection === undefined ? {} : { modelSelection: remoteModelSelection }),
-          ...(target.poolId === undefined
-            ? {}
-            : target.providerInstanceId === undefined
-              ? { poolId: target.poolId }
-              : {
-                  poolId: target.poolId,
-                  accountRouting: { mode: "pinned" as const, poolId: target.poolId },
-                }),
+          ...(target.poolId === undefined ? {} : { poolId: target.poolId }),
+          ...(accountRouting === undefined ? {} : { accountRouting }),
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.

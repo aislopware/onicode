@@ -8,6 +8,7 @@ import {
   ProjectScript,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   SecretProviderId,
   ServerSettings,
   ServerSettingsPatch,
@@ -20,6 +21,7 @@ import { createModelSelection } from "@onicode/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -41,6 +43,7 @@ import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
 const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
   Schema.Record(
@@ -447,6 +450,170 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(error.settingsPath, config.settingsPath);
       assert.instanceOf(error.cause, Error);
       assert.equal(yield* fs.readFileString(config.settingsPath), raw);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each([
+    { label: "malformed JSON", broken: '{"providerPools":' },
+    { label: "an unknown pool mode", broken: '{"providerPools":{"p":{"driver":"x","mode":"?"}}}' },
+    { label: "no file", broken: null },
+  ])("keeps the last good settings when a reload finds $label", ({ broken }) =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* service.start;
+      const instanceId = ProviderInstanceId.make("claudeAu");
+      const poolId = ProviderPoolId.make("claude-managed");
+      const claude = ProviderDriverKind.make("claudeAgent");
+      yield* service.updateSettings({
+        providerInstances: { [instanceId]: { driver: claude, enabled: true } },
+        providerPools: {
+          [poolId]: {
+            driver: claude,
+            mode: "balanced_headroom",
+            autoFailover: true,
+            members: [{ instanceId, role: "primary" }],
+          },
+        },
+      });
+      const good = yield* service.getSettings;
+      const changes = yield* service.subscribeChanges;
+      const seen: Array<ServerSettings> = [];
+      yield* changes.pipe(
+        Stream.runForEach((settings) => Effect.sync(() => seen.push(settings))),
+        Effect.forkScoped,
+      );
+
+      if (broken === null) yield* fs.remove(config.settingsPath);
+      else yield* fs.writeFileString(config.settingsPath, broken);
+      // Any write reloads the file first, as the watcher does.
+      const saved = yield* Effect.exit(service.updateSettings({ defaultAutoPull: true }));
+
+      const kept = yield* service.getSettings;
+      assert.deepEqual(kept.providerInstances, good.providerInstances);
+      assert.deepEqual(kept.providerPools, good.providerPools);
+      if (broken === null) {
+        assert.isTrue(Exit.isSuccess(saved));
+      } else {
+        assert.isTrue(Exit.isFailure(saved));
+        assert.equal(yield* fs.readFileString(config.settingsPath), broken);
+      }
+      // The file watcher sees the broken file too. Only a readable file may remove the account.
+      yield* Effect.sleep("400 millis");
+      for (const settings of seen) {
+        assert.isDefined(settings.providerInstances[instanceId]);
+        assert.isDefined(settings.providerPools[poolId]);
+      }
+      yield* fs.writeFileString(config.settingsPath, "{}");
+      yield* Effect.sleep("20 millis").pipe(
+        Effect.repeat({
+          until: () => seen.length > 0 && seen.at(-1)!.providerInstances[instanceId] === undefined,
+        }),
+        Effect.timeout("4 seconds"),
+      );
+      assert.isAbove(seen.length, 0);
+    }).pipe(Effect.scoped, TestClock.withLive, Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("loads stored pools unchanged in meaning and collapses duplicate members", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const claudeManaged = {
+        driver: "claudeAgent",
+        label: "Claude Managed",
+        mode: "balanced_headroom",
+        autoFailover: true,
+        softReservePercent: 85,
+        preferSameEgressZone: true,
+        allowCrossZoneSpillover: true,
+        members: [
+          { instanceId: "claudeAu", role: "primary", identityHash: "1111111111111111" },
+          {
+            instanceId: "claudeAgent",
+            role: "spillover",
+            tier: "reserve",
+            identityHash: "2222222222222222",
+          },
+          { instanceId: "claudeTeam", role: "spillover", tier: "reserve" },
+        ],
+      };
+      const antigravity = {
+        driver: "antigravity",
+        mode: "balanced_headroom",
+        autoFailover: true,
+        softReservePercent: 90,
+        snapBackMode: "next_turn",
+        members: [
+          { instanceId: "antigravity-2", role: "manual_only", tier: "paused", identityHash: "aa" },
+          { instanceId: "antigravity", role: "manual_only", tier: "paused", identityHash: "bb" },
+          { instanceId: "antigravity-2", role: "primary", identityHash: "cc" },
+        ],
+      };
+      yield* fs.writeFileString(
+        config.settingsPath,
+        encodeJson({
+          providerPools: { "claude-managed": claudeManaged, "antigravity-accounts": antigravity },
+        }),
+      );
+
+      const { providerPools } = yield* service.getSettings;
+      assert.deepEqual(providerPools as unknown, {
+        "claude-managed": {
+          ...claudeManaged,
+          members: [
+            { instanceId: "claudeAu", role: "primary" },
+            { instanceId: "claudeAgent", role: "spillover", tier: "reserve" },
+            { instanceId: "claudeTeam", role: "spillover", tier: "reserve" },
+          ],
+        },
+        "antigravity-accounts": {
+          ...antigravity,
+          members: [
+            { instanceId: "antigravity", role: "manual_only", tier: "paused" },
+            { instanceId: "antigravity-2", role: "primary" },
+          ],
+        },
+      });
+
+      const mutate = service.mutateProviderPool!;
+      const poolId = ProviderPoolId.make("antigravity-accounts");
+      const instanceId = ProviderInstanceId.make("antigravity-2");
+      yield* Effect.all(
+        [
+          mutate({ op: "setMemberTier", poolId, instanceId, tier: "reserve" }),
+          mutate({ op: "updateMember", poolId, instanceId, maxConcurrentRuns: 2 }),
+          mutate({ op: "updatePoolPolicy", poolId, autoFailover: false }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.deepEqual(saved.providerPools[poolId] as unknown, {
+        ...antigravity,
+        autoFailover: false,
+        members: [
+          { instanceId: "antigravity", role: "manual_only", tier: "paused" },
+          {
+            instanceId: "antigravity-2",
+            role: "spillover",
+            tier: "reserve",
+            maxConcurrentRuns: 2,
+          },
+        ],
+      });
+
+      const refused = yield* Effect.flip(
+        mutate({
+          op: "setMemberTier",
+          poolId,
+          instanceId: ProviderInstanceId.make("gone"),
+          tier: "paused",
+        }),
+      );
+      assert.instanceOf(refused, ServerSettingsModule.ProviderPoolMutationRejected);
+      assert.equal(refused.message, "This account is no longer in the pool.");
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

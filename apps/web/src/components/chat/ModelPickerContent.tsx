@@ -17,6 +17,11 @@ import {
   formatProviderUpdateRequiredNotice,
   providerUpdateChannelLags,
 } from "@onicode/client-runtime/providerUpdateRequiredModels";
+import {
+  accountRoutingForPick,
+  resolveNextTurnMember,
+  resolveThreadAccountRoute,
+} from "@onicode/client-runtime/state/provider-pool-ui";
 import { groupModelsBySubProvider } from "@onicode/client-runtime/providerSubProviders";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -33,12 +38,13 @@ import {
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
-import { ModelPickerAccounts, type AccountChoice } from "./ModelPickerAccounts";
+import { ModelPickerAccounts } from "./ModelPickerAccounts";
 import {
   buildModelPickerPoolIndex,
   hasEligibleAutoMember,
-  resolveAutoPoolTargetInstanceId,
+  poolAccountChoice,
   resolvePoolTargetInstanceId,
+  type AccountChoice,
   type ModelPickerPoolItem,
 } from "./modelPickerPools";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -367,13 +373,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
-  onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  onToggleModel?: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    accountRouting: ThreadAccountRouting | null,
+  ) => void;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   settings?: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> | undefined;
   projectId?: ProjectId | null | undefined;
   accountRouting?: ThreadAccountRouting | null | undefined;
+  /** An unsent thread, whose first message Auto may place on another account. */
+  isNewThread?: boolean | undefined;
   /** Shows a pool as one provider with an account choice under its models. */
   onAccountRoutingChange?:
     | ((
@@ -440,42 +452,40 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return entry.continuationGroupKey === lockedContinuationGroupKey;
   };
   const isLockedOut = (entry: ProviderInstanceEntry) => !matchesLockedProvider(entry);
+  const poolIndex = buildModelPickerPoolIndex({
+    instanceEntries: allInstanceEntries,
+    settings: props.settings,
+    projectId: props.projectId,
+  });
   const poolByInstanceId: ReadonlyMap<ProviderInstanceId, ModelPickerPoolItem> =
-    onAccountRoutingChange
-      ? buildModelPickerPoolIndex({
-          instanceEntries: allInstanceEntries,
-          settings: props.settings,
-          projectId: props.projectId,
-        }).poolItemByInstanceId
-      : new Map();
-  const accountChoiceForPool = (pool: ModelPickerPoolItem): AccountChoice => {
-    const choice = accountChoiceByPoolId.get(pool.poolId);
-    if (choice !== undefined && choice !== "auto") return choice;
-    const routedHere = accountRouting?.poolId === pool.poolId ? accountRouting.mode : null;
-    const auto = choice === "auto" || routedHere === "auto" || pool.pool.mode !== "manual";
-    return auto &&
-      (choice === "auto" || routedHere !== "pinned") &&
-      hasEligibleAutoMember(pool, isLockedOut)
-      ? "auto"
-      : pool.members.some((member) => member.instanceId === props.activeInstanceId)
-        ? props.activeInstanceId
-        : pool.representative.instanceId;
-  };
+    onAccountRoutingChange ? poolIndex.poolItemByInstanceId : new Map();
+  const providers = allInstanceEntries.map((entry) => entry.snapshot);
+  const route = resolveThreadAccountRoute({
+    pools: poolIndex.pools,
+    providers,
+    instanceId: props.activeInstanceId,
+    accountRouting,
+  });
+  const accountChoiceForPool = (pool: ModelPickerPoolItem): AccountChoice =>
+    poolAccountChoice({
+      poolItem: pool,
+      route,
+      stripChoice: accountChoiceByPoolId.get(pool.poolId),
+      activeInstanceId: props.activeInstanceId,
+    });
   /** The account that stands for an instance's pool in the list, else the instance itself. */
   const shownInstanceId = (instanceId: ProviderInstanceId): ProviderInstanceId => {
     const pool = poolByInstanceId.get(instanceId);
     if (!pool) return instanceId;
     return resolvePoolTargetInstanceId({
       poolItem: pool,
-      stripChoice: accountChoiceForPool(pool),
+      choice: accountChoiceForPool(pool),
       activeInstanceId: props.activeInstanceId,
-      accountRouting,
       model: pool.members.some((member) => member.instanceId === props.activeInstanceId)
         ? props.model
         : undefined,
       nowMs,
       isLockedOut,
-      preserveCurrentWhenHealthy: true,
     });
   };
   const instanceEntries = allInstanceEntries.filter(
@@ -631,18 +641,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return null;
     }
     const pool = poolByInstanceId.get(instanceId);
-    const autoRouted = pool !== undefined && accountChoiceForPool(pool) === "auto";
-    // Auto picks the account again for this model; a pinned account is the one shown.
+    const choice = pool && accountChoiceForPool(pool);
+    // Auto moves off an account without this model; a pinned account is the one shown.
     const targetId =
-      (autoRouted
-        ? resolveAutoPoolTargetInstanceId({
+      pool && choice === "auto"
+        ? resolvePoolTargetInstanceId({
             poolItem: pool,
+            choice,
             activeInstanceId: props.activeInstanceId,
             model: modelSlug,
             nowMs,
             isLockedOut,
           })
-        : undefined) ?? instanceId;
+        : instanceId;
     const options = modelOptionsByInstance.get(targetId);
     if (!options) {
       return null;
@@ -653,14 +664,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
+    const routing = pool
+      ? ({ mode: choice === "auto" ? "auto" : "pinned", poolId: pool.poolId } as const)
+      : accountRoutingForPick(route, poolIndex.pools, targetId);
     if (additive && onToggleModel) {
-      onToggleModel(targetId, resolvedModel);
+      onToggleModel(targetId, resolvedModel, routing);
     } else if (onAccountRoutingChange) {
-      onInstanceModelChange(
-        targetId,
-        resolvedModel,
-        pool ? { mode: autoRouted ? "auto" : "pinned", poolId: pool.poolId } : null,
-      );
+      onInstanceModelChange(targetId, resolvedModel, routing);
     } else {
       onInstanceModelChange(targetId, resolvedModel);
     }
@@ -1081,9 +1091,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (poolByInstanceId.get(props.activeInstanceId) !== pool) return;
     onAccountRoutingChange?.(
       { mode: choice === "auto" ? "auto" : "pinned", poolId: pool.poolId },
+      // Auto keeps the account the thread is on; the server moves the thread when it has to.
       resolvePoolTargetInstanceId({
         poolItem: pool,
-        stripChoice: choice,
+        choice,
         activeInstanceId: props.activeInstanceId,
         model: activeModelSlug || undefined,
         nowMs,
@@ -1092,6 +1103,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeModelSlug || undefined,
     );
   };
+
+  const selectedPoolInstanceId = selectedPool
+    ? shownInstanceId(selectedPool.representative.instanceId)
+    : null;
 
   return (
     // One provider, so moving between provider icons does not repeat the hover delay.
@@ -1399,11 +1414,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
-            {selectedPool ? (
+            {selectedPool && selectedPoolInstanceId ? (
               <ModelPickerAccounts
                 pool={selectedPool}
                 value={accountChoiceForPool(selectedPool)}
-                shownInstanceId={shownInstanceId(selectedPool.representative.instanceId)}
+                shownInstanceId={selectedPoolInstanceId}
+                nextInstanceId={
+                  resolveNextTurnMember({
+                    route: { mode: "auto", pool: selectedPool.pool },
+                    selection: { instanceId: selectedPoolInstanceId, model: activeModelSlug },
+                    providers,
+                    isAllowed: true,
+                    nowMs,
+                    isNewThread: props.isNewThread,
+                  })?.instanceId ?? null
+                }
                 autoDisabled={!hasEligibleAutoMember(selectedPool, isLockedOut)}
                 model={activeModelSlug || undefined}
                 nowMs={nowMs}

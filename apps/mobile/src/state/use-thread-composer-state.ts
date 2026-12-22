@@ -64,6 +64,7 @@ import { uuidv4 } from "../lib/uuid";
 import { useNowMinuteMs } from "../lib/clock";
 
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
+import { isSendModelUnavailable } from "../lib/accountRoute";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
@@ -139,6 +140,7 @@ import {
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import { modelSelectionsEqual, sentAccountRouting } from "./thread-outbox-model";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
@@ -365,6 +367,7 @@ export function useThreadComposerState(input: {
   const selectedThreadAnnouncedRun = announcedRun(
     selectedThreadActivityRun,
     selectedThreadProjection?.projection.runs ?? [],
+    selectedThreadShell?.runtime?.runRecovery,
   );
   const selectedThreadDetailBehindShell = isDetailBehindShell(
     selectedThreadProjection ? deriveLatestThreadRun(selectedThreadProjection.projection) : null,
@@ -690,11 +693,16 @@ export function useThreadComposerState(input: {
       return null;
     }
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
-    const modelSelection =
-      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+    const threadModelSelection = resolveThreadModelSelection(serverConfig, thread);
+    const modelSelection = draft.modelSelection ?? threadModelSelection;
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
-      isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);
+      isSendModelUnavailable(
+        serverConfig,
+        modelSelection,
+        thread.projectId,
+        sentAccountRouting(draft, thread),
+      );
     const alertModelUnavailable = () => {
       const { title, detail } = describeUnavailableModelSelection(
         serverConfig,
@@ -940,8 +948,13 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
-      ...(draft.accountRouting !== undefined ? { accountRouting: draft.accountRouting } : {}),
+      // Only a pick names a model: the thread may be on another account when this leaves. An
+      // unstarted thread whose own model is gone needs one too.
+      ...(draft.modelSelection
+        ? { modelSelection, accountRouting: draft.accountRouting }
+        : modelSelectionsEqual(threadModelSelection, thread.modelSelection)
+          ? {}
+          : { modelSelection }),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1025,7 +1038,7 @@ export function useThreadComposerState(input: {
     const modelSelection = resolveThreadModelSelection(serverConfig, thread);
     if (
       selectedEnvironmentRuntime?.connectionState === "connected" &&
-      isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId)
+      isSendModelUnavailable(serverConfig, modelSelection, thread.projectId, thread.accountRouting)
     ) {
       const { title, detail } = describeUnavailableModelSelection(
         serverConfig,
@@ -1046,7 +1059,7 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      modelSelection,
+      ...(modelSelectionsEqual(modelSelection, thread.modelSelection) ? {} : { modelSelection }),
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,

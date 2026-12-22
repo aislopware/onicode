@@ -280,7 +280,7 @@ export const ClaudeDriver: ProviderDriver<
           : Effect.undefined,
       ),
     );
-    const managedPoolMeta =
+    let managedPoolMeta =
       isManaged && effectivePool
         ? buildServerProviderManagedPool({
             status: managedStatus,
@@ -289,6 +289,40 @@ export const ClaudeDriver: ProviderDriver<
             egressZone: managedZone,
           })
         : undefined;
+    // `managed status` is the only usage source of a managed account: the SDK's answer and the
+    // stream carry the gateway's older figures for fewer windows, dated as new.
+    const readManagedUsage = Effect.fn("ClaudeDriver.readManagedUsage")(function* (options?: {
+      readonly bypassCache: boolean;
+    }) {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      const status = yield* readClaudeManagedStatus(spawnConfig.binaryPath, spawnProcessEnv, {
+        ...options,
+        cacheFilePath: managedStatusCachePath,
+      });
+      const poolName = effectivePool ?? status?.pools?.find((pool) => pool.isDefault)?.name;
+      const poolInfo = status?.pools?.find(
+        (pool) => pool.name.toLowerCase() === poolName?.toLowerCase(),
+      );
+      if (poolName && poolInfo) {
+        // The first status can fail and accounts join and leave, so identity and size follow it.
+        const latest = buildServerProviderManagedPool({
+          status,
+          poolName,
+          poolInfo,
+          egressZone: poolInfo.egressZone.trim() || managedZone,
+        });
+        if (latest) managedPoolMeta = { ...managedPoolMeta, ...latest };
+      }
+      const usageLimits = poolInfo?.fleetUsage
+        ? managedFleetUsageToServerLimits(poolInfo.fleetUsage, checkedAt)
+        : undefined;
+      if (status !== undefined && usageLimits === undefined) {
+        yield* Effect.logWarning("Managed Claude status has no usage for this pool.", {
+          instanceId,
+        });
+      }
+      return usageLimits ?? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
+    });
     const stampInstanceIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -348,7 +382,8 @@ export const ClaudeDriver: ProviderDriver<
               ? { managed: { pool: effectivePool, transcriptHome: regionalTranscriptHome } }
               : {}),
             scopedLimitNames,
-            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            onUsageLimits: (update) =>
+              isManaged ? Effect.void : snapshot.applyUsageLimits(update),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
             modelCatalog,
             routeModelCatalog: modelRoutes.route,
@@ -368,7 +403,12 @@ export const ClaudeDriver: ProviderDriver<
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-        probeClaudeCapabilities(spawnConfig, spawnProcessEnv, stateDir).pipe(
+        probeClaudeCapabilities(
+          spawnConfig,
+          spawnProcessEnv,
+          stateDir,
+          isManaged ? "withoutUsage" : true,
+        ).pipe(
           Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
             _tag: "fresh" as const,
             capabilities:
@@ -407,7 +447,7 @@ export const ClaudeDriver: ProviderDriver<
           // Only fresh usage earns the TTL; failures, fallbacks and usage-less probes retry.
           Exit.isSuccess(exit) &&
           exit.value._tag === "fresh" &&
-          exit.value.capabilities.usage !== undefined
+          (isManaged || exit.value.capabilities.usage !== undefined)
             ? CAPABILITIES_PROBE_TTL
             : Duration.zero,
       },
@@ -455,6 +495,15 @@ export const ClaudeDriver: ProviderDriver<
               ? Cache.invalidateAll(capabilitiesProbeCache)
               : Effect.void,
           ),
+          Effect.filterOrElse(
+            (provider) =>
+              !isManaged ||
+              !provider.enabled ||
+              !provider.installed ||
+              provider.auth.status === "unauthenticated",
+            (provider) =>
+              Effect.map(readManagedUsage(), (usageLimits) => ({ ...provider, usageLimits })),
+          ),
           Effect.map(stampIdentity),
         ),
       ),
@@ -471,22 +520,7 @@ export const ClaudeDriver: ProviderDriver<
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      if (isManaged && effectivePool) {
-        const latestManagedStatus = yield* readClaudeManagedStatus(
-          spawnConfig.binaryPath,
-          spawnProcessEnv,
-          { bypassCache: true, cacheFilePath: managedStatusCachePath },
-        );
-        const latestPool = latestManagedStatus?.pools?.find(
-          (pool) => pool.name.toLowerCase() === effectivePool.toLowerCase(),
-        );
-        const fleetLimits = latestPool?.fleetUsage
-          ? managedFleetUsageToServerLimits(latestPool.fleetUsage, checkedAt)
-          : undefined;
-        if (fleetLimits !== undefined) {
-          return { usageLimits: fleetLimits };
-        }
-      }
+      if (isManaged) return yield* readManagedUsage({ bypassCache: true });
       const probed = yield* probeClaudeCapabilities(
         spawnConfig,
         spawnProcessEnv,
@@ -498,7 +532,6 @@ export const ClaudeDriver: ProviderDriver<
       }
       const capabilities = probed.success;
       const usesSavedOAuth =
-        !isManaged &&
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();

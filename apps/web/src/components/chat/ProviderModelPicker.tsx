@@ -107,13 +107,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
-  onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  onToggleModel?: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    accountRouting: ThreadAccountRouting | null,
+  ) => void;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   settings?: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> | undefined;
   projectId?: ProjectId | null | undefined;
   accountRouting?: ThreadAccountRouting | null | undefined;
+  /** An unsent thread, whose first message Auto may place on another account. */
+  isNewThread?: boolean | undefined;
   onAccountRoutingChange?:
     | ((
         routing: ThreadAccountRouting | null,
@@ -353,8 +359,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       {...(props.selectedModels !== undefined ? { selectedModels: props.selectedModels } : {})}
       {...(props.onToggleModel
         ? {
-            onToggleModel: (instanceId: ProviderInstanceId, model: string) => {
-              if (!props.disabled) props.onToggleModel?.(instanceId, model);
+            onToggleModel: (instanceId, model, accountRouting) => {
+              if (!props.disabled) props.onToggleModel?.(instanceId, model, accountRouting);
             },
           }
         : {})}
@@ -364,6 +370,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       {...(props.settings ? { settings: props.settings } : {})}
       {...(props.projectId !== undefined ? { projectId: props.projectId } : {})}
       {...(props.accountRouting !== undefined ? { accountRouting: props.accountRouting } : {})}
+      isNewThread={props.isNewThread}
       {...(props.onAccountRoutingChange
         ? { onAccountRoutingChange: props.onAccountRoutingChange }
         : {})}

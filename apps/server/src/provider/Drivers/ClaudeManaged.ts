@@ -258,6 +258,31 @@ const persistClaudeManagedStatus = Effect.fn("ClaudeManaged.persistStatus")(func
 });
 
 /**
+ * Dates each pool's usage no later than the start of the read that returned it, so a cached answer
+ * or a gateway clock running ahead never makes old usage look newer than a refusal.
+ */
+function withObservedAt(status: ClaudeManagedStatus, startedAtMs: number): ClaudeManagedStatus {
+  if (status.pools === undefined) return status;
+  const observedAt = (value: string | null | undefined) => {
+    const parsed = Date.parse(value ?? "");
+    return DateTime.formatIso(
+      DateTime.makeUnsafe(Number.isFinite(parsed) ? Math.min(parsed, startedAtMs) : startedAtMs),
+    );
+  };
+  return {
+    ...status,
+    pools: status.pools.map((pool) =>
+      pool.fleetUsage
+        ? {
+            ...pool,
+            fleetUsage: { ...pool.fleetUsage, observedAt: observedAt(pool.fleetUsage.observedAt) },
+          }
+        : pool,
+    ),
+  };
+}
+
+/**
  * Queries `claude managed status` with 60s caching + interruptible singleflight deduplication +
  * persisted last-good fallback. Never overwrites a good cache entry with a failure.
  * Uses `BootstrapIntent::Reach` inside the launcher (0 placement reservations, 0 Anthropic calls).
@@ -288,17 +313,16 @@ export const readClaudeManagedStatus = Effect.fn("ClaudeManaged.readStatus")(fun
 
   while (true) {
     const now = yield* Clock.currentTimeMillis;
-    if (!options?.bypassCache) {
-      const cached = managedStatusCache.get(resolvedPath);
-      if (cached !== undefined && cached.expiresAt > now) {
-        return cached.value;
-      }
-      const existing = managedStatusInFlight.get(resolvedPath);
-      if (existing !== undefined) {
-        const outcome = yield* Deferred.await(existing);
-        if (outcome._tag === "interrupted") continue;
-        return outcome.value ?? (yield* fallbackFromCacheOrDisk);
-      }
+    const cached = managedStatusCache.get(resolvedPath);
+    if (!options?.bypassCache && cached !== undefined && cached.expiresAt > now) {
+      return cached.value;
+    }
+    // One answer covers every pool, so a fresh read joins a running one too.
+    const existing = managedStatusInFlight.get(resolvedPath);
+    if (existing !== undefined) {
+      const outcome = yield* Deferred.await(existing);
+      if (outcome._tag === "interrupted") continue;
+      return outcome.value ?? (yield* fallbackFromCacheOrDisk);
     }
 
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -334,6 +358,12 @@ export const readClaudeManagedStatus = Effect.fn("ClaudeManaged.readStatus")(fun
       Effect.timeoutOption(MANAGED_STATUS_TIMEOUT_MS),
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
+      Effect.map((status) => status && withObservedAt(status, now)),
+      Effect.tap((status) =>
+        status === undefined
+          ? Effect.logWarning("Managed Claude status read failed.")
+          : Effect.void,
+      ),
     );
 
     const waiter = yield* Deferred.make<ManagedStatusWaitOutcome>();

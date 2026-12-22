@@ -120,9 +120,9 @@ it.effect(
         const nowMs = yield* Clock.currentTimeMillis;
         yield* tracker.recordFailure({
           identityKey,
-          driver: provider.driver,
           scope: "gemini",
-          kind: "quota_hard",
+          kind: "quota",
+          failedAtMs: nowMs,
           resetAtMs: nowMs + 600_000,
         });
 
@@ -133,21 +133,9 @@ it.effect(
         const currentClosed = yield* registry.getProviders;
         assert.strictEqual(currentClosed[0]?.poolHealth?.[0]?.state, "closed");
 
-        yield* tracker.transitionToUnproven({ identityKey, scope: "gemini" });
-        const unprovenEvent = yield* Queue.take(updates);
-        assert.strictEqual(unprovenEvent[0]?.poolHealth?.[0]?.state, "unproven");
-
-        const canaryToken = "canary-test-1";
-        const claimed = yield* tracker.tryClaimCanary({
+        yield* tracker.recordSuccess({
           identityKey,
           scope: "gemini",
-          token: canaryToken,
-        });
-        assert.isTrue(claimed);
-        yield* tracker.recordFirstOutput({
-          identityKey,
-          scope: "gemini",
-          token: canaryToken,
           runStartedAtMs: nowMs + 1_000,
         });
 

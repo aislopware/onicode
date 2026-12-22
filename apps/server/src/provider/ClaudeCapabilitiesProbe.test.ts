@@ -8,6 +8,8 @@ import {
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -138,6 +140,39 @@ it.effect("keeps the machine's slash commands while a workspace probe fails", ()
     assert.strictEqual(snapshot.slashCommandsPending, true);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("logs a usage read that fails inside a successful probe", () => {
+  const messages: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspace = yield* fileSystem.makeTempDirectoryScoped();
+    const binaryPath = yield* writeFakeClaudeCli(
+      workspace,
+      "claude-usage-error",
+      makeFakeClaudeCliSource({}),
+    );
+    const settings = yield* decodeClaudeSettings({ binaryPath });
+    const environment = { PATH: hostPath, HOME: workspace };
+    const probe = yield* probeClaudeCapabilities(settings, environment, workspace);
+    assert.strictEqual(probe.usage, undefined);
+    assert.deepInclude(messages, [
+      "Claude usage read failed.",
+      { errorTag: "ClaudeCapabilitiesProbeSdkError" },
+    ]);
+
+    messages.length = 0;
+    yield* probeClaudeCapabilities(settings, environment, workspace, "withoutUsage");
+    assert.deepEqual(messages, []);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.merge(
+        NodeServices.layer,
+        Logger.layer([Logger.make(({ message }) => void messages.push(message))]),
+      ),
+    ),
+  );
+});
 
 it.effect("keeps slash commands whose argument hint Claude Code sends as an array", () =>
   Effect.gen(function* () {

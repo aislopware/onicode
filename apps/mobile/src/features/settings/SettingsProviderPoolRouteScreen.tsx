@@ -5,16 +5,19 @@ import {
 } from "@onicode/client-runtime/state/provider-instance-display";
 import {
   POOL_TIER_ORDER,
+  addPendingPoolMutation,
+  addablePoolProviders,
   applyPendingPoolMutations,
   computeReorderedMemberIds,
   findDuplicateProviderAccountGroups,
-  formatCompactCountdown,
   isFlatBalancedPool,
   poolHasMultipleEgressZones,
   poolSupportsBurnFirst,
-  pruneReconciledPendingPoolMutations,
+  pruneSavedPoolMutations,
   resolveMemberHealthStatus,
+  resolveMemberScopedLimits,
   resolveMemberUsageMeters,
+  savePendingPoolMutation,
   type PendingPoolMutation,
 } from "@onicode/client-runtime/state/provider-pool-ui";
 import {
@@ -22,7 +25,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import {
-  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
   type EnvironmentId,
   type ProviderInstanceId,
   type ProviderPoolId,
@@ -36,6 +39,8 @@ import {
   type ResolvedProviderPool,
   type ResolvedProviderPoolMember,
 } from "@onicode/shared/providerPools";
+import { usageLimitDisplayPercent } from "@onicode/shared/usageLimits";
+import { formatDuration } from "@onicode/shared/usageLimitsCopy";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -54,8 +59,10 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { usePoolMemberText } from "../usage/usePoolMemberText";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -152,7 +159,7 @@ export function SettingsProviderPoolRouteScreen({
 
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const serverConfig = environmentId ? (serverConfigs.get(environmentId) ?? null) : null;
-  const canWriteSettings = useEnvironmentScope(environmentId ?? null, AuthSettingsWriteScope);
+  const canManage = useEnvironmentScope(environmentId ?? null, AuthProvidersManageScope);
 
   const mutatePoolCommand = useAtomCommand(serverEnvironment.mutateProviderPool, {
     reportFailure: false,
@@ -160,7 +167,7 @@ export function SettingsProviderPoolRouteScreen({
   });
 
   const serverPools = serverConfig?.settings.providerPools;
-  const activePendingOps = pruneReconciledPendingPoolMutations(pendingOps, serverPools);
+  const activePendingOps = pruneSavedPoolMutations(pendingOps, serverPools);
   const optimisticPools =
     serverConfig !== null && activePendingOps.length > 0
       ? applyPendingPoolMutations({
@@ -186,6 +193,8 @@ export function SettingsProviderPoolRouteScreen({
       : undefined;
 
   const nowMs = secondNowMs !== null && secondNowMs > minuteNowMs ? secondNowMs : minuteNowMs;
+  const memberText = usePoolMemberText(nowMs);
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const needsSecondTick =
     pool?.members.some((member) => resolveMemberHealthStatus(member, nowMs).needsSecondTick) ??
     false;
@@ -199,32 +208,30 @@ export function SettingsProviderPoolRouteScreen({
   }, [needsSecondTick]);
 
   const dispatchMutation = (mutation: ProviderPoolMutationInput) => {
-    if (!canWriteSettings || !environmentId || serverConfig === null) return;
+    if (!canManage || !environmentId || serverConfig === null) return;
     // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
     const clientOpId = `mobile-pool-op-${Date.now()}-${++opSeqRef.current}`;
     const readLatestServerPools = () =>
       registry.get(environmentServerConfigsAtom).get(environmentId)?.settings.providerPools ??
       serverConfig.settings.providerPools;
-    const createdWithPools = readLatestServerPools();
-    setPendingOps((current) => [
-      ...pruneReconciledPendingPoolMutations(current, createdWithPools),
-      { clientOpId, input: mutation, createdWithPools },
-    ]);
+    const latestServerPools = readLatestServerPools();
+    setPendingOps((current) =>
+      addPendingPoolMutation(current, {
+        clientOpId,
+        input: mutation,
+        serverPools: latestServerPools,
+      }),
+    );
     void mutatePoolCommand({
       environmentId,
       input: mutation,
     }).then((result) => {
       if (result._tag === "Success") {
-        const settledWithPools = readLatestServerPools();
-        const expectedPoolJson = JSON.stringify(result.value.pool ?? null);
+        const settledServerPools = readLatestServerPools();
         setPendingOps((current) =>
-          pruneReconciledPendingPoolMutations(
-            current.map((entry) =>
-              entry.clientOpId === clientOpId
-                ? { ...entry, settled: true, settledWithPools, expectedPoolJson }
-                : entry,
-            ),
-            settledWithPools,
+          pruneSavedPoolMutations(
+            savePendingPoolMutation(current, clientOpId, result.value.pool),
+            settledServerPools,
           ),
         );
         return;
@@ -365,65 +372,33 @@ export function SettingsProviderPoolRouteScreen({
   const flatBalanced = isFlatBalancedPool(pool);
   const hasBurnFirst = pool.members.some((member) => member.tier === "burn_first");
   const hasMultipleZones = poolHasMultipleEgressZones(pool);
-  const poolIsManaged = pool.members.some((member) => member.provider.managedPool !== undefined);
-  const poolMemberIds = new Set(pool.members.map((member) => member.instanceId));
   const addableProviders =
-    !pool.isImplicit && serverConfig !== null
-      ? serverConfig.providers.filter(
-          (provider) =>
-            provider.driver === pool.driver &&
-            provider.enabled &&
-            provider.auth.status === "authenticated" &&
-            (provider.managedPool !== undefined) === poolIsManaged &&
-            !poolMemberIds.has(provider.instanceId),
-        )
+    canManage && !pool.isImplicit && serverConfig !== null
+      ? addablePoolProviders({
+          pool,
+          storedPool: effectiveSettings?.providerPools?.[pool.poolId],
+          providers: serverConfig.providers,
+        })
       : [];
+  // The pool lists one account of each identity, so only the provider list can show a duplicate.
   const duplicateGroups = findDuplicateProviderAccountGroups(
-    pool.members.map((member) => member.provider),
+    (serverConfig?.providers ?? []).filter((provider) => provider.driver === pool.driver),
   );
   const snapBackMode: ProviderPoolSnapBackMode = pool.snapBackMode ?? "next_turn";
 
-  const describeHealthLine = (
-    member: ResolvedProviderPoolMember,
-  ): {
-    readonly text: string | null;
-    readonly tone: "muted" | "warning" | "danger";
-    readonly showSignIn: boolean;
-  } => {
+  const describeHealthLines = (member: ResolvedProviderPoolMember) => {
     const status = resolveMemberHealthStatus(member, nowMs);
-    switch (status.kind) {
-      case "auth_broken":
-        return { text: gt`Sign in required`, tone: "danger", showSignIn: true };
-      case "unproven_canary":
-        return { text: gt`Checking reset…`, tone: "warning", showSignIn: false };
-      case "unproven_ready":
-        return {
-          text: gt`Reset ready · verifying on next turn`,
-          tone: "warning",
-          showSignIn: false,
-        };
-      case "paused_circuit":
-        return {
-          text:
-            status.resetsAtMs !== null
-              ? gt`Temporarily paused · ${{ time: formatCompactCountdown(status.resetsAtMs - nowMs) }}`
-              : gt`Temporarily paused`,
-          tone: "warning",
-          showSignIn: false,
-        };
-      case "exhausted_short":
-      case "exhausted_weekly":
-        return {
-          text:
-            status.resetsAtMs !== null
-              ? gt`Exhausted · resets in ${{ time: formatCompactCountdown(status.resetsAtMs - nowMs) }}`
-              : gt`Exhausted`,
-          tone: "danger",
-          showSignIn: false,
-        };
-      case "healthy":
-        return { text: null, tone: "muted", showSignIn: false };
-    }
+    const text = memberText.status(status);
+    const quiet = status.kind === "pay_per_use" || status.kind === "disabled";
+    return {
+      lines: text
+        ? [{ text, tone: quiet ? ("muted" as const) : ("danger" as const) }]
+        : resolveMemberScopedLimits(member.provider, nowMs).map((limit) => ({
+            text: memberText.scopedLimit(limit),
+            tone: "warning" as const,
+          })),
+      showSignIn: status.kind === "auth_broken" && member.provider.setup?.canAuthenticate === true,
+    };
   };
 
   const renderMemberRow = (
@@ -435,7 +410,7 @@ export function SettingsProviderPoolRouteScreen({
     const displayName = resolveProviderInstanceDisplayName(member.provider);
     const accentColor = normalizeProviderAccentColor(member.provider.accentColor);
     const meters = resolveMemberUsageMeters(member.provider, nowMs);
-    const health = describeHealthLine(member);
+    const health = describeHealthLines(member);
     const egressZone = member.provider.managedPool?.egressZone?.trim();
     const activeAccounts = member.provider.managedPool?.activeAccounts;
     const isPaused = member.tier === "paused";
@@ -540,12 +515,25 @@ export function SettingsProviderPoolRouteScreen({
       }
     };
 
+    const meterPercent = (remaining: number) => usageLimitDisplayPercent(remaining, showUsed);
+    const meterParts = [
+      meters.session !== null
+        ? showUsed
+          ? gt`5h ${{ percent: meterPercent(meters.session.remaining) }}% used`
+          : gt`5h ${{ percent: meterPercent(meters.session.remaining) }}% left`
+        : null,
+      meters.weekly !== null
+        ? showUsed
+          ? gt`7d ${{ percent: meterPercent(meters.weekly.remaining) }}% used`
+          : gt`7d ${{ percent: meterPercent(meters.weekly.remaining) }}% left`
+        : null,
+    ].filter((part) => part !== null);
     const meterSummary = [
-      meters.sessionRemaining !== null ? gt`5h ${{ percent: meters.sessionRemaining }}%` : null,
-      meters.weeklyRemaining !== null ? gt`7d ${{ percent: meters.weeklyRemaining }}%` : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+      ...meterParts,
+      ...(meterParts.length > 0 && meters.stale && meters.checkedAtMs !== null
+        ? [gt`read ${{ time: formatDuration(nowMs - meters.checkedAtMs, m) }} ago`]
+        : []),
+    ].join(" · ");
 
     const draggingThisTier = draggingState !== null && draggingState.tier === member.tier;
     const dragTargetIndex = draggingThisTier
@@ -601,7 +589,7 @@ export function SettingsProviderPoolRouteScreen({
               : undefined
         }
       >
-        {canWriteSettings && tierMembers.length > 1 ? (
+        {canManage && tierMembers.length > 1 ? (
           <SettingsDragHandle
             title={displayName}
             canMoveUp={indexInTier > 0}
@@ -674,31 +662,33 @@ export function SettingsProviderPoolRouteScreen({
 
           {meterSummary ? (
             <Text
-              className={cn(
-                "mt-0.5 text-xs tabular-nums",
-                meters.quotaBlocked ? "text-danger-foreground" : "text-foreground-muted",
-              )}
+              className={cn("mt-0.5 text-xs tabular-nums text-foreground-muted")}
               numberOfLines={1}
             >
               {meterSummary}
             </Text>
           ) : null}
 
-          {health.text ? (
+          {health.lines.length > 0 ? (
             <View className="mt-1 flex-row items-center gap-2">
-              <Text
-                className={cn(
-                  "shrink text-xs",
-                  health.tone === "danger"
-                    ? "text-danger-foreground"
-                    : health.tone === "warning"
-                      ? "text-warning-foreground"
-                      : "text-foreground-muted",
-                )}
-                numberOfLines={2}
-              >
-                {health.text}
-              </Text>
+              <View className="shrink">
+                {health.lines.map((line) => (
+                  <Text
+                    key={line.text}
+                    className={cn(
+                      "text-xs",
+                      line.tone === "danger"
+                        ? "text-danger-foreground"
+                        : line.tone === "warning"
+                          ? "text-warning-foreground"
+                          : "text-foreground-muted",
+                    )}
+                    numberOfLines={2}
+                  >
+                    {line.text}
+                  </Text>
+                ))}
+              </View>
               {health.showSignIn ? (
                 <Pressable
                   accessibilityRole="button"
@@ -715,7 +705,7 @@ export function SettingsProviderPoolRouteScreen({
           ) : null}
         </View>
 
-        {canWriteSettings ? (
+        {canManage ? (
           <Menu
             accessible
             accessibilityRole="button"
@@ -723,7 +713,7 @@ export function SettingsProviderPoolRouteScreen({
             actions={actions}
             onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
           >
-            <View className="mr-3 min-h-[34px] flex-row items-center gap-1 rounded-lg border border-border-subtle bg-screen px-2.5 py-1.5">
+            <View className="mr-3 min-h-[44px] flex-row items-center gap-1 rounded-lg border border-border-subtle bg-screen px-2.5 py-1.5">
               <Text
                 className={cn(
                   "text-xs font-oni-medium",
@@ -786,9 +776,11 @@ export function SettingsProviderPoolRouteScreen({
               )}`}
             </Text>
             <Text className="text-sm text-foreground-muted">
-              {hasBurnFirst
-                ? gt`Drains Burn First accounts completely, then balances remaining accounts.`
-                : gt`Balances new threads, subagents, and failovers automatically across healthy accounts.`}
+              {pool.mode === "manual"
+                ? gt`Threads stay on the account you pick. Only threads set to Auto move.`
+                : hasBurnFirst
+                  ? gt`Uses up Burn First accounts in order, then the Balanced account with the most quota left, then Reserve.`
+                  : gt`Starts work on the Balanced account with the most quota left. Reserve is used when those run low.`}
             </Text>
           </View>
         </View>
@@ -818,7 +810,7 @@ export function SettingsProviderPoolRouteScreen({
           </SettingsSection>
         ))}
 
-        {canWriteSettings && addableProviders.length > 0 ? (
+        {addableProviders.length > 0 ? (
           <SettingsSection>
             <Menu
               accessible
@@ -838,7 +830,6 @@ export function SettingsProviderPoolRouteScreen({
                   op: "enrollMember",
                   poolId: pool.poolId,
                   instanceId,
-                  tier: "balanced",
                 });
               }}
             >
@@ -862,9 +853,9 @@ export function SettingsProviderPoolRouteScreen({
             <View className="border-b border-border-subtle">
               <SettingsSwitchRow
                 label={gt`Automatic routing`}
-                subtitle={gt`Default new threads to Auto across this pool instead of keeping Manual mode.`}
+                subtitle={gt`Choose an account for each new thread automatically.`}
                 value={false}
-                disabled={!canWriteSettings}
+                disabled={!canManage}
                 onValueChange={(value) => {
                   if (!value) return;
                   void Haptics.selectionAsync();
@@ -878,10 +869,10 @@ export function SettingsProviderPoolRouteScreen({
             </View>
           ) : null}
           <SettingsSwitchRow
-            label={gt`Auto-failover on quota limit`}
-            subtitle={gt`Automatically continue Auto threads on the next account when quota runs out.`}
+            label={gt`Automatic failover`}
+            subtitle={gt`Continue a run on another account when its own runs out, is signed out or keeps failing.`}
             value={pool.autoFailover}
-            disabled={!canWriteSettings}
+            disabled={!canManage}
             onValueChange={(value) => {
               void Haptics.selectionAsync();
               dispatchMutation({
@@ -904,7 +895,7 @@ export function SettingsProviderPoolRouteScreen({
                   state: snapBackMode === mode ? ("on" as const) : ("off" as const),
                 }))}
                 onPressAction={({ nativeEvent }) => {
-                  if (!canWriteSettings) return;
+                  if (!canManage) return;
                   const nextMode = nativeEvent.event as ProviderPoolSnapBackMode;
                   void Haptics.selectionAsync();
                   dispatchMutation({
@@ -943,9 +934,9 @@ export function SettingsProviderPoolRouteScreen({
             <View className="border-t border-border-subtle">
               <SettingsSwitchRow
                 label={gt`Allow cross-region spillover`}
-                subtitle={gt`Permit failover across different egress regions when all accounts in the current region are exhausted.`}
+                subtitle={gt`Let new and running threads use accounts in another region. Off keeps each thread in its own region.`}
                 value={pool.allowCrossZoneSpillover === true}
-                disabled={!canWriteSettings}
+                disabled={!canManage}
                 onValueChange={(value) => {
                   void Haptics.selectionAsync();
                   dispatchMutation({

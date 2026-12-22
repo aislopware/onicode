@@ -111,7 +111,7 @@ function isProjectDisabledOverride(
   );
 }
 
-function isDisabledForProject(
+export function isDisabledForProject(
   config: OniServerConfig | null | undefined,
   provider: OniServerConfig["providers"][number] | undefined,
   instanceId: ModelSelection["instanceId"],

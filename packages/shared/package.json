@@ -834,6 +834,10 @@
       "types": "./src/providerPools.ts",
       "import": "./src/providerPools.ts"
     },
+    "./runRecovery": {
+      "types": "./src/runRecovery.ts",
+      "import": "./src/runRecovery.ts"
+    },
     "./pushActivity": {
       "types": "./src/pushActivity.ts",
       "import": "./src/pushActivity.ts"

@@ -16,6 +16,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
+  type ThreadAccountRouting,
   ProviderSessionId,
   RuntimeRequestId,
   ProviderThreadId,
@@ -48,6 +50,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as Pools from "../../testkit/AccountPools.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -95,7 +98,7 @@ const modelSelection = { instanceId, model: "gpt-5.4" };
 
 type LaunchedWith = Pick<
   ThreadLaunch.ThreadLaunchInput,
-  "modelSelection" | "runtimeMode" | "interactionMode" | "workspaceStrategy"
+  "modelSelection" | "accountRouting" | "runtimeMode" | "interactionMode" | "workspaceStrategy"
 >;
 
 /** The thread the box launches for the task, which the test finishes. */
@@ -238,14 +241,33 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  /** Pooled accounts instead of the box's one provider. */
+  readonly pools?: true | "manual";
 }
+
+const poolSettings = (options?: BoxOptions) => {
+  if (options?.pools === undefined) return {};
+  if (options.pools === true) return Pools.settings;
+  return {
+    ...Pools.settings,
+    providerPools: {
+      [Pools.claudePoolId]: {
+        ...Pools.providerPools[Pools.claudePoolId]!,
+        mode: "manual" as const,
+      },
+    },
+  };
+};
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
   servePeer(box, boxToolkitLayer(thread, options)).pipe(
     Effect.tap((peer) =>
-      options?.defaultThreadEnvMode === undefined
-        ? Effect.void
-        : peer.settings.updateSettings({ defaultThreadEnvMode: options.defaultThreadEnvMode }),
+      peer.settings.updateSettings({
+        ...(options?.defaultThreadEnvMode === undefined
+          ? {}
+          : { defaultThreadEnvMode: options.defaultThreadEnvMode }),
+        ...poolSettings(options),
+      }),
     ),
   );
 
@@ -263,6 +285,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       : boxProjects.map((project) =>
           project.id === boxProject ? { ...project, workspaceRoot } : project,
         );
+  const boxProviders = options?.pools !== undefined ? Object.values(Pools.accounts) : [boxClaude];
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -658,7 +681,9 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     );
     return ThreadManagement.layer.pipe(
       Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(
+        Layer.merge(layerOrchestrator, ServerSettings.layerTest(poolSettings(options))),
+      ),
       Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
       Layer.provideMerge(layerStores),
       Layer.provideMerge(layerBoxSecrets),
@@ -725,6 +750,9 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                 Effect.andThen(
                   Ref.set(thread.launchedWith, {
                     modelSelection: input.modelSelection,
+                    ...(input.accountRouting === undefined
+                      ? {}
+                      : { accountRouting: input.accountRouting }),
                     runtimeMode: input.runtimeMode,
                     interactionMode: input.interactionMode,
                     workspaceStrategy: input.workspaceStrategy,
@@ -792,8 +820,12 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
-    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
+    Layer.provide(ProviderRegistryMock.layer(boxProviders)),
+    Layer.provide(
+      ProviderAdapterRegistry.layerFromAdapters(
+        boxProviders.map(({ instanceId, driver }) => ({ ...boxClaudeAdapter, instanceId, driver })),
+      ),
+    ),
     Layer.provide(
       Layer.effect(
         ProjectService.ProjectService,
@@ -880,7 +912,14 @@ const makeLaptop = (
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
       ProviderReplayHarness.layerWithRegistry(
         { name: "remote-delegation-laptop" },
-        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        ProviderAdapterRegistry.layerFromAdapters([
+          adapter,
+          {
+            ...adapter,
+            instanceId: Pools.accounts.claudeTeam.instanceId,
+            driver: Pools.accounts.claudeTeam.driver,
+          },
+        ]),
         {
           databaseLayer: layerDatabase,
           runEffectWorker: false,
@@ -1013,6 +1052,7 @@ const parentScope: McpInvocationContext.McpInvocationScope = {
 const seedParent = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
   parentModelSelection: ModelSelection = modelSelection,
+  accountRouting?: ThreadAccountRouting,
 ) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -1026,6 +1066,7 @@ const seedParent = (
       projectId: ProjectId.make("project:laptop"),
       title: "Laptop parent",
       modelSelection: parentModelSelection,
+      ...(accountRouting === undefined ? {} : { accountRouting }),
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -1039,12 +1080,12 @@ const seedParent = (
           type: "provider-thread.updated",
           threadId: parentThreadId,
           driver,
-          providerInstanceId: instanceId,
+          providerInstanceId: parentModelSelection.instanceId,
           occurredAt: now,
           payload: {
             id: providerThreadId,
             driver,
-            providerInstanceId: instanceId,
+            providerInstanceId: parentModelSelection.instanceId,
             providerSessionId: null,
             appThreadId: parentThreadId,
             ownerNodeId: parentRootNode,
@@ -1066,7 +1107,7 @@ const seedParent = (
           runId: parentRunId,
           nodeId: parentRootNode,
           driver,
-          providerInstanceId: instanceId,
+          providerInstanceId: parentModelSelection.instanceId,
           occurredAt: now,
           payload: {
             id: parentRootNode,
@@ -1092,13 +1133,13 @@ const seedParent = (
           threadId: parentThreadId,
           runId: parentRunId,
           nodeId: parentRootNode,
-          providerInstanceId: instanceId,
+          providerInstanceId: parentModelSelection.instanceId,
           occurredAt: now,
           payload: {
             id: parentRunId,
             threadId: parentThreadId,
             ordinal: 1,
-            providerInstanceId: instanceId,
+            providerInstanceId: parentModelSelection.instanceId,
             modelSelection: parentModelSelection,
             providerThreadId,
             userMessageId: MessageId.make("message:seed-user:laptop-parent"),
@@ -1195,6 +1236,7 @@ const captureThreadReads = (
 const setupDelegation = (options?: {
   readonly access?: AuthMcpClientAccess;
   readonly parentModelSelection?: ModelSelection;
+  readonly parentRouting?: ThreadAccountRouting;
   readonly startRemote?: boolean;
   readonly box?: BoxOptions;
 }) =>
@@ -1208,7 +1250,7 @@ const setupDelegation = (options?: {
     const a = yield* makeLaptop(database, offers);
     if (options?.startRemote) yield* a.remote.start();
     yield* linkTo(a.links, b, options?.access ?? "full-access");
-    yield* seedParent(a, options?.parentModelSelection);
+    yield* seedParent(a, options?.parentModelSelection, options?.parentRouting);
     return { thread, b, offers, database, a };
   });
 
@@ -1492,6 +1534,76 @@ it.effect("a task naming another driver there never runs its model on the parent
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(
         boxClaude.instanceId,
       );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  {
+    name: "a named account is pinned there",
+    parent: "auto",
+    target: { providerInstanceId: "claudeAu", model: "claude-opus-5-5" },
+    on: ["claudeAu"],
+    routing: { mode: "pinned", poolId: Pools.claudePoolId },
+  },
+  {
+    name: "a pool with a model routes there",
+    parent: "pinned",
+    target: { poolId: Pools.claudePoolId, model: "claude-opus-5-5" },
+    on: ["claudeAu", "claudeTeam"],
+    routing: { mode: "auto", poolId: Pools.claudePoolId },
+  },
+  {
+    name: "a bare task of an Auto parent routes, in the pool that environment knows",
+    parent: "auto",
+    target: {},
+    on: ["claudeTeam"],
+    routing: { mode: "auto", poolId: Pools.claudePoolId },
+  },
+  {
+    name: "a bare task of a pinned parent stays pinned",
+    parent: "pinned",
+    target: {},
+    on: ["claudeTeam"],
+    routing: { mode: "pinned", poolId: Pools.claudePoolId },
+  },
+  {
+    name: "another driver there routes in its pool",
+    parent: "pinned",
+    target: { driverKind: "antigravity", model: "gemini-4-neon" },
+    on: ["antigravity-2"],
+    routing: { mode: "auto", poolId: Pools.antigravityPoolId },
+  },
+  {
+    name: "a manual pool there never moves the task",
+    parent: "auto",
+    target: {},
+    on: ["claudeTeam"],
+    routing: { mode: "pinned", poolId: Pools.claudePoolId },
+    boxPools: "manual",
+  },
+] as const)("a linked task's account routing: $name", ({ parent, target, on, routing, ...rest }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { instanceId } = Pools.accounts.claudeTeam;
+      const { thread, a } = yield* setupDelegation({
+        box: { pools: "boxPools" in rest ? rest.boxPools : true },
+        parentModelSelection: { instanceId, model: "claude-opus-5-5" },
+        // This environment's own name for the pool, which the box does not know.
+        parentRouting: { mode: parent, poolId: ProviderPoolId.make("laptop-claude") },
+      });
+      const result = yield* a.call(
+        "delegate_task",
+        {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId, ...target },
+        },
+        { ...parentScope, thread: { ...parentScope.thread!, providerInstanceId: instanceId } },
+      );
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const launched = yield* Ref.get(thread.launchedWith);
+      expect(on).toContain(launched?.modelSelection.instanceId);
+      expect(launched?.accountRouting).toEqual(routing);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

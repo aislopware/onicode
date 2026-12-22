@@ -803,8 +803,12 @@ function withComposerDraft(
 
 export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
 
+let mintedDraftIds = 0;
+
+/** Unique on this device, where drafts stay: the time, and a count for drafts made at once. */
 function newDraftId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  mintedDraftIds += 1;
+  return `${Date.now().toString(36)}-${mintedDraftIds.toString(36)}`;
 }
 
 export function migrateLegacyNewTaskDraft(
@@ -841,6 +845,11 @@ export function decodePersistedComposerState(value: unknown): {
   return {
     drafts: Object.fromEntries(
       Object.entries(parsed.drafts)
+        // Routing is part of a model pick; older versions could leave it behind alone.
+        .map(
+          ([key, draft]) =>
+            [key, draft.modelSelection ? draft : { ...draft, accountRouting: undefined }] as const,
+        )
         .map(([key, draft]) =>
           migrateLegacyNewTaskDraft(
             key,
@@ -851,7 +860,7 @@ export function decodePersistedComposerState(value: unknown): {
               draft.runtimeMode === undefined &&
               draft.interactionMode === undefined &&
               draft.workspaceSelection === undefined
-              ? { ...draft, modelSelection: undefined }
+              ? { ...draft, modelSelection: undefined, accountRouting: undefined }
               : draft,
             now,
           ),
@@ -1346,12 +1355,14 @@ export async function removeDeliveredCloudQueuedMessage(
     if (
       JSON.stringify([
         archived.modelSelection,
+        archived.accountRouting,
         archived.runtimeMode,
         archived.interactionMode,
         archived.creation,
       ]) !==
       JSON.stringify([
         message.modelSelection,
+        message.accountRouting,
         message.runtimeMode,
         message.interactionMode,
         message.creation,
@@ -1364,8 +1375,7 @@ export async function removeDeliveredCloudQueuedMessage(
       editor &&
       (editor.text !== message.text ||
         !sameDraftAttachmentIds(editor.attachments, message.attachments) ||
-        (editor.modelSelection !== undefined &&
-          JSON.stringify(editor.modelSelection) !== JSON.stringify(message.modelSelection)) ||
+        (editor.modelSelection !== undefined && !samePick(editor, message)) ||
         (editor.runtimeMode !== undefined && editor.runtimeMode !== message.runtimeMode) ||
         (editor.interactionMode !== undefined &&
           editor.interactionMode !== message.interactionMode) ||
@@ -1746,6 +1756,28 @@ export function releaseComposerDraftModelSelection(
   });
 }
 
+function samePick(
+  a: Pick<ComposerDraft, "modelSelection" | "accountRouting">,
+  b: Pick<ComposerDraft, "modelSelection" | "accountRouting">,
+): boolean {
+  return (
+    JSON.stringify([a.modelSelection, a.accountRouting]) ===
+    JSON.stringify([b.modelSelection, b.accountRouting])
+  );
+}
+
+/** Drops the pick a delivered message carried, unless the user has picked something else since. */
+export function releaseSentComposerDraftPick(
+  draftKey: string,
+  modelSelection: ModelSelection,
+  accountRouting: ThreadAccountRouting | null | undefined,
+): void {
+  const existing = getComposerDraftSnapshot(draftKey);
+  if (existing.modelSelection && samePick(existing, { modelSelection, accountRouting })) {
+    releaseComposerDraftModelSelection(draftKey, existing.modelSelection);
+  }
+}
+
 export function setFreshSessionPending(draftKey: string, pending: boolean): void {
   if ((getComposerDraftSnapshot(draftKey).freshContext === true) === pending) return;
   updateComposerDraftSettings(draftKey, { freshContext: pending ? true : undefined });
@@ -1753,6 +1785,28 @@ export function setFreshSessionPending(draftKey: string, pending: boolean): void
 
 export function isFreshSessionPending(draftKey: string): boolean {
   return getComposerDraftSnapshot(draftKey).freshContext === true;
+}
+
+/** Whether the thread already has a draft's pick. On Auto the server chooses the account. */
+export function draftPickMatchesThread(
+  modelSelection: ModelSelection,
+  accountRouting: ThreadAccountRouting | null | undefined,
+  thread: Pick<EnvironmentThreadShell, "modelSelection" | "accountRouting">,
+): boolean {
+  const threadRouting = thread.accountRouting ?? null;
+  const sameRouting =
+    accountRouting === undefined ||
+    (accountRouting?.mode === threadRouting?.mode &&
+      accountRouting?.poolId === threadRouting?.poolId);
+  return (
+    sameRouting &&
+    draftModelPickMatchesThread(
+      accountRouting?.mode === "auto"
+        ? { ...modelSelection, instanceId: thread.modelSelection.instanceId }
+        : modelSelection,
+      thread.modelSelection,
+    )
+  );
 }
 
 export function subscribeComposerDraftModelReconciliation(input: {
@@ -1769,19 +1823,6 @@ export function subscribeComposerDraftModelReconciliation(input: {
     input.registry.set(draftsAtom, drafts),
   );
   const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
-  const draftAccountRoutingMatchesThread = (
-    draftRouting: ThreadAccountRouting | null | undefined,
-    threadRouting: ThreadAccountRouting | null | undefined,
-  ): boolean => {
-    if (draftRouting === undefined) return true;
-    const normalizedThread = threadRouting ?? null;
-    if (draftRouting === null || normalizedThread === null) {
-      return draftRouting === normalizedThread;
-    }
-    return (
-      draftRouting.mode === normalizedThread.mode && draftRouting.poolId === normalizedThread.poolId
-    );
-  };
   const matchesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
     const matches: Array<readonly [string, ComposerDraft]> = [];
@@ -1790,11 +1831,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const ref = parseScopedThreadKey(key);
       if (!ref || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
-      if (
-        !thread ||
-        !draftModelPickMatchesThread(draft.modelSelection, thread.modelSelection) ||
-        !draftAccountRoutingMatchesThread(draft.accountRouting, thread.accountRouting)
-      )
+      if (!thread || !draftPickMatchesThread(draft.modelSelection, draft.accountRouting, thread))
         continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
@@ -1806,8 +1843,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
-        draftModelPickMatchesThread(draft.modelSelection, authoritativeThread.modelSelection) &&
-        draftAccountRoutingMatchesThread(draft.accountRouting, authoritativeThread.accountRouting)
+        draftPickMatchesThread(draft.modelSelection, draft.accountRouting, authoritativeThread)
       ) {
         matches.push([key, draft]);
       }
@@ -1884,13 +1920,16 @@ export function clearComposerDraftContentState(
     importedShareIds: _importedShareIds,
     context: _context,
     modelSelection,
+    accountRouting,
     workspaceSelection,
     project: _project,
     ...retained
   } = existing;
   const draft = {
     ...retained,
-    ...(options?.clearModelSelection || modelSelection === undefined ? {} : { modelSelection }),
+    ...(options?.clearModelSelection || modelSelection === undefined
+      ? {}
+      : { modelSelection, ...(accountRouting === undefined ? {} : { accountRouting }) }),
     ...(options?.clearWorkspaceSelection || workspaceSelection === undefined
       ? {}
       : { workspaceSelection }),

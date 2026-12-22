@@ -13,9 +13,11 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
+import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";
+import { composerTurnModel } from "../../lib/composerTurnModel";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -113,7 +115,15 @@ export function useComposerResume(input: ComposerResumeInput) {
       }
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model.
-      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+      const context = composerRef.current?.getSendContext();
+      const outgoing =
+        context &&
+        composerTurnModel(scopeThreadRef(environmentId, threadId), {
+          started: true,
+          thread: activeThread.modelSelection,
+          shown: context.selectedModelSelection,
+          serverPicksAccount: context.serverPicksAccount,
+        });
       const createdAt = new Date().toISOString();
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId,
@@ -130,7 +140,7 @@ export function useComposerResume(input: ComposerResumeInput) {
         input: {
           threadId,
           manualContinuationOfRunId: resumableRunId,
-          ...(modelSelection ? { modelSelection } : {}),
+          ...outgoing?.turnModel,
           message: {
             messageId: newMessageId(),
             role: "user",
@@ -142,6 +152,7 @@ export function useComposerResume(input: ComposerResumeInput) {
           dispatchMode: "start",
         },
       });
+      if (turnResult._tag !== "Failure") outgoing?.releasePick();
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);
       return resumeThreadQueue({ environmentId, input: { threadId } });

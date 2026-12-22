@@ -1256,6 +1256,7 @@ function modelReconciliationHarness(
     hasActionableProposedPlan: false,
     itemCount: 0,
     visibleItemCount: 0,
+    runRecovery: undefined,
   };
   const initialSnapshot: OrchestrationV2ShellSnapshot = {
     schemaVersion: 1,
@@ -2188,10 +2189,52 @@ describe("composerDraftStore accountRouting lifecycle", () => {
     // Moving composer content to another thread does not carry stale accountRouting.
     const otherRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-routing-other"));
     store.setPrompt(threadRef, "hello");
-    store.setAccountRouting(threadRef, routing);
+    store.setModelSelection(threadRef, pick, { explicit: true, accountRouting: routing });
     store.moveComposerContent(threadRef, otherRef);
     expect(store.getComposerDraft(otherRef)?.prompt).toBe("hello");
     expect(store.getComposerDraft(otherRef)?.accountRouting).toBeUndefined();
+  });
+
+  it("drops the routing of an account the draft no longer names", () => {
+    const store = useComposerDraftStore.getState();
+    const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const pinToAntigravity = () =>
+      store.setModelSelection(
+        threadRef,
+        { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-4-neon" },
+        {
+          explicit: true,
+          accountRouting: {
+            mode: "pinned",
+            poolId: ProviderPoolId.make("antigravity-accounts"),
+          },
+        },
+      );
+    const routing = () => store.getComposerDraft(threadRef)?.accountRouting;
+
+    pinToAntigravity();
+    store.setModelSelection(threadRef, claude);
+    expect(routing()).toBeUndefined();
+
+    pinToAntigravity();
+    store.setProviderModelOptions(threadRef, ProviderDriverKind.make("claudeAgent"), undefined, {
+      instanceId: claude.instanceId,
+      model: claude.model,
+    });
+    expect(routing()).toBeUndefined();
+
+    pinToAntigravity();
+    store.setStickyModelSelection(claude);
+    store.applyStickyState(threadRef);
+    expect(routing()).toBeUndefined();
+
+    // Another model on the same account keeps how that account was chosen.
+    pinToAntigravity();
+    store.setModelSelection(threadRef, {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "claude-opus-5-5",
+    });
+    expect(routing()?.mode).toBe("pinned");
   });
 
   it("keeps a pending accountRouting change during reconciliation until the server thread matches it", () => {

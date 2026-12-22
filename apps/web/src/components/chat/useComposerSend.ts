@@ -159,6 +159,8 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
 } from "@onicode/shared/composerContextReferences";
+import { threadHasStarted } from "../../lib/chatThreadActions";
+import { composerTurnModel } from "../../lib/composerTurnModel";
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
@@ -890,10 +892,13 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
-    // Capture routing alongside the model pick before any attachment uploads await.
-    const outgoingAccountRouting = useComposerDraftStore
-      .getState()
-      .getComposerDraft(composerDraftTarget)?.accountRouting;
+    // Capture the pick and its routing before any attachment uploads await.
+    const { turnModel, releasePick } = composerTurnModel(composerDraftTarget, {
+      started: threadHasStarted(activeThread),
+      thread: activeThread.modelSelection,
+      shown: ctxSelectedModelSelection,
+      serverPicksAccount: sendCtx.serverPicksAccount,
+    });
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -1656,7 +1661,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...turnModel,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           waitForSession: true,
@@ -1740,10 +1745,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
-          ...(outgoingAccountRouting !== undefined
-            ? { accountRouting: outgoingAccountRouting }
-            : {}),
+          ...turnModel,
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
@@ -1784,6 +1786,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        releasePick();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

@@ -91,3 +91,46 @@ it.each([
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
+
+it("says how long an account is blocked, and for which model", async () => {
+  const mark = (scope: string, until: string) => ({
+    scope,
+    until,
+    kind: "quota_soft" as const,
+    state: "closed" as const,
+    strikes: 1,
+    epoch: 1,
+  });
+  const providers: ReadonlyArray<ServerProvider> = [
+    {
+      ...claude("claudeAgent", 29, "2026-01-06T00:00:00.000Z"),
+      poolHealth: [
+        mark("claude", "2025-12-31T23:00:00.000Z"),
+        mark("claude:fable", "2026-01-01T02:00:00.000Z"),
+      ],
+    },
+    claude("claudeAgent_2", 0, "2026-01-07T00:00:00.000Z"),
+  ];
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+  await screen
+    .getByRole("button", { name: /71% left/ })
+    .first()
+    .hover();
+  const panel = page.getByRole("dialog");
+  await expect.element(panel.getByText(/^Fable blocked until/)).toBeVisible();
+  await expect.element(panel.getByText(/^Blocked until/)).not.toBeInTheDocument();
+});

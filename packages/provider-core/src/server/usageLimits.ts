@@ -94,6 +94,32 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   return reports;
 }
 
+/** Usage values one read or stream event measured, and the earliest time they can describe. */
+export interface UsageObservation {
+  readonly startedAt: string;
+  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+  /** False for streamed windows: the account's other windows are unknown at this time. */
+  readonly complete: boolean;
+}
+
+/**
+ * The account's usage split by when it was measured. `usageLimits.checkedAt` moves with every
+ * streamed window, so on its own it makes an old weekly value look newer than a refusal.
+ */
+export function usageObservations(provider: ServerProvider): ReadonlyArray<UsageObservation> {
+  return usageReports(provider).flatMap(({ usageLimits, partial }) =>
+    usageLimits && !usageLimits.unavailable && usageLimits.windows.length > 0
+      ? [
+          {
+            startedAt: usageLimits.checkedAt,
+            windows: usageLimits.windows,
+            complete: partial !== true,
+          },
+        ]
+      : [],
+  );
+}
+
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
@@ -132,12 +158,8 @@ export function applyUsageLimitsUpdate(input: {
   const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
-  return {
-    ...limits,
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
-    ...(unavailable !== undefined ? { unavailable } : {}),
-  };
+  const { needsUsageAccess: _denied, ...account } = previous ?? limits;
+  return { ...account, ...limits, ...(unavailable !== undefined ? { unavailable } : {}) };
 }
 
 function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow): boolean {
@@ -161,12 +183,40 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
   );
 }
 
+/**
+ * Fills a partial answer with the published windows it left out, until each one resets. An answer
+ * without any window measured nothing, so the published reading stays as it is.
+ */
+function withMissingWindows(
+  published: ServerProviderUsageLimits | undefined,
+  probed: ServerProviderUsageLimits | undefined,
+): ServerProviderUsageLimits | undefined {
+  if (!published || !probed || probed.unavailable || probed.needsUsageAccess) return probed;
+  const probedAt = Date.parse(probed.checkedAt);
+  const missing = published.windows.filter(
+    (window) =>
+      Date.parse(window.resetsAt ?? "") > probedAt &&
+      !probed.windows.some((candidate) => candidate.id === window.id),
+  );
+  if (missing.length === 0) return probed;
+  if (probed.windows.length === 0 && !probed.zeroSpendCap) return published;
+  const windows = sortWindows([...probed.windows, ...missing]);
+  // Only the answer's own windows count as measured by this probe.
+  probes.set(windows, probed);
+  return { ...probed, windows };
+}
+
 export function resolveUsageLimitsAfterProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
   readonly retainedWorkspace?: ServerProvider | undefined;
+  /** Set when both readings are of one account, whose provider can leave windows out of an answer. */
+  readonly keepMissingWindows?: boolean;
 }): ServerProviderUsageLimits | undefined {
-  const { published, probed, retainedWorkspace } = input;
+  const { published, retainedWorkspace } = input;
+  const probed = input.keepMissingWindows
+    ? withMissingWindows(published, input.probed)
+    : input.probed;
   if (probed && retainedWorkspace?.auth.workspaceId) {
     retainedWorkspaceTime.set(
       probed.windows,
@@ -197,7 +247,7 @@ export function resolveUsageLimitsAfterProbe(input: {
         if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
       }
       const windows = sortWindows(merged.values());
-      probes.set(windows, probed);
+      probes.set(windows, probes.get(probed.windows) ?? probed);
       return { ...probed, checkedAt: published.checkedAt, windows };
     }
     return { ...probed, checkedAt: published.checkedAt, windows: published.windows };

@@ -6,6 +6,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  RunId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -103,7 +104,7 @@ export const ProviderPoolMemberConfig = Schema.Struct({
   role: ProviderPoolMemberRole.pipe(Schema.withDecodingDefault(Effect.succeed("primary"))),
   maxConcurrentRuns: Schema.optionalKey(PositiveInt),
   tier: ForwardCompatibleOptional(ProviderPoolMemberTier),
-  /** Non-PII 16-hex SHA-256 of `providerAccountIdentityKey` for cross-machine identity binding. */
+  /** Retired and ignored. Kept so files and clients that still carry it decode. */
   identityHash: ForwardCompatibleOptional(TrimmedNonEmptyString),
 });
 export type ProviderPoolMemberConfig = typeof ProviderPoolMemberConfig.Type;
@@ -142,6 +143,40 @@ export const ThreadAccountRouting = Schema.Struct({
   poolId: ProviderPoolId,
 });
 export type ThreadAccountRouting = typeof ThreadAccountRouting.Type;
+
+/** Why the server continued a failed run by itself. Kept on the run that took over. */
+export const AutomaticContinuation = Schema.Struct({
+  cause: Schema.Literals([
+    "quota",
+    "limit",
+    "auth",
+    "model_unavailable",
+    "crash",
+    "network",
+    "hang",
+    "provider_error",
+  ]),
+  /** The account that failed; the run's own instance when it was retried in place. */
+  fromInstanceId: ProviderInstanceId,
+});
+export type AutomaticContinuation = typeof AutomaticContinuation.Type;
+
+/**
+ * Whether the server continues a failed run by itself. `pending`: within moments, so the thread is
+ * still at work; ignore it once `until` has passed. `waiting`: an account is out, until about then.
+ */
+export const RunRecovery = Schema.Struct({
+  state: Schema.Literals(["pending", "waiting"]),
+  until: IsoDateTime,
+});
+export type RunRecovery = typeof RunRecovery.Type;
+
+/** What the server settled on for one failed run; `null` when nobody continues it. */
+export const SettledRunRecovery = Schema.Struct({
+  runId: RunId,
+  waitingUntil: Schema.NullOr(IsoDateTime),
+});
+export type SettledRunRecovery = typeof SettledRunRecovery.Type;
 
 export const ProviderPoolMutationInput = Schema.Union([
   Schema.Struct({
