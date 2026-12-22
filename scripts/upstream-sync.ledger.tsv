@@ -12311,3 +12311,4 @@ e76ef8064b	take	fix(terminal-ghostty): link spaced LuaJIT script paths in errors
 aa25549a12	take	fix(server): omit empty shared branch in service protect undo (#61728)
 c1bd1337c1	take	fix(terminal-ghostty): link the spaced module path of a webpack error (#61721)
 2e21b1be8b	take	fix(server): keep ODT form textarea, formatted, and date fields in attachment text (#61714)
+8295a8a239	take	feat(connect): show desktop join requests and limit repeat requests at the relay (#61647) (omitted: apps/web/src/cloud/managedRelayState.ts, apps/web/src/components/cloud/HostRequests.tsx, docs/internals/06_t3-connect.md, infra/relay/migrations/postgres/20261221035746_host_request_limits/migration.sql, infra/relay/migrations/postgres/20261221035746_host_request_limits/snapshot.json, infra/relay/src/accounts/AccountDeletion.ts and 13 more)
