@@ -57,13 +57,15 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       );
       // A full dictionary plus a hint still stays within xAI's 100-term limit.
       const words = Array.from({ length: 99 }, (_, index) => `word${index}`);
+      // OpenAI and ElevenLabs reject this hint, so it must not take one of their 100 slots.
+      const rejected = "<one two three four five six>";
       const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
         service
           .transcribe(provider, pcm, {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "en",
             speechCustomWords: ["Onicode", ...words].map((term) => ({ term, aliases: [] })),
-            speechHints: ["Server", "Onicode"],
+            speechHints: ["Server", "Onicode", rejected],
           })
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
       yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
@@ -101,7 +103,11 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
           provider
         ],
       );
-      expect(form.getAll(fields.keyterms)).toEqual(["Server", "Onicode", ...words.slice(0, 98)]);
+      expect(form.getAll(fields.keyterms)).toEqual(
+        provider === "xai"
+          ? ["Server", "Onicode", rejected, ...words.slice(0, 97)]
+          : ["Server", "Onicode", ...words.slice(0, 98)],
+      );
       expect(form.get(fields.language)).toBe("en");
       expect([...form.keys()].at(-1)).toBe("file");
       const wav = new DataView(
