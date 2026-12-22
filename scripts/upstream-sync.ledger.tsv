@@ -12058,3 +12058,4 @@ fa5043560b	take	fix(server): expand tilde paths in CLAUDE_CONFIG_DIR during agen
 b34c65b32d	take	fix(server): retire imported and rewound provider sessions compacted past by another provider (#61133)
 0df46fead3	take	fix(web): cancel a project rename on Escape in Settings (#61128)
 6c958e24f9	take	fix(shared): command output applies C1 index and reverse index (#61145)
+0640d70d47	take	fix(client-runtime): avoid splitting emoji in long thread group names (#61140)
