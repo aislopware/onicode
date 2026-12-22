@@ -11372,3 +11372,4 @@ d2497ace2a	take	perf(server): index legacy command receipts for maintenance prun
 2d1321925b	take	perf(web): skip side thread pane renders when only provider check times change (#59616)
 0acdc77d18	take	fix(client-runtime): reuse section keys for grouped thread move availability (#59642)
 8384c84170	take	perf(web): skip speech input hook renders on unrelated settings and config updates (#59513)
+5fe5051d1c	take	fix(server): Antigravity messages with over 30 MiB of images no longer fail (#59669)
