@@ -11060,3 +11060,4 @@ fa09434ba9	take	fix(server): keep MathML rows and cells separate in EPUB attachm
 ecb7fc99b4	take	fix(web): allow single supplementary Unicode letters to start a chat draft (#58828)
 518c7dbf42	take	fix(server): keep literal backslashes in nested worktree search (#58832)
 530b4b1887	take	fix(web): terminal links open the file of a cpplint error at its line (#58834)
+517e7e8b35	take	fix(acp-registry): prune old npm installs after upgrades (#58818)
