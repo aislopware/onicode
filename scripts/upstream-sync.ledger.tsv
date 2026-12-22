@@ -11954,3 +11954,4 @@ dd077d8de4	take	perf(server): skip per-CSI body slicing and closure allocation i
 42c8ba140f	take	fix(github): recognize /pull/<n>/changes/<sha> commit URLs (#60877)
 7232da450a	take	fix(server): commit staged ignored files when selected on their own (#60875)
 2c8322303d	take	fix(server): repositories added later start from the thread's base branch (#60870) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+37491ea6dd	take	perf(server): skip hidden RTF runs in one regex scan (#60896)
