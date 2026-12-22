@@ -11313,3 +11313,4 @@ d3aac481d1	take	fix(mcp): restore mode limit note in oni_thread_launch and clari
 79d169e3d2	take	fix(web): terminal links open ninja build file errors at their line (#59376)
 78c9a49a83	take	fix(server): workflow steps no longer restart after a slow shard-lock refresh (#59385)
 d82326e509	take	fix(mobile): link every bare URL in full, as web does (#59343) (omitted: apps/mobile-nitro/src/features/markdown/markdownDocument.test.ts, apps/mobile-nitro/src/features/markdown/markdownDocument.ts)
+de10af5551	take	fix(metrics): reject ambiguous client wire metric IDs (#59394)
