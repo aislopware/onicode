@@ -12088,3 +12088,4 @@ a15ed59864	take	fix(shared): open pull request comment completion after full-wid
 881c369d02	take	fix(web): show the exact icon first in project icon search (#61212)
 aa0de7423c	take	fix(web): keep a space between adjacent badge images in chat previews (#61233)
 fc489bb9aa	take	perf(server): speed up contiguous base64 image data-URL validation (#61228)
+ab71cb6993	take	fix(shared): honor proven quoted delimiter when finishing truncated CSV previews (#61223)
