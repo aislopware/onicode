@@ -21,6 +21,7 @@ import type {
   TaskFolder,
   ThreadId,
 } from "@onicode/contracts";
+import { usageLimitNoticeResetAt } from "@onicode/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@onicode/shared/projectSettings";
@@ -218,24 +219,32 @@ function heldForLimitRecovery(
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
-    !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled"
   )
     return false;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
+  const stoppedAtMs = DateTime.toEpochMillis(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
   const recovery = thread.limitRecovery;
-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt)
+  // A refused continuation's armed retry stands in for a missing or expired reset.
+  const resetAt = usageLimitNoticeResetAt({
+    runId: thread.latestRunId,
+    resetAt: thread.usageLimitResetAt,
+    stoppedAtMs,
+    recovery,
+    snoozedUntilMs: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
+    nowMs: now,
+  });
+  if (!resetAt) return false;
+  const resetMs = Date.parse(resetAt);
+  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
     // An auto-resume holds until its continuation replaces the failed run.
     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
   // The recovery worker arms this failure on a later tick; hold it until then.
   // Like the worker, skip a reset that had already passed when the run ended
   // or that is too overdue to arm.
-  if (
-    !Number.isFinite(resetMs) ||
-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) ||
-    now - resetMs > MAX_OVERDUE_ARM_MS
-  )
+  if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
     return false;
   return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
 }
