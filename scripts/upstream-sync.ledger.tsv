@@ -11671,3 +11671,4 @@ ecaa63e988	take	fix(server): stop repeated probes while a previous child is stuc
 081eb585ee	take	fix(server): shared sessions are marked stopped after their last thread detaches (#60399)
 49742bc81d	take	fix(server): send an unstarted first message after a planned restart (#60406)
 4b928a03ff	take	fix(web): unpinning several selected threads asks once (#60404)
+ba153b80c2	take	fix(web): Issues label and assignee filters list every choice, not just 30 (#60396)
