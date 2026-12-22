@@ -12189,3 +12189,4 @@ c4110f040a	take	fix(client-runtime): keep styled Markdown intact when inserting 
 0fbe6bc58f	take	perf(web): reuse the sorted Settled shelf while other sidebar threads stream (#61397)
 0237b8470a	take	fix(server): skip blank Codex MCP env/header entries and deduplicate headers (#61420)
 9f440bf6c7	take	perf(mobile): thread list rows reuse parsed times and translate each elapsed label once per build (#61432)
+228ba69e51	take	fix(shared): opening a message result keeps an unquoted query as typed (#61462)
