@@ -11001,3 +11001,4 @@ a274ee91d9	take	fix(web): preserve numeric subscripts when copying chat text (#5
 9a2a565782	take	fix(mobile-nitro): skip indexing unrelated files for PR comments (#58714) (omitted: apps/mobile-nitro/src/features/pull-requests/pullRequestDiffComments.ts)
 0432d07bcf	take	fix(desktop): retain regional spellcheck dictionaries for extended OS locales (#58657)
 2812068bf4	take	fix(client-runtime): keep prompt suggestions after a rewind and queue removal (#58713)
+1b31a23d8e	take	fix(server): preserve equation subscripts in Word and PowerPoint attachments (#58715)
