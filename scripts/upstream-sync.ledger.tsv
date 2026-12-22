@@ -11581,3 +11581,4 @@ ac2df8b471	take	perf(web): collapsed plan cards no longer parse the whole plan t
 80308b6442	take	fix(web): screen readers can read the terminal's current line and caret (#60191)
 a986f9d302	take	perf(server): long OSC/DCS strings split across chunks no longer cost quadratic time in terminal history (#60173)
 1feaa527bc	take	perf(terminal): links on lines of glob paths no longer scan the line once per path (#60179)
+f27662e8c8	take	fix(terminal-ghostty): link Elixir script stack frames (#60170)
