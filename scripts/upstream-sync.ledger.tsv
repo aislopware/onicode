@@ -12219,3 +12219,4 @@ e90f32ed31	take	fix(provider-acp): html_render shows inline when omp calls it th
 0ec93e8f20	take	fix(client-runtime): localize separators in background work lists (#61058)
 33c9e09a29	take	fix(web): preserve colors in 8-bit palette TIFF previews (#61478)
 19c44db7b1	take	test(server): reproduce missing ODT form text field value (#61474)
+6ad912b1c9	take	perf(shared): Find in Thread skips Markdown parsing for bracketed logs (#61480)
