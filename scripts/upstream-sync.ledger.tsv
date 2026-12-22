@@ -12449,3 +12449,4 @@ bf26d60645	take	perf(shared): skip directive traversal without Codex markers (#6
 dafcb3d471	take	fix(server): clear cached MCP session on ACP stdio bridge re-initialize (#61952)
 059c38d76d	take	fix(server): decode Symbol-font runs in Word attachment text (#61960)
 7b7b325cdf	take	fix(web): key editor menu icons by live rendered theme appearance (#61968)
+2076ee51f6	take	fix(composer): renumber former ordered sub-items when Tab indents a parent item (#61985)
