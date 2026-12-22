@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { GhosttyCell, GhosttySnapshot } from "./core";
-import { renderGhosttySnapshot } from "./renderer";
+import type { GhosttyCell, GhosttySnapshot } from "@onicode/terminal-ghostty/core";
+import { renderGhosttySnapshot } from "@onicode/terminal-ghostty/renderer";
 
 const background = { r: 255, g: 255, b: 255 };
 

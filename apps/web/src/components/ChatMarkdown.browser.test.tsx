@@ -219,7 +219,7 @@ import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
-} from "../markdown-clipboard";
+} from "@onicode/shared/markdownClipboard";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,

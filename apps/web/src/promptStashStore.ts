@@ -10,7 +10,7 @@ import {
   PersistedComposerFileAttachment,
   PersistedComposerImageAttachment,
 } from "./composerDraftStore";
-import { removeInlineContextReference } from "./lib/composerContextReferences";
+import { removeInlineContextReference } from "@onicode/client-runtime/composer-editor/inline-context-references";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 
 export const PROMPT_STASH_STORAGE_KEY = "onicode:prompt-stash:v2";

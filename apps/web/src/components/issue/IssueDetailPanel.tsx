@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@onicode/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@onicode/client-runtime/state/issues";
+import { workflowRunsAboutIssue } from "@onicode/client-runtime/workflows";
 import {
   issueAssigneeHeld,
   issueAssigneeSearchView,
@@ -847,12 +848,7 @@ export function IssueDetailPanel({
             )}
           </PullRequestMetaLine>
 
-          <WorkflowRunsAbout
-            item={{
-              subject: detail.url,
-              issue: { ...reference, host: reference.host ?? detail.host },
-            }}
-          />
+          <WorkflowRunsAbout item={workflowRunsAboutIssue(reference, detail)} />
         </div>
 
         <PullRequestSection

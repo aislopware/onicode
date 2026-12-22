@@ -4,7 +4,7 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@onicode/shared/pullRequestAnchor";
-import { stripInlineContextReferences } from "~/lib/composerContextReferences";
+import { stripInlineContextReferences } from "@onicode/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";

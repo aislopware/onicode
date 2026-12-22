@@ -11,6 +11,7 @@
     "dev:web": "node scripts/dev-runner.ts dev:web",
     "dev:marketing": "vp run --filter @onicode/marketing dev",
     "dev:desktop": "node scripts/dev-runner.ts dev:desktop",
+    "dev:fake-github": "node scripts/dev-fake-github.ts",
     "migrate-dev-db": "node apps/server/scripts/migrate-dev-db.ts",
     "start": "vp run --filter onicode start",
     "start:desktop": "vp run --filter @onicode/desktop start",

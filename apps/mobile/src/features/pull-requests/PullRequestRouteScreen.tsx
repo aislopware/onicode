@@ -77,6 +77,7 @@ import {
 } from "@onicode/client-runtime/pull-request-review-drafts";
 import { pullRequestReferenceHostTarget } from "@onicode/client-runtime/change-request-links";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
+import { workflowRunsAboutPullRequest } from "@onicode/client-runtime/workflows";
 import {
   EnvironmentId,
   ProjectId,
@@ -416,16 +417,15 @@ function PullRequestOverview(props: {
         />
       </Animated.View>
       <WorkflowRunsAbout
-        item={{
-          subject: pr.url,
-          pullRequest: {
+        item={workflowRunsAboutPullRequest(
+          {
             projectId: ProjectId.make(props.params.projectId),
             repository: props.params.repository,
             number: props.params.number,
-            host:
-              props.params.host ?? (URL.canParse(pr.url) ? new URL(pr.url).hostname : undefined),
+            host: props.params.host,
           },
-        }}
+          pr.url,
+        )}
       />
     </View>
   );

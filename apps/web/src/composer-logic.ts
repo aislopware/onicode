@@ -1,9 +1,11 @@
+import "./composer-markdown-math";
 import type { ClientSettings } from "@onicode/contracts/settings";
 import type {
   AssistantCitation,
   EnvironmentId,
   ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
+import { composerRequiresModifier } from "@onicode/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@onicode/client-runtime/state/threads";
 import {
   serializeAssistantCitation,
@@ -13,7 +15,7 @@ import { detectComposerTrigger, type ComposerTrigger } from "@onicode/shared/com
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
-} from "./composer-editor-mentions";
+} from "@onicode/client-runtime/composer-editor/mentions";
 
 import {
   resolveShortcutCommand,
@@ -45,16 +47,6 @@ export function isPathSuggestionCurrent(
 
 export function formatAssistantCitationForComposer(citation: AssistantCitation, comment = "") {
   return `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
-}
-
-export function composerRequiresModifier(
-  sendShortcut: ClientSettings["sendShortcut"] | undefined,
-  prompt: string,
-) {
-  return (
-    sendShortcut === "mod-enter" ||
-    (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
-  );
 }
 
 export function composerSubmissionIntentForKey(input: {

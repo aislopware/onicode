@@ -88,7 +88,7 @@ import {
   encodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
 } from "@onicode/shared/composerContextClipboard";
-import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "@onicode/shared/markdownClipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";

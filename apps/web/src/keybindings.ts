@@ -27,7 +27,7 @@ import {
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
-import { getKeyboardLayoutMap } from "./keyboardLayout";
+import { getKeyboardLayoutMap } from "@onicode/shared/keyboardLayout";
 
 export type { ShortcutModifierStateLike } from "@onicode/shared/keybindings";
 export function shortcutKeyFromEvent(

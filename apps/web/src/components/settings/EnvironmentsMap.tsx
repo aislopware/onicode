@@ -122,7 +122,7 @@ import {
   worseLinkHealth,
   zoomFleetView,
   nextFleetNode,
-} from "./environmentsMap.logic";
+} from "@onicode/client-runtime/environments-map";
 import {
   AccessMeter,
   accessLevel,

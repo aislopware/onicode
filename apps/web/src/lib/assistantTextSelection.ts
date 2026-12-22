@@ -1,6 +1,6 @@
 import { type AssistantCitation } from "@onicode/contracts";
 
-import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "../markdown-clipboard";
+import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@onicode/shared/markdownClipboard";
 
 export {
   createAssistantTextSelector,

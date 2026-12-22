@@ -1,4 +1,8 @@
 import { findProjectOnChangeRequestHost } from "@onicode/client-runtime/change-request-links";
+import {
+  mergePullRequestLists,
+  type MergedPullRequestList,
+} from "@onicode/client-runtime/pull-request-list-merge";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
@@ -52,9 +56,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   UNDATED_PULL_REQUEST_UPDATED_AT,
-  mergePullRequestLists,
   type EnvironmentPullRequestStat,
-  type MergedPullRequestList,
 } from "../components/pullRequest/pullRequestList.logic";
 import {
   readPullRequestDetailSnapshot,

@@ -9,8 +9,10 @@ import {
   type ReactNode,
 } from "react";
 
+import type { ThreadSyncPhase } from "@onicode/client-runtime/state/threads";
+
 import { observeResize } from "~/lib/observeResize";
-import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
+import { threadSyncLabel } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
 

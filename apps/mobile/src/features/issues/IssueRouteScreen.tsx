@@ -4,6 +4,7 @@ import { issueEventSentence } from "@onicode/client-runtime/issue-presentation";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@onicode/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@onicode/client-runtime/state/threads";
+import { workflowRunsAboutIssue } from "@onicode/client-runtime/workflows";
 import type {
   IssueComment,
   IssueCommentAudience,
@@ -758,13 +759,10 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     ) : null}
                     <LinkedThreads params={params} host={detail.host} />
                     <WorkflowRunsAbout
-                      item={{
-                        subject: detail.url,
-                        issue: {
-                          ...issueTarget(params).input,
-                          host: params.host ?? detail.host,
-                        },
-                      }}
+                      item={workflowRunsAboutIssue(
+                        { ...issueTarget(params).input, host: params.host },
+                        detail,
+                      )}
                     />
                     <View className="gap-3">
                       <PullRequestSectionHeading>

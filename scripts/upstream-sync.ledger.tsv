@@ -11243,3 +11243,4 @@ db5a48f483	take	fix(web): keep raised and lowered numbers in collapsed comment p
 e8e9691f6f	take	perf(server): avoid conhost.exe for console-free Windows git reads an… (#59167)
 368e3a65f1	take	fix(server): preserve Office equation function arguments (#59219)
 c1ca2968ed	take	fix(server): disabled Antigravity no longer shows a managed update next to the PATH version (#59225)
+da1c492a3c	take	refactor: move shared client code into packages and adopt it in apps/web (#58484) (omitted: apps/mobile-nitro/src/features/issues/IssueScreen.tsx, apps/mobile-nitro/src/features/pull-requests/PullRequestScreen.tsx, apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx, docs/operations/00_development.md)
