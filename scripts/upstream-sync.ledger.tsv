@@ -11777,3 +11777,4 @@ d3ee236d01	take	fix(web): keep MathML fractions and square roots in EPUB chapter
 a83ce09905	take	fix(server): anchor workflow interval triggers to dueAt to prevent sweep drift (#59561)
 b0907995a1	take	fix(server): keep late viewer lookups from restoring a previous account (#60655)
 6de5311f42	take	fix(server): delete pruned event pages in descending sequence order to preserve prompt anchors (#59582)
+6b2b6fcdb5	take	fix(server): ignore disconnected child IPC when sending service launcher replies (#59600)
