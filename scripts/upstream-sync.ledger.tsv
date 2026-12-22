@@ -12533,3 +12533,4 @@ ae89dd03d2	take	fix(mobile-nitro): keep matched saved view active after filter c
 158417be4a	take	fix(server): keep RTF Symbol and Wingdings list bullets in attachment text (#62228)
 d5aa8249a5	take	fix(server): keep queued messages paused when answering a question card (#62249)
 ec17ea3bec	take	fix(server): SSH discovery no longer trips sshd MaxStartups on Docker hosts (#62250)
+cf882ca952	take	fix(terminal-ghostty): link spaced Ruby backtrace frame paths (#62209)
