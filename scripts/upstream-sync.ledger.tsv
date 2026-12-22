@@ -11310,3 +11310,4 @@ f306052b85	take	perf(build): reuse resolved package manifests when collecting li
 748761fee1	take	fix(cli): resolve projects from explicitly tracked folders (#59369)
 d3aac481d1	take	fix(mcp): restore mode limit note in oni_thread_launch and clarify active launch lookup (#59312)
 59850728bd	take	fix(shared): keep raised and lowered numbers in a copied details summary (#59374)
+79d169e3d2	take	fix(web): terminal links open ninja build file errors at their line (#59376)
