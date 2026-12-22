@@ -12167,3 +12167,4 @@ c85eed6937	take	fix(desktop): dev app reopened by a onicode-dev:// link keeps it
 7316d98060	take	fix: show and accept decimal commas in live durations, goal tokens and custom snooze (#61225) (omitted: apps/mobile-nitro/src/features/thread/SubagentMeta.tsx, apps/mobile-nitro/src/features/thread/ThreadBackgroundWorkScreen.tsx, apps/mobile-nitro/src/features/thread/WorktreeSetupCard.tsx)
 565befbe70	take	fix(server): trim trailing spaces on colon scalars and ignore colons in keys in skill frontmatter (#61370)
 0ced31f58b	take	fix(client-runtime): save the finished page when a paused thread completes between updates (#61372)
+9f2280b0af	take	fix(mobile): show model switches under the message that changed models (#61227) (omitted: apps/mobile-nitro/src/features/thread/ThreadHandoffRow.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx)
