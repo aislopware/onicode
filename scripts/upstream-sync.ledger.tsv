@@ -11609,3 +11609,4 @@ ebd5dd530d	take	fix(cli): show onicode in command hints for POSIX install-script
 4b5a45b6c8	take	fix(cli): reject theme files whose CSS loads remote files (#60255)
 e75ea8d597	take	fix(server): Claude scheduled jobs show as background work, so Stop can end them (#60245)
 e8d8f508ce	take	fix(web): decode DOS code pages in RTF previews (#60254)
+1731a16976	take	perf(server): stop selecting unused payload blobs when listing webhook deliveries (#60261)
