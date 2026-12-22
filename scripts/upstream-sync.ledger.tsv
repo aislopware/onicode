@@ -12124,3 +12124,4 @@ b18496af77	take	perf(shared): seek every fuzzy character with indexOf and avoid 
 743e3e7556	take	perf(server): background reactors skip streaming progress they never read (#61292) (omitted: apps/server/src/relay/AgentAwarenessRelay.test.ts, apps/server/src/relay/AgentAwarenessRelay.ts, apps/server/src/telemetry/DelegatedTaskAnalytics.ts)
 97df1110fc	take	perf(codex): parse app-server frames directly on the shared reader (#61324)
 f550fc1b38	take	fix(web): keep task list markers in PR link excerpts (#61313)
+a94a4684de	take	fix(shared): keep reference-style file link labels with dollar signs literal in math parsing (#61311)
