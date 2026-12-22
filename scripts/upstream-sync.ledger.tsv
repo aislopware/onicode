@@ -12626,3 +12626,4 @@ e8a5bbb5e2	take	fix(desktop): a missing PowerShell 7 no longer logs a warning on
 b0d4a7d3e2	take	fix(server): Claude picks up MCP server edits in open gateway threads (#62509)
 e243298615	take	fix(web): linked pull request titles are readable in thread details again (#62536)
 53fabbbf95	take	perf(server): walk Linux socket owners in a worker thread on busy hosts (#62166)
+62d56a150c	take	perf(shared): skip complex escape cleanup on simple SGR notebook output (#62507)
