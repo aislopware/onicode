@@ -855,4 +855,67 @@ describe("Vphone driver", () => {
         expect(fake.recorded().some((c) => c.program.endsWith("/bin/vphone-down"))).toBe(true);
       }).pipe(Effect.provide(PlatformLayer)),
   );
+
+  it.effect("identifies a vphone 3.x guest that CoreDevice does not list, even once stopped", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "farm-vphone3-" });
+      const vpHome = path.join(tmp, "vphone");
+      const machines = path.join(tmp, "machines");
+      yield* fs.makeDirectory(path.join(vpHome, "state"), { recursive: true });
+      yield* fs.makeDirectory(path.join(machines, "ipad"), { recursive: true });
+      yield* fs.writeFileString(path.join(machines, "ipad", "config.plist"), "<plist/>");
+      yield* fs.writeFileString(path.join(vpHome, "state", "ipad.port"), "18081\n");
+
+      let command = `/Bundles/3.2.0/vphone-hv --config ${machines}/ipad/config.plist`;
+      const fake = CommandRunner.makeFake();
+      fake.onMatch(
+        (spec) => spec.program === "/usr/bin/pgrep",
+        (spec) =>
+          new RegExp(spec.args[1]!).test(command)
+            ? CommandRunner.ok("1234\n")
+            : CommandRunner.fail(1),
+      );
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify({
+                result: { udid: "0000FE01-AA", model: "iPad17,1", ios_version: "27.3.1" },
+              }),
+              { status: 200 },
+            ),
+          ),
+        ),
+      );
+      const driver = yield* Vphone.make(
+        defaultIosConfig({
+          real: false,
+          vphone: true,
+          vphone_home: vpHome,
+          vphone_machines: machines,
+        }),
+        { list: Effect.succeed([]) },
+      ).pipe(
+        Effect.provideService(CommandRunner.CommandRunner, fake.service),
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.provideService(HostProcess.Environment, { HOME: tmp }),
+      );
+
+      const identity = {
+        model: "iPad17,1",
+        os_version: "27.3.1",
+        class: "tablet",
+        props: { product: "iPad17,1" },
+      };
+      const ready = (yield* driver.scan).devices[0];
+      expect(ready).toMatchObject({ ...identity, state: "ready" });
+      // The guest could claim another phone's UDID, which would aim this lease's commands at that phone.
+      expect(ready?.props.udid).toBeUndefined();
+      command = "";
+      expect((yield* driver.scan).devices[0]).toMatchObject({ ...identity, state: "stopped" });
+    }).pipe(Effect.provide(PlatformLayer)),
+  );
 });

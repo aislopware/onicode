@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
-import * as NodeSea from "node:sea";
 
 export const Platform = Context.Reference<NodeJS.Platform>("@onicode/shared/HostProcess/Platform", {
   defaultValue: () => process.platform,
@@ -114,8 +113,19 @@ export const InvokedAs = Context.Reference<string>("@onicode/shared/HostProcess/
   defaultValue: () => process.argv0,
 });
 
+// The farm CLI is compiled with Bun, which has no `node:sea`: a static import stops it at startup.
+const isNodeSea = (): boolean => process.getBuiltinModule("node:sea")?.isSea() ?? false;
+
+const isBunExecutable = (): boolean => {
+  if (!("bun" in process.versions)) return false;
+  const entry = process.argv[1];
+  return (
+    entry !== undefined && (entry.startsWith("/$bunfs/") || /^[A-Za-z]:[/\\]~BUN[/\\]/.test(entry))
+  );
+};
+
 export const IsExecutable = Context.Reference<boolean>("@onicode/shared/HostProcess/IsExecutable", {
-  defaultValue: () => NodeSea.isSea(),
+  defaultValue: () => isNodeSea() || isBunExecutable(),
 });
 
 export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>()(
