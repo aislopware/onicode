@@ -12365,3 +12365,4 @@ d8455c64b5	take	fix(shared): round halfway token counts consistently across unit
 05a72bf0ca	take	fix(server): Codex voice messages over the audio_url limit no longer block the thread (#61823)
 2a4ec17c0e	take	fix(shared): Cmd+, on Dvorak no longer closes the focused preview tab (#60692)
 9073e312bd	take	fix(speech): do not strip accents from decomposed words during fuzzy correction (#44119)
+ea1048b8e9	take	fix(policy): clear disallowed speech cleanup model selections under allowedDrivers (#51036)
