@@ -803,8 +803,12 @@ function withComposerDraft(
 
 export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
 
+let mintedDraftIds = 0;
+
+/** Unique on this device, where drafts stay: the time, and a count for drafts made at once. */
 function newDraftId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  mintedDraftIds += 1;
+  return `${Date.now().toString(36)}-${mintedDraftIds.toString(36)}`;
 }
 
 export function migrateLegacyNewTaskDraft(
