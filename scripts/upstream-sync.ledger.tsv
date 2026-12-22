@@ -11020,3 +11020,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 62fe94687a	take	fix(desktop): keep the Windows capture helper stopped after disabling SnapShot (#58734)
 2d59394e6d	take	fix(server): switching back to a provider after another one compacted no longer resumes its old session (#58768)
 01d71a1fde	take	fix(desktop): respect a held shortcut key repeating after the window regains focus (#58736)
+6bb16fedfd	take	fix(server): PR edits no longer wait for background sync reads of the same PR (#58762)
