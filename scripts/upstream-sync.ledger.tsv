@@ -12422,3 +12422,4 @@ d55f369b50	take	fix(terminal-ghostty): link spaced Prettier syntax error paths (
 09eb4fb327	take	perf(web,mobile): skip read-aloud subscriptions when off and scope updates per message (#61896)
 9acd36c099	take	perf(web): stream terminal output without forcing layout each frame (#61912)
 a0265401c2	take	fix(terminal-ghostty): link spaced Terraform error paths under a folder (#61903)
+db3870e668	take	fix(terminal-ghostty): link spaced JSHint error paths under a folder (#61904)
