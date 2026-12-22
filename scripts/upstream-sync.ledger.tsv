@@ -12044,3 +12044,4 @@ fc867678f5	take	fix(web): keep task completion markers in timeline previews (#61
 0720113cd7	take	fix(web): keep a raised ODS number whose span ends in a space (#61102)
 0d8263b4dc	take	fix(desktop): paste Windows screenshots into chat under WSLg (#60912)
 0196069fd3	take	fix(forgejo): respect the requested issue list limit (#61108)
+82f3d8f9c2	take	fix(gitlab): issue detail shows the newest comments and pages back to older ones (#61126)
