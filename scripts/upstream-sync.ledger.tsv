@@ -11383,3 +11383,4 @@ e8a481e832	take	fix(server): keep numbers raised or lowered by a Word character 
 8e80494b24	take	fix(web): voice input no longer distorts 24 kHz and 44.1 kHz microphones (#59678)
 4f9dc9106a	take	fix(server): preserve interval edits during Run now (#59680)
 20f854eb7a	take	perf(server): find two-character CJK words in any message (#59700) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+14cbb15bca	take	fix(server): a running Claude turn keeps its model catalog through a steer (#59689)
