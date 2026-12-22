@@ -12637,3 +12637,4 @@ b63b9eb2e6	take	fix(server): preview_evaluate names the string a page threw (#62
 da03388767	take	fix(terminal-ghostty): link spaced script paths in numbered stack frames (#62522)
 b15645ab24	take	fix(client-runtime): command labels name the real program behind wrappers and first steps (#62488)
 c5bf62b6c5	take	perf(web): show panels as soon as their code loads (#62513)
+e132872c8d	take	fix(server): a verified provider sign-in clears the earlier failed attempt (#62545)
