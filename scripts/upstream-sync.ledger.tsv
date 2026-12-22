@@ -11361,3 +11361,4 @@ a1d77f27bb	take	fix(server): keep commas inside quoted ETags in If-None-Match (#
 3cb559ed22	take	fix(client-runtime): ignore line-commented imports in review order (#59522)
 63a921e091	take	fix(client-runtime): recognize import paths on the next diff line (#59523) (omitted: apps/mobile-nitro/src/features/review/reviewModel.ts)
 1d6c8eb81b	take	fix(client-runtime): recognize block comments before import paths (#59521)
+160ea0e97f	take	fix(server): keep cursor control fragments out of notebook extracts (#59599)
