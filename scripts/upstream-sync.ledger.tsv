@@ -11587,3 +11587,4 @@ faf3cf9984	take	fix(server): preserve Symbol characters in Word attachment text 
 fa0a76e1c3	take	perf(shared): Read Aloud word lookups no longer slow down late in long paragraphs (#60211)
 7fc15083f5	take	perf(shared): build grapheme offset table once per splitSearchText call (#60192)
 c449ee317b	take	perf(shared): find the PNG in screenshot output with a native byte scan (#60205)
+cd5f3b4644	take	fix(server): resolve review comment ranges once per diff page (#60166)
