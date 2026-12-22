@@ -11297,3 +11297,4 @@ a2298df9bc	take	fix(packaging): reject stale duplicate CLI entries when preparin
 42e86c8e73	take	fix(web): keep raised and lowered numbers in ODS cell previews (#59318)
 9501089718	take	fix(web): skip expected-offline machines when listing issues (#59112)
 b83f359a45	take	perf(server): scan binary git index flags in-process for checkpoints (#59340)
+00651bc93a	take	fix(web): expose visible terminal output to screen readers (#59345)
