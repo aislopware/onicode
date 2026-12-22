@@ -12521,3 +12521,4 @@ e930a81828	take	fix(server): trust the OS certificate store for outbound request
 689eeb7de9	take	fix(web): keep both MathML scripts of a number raised and lowered in EPUB chapter titles (#62199)
 5a287bbd84	take	fix(web): hide Writer script field code in ODT previews (#62197)
 337ffc02b9	take	fix(web): decode inlined PDF binary assets without fetch (#62150)
+cea1bfcbb5	take	perf(client-runtime): refresh LRU order on thread shell decode cache hits (#62157)
