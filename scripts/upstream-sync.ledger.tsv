@@ -10849,3 +10849,4 @@ ee98fdcf3c	take	feat(infra): seal Alchemy state secrets with AWS KMS (#56763) (o
 2d8583f1c1	take	perf(web): match simple PDF search highlights without per-character ownership maps (#58365)
 a4082b9361	take	perf(web): reuse inherited namespaces on preview XML nodes without declarations (#58368)
 cc2a69ecc7	take	perf(server): index prompt items once when checking scheduled fresh runs (#58348)
+b64de68fe8	take	fix(server): keep visible picture descriptions in PPTX attachments (#58374)
