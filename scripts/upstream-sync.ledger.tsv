@@ -11453,3 +11453,4 @@ ecd0916040	take	fix(web): Cmd/Ctrl+F focuses pull request search on non-Latin la
 e9da3db3e0	take	perf(server): read plain ASCII runs at once when extracting RTF attachment text (#59844)
 2ac49dfd30	take	perf(terminal): skip link extraction for rows that cannot contain a link (#59843)
 f887baaea9	take	fix(web): link Bash errors from script paths with spaces (#59840)
+8fafa1d837	take	fix(web): Settings and Usage modals clear the native titlebar at lg width (#59853)
