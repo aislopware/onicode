@@ -11661,3 +11661,4 @@ f9f0c5de4b	take	perf(web): skip timeline user message and move row renders on un
 169a96ec61	take	perf(shared): use O(1) prefix lookups in resolveAutoFeatureBranchName (#60374)
 02c89a3929	take	fix(web): ODT and ODP previews show Symbol font characters as symbols (#60383)
 290357719a	take	fix(server): triage opens without waiting to remove old source clones (#60370)
+a6f162d4e0	take	fix(mobile): ask before moving a new draft when its project disappears (#60381)
