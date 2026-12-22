@@ -11904,3 +11904,4 @@ d7449c9349	take	fix(web): display math inside right-to-left blocks no longer ren
 29d5adbaa5	take	fix(server): read notebook Markdown and equations when placeholders end in newlines (#60805)
 0db66bc2b5	take	fix(server): accept M4A audio files with 64-bit ISO box sizes (#60802)
 47fce0cef9	take	fix(web): capture rendered reply opening text in popped-out chats (#60768)
+289a4471b9	take	perf(server): skip file stat scans for overflowed workspace preview documents (#60814)
