@@ -11143,3 +11143,4 @@ e5e4425f40	take	fix(web): canceling IME composition with Escape no longer closes
 d8a590b537	take	fix(desktop): Windows updates no longer fail when one app process is left running (#59027)
 29643d54fd	take	fix(server): Antigravity limits load when agy is a mise shim (#59033)
 e9c64d633a	take	fix(server): Usage counts transcripts in symlinked project folders (#59034)
+72a341c801	take	fix(server): Gemini Enterprise sign-in works on Antigravity 1.5.29 (#53364)
