@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodeReadline from "node:readline";
 const requiredCwd = process.env.ONICODE_CLAUDE_REQUIRED_CWD;
 if (requiredCwd && process.cwd() !== NodeFS.realpathSync(requiredCwd)) {
@@ -8,6 +10,13 @@ if (requiredCwd && process.cwd() !== NodeFS.realpathSync(requiredCwd)) {
 }
 if (process.argv.includes("--version")) {
   process.stdout.write("claude 2.1.219\n");
+  process.exit(0);
+}
+if (process.argv[2] === "managed" && process.argv[3] === "status") {
+  const directory = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+  NodeFS.appendFileSync(NodePath.join(directory, "managed-status.log"), "read\n");
+  // Without the file this throws, as a launcher that cannot reach its gateway exits non-zero.
+  process.stdout.write(NodeFS.readFileSync(NodePath.join(directory, "managed-status.json")));
   process.exit(0);
 }
 const loginMarker = process.env.ONICODE_CLAUDE_LOGIN_MARKER;
