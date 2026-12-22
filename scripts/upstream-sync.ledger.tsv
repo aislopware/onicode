@@ -11032,3 +11032,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 8180cb1979	take	fix(web): surface error feedback when dropping unready cloud images (#58566)
 71a355dc9b	take	fix(desktop): reset explicit separator tracking before destructive menu items (#58550)
 3e818cf28b	take	fix(mobile): unwrap dev, preview, and nitro QR pairing deep-link schemes (#58547) (omitted: apps/mobile-nitro/src/features/settings/pairing.ts)
+adb7fd8876	take	fix(web): preserve microphone disconnect error during empty mic test stop (#58556)
