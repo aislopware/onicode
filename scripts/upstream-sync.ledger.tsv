@@ -12255,3 +12255,4 @@ c5fe8878af	take	fix(server): deliver a shared remote answer once per parent thre
 a824de05e4	take	fix(forgejo): ignore null entries in requested_reviewers when listing PRs (#61558)
 a32321ec40	take	fix(shared): keep the line break in a copied details summary (#61562)
 ae107c3bcf	take	perf(server): look up startless Electron roots by identity key (#61563)
+aa893fc2cc	take	fix(web): show provider sign-in progress on the Welcome screen (#61596)
