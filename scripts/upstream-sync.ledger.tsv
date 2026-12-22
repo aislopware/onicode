@@ -12264,3 +12264,4 @@ c18d2abb1f	take	fix(shared): map macOS US Option+Shift letter glyphs in shortcut
 54086c62a5	take	fix(contracts): reject empty or trailing dot segments in webhook filter paths (#61565) (omitted: apps/mobile-nitro/src/features/settings/ScheduledTasksScreen.tsx, apps/mobile-nitro/src/features/settings/scheduledTaskForm.test.ts, apps/mobile-nitro/src/features/settings/scheduledTaskForm.ts)
 277fd0ff1b	take	fix(terminal-ghostty): link the spaced script of a dash error (#61573)
 62da8d8e7c	take	fix(server): keep ODT form radio buttons in attachment text (#61570)
+c3b39196a7	take	fix(shared): search for bare email addresses in the Browser address bar (#61640)
