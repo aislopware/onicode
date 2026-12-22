@@ -11726,3 +11726,4 @@ d03a4b22e9	take	fix(web): right-to-left issue titles keep their order while deta
 8dc07983fe	take	fix(web): ODT previews keep the blank line after a line break that ends a paragraph (#60523)
 8768435c9f	take	fix(terminal-ghostty): open the file of a Git config error at its line (#60526)
 f15c6d2654	take	perf(web): skip linked thread renders on unrelated server config updates (#60527)
+ac0acadd7f	take	perf(web): skip thread link picker renders on unrelated server config updates (#60529)
