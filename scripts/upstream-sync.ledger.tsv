@@ -10978,3 +10978,4 @@ e7898de2da	take	fix(web): wrap long pull request titles while details load (#586
 329642ea26	take	fix(client-runtime): keep apostrophes inside imports when ordering review files (#58660)
 c0b26b2427	take	fix(client-runtime): keep Greek labels visible when a search prefix ends in sigma (#58663)
 926f109177	take	fix: distinguish disk waits and file cache from CPU and memory shortages (#58649) (omitted: apps/mobile-nitro/src/features/home/HostPressurePill.tsx)
+9b76c5f1d0	take	fix(server): Word text box tables start on their own line in attachment text (#58673)
