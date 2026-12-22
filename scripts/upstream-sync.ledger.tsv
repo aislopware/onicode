@@ -11000,3 +11000,4 @@ d535be8762	take	fix(server): settle reopened snoozed threads when their PR merge
 a274ee91d9	take	fix(web): preserve numeric subscripts when copying chat text (#58723)
 9a2a565782	take	fix(mobile-nitro): skip indexing unrelated files for PR comments (#58714) (omitted: apps/mobile-nitro/src/features/pull-requests/pullRequestDiffComments.ts)
 0432d07bcf	take	fix(desktop): retain regional spellcheck dictionaries for extended OS locales (#58657)
+2812068bf4	take	fix(client-runtime): keep prompt suggestions after a rewind and queue removal (#58713)
