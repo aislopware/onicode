@@ -11881,3 +11881,4 @@ ecd58acbcb	take	fix(server): workflows recover issues after a partial tracker li
 3261011ea2	take	fix(server): folder scans no longer hold every file-system thread on protected folders (#60773)
 89404fd409	take	fix(web): keep the opening words of RTL tasks visible in compact thread details (#60767)
 a56ac90c0c	take	fix(shared): disambiguate duplicate theme names after Open VSX light/dark pairing (#60764)
+5b10584761	take	fix(shared): pair light and dark VS Code themes that share a built-in name (#60766)
