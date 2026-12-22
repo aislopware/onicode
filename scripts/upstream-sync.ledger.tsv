@@ -12243,3 +12243,4 @@ cb6e605b09	take	fix(terminal): keep Windows PowerShell error paths with spaces i
 34bb4ed832	take	fix(server): read the EPUB fallback when a chapter file is missing (#61531)
 2f5ad6d58b	take	fix(shared): read bare file paths in prose aloud as file chips (#61559)
 e42ac9a633	take	fix(terminal-ghostty): link valgrind frame sources in files or folders with a space (#61537)
+d87c8b5e07	take	fix(terminal-ghostty): link PHP error scripts in folders with a space (#61532)
