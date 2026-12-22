@@ -11806,3 +11806,4 @@ d713ef6f18	take	fix(terminal-ghostty): link spaced file paths in flawfinder hits
 8b66aa9c29	take	fix(server): subscribe to restart continuation settlement dynamically in waitForThread (#59568)
 9fc81c7a4b	take	fix(server): cancel orphaned remote-question wakes when remote tasks finish or recover (#59564)
 c4b146bbc9	take	fix(server): check explicit unsettle and new PR watches atomically when settling after a run (#59553)
+9f2b50647c	take	fix(web): distinguish duplicate file search paths (#60690)
