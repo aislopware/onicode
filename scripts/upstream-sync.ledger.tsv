@@ -12337,3 +12337,4 @@ ee860a633c	take	fix(provider-muse): Muse on Windows waits longer for its version
 5d15666cfe	take	fix(shared): recognize non-ASCII and combining-mark dotfiles in Markdown links (#61766)
 1e9499f3fa	take	fix(web): omit empty icon wrapper in picker rows when icon is null (#61771)
 76143fe695	take	fix(client-runtime): rank exact model IDs ahead of partial favorites (#61763)
+db115d6acd	take	fix(web): a panel picked while the turn's diff waits for its checkpoint survives a thread switch (#61755)
