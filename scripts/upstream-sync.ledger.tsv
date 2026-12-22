@@ -12516,3 +12516,4 @@ ad501c7f86	take	fix(mcp): explain untrusted certificates in Tools settings (#622
 da7dc993f6	take	fix(server): question card answers can get a next-prompt suggestion (#62189)
 dfaa48d9de	take	fix(shared): keep grep matches whose filename looks like a summary line (#62154)
 13ddcf369c	take	fix(server): oni_thread_send refuses a reused clientRequestId for a different message (#62198)
+6c71b14453	take	fix(terminal-ghostty): open the spaced file of a Biome diagnostic header (#62186)
