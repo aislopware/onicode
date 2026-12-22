@@ -11054,3 +11054,4 @@ a547990295	take	fix(web): keep local Shift-drags local in mouse-tracking termina
 7bd064634c	take	fix(web): clamp terminal mouse reports to the shared PTY width (#58825)
 f8fc5c19c4	take	fix(web): end the terminal multi-click sequence after a selection drag (#58822)
 35019a2b95	take	fix(web): cancel delayed terminal clipboard reads on Ctrl+C (#58823)
+66c281a22a	take	fix: evict compile caches unused for 14 days (#58837)
