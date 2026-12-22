@@ -14,6 +14,7 @@ import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
@@ -147,6 +148,33 @@ const quota = (instanceId: string, resetInMs: number, failedAtMs = NOW) =>
   }) as const;
 
 describe("ProviderPoolRouter failover", () => {
+  it.effect("counts an account closure once, by driver and kind and never by account", () =>
+    withRouter(CLAUDE, (router) =>
+      Effect.gen(function* () {
+        const closures = Metric.snapshot.pipe(
+          Effect.map((metrics) =>
+            metrics.flatMap((entry) =>
+              entry.id === "oni_pool_account_closures_total" && entry.type === "Counter"
+                ? [{ labels: entry.attributes, count: Number(entry.state.count) }]
+                : [],
+            ),
+          ),
+        );
+        const count = Effect.map(closures, (entries) =>
+          entries.reduce((sum, entry) => sum + entry.count, 0),
+        );
+        const before = yield* count;
+        yield* router.recordFailure(quota("claudeAu", HOUR));
+        yield* router.recordFailure(quota("claudeAu", HOUR));
+        yield* router.recordFailure(quota("claudeAu", 2 * HOUR, NOW + 1));
+        expect((yield* count) - before).toBe(1);
+        expect((yield* closures).map((entry) => entry.labels)).toEqual([
+          { driver: "claudeAgent", kind: "quota_hard" },
+        ]);
+      }),
+    ),
+  );
+
   it.effect("moves an Auto thread to the next account and back to the first that recovers", () =>
     withRouter(CLAUDE, (router) =>
       Effect.gen(function* () {

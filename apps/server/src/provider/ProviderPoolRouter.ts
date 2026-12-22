@@ -48,6 +48,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { increment, poolAccountClosuresTotal } from "../observability/Metrics.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as PoolHealthTrackerModule from "./PoolHealthTracker.ts";
@@ -871,6 +872,11 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         : undefined,
       activeRunsByInstance: input.activeRunsByInstance,
     });
+    yield* Effect.annotateCurrentSpan({
+      "provider_pool.id": pool.poolId,
+      "provider_pool.members": pool.members.length,
+      "provider_pool.target_found": picked !== null,
+    });
     if (picked === null) return null;
     const { member } = picked.candidate;
     const sameAccountResume = member.instanceId === currentSelection.instanceId;
@@ -935,7 +941,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         : undefined;
     const readingResetMs =
       headroom?.exhausted === true ? Date.parse(headroom.unblocksAt ?? "") : Number.NaN;
-    const { mark, changed } = yield* healthTracker.recordFailure({
+    const { mark, changed, closes } = yield* healthTracker.recordFailure({
       identityKey,
       scope,
       kind: input.kind,
@@ -945,6 +951,9 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       nowMs,
     });
     if (!changed) return;
+    if (closes) {
+      yield* increment(poolAccountClosuresTotal, { driver: provider.driver, kind: mark.kind });
+    }
     yield* Effect.logInfo("provider-pool.account-marked", {
       instanceId: input.instanceId,
       signal: input.kind,

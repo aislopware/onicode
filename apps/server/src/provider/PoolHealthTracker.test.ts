@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { describe, expect } from "vite-plus/test";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -210,6 +211,44 @@ describe("PoolHealthTracker", () => {
         expect(yield* isClosed(tracker, T0 + 40 * MINUTE)).toBe(false);
       }),
     ),
+  );
+
+  it.effect("reading an account's marks, which every status reading does, leaves no span", () => {
+    const spans: Array<string> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        spans.push(options.name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    return withTracker((tracker) =>
+      Effect.gen(function* () {
+        yield* fail(tracker, "quota", T0);
+        spans.length = 0;
+        expect(yield* tracker.getSummariesForIdentity(ID)).toHaveLength(1);
+        expect(spans).toEqual([]);
+      }),
+    ).pipe(Effect.withTracer(tracer));
+  });
+
+  it.effect("forgets marks a month past their deadline at boot", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = T0 + 60 * 24 * HOUR;
+      yield* TestClock.setTime(now);
+      const insert = (id: string, updatedMs: number, untilMs: number | null) => sql`
+        INSERT INTO provider_pool_health_marks (
+          identity_key, scope, state, kind, marked_at_ms, until_ms, strikes, epoch,
+          last_probe_started_at_ms, updated_at_ms
+        ) VALUES (${id}, ${SCOPE}, 'closed', 'quota_hard', ${updatedMs}, ${untilMs}, 1, 0, NULL, ${updatedMs})
+      `;
+      yield* insert("removed", T0, T0 + HOUR);
+      yield* insert("still-closed", T0, now + HOUR);
+      yield* insert("recent", now - HOUR, now - HOUR);
+      yield* PoolHealthTracker.pipe(Effect.provide(trackerLayer));
+      const rows = yield* sql`SELECT identity_key FROM provider_pool_health_marks ORDER BY 1`;
+      expect(rows.map((row) => row.identity_key)).toEqual(["recent", "still-closed"]);
+    }).pipe(Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
   );
 
   it.effect("keeps marks across a restart and drops crash marks of older versions", () =>
