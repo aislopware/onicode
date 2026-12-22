@@ -11085,3 +11085,4 @@ b833fec49a	take	perf(speech): collect read-aloud word offsets in one pass (#5889
 e6a453d4c7	take	perf(web): stop scanning PR findings after the handoff excerpt (#58901)
 6421523bad	take	perf(shared): speed up binary detection in file previews (#58899)
 81feb3421c	take	revert(web): restore clicking the Tab hint to accept a prompt suggestion (#58910)
+9e33bae4c2	take	perf(web): skip terminal viewport renders when only provider check times change (#58875)
