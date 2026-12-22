@@ -11105,3 +11105,4 @@ bb92de1485	take	fix(server): delegated worktree children skip a broken discovere
 5383e4ef42	take	fix(server): /compact no longer recreates a removed worktree left with dependency folders (#58922)
 d5145a741a	take	fix(web): pasting into a focused preview panel no longer fills the composer (#58919)
 40a6a44675	take	fix(shared): preview build.zig.zon attachments as text (#58946)
+0289da44c1	take	fix(forgejo): required checks with brace or class patterns no longer stay pending (#58854)
