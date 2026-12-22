@@ -11815,3 +11815,4 @@ e4e81c31c1	take	fix(server): avoid deleting live checkpoint refs and provider lo
 1932d15cd5	take	fix(desktop): skip preparing a cancelled remote update (#59605)
 f26700c9bf	take	fix(desktop): serialize backend onReady with stop and finalize (#59590)
 56a56d7a27	take	fix(desktop): guard downloaded update state against stale races (#59592)
+f59e3bffc0	take	fix(web): keep orphan-cleared stash entries from overwriting storage (#59607)
