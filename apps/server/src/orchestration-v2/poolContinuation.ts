@@ -27,9 +27,9 @@ const MINUTE_MS = 60_000;
 /** An interrupted turn is continued soon or not at all: hours later the user may have moved on. */
 export const CONTINUE_WITHIN_MS = 10 * MINUTE_MS;
 /** Waits before each retry on the same account, counted since the agent last got something done. */
-export const RETRY_DELAYS_MS = [5_000, MINUTE_MS] as const;
+const RETRY_DELAYS_MS = [5_000, MINUTE_MS] as const;
 /** A bare 429 needs longer than a crash, and its second one closes the account. */
-export const RATE_LIMIT_RETRY_DELAY_MS = MINUTE_MS;
+const RATE_LIMIT_RETRY_DELAY_MS = MINUTE_MS;
 const CHAIN_WINDOW_MS = 60 * MINUTE_MS;
 const MAX_CHAIN_RUNS_IN_WINDOW = 12;
 /** Accounts can refuse one after the other, and again after a wrong reset time, but not forever. */

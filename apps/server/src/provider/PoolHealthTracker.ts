@@ -25,7 +25,7 @@ import type { PoolFailureSignalKind } from "./poolFailureClassifier.ts";
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 /** Parallel runs refused together are one event, and so is a run's first retry. */
-export const LIMIT_COALESCE_MS = 30_000;
+const LIMIT_COALESCE_MS = 30_000;
 const LIMIT_STRIKE_WINDOW_MS = 10 * MINUTE_MS;
 const LIMIT_CLOSED_MS = 15 * MINUTE_MS;
 /** A clean reading may lift a first-strike quota mark early once it is this much newer. */
@@ -33,7 +33,7 @@ const EARLY_LIFT_MIN_AGE_MS = 10 * MINUTE_MS;
 const EARLY_LIFT_MAX_USED_PERCENT = 90;
 /** A refusal this long after the last mark ran out starts a new count. */
 const STRIKE_MEMORY_MS = 6 * HOUR_MS;
-export const SCOPE_AUTH = "*:auth";
+const SCOPE_AUTH = "*:auth";
 
 /** The signals that say something about the account. The transient ones never reach the tracker. */
 export type AccountFailureKind = Extract<
@@ -133,7 +133,7 @@ function backoffMs(baseMs: number, strikes: number, maxMs: number): number {
 }
 
 /** The next state of one mark after a refusal, or the same mark when it is already covered. */
-export function markAfterFailure(input: {
+function markAfterFailure(input: {
   readonly previous: PoolHealthMarkRecord | undefined;
   readonly identityKey: string;
   readonly scope: string;

@@ -1,0 +1,148 @@
+import { expect, it } from "@effect/vitest";
+import type { ProviderPoolMutationInput, ServerProvider } from "@onicode/contracts";
+import {
+  IMPLICIT_CLAUDE_PERSONAL_POOL_ID,
+  providerAccountIdentityKey,
+} from "@onicode/shared/providerPools";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as Pools from "../../testkit/AccountPools.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as PoolHealthTracker from "./PoolHealthTracker.ts";
+import * as ProviderPoolResetSniper from "./ProviderPoolResetSniper.ts";
+import { ProviderPoolRouter } from "./ProviderPoolRouter.ts";
+import { ProviderRegistry } from "./ProviderRegistry.ts";
+
+const { claudeAu, claudeTeam } = Pools.accounts;
+const startMs = Date.parse("2026-12-22T07:00:00.000Z");
+const signedOut = (provider: ServerProvider): ServerProvider => ({
+  ...provider,
+  auth: { status: "unauthenticated" },
+});
+
+/** The sniper over scripted provider snapshots and a recording router. */
+const setup = Effect.fn("test.sniper.setup")(function* (
+  initial: ReadonlyArray<ServerProvider>,
+  members: ReadonlyArray<ServerProvider>,
+) {
+  yield* TestClock.setTime(startMs);
+  const providers = yield* Ref.make(initial);
+  const snapshots = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+  const log: Array<string> = [];
+  const services = yield* Layer.build(
+    ProviderPoolResetSniper.layer.pipe(
+      Layer.provideMerge(PoolHealthTracker.layer),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(ProviderRegistry, {
+            getProviders: Ref.get(providers),
+            streamChanges: Stream.fromPubSub(snapshots),
+            refreshUsageLimits: (instanceId: string) =>
+              Effect.sync(() => log.push(`read ${instanceId}`)),
+          } as unknown as typeof ProviderRegistry.Service),
+          Layer.succeed(ProviderPoolRouter, {
+            clearAuthBroken: (instanceId: string) =>
+              Effect.sync(() => log.push(`signed in ${instanceId}`)),
+            recordUsageObservation: () => Effect.void,
+            mutatePool: (mutation: ProviderPoolMutationInput) =>
+              Effect.sync(() =>
+                log.push(`${mutation.op} ${"instanceId" in mutation ? mutation.instanceId : ""}`),
+              ),
+          } as unknown as typeof ProviderPoolRouter.Service),
+          Layer.succeed(Scheduler.Scheduler, {
+            kick: (name: string) => Effect.sync(() => log.push(`kick ${name}`)),
+            register: () => Effect.void,
+          } as unknown as typeof Scheduler.Scheduler.Service),
+          ServerSettings.layerTest({
+            providerInstances: Pools.settings.providerInstances,
+            providerPools: {
+              [IMPLICIT_CLAUDE_PERSONAL_POOL_ID]: {
+                driver: claudeAu.driver,
+                members: members.map(({ instanceId }) => ({ instanceId, tier: "balanced" })),
+              },
+            },
+          }).pipe(Layer.orDie),
+        ),
+      ),
+    ),
+  );
+  yield* TestClock.adjust(0);
+  return {
+    log,
+    tracker: yield* PoolHealthTracker.PoolHealthTracker.pipe(Effect.provide(services)),
+    publish: (next: ReadonlyArray<ServerProvider>) =>
+      Ref.set(providers, next).pipe(
+        Effect.andThen(PubSub.publish(snapshots, next)),
+        Effect.andThen(TestClock.adjust(0)),
+      ),
+  };
+});
+
+it.effect("reads usage and wakes recovery once, just after a closed account's reset", () =>
+  Effect.gen(function* () {
+    const { log, tracker } = yield* setup([claudeAu, claudeTeam], [claudeAu, claudeTeam]);
+    yield* tracker.recordFailure({
+      identityKey: providerAccountIdentityKey(claudeAu),
+      scope: "claude:opus",
+      kind: "quota",
+      failedAtMs: startMs,
+      resetAtMs: startMs + 3_600_000,
+    });
+    yield* TestClock.adjust("1 hour");
+    expect(log).toEqual([]);
+    yield* TestClock.adjust("10 seconds");
+    expect(log).toEqual(["read claudeAu", "kick usage-limit-recovery"]);
+    yield* TestClock.adjust("6 hours");
+    expect(log).toHaveLength(2);
+  }),
+);
+
+it.effect("follows a window that is spent without any refusal", () =>
+  Effect.gen(function* () {
+    const spent: ServerProvider = {
+      ...claudeTeam,
+      usageLimits: {
+        checkedAt: "2026-12-22T07:00:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "5h",
+            usedPercent: 100,
+            resetsAt: DateTime.formatIso(DateTime.makeUnsafe(startMs + 1_800_000)),
+          },
+        ],
+      },
+    };
+    const { log } = yield* setup([claudeAu, spent], [claudeAu, claudeTeam]);
+    yield* TestClock.adjust("31 minutes");
+    expect(log).toEqual(["read claudeTeam", "kick usage-limit-recovery"]);
+  }),
+);
+
+it.effect("enrolls an account on sign-in only, and never the same account twice", () =>
+  Effect.gen(function* () {
+    const sameAccount: ServerProvider = {
+      ...Pools.accounts.claudeReserve,
+      auth: claudeAu.auth,
+    };
+    const { log, publish } = yield* setup([], [claudeAu]);
+    // The first snapshot after a start is loading, not signing in.
+    yield* publish([claudeAu, claudeTeam, sameAccount]);
+    expect(log).toEqual([]);
+    yield* publish([claudeAu, signedOut(claudeTeam), signedOut(sameAccount)]);
+    yield* publish([claudeAu, claudeTeam, sameAccount]);
+    expect(log).toEqual([
+      "signed in claudeTeam",
+      "signed in claudeAgent",
+      "enrollMember claudeTeam",
+    ]);
+  }),
+);

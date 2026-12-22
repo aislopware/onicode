@@ -10303,6 +10303,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       poolRouter !== undefined &&
       requestedAccountRouting?.mode !== "pinned" &&
+      // The recovery sweep has already picked the account.
+      command.failoverContinuationOfRunId === undefined &&
       dispatchMode.type !== "defer_start" &&
       continuedRunId === undefined &&
       !isNativeMaintenanceCommand(command) &&

@@ -28,11 +28,11 @@ import { ProviderPoolRouter } from "./ProviderPoolRouter.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 
 /** Reset times are rounded, so usage is read this long after one to see the new window. */
-export const RESET_READ_DELAY_MS = 10_000;
+const RESET_READ_DELAY_MS = 10_000;
 const MAX_SLEEP_MS = 30 * 60_000;
 
 /** When each account's marks and spent windows run out, as `instance -> deadlines`. */
-export function accountResetDeadlines(input: {
+function accountResetDeadlines(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly marks: ReadonlyArray<PoolHealthMarkRecord>;
   readonly nowMs: number;

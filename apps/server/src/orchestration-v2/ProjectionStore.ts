@@ -7432,10 +7432,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE t.deleted_at IS NULL
             AND t.archived_at IS NULL
             AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END IS NOT 'settled'
-            -- Failed error items are few and indexed (216), so a sweep never scans every thread.
+            -- Repeats the condition of index 169, so a sweep reads only the few failed error items.
             AND t.thread_id IN (
-              SELECT failed.thread_id FROM orchestration_v2_projection_turn_items failed
-              WHERE failed.type = 'error' AND failed.status = 'failed'
+              SELECT failed.thread_id
+              FROM orchestration_v2_projection_turn_items failed
+              WHERE failed.type = 'error'
+                AND failed.status = 'failed'
+                AND CASE WHEN json_valid(failed.payload_json) THEN
+                  json_extract(failed.payload_json, '$.failure.class') IN (
+                    'usage_limit',
+                    'permission_error',
+                    'provider_error',
+                    'transport_error'
+                  )
+                ELSE 0 END
                 ${threadId === undefined ? sql`` : sql`AND failed.thread_id = ${threadId}`}
                 AND (
                   failed.updated_at >= ${listedSince}

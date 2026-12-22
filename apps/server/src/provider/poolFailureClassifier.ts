@@ -32,7 +32,7 @@ export function isTransientPoolFailure(
 }
 
 /** A 429 whose reset is further away than this is a spent window, not a short rate limit. */
-export const QUOTA_RESET_MIN_MS = 5 * 60_000;
+const QUOTA_RESET_MIN_MS = 5 * 60_000;
 
 const CODE_SIGNALS: ReadonlyMap<string, PoolFailureSignalKind> = new Map([
   ["process_exited_nonzero", "crash"],
