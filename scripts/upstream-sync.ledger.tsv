@@ -11709,3 +11709,4 @@ d0b5a7aaf8	take	fix(acp): strip runtime instructions from replayed follow-ups (#
 f04f0d90b1	take	fix(mobile): grouped thread rows keep earlier provider icons (#60493) (omitted: apps/mobile-nitro/src/features/home/ThreadListRow.tsx)
 486df189f2	take	fix(server): quoted image paths in textarea and title bodies no longer block or corrupt HTML renders (#60473)
 ad43993941	take	fix(server): ODT, ODP and ODS attachment text keeps Symbol font characters (#60499)
+baa9817ce4	take	fix(web): terminal links open the script of a groovyc error at its line (#60495)
