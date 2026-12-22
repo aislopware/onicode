@@ -11441,3 +11441,4 @@ e50355e337	take	fix(client-runtime): ignore block-commented imports in review or
 8f334493bf	take	fix(web): keep raised and lowered numbers in EPUB chapter titles (#59832)
 f0dba6cc38	take	test(client-runtime): subagent entry points drop an archived settled child (#59734) (omitted: apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx, apps/mobile-nitro/src/features/thread/ThreadScreen.tsx)
 f1520d69ae	take	fix(scenarios): keep repeated before-and-after captures in proof tables (#59841)
+93ffb31035	take	fix(server): keep task list checkboxes in Word attachment text (#59828)
