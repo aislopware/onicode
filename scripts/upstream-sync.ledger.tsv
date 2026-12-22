@@ -11133,3 +11133,4 @@ d79d8e93f3	take	fix(server): reset PR watch rebase state when a push starts reco
 53cc319349	take	fix(server): Macs advertise their Bonjour Local Hostname for Open in VS Code (#52832)
 ac1d8b7804	take	fix(mobile): keep the Duo composer menu steady while scrolling (#58987)
 e410533bc2	take	fix(server): Settings → Tools reads MCP servers from each provider instance's home (#59021)
+46f293a3df	take	fix(server): keep ion charges raised in Word, ODT and PowerPoint attachments (#59019)
