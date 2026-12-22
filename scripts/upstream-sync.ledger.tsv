@@ -11273,3 +11273,4 @@ b3ac3e7c09	take	fix(web): terminal links open ksh's bracketed script location at
 e193d2c873	take	fix(server): macOS preview port scan no longer floods auditd with failed close() calls (#59275)
 820d937965	take	fix(web): show grouped project icons in the thread switcher (#59287)
 2a5a3a5f68	take	perf(web): skip workflow run feed renders when only provider check times change (#59276)
+50c5d78c74	take	fix(web): fully opaque glass no longer leaves a backdrop-filter active (#40813)
