@@ -11388,3 +11388,4 @@ e8a481e832	take	fix(server): keep numbers raised or lowered by a Word character 
 901ad8c0c9	take	fix(server): explain Antigravity exits when its log reports a full disk (#59682)
 8604f8dea5	take	fix(web): keep ion charges raised in ODS cell previews (#59698)
 a3f1d1a1d8	take	fix(usage): reject negative reported costs instead of subtracting from usage (#59702)
+2dd50c9573	take	fix(terminal-ghostty): link spaced source paths in glibc assert lines (#59704)
