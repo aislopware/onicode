@@ -302,6 +302,19 @@ function walkFailoverChain(
   return chain;
 }
 
+/** Whether the thread ran on this account before it moved to its present one of the same agent. */
+function leftAccountOf(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+  instanceId: ProviderInstanceId,
+): boolean {
+  const driverOn = (id: ProviderInstanceId) =>
+    projection.providerThreads.find(
+      (entry) => entry.providerInstanceId === id && entry.ownerNodeId === null,
+    )?.driver;
+  const driver = driverOn(instanceId);
+  return driver !== undefined && driver === driverOn(projection.thread.providerInstanceId);
+}
+
 /** What a thread's history says about moving it to another account before its next turn. */
 function threadAccountSignals(projection: {
   readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
@@ -3178,11 +3191,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         storedQueuedRun.accountRouting === undefined &&
         projection.thread.accountRouting?.mode === "auto" &&
-        (yield* sharesAccountPool(
+        ((yield* sharesAccountPool(
           projection.thread,
           modelSelection.instanceId,
           projection.thread.providerInstanceId,
-        ))
+        )) ||
+          leftAccountOf(projection, modelSelection.instanceId))
       ) {
         // The thread may have changed account since this message was queued, so it follows.
         modelSelection = { ...modelSelection, instanceId: projection.thread.providerInstanceId };
@@ -4305,7 +4319,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !instanceDisabledForProject(
             settings,
             projection.thread.projectId,
-            queuedRunModelSelection(projection, run).instanceId,
+            // A run without a routing of its own follows the thread.
+            run.accountRouting === undefined && projection.thread.accountRouting?.mode === "auto"
+              ? projection.thread.providerInstanceId
+              : queuedRunModelSelection(projection, run).instanceId,
           )),
     );
     if (released.length === 0) return;
@@ -9020,6 +9037,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? []),
         ) ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (projection.thread.lineage.relationshipToParent === "subagent" &&
+          (yield* projectionStore
+            .getFailoverCandidates({ now: yield* DateTime.now, threadId: command.threadId })
+            .pipe(mapDispatchError(command)))[0]?.blockedBy !== null) ||
         (yield* stopReachedRun(command, command.threadId, source.id))
       ) {
         return yield* new OrchestratorDispatchError({
@@ -17838,9 +17859,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  /** Whether the recovery sweep is about to continue a failed run, so it is not an outcome yet. */
+  /**
+   * Whether the recovery sweep continues a failed run: soon, so it is not an outcome yet, or with
+   * `atReset` also once an account it waits for is back.
+   */
   const failedRunContinues = Effect.fn("Orchestrator.failedRunContinues")(
-    function* (run: OrchestrationV2Run) {
+    function* (run: OrchestrationV2Run, atReset = false) {
       if (run.status !== "failed" || poolRouter === undefined) return false;
       const now = yield* DateTime.now;
       const nowMs = DateTime.toEpochMillis(now);
@@ -17854,7 +17878,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nowMs,
         autoResumeLimitedThreads: (yield* serverSettings.getSettings).autoResumeLimitedThreads,
         router: poolRouter,
-        activeRunsByInstance: undefined,
+        activeRunsByInstance: yield* projectionStore
+          .countActiveRunsByProviderInstance()
+          .pipe(Effect.orElseSucceed(() => undefined)),
       });
       if (plan.type === "start") {
         if (plan.target !== undefined) {
@@ -17862,7 +17888,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return true;
       }
-      return continuationIsClose(plan, nowMs);
+      return (
+        continuationIsClose(plan, nowMs) ||
+        (atReset && plan.type === "wait" && plan.untilMs !== null && plan.untilMs > nowMs)
+      );
     },
     Effect.catchCause((cause) =>
       Effect.logWarning("Failed to plan a run's continuation", { cause }).pipe(Effect.as(false)),
@@ -19204,6 +19233,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
           }
         }
+        if (
+          isDelegatedAppThread(thread) &&
+          latest !== null &&
+          (yield* failedRunContinues(latest, true))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The delegated thread's failed run is about to continue.",
+          });
+        }
         // The completion reaction starts or holds the queue just after a run ends; settling
         // first would cancel an automatic wake it was about to start.
         const endedAt = latest?.completedAt;
@@ -20214,8 +20254,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch =
-      command.type === "message.dispatch" && poolRouter !== undefined
-        ? // A committed run counts as active by itself, and a refused one needs no slot.
+      poolRouter !== undefined
+        ? // Answers and watches start turns too. A committed run counts as active by itself, and a refused one needs no slot.
           Effect.ensuring(
             dispatchCommandWithReceipt(...args),
             Effect.suspend(() => {
@@ -20327,7 +20367,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (message?.type === "message.dispatch")
       return yield* messageIntake.withLock(
         message.threadId,
-        mayStartSubagentFollowup(message)
+        // The parent may be recording this very failure as the task's result.
+        mayStartSubagentFollowup(message) || message.failoverContinuationOfRunId !== undefined
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );

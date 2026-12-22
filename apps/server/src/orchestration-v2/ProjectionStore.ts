@@ -7360,6 +7360,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     /** Past the longest quota window, so a thread that waits for its reset stays listed. */
     const FAILOVER_WAIT_MAX_MS = 35 * FAILOVER_LISTED_MS;
 
+    // Agents print the error that ended a turn as a reply (see `isProviderErrorReply`).
+    const isErrorReply = sql`(
+      item.type = 'assistant_message' AND EXISTS (
+        SELECT 1 FROM (
+          SELECT ltrim(CASE WHEN json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.text') END, char(10, 13, 32)) AS text
+        ) reply
+        WHERE reply.text GLOB '⚠ *' OR reply.text GLOB 'API Error:*'
+          OR reply.text GLOB 'Failed to authenticate. *' OR reply.text GLOB 'You''ve hit your *limit*'
+      )
+    )`;
+
     const readContinuationChain = Effect.fnUntraced(function* (failedRunId: RunId) {
       const rows = yield* sql<{
         readonly depth: number;
@@ -7385,12 +7396,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT 1 FROM orchestration_v2_projection_turn_items item
             WHERE item.thread_id = run.thread_id AND item.run_id = run.run_id
               AND item.type NOT IN ('user_message', 'notification', 'error', 'run_interrupt_request', 'checkpoint', 'handoff')
+              AND NOT ${isErrorReply}
           ) AS answered,
           EXISTS (
             SELECT 1 FROM orchestration_v2_projection_turn_items item
             WHERE item.thread_id = run.thread_id AND item.run_id = run.run_id
               AND item.status = 'completed'
               AND item.type IN ('assistant_message', 'command_execution', 'file_change', 'dynamic_tool', 'subagent', 'web_search', 'file_search', 'proposed_plan')
+              AND NOT ${isErrorReply}
           ) AS progressed
         FROM chain
         INNER JOIN orchestration_v2_projection_runs run ON run.run_id = chain.run_id
@@ -7452,8 +7465,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND task.status IN ('completed', 'failed', 'cancelled', 'interrupted')
                   AND task.completed_at >= r.completed_at
                   AND task.subagent_id = COALESCE(
-                    json_extract(r.payload_json, '$.delegatedTaskId'),
-                    json_extract(t.payload_json, '$.forkedFrom.nodeId')
+                    CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.delegatedTaskId') END,
+                    CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.forkedFrom.nodeId') END
                   )
               ) THEN 'result-reported'
             END AS blocked_by

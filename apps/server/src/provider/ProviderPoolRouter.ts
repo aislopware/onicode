@@ -301,6 +301,17 @@ function revalidateSelectionForTarget(
   return filtered.length === selection.options.length ? base : { ...base, options: filtered };
 }
 
+/** A manual pool moves only the threads that were set to Auto in that very pool. */
+function leavesAccountToPeople(
+  pool: ResolvedProviderPool,
+  accountRouting: ThreadAccountRouting | null | undefined,
+): boolean {
+  return (
+    pool.mode === "manual" &&
+    !(accountRouting?.mode === "auto" && accountRouting.poolId === pool.poolId)
+  );
+}
+
 /** Only actual credit redemptions clear live quota blocks (`noCredit` / `nothingToReset` stay blocked). */
 export function shouldClearQuotaMarksForResetCreditOutcome(
   outcome: ProviderConsumeResetCreditOutcome,
@@ -624,7 +635,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     if (accountRouting?.mode === "pinned") return keep("pinned", accountRouting);
     const { pools, providers } = yield* loadPools(input.projectId);
     const pool = poolForThread(pools, providers, modelSelection.instanceId, accountRouting);
-    if (pool === undefined || (accountRouting?.mode !== "auto" && pool.mode === "manual")) {
+    if (pool === undefined || leavesAccountToPeople(pool, accountRouting)) {
       return keep("pinned", accountRouting);
     }
     const currentProvider = providers.find(
@@ -677,7 +688,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       (provider) => provider.instanceId === modelSelection.instanceId,
     );
     const pool = poolForThread(pools, providers, modelSelection.instanceId, accountRouting);
-    if (pool === undefined || (accountRouting?.mode !== "auto" && pool.mode === "manual")) {
+    if (pool === undefined || leavesAccountToPeople(pool, accountRouting)) {
       return stay("pinned", accountRouting);
     }
     // An account that has not been read yet, as right after a start, proves nothing.
@@ -796,7 +807,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       pool === undefined ||
       pool.members.length === 0 ||
       (input.poolId === undefined && pool.members.length < 2) ||
-      (pool.mode === "manual" && input.accountRouting?.mode !== "auto")
+      leavesAccountToPeople(pool, input.accountRouting)
     ) {
       return null;
     }
@@ -871,7 +882,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       if (accountRouting?.mode === "pinned") return { mode: "pinned" };
       const { pools, providers } = yield* loadPools(projectId);
       const pool = poolForThread(pools, providers, instanceId, accountRouting);
-      return pool === undefined || (accountRouting?.mode !== "auto" && pool.mode === "manual")
+      return pool === undefined || leavesAccountToPeople(pool, accountRouting)
         ? { mode: "pinned" }
         : { mode: "auto", autoFailover: pool.autoFailover };
     },
@@ -884,11 +895,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     if (accountRouting?.mode === "pinned") return null;
     const { pools, providers } = yield* loadPools(input.projectId);
     const pool = poolForThread(pools, providers, currentSelection.instanceId, accountRouting);
-    if (
-      pool === undefined ||
-      !pool.autoFailover ||
-      (accountRouting?.mode !== "auto" && pool.mode === "manual")
-    ) {
+    if (pool === undefined || !pool.autoFailover || leavesAccountToPeople(pool, accountRouting)) {
       return null;
     }
     const currentProvider = providers.find(
@@ -1026,12 +1033,18 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       // Streamed windows say nothing about the ones they leave out.
       const checkedAtMs = Date.parse(observation.startedAt);
       if (!observation.complete || !Number.isFinite(checkedAtMs)) continue;
+      // An answer can leave a window out. The published reading keeps it until it resets.
+      const leftOut = (provider.usageLimits?.windows ?? []).filter(
+        (window) => !observation.windows.some((entry) => entry.id === window.id),
+      );
       for (const scope of scopesForProvider(provider)) {
+        const measured = filterWindowsForScope(provider, scope, observation.windows);
+        if (measured.length === 0) continue;
         yield* healthTracker.recordUsageObservation({
           identityKey,
           scope,
           checkedAtMs,
-          windows: filterWindowsForScope(provider, scope, observation.windows),
+          windows: [...measured, ...filterWindowsForScope(provider, scope, leftOut)],
         });
       }
     }

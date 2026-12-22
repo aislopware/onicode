@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
+import { resolveUsageLimitsAfterProbe } from "@onicode/provider-core/server/usageLimits";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -87,7 +88,7 @@ const withRouter = <A, E>(
     router: ProviderPoolRouter.ProviderPoolRouter["Service"],
     providers: Ref.Ref<ReadonlyArray<ServerProvider>>,
   ) => Effect.Effect<A, E>,
-  options: { readonly autoFailover?: boolean } = {},
+  options: { readonly autoFailover?: boolean; readonly mode?: "manual" } = {},
 ) =>
   Effect.gen(function* () {
     const providers = yield* Ref.make<ReadonlyArray<ServerProvider>>(accounts.map(makeProvider));
@@ -103,7 +104,7 @@ const withRouter = <A, E>(
           poolId,
           {
             driver: ProviderDriverKind.make(members[0]!.driver ?? "claudeAgent"),
-            mode: "balanced_headroom" as const,
+            mode: options.mode ?? ("balanced_headroom" as const),
             autoFailover: options.autoFailover ?? true,
             allowCrossZoneSpillover: true,
             members: members.map((account) => ({
@@ -354,6 +355,62 @@ describe("ProviderPoolRouter thread routing", () => {
           accountRouting: auto,
         });
         expect(next).toMatchObject({ switched: false });
+      }),
+    ),
+  );
+
+  it.effect("a manual pool never moves a thread that was Auto in another pool", () =>
+    withRouter(
+      CLAUDE,
+      (router) =>
+        Effect.gen(function* () {
+          yield* router.recordFailure(quota("claudeAu", HOUR));
+          const next = (poolId: ProviderPoolId) =>
+            router.selectForNextTurn({
+              threadId,
+              modelSelection: on("claudeAu"),
+              accountRouting: { mode: "auto", poolId },
+            });
+          expect(yield* next(OTHER_POOL)).toMatchObject({ switched: false });
+          expect(yield* next(POOL)).toMatchObject({ switched: true });
+        }),
+      { mode: "manual" },
+    ),
+  );
+
+  it.effect("a usage answer that leaves out the spent window does not open the account", () =>
+    withRouter(CLAUDE, (router, providers) =>
+      Effect.gen(function* () {
+        yield* router.recordFailure(quota("claudeAu", 5 * HOUR));
+        const window = (windowId: string, usedPercent: number) => ({
+          id: windowId,
+          label: windowId,
+          kind: "weekly" as const,
+          usedPercent,
+          resetsAt: iso(NOW + 5 * HOUR),
+        });
+        yield* TestClock.adjust("20 minutes");
+        const provider = (yield* Ref.get(providers))[0]!;
+        const published = {
+          checkedAt: iso(NOW - MINUTE),
+          windows: [window("five_hour", 15), window("seven_day", 99)],
+        };
+        const report = (windows: typeof published.windows) =>
+          router.recordUsageObservation({
+            ...provider,
+            usageLimits: resolveUsageLimitsAfterProbe({
+              published,
+              probed: { checkedAt: iso(NOW + 20 * MINUTE), windows },
+              keepMissingWindows: true,
+            })!,
+          });
+        const ready = router
+          .accountReadiness({ instanceId: id("claudeAu"), model: MODEL })
+          .pipe(Effect.map((readiness) => readiness.ready));
+        yield* report([window("five_hour", 15)]);
+        expect(yield* ready).toBe(false);
+        yield* report([window("five_hour", 15), window("seven_day", 20)]);
+        expect(yield* ready).toBe(true);
       }),
     ),
   );

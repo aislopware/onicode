@@ -33,6 +33,7 @@ const signedOut = (provider: ServerProvider): ServerProvider => ({
 const setup = Effect.fn("test.sniper.setup")(function* (
   initial: ReadonlyArray<ServerProvider>,
   members: ReadonlyArray<ServerProvider>,
+  otherPool: ReadonlyArray<ServerProvider> = [],
 ) {
   yield* TestClock.setTime(startMs);
   const providers = yield* Ref.make(initial);
@@ -74,6 +75,10 @@ const setup = Effect.fn("test.sniper.setup")(function* (
               [IMPLICIT_CLAUDE_PERSONAL_POOL_ID]: {
                 driver: claudeAu.driver,
                 members: members.map(({ instanceId }) => ({ instanceId, tier: "balanced" })),
+              },
+              [Pools.claudePoolId]: {
+                driver: claudeAu.driver,
+                members: otherPool.map(({ instanceId }) => ({ instanceId, tier: "balanced" })),
               },
             },
           }).pipe(Layer.orDie),
@@ -174,5 +179,19 @@ it.effect("opens a refused account when its user signs in to it again", () =>
     expect(log).toEqual([]);
     yield* signIn("succeeded");
     expect(log).toEqual(["signed in claudeAu"]);
+  }),
+);
+
+it.effect("enrolls no account the user keeps elsewhere, and none into a pool they emptied", () =>
+  Effect.gen(function* () {
+    for (const [members, otherPool] of [
+      [[claudeAu], [claudeTeam]],
+      [[], []],
+    ] as const) {
+      const { log, publish } = yield* setup([claudeAu, signedOut(claudeTeam)], members, otherPool);
+      yield* publish([claudeAu, signedOut(claudeTeam)]);
+      yield* publish([claudeAu, claudeTeam]);
+      expect(log).toEqual(["signed in claudeTeam"]);
+    }
   }),
 );

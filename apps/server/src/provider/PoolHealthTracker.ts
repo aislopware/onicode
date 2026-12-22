@@ -148,11 +148,22 @@ function markAfterFailure(input: {
   readonly nowMs: number;
 }): PoolHealthMarkRecord {
   const { previous, kind, failedAtMs, nowMs } = input;
-  if (previous !== undefined && failedAtMs <= previous.markedAtMs) return previous;
-  const base = { identityKey: input.identityKey, scope: input.scope, markedAtMs: failedAtMs };
-  const closed = previous !== undefined && isMarkClosed(previous, nowMs);
   const resetAtMs =
     input.resetAtMs != null && Number.isFinite(input.resetAtMs) ? input.resetAtMs : null;
+  const closed = previous !== undefined && isMarkClosed(previous, nowMs);
+  // Runs refused together arrive in any order, and the one that names the spent plan decides.
+  const saysMore =
+    previous !== undefined &&
+    kind === "quota" &&
+    previous.strikes > 0 &&
+    previous.markedAtMs - failedAtMs < LIMIT_COALESCE_MS &&
+    (previous.kind === "throttle" || (closed && (resetAtMs ?? 0) > previous.untilMs!));
+  if (previous !== undefined && failedAtMs <= previous.markedAtMs && !saysMore) return previous;
+  const base = {
+    identityKey: input.identityKey,
+    scope: input.scope,
+    markedAtMs: Math.max(failedAtMs, previous?.markedAtMs ?? 0),
+  };
 
   if (kind === "limit") {
     // A bare 429 never shortens or weakens what is already known about the account.
@@ -191,7 +202,7 @@ function markAfterFailure(input: {
     return {
       ...previous,
       kind: markKind,
-      markedAtMs: failedAtMs,
+      markedAtMs: base.markedAtMs,
       untilMs: Math.max(previous.untilMs!, resetAtMs ?? 0),
     };
   }

@@ -32,6 +32,10 @@ describe("classifyPoolFailureSignal", () => {
     ).toBe("network");
     expect(classify({ code: "api_error_529" })).toBe("provider_error");
     expect(classify({ code: "api_error_503" })).toBe("provider_error");
+    for (const code of ["502 Bad Gateway", "503 Service Unavailable", "504", "DEADLINE_EXCEEDED"]) {
+      expect(classify({ code })).toBe("provider_error");
+    }
+    expect(classify({ code: "400 Bad Request" })).toBeNull();
   });
 
   it("reads the code of a failure that only its cause names", () => {

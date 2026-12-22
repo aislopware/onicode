@@ -113,7 +113,14 @@ export const layer = Layer.effectDiscard(
 
       for (const spec of targetPoolIds) {
         const pool = explicitPools[spec.poolId];
-        if (pool === undefined) continue;
+        // An emptied built-in pool is one the user deleted.
+        if (pool === undefined || pool.members.length === 0) continue;
+        // An account the user keeps in another pool stays there.
+        const pooledIds = new Set(
+          Object.values(explicitPools).flatMap((entry) =>
+            entry.members.map((member) => member.instanceId),
+          ),
+        );
         const existingIds = new Set(pool.members.map((m) => m.instanceId));
         // Two instances signed in to one account share its quota, so the second adds nothing.
         const existingAccounts = new Set(
@@ -126,7 +133,7 @@ export const layer = Layer.effectDiscard(
           if (provider.driver !== spec.driver) continue;
           if ((provider.managedPool !== undefined) !== spec.managed) continue;
           if (!isProviderEligibleForAutoPool(provider)) continue;
-          if (existingIds.has(provider.instanceId)) continue;
+          if (pooledIds.has(provider.instanceId)) continue;
           const identityKey = providerAccountIdentityKey(provider);
           if (existingAccounts.has(identityKey)) continue;
           yield* poolRouter

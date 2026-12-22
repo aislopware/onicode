@@ -201,6 +201,7 @@ const makeSweep = Effect.gen(function* () {
   ) {
     const nowMs = DateTime.toEpochMillis(now);
     const poolResumes = new Set<ThreadId>();
+    const rateLimited = new Set<ThreadId>();
     let started = false;
     let wakeAtMs = Infinity;
     let waitsForBackgroundWork = false;
@@ -216,6 +217,9 @@ const makeSweep = Effect.gen(function* () {
           .countActiveRunsByProviderInstance()
           .pipe(Effect.orElseSucceed(() => undefined)),
       });
+      if (classifyPoolFailureSignal(candidate.failure, candidate.failedAtMs) === "limit") {
+        rateLimited.add(candidate.id);
+      }
       const outcome = plan.type === "start" ? "start" : `${plan.type}:${plan.reason}`;
       if (plan.type !== "start" && reported.get(runId) !== outcome) {
         if (reported.size > 1_000) reported.clear();
@@ -230,10 +234,17 @@ const makeSweep = Effect.gen(function* () {
       }
       if (plan.type === "wait") {
         if (plan.reason === "background-work") waitsForBackgroundWork = true;
-        if (plan.reason === "no-account-ready") poolResumes.add(candidate.id);
         if (plan.untilMs !== null && plan.untilMs > nowMs) {
           wakeAtMs = Math.min(wakeAtMs, plan.untilMs);
         }
+      }
+      // `usageLimitRecovery` knows neither the account's state nor how often this request was tried.
+      // It resumes only at a named reset: a pinned thread, or a task whose parent has its result.
+      if (
+        plan.type === "start" ||
+        (plan.reason !== "resumes-at-reset" && plan.reason !== "result-reported")
+      ) {
+        poolResumes.add(candidate.id);
       }
       if (plan.type !== "start") {
         yield* settle(candidate, plan, nowMs);
@@ -252,9 +263,13 @@ const makeSweep = Effect.gen(function* () {
         plan.type !== "start" &&
         !continuationIsClose(plan, nowMs)
       ) {
-        if (settledChildRuns.size > 1_000) settledChildRuns.clear();
-        settledChildRuns.add(runId);
         yield* threads.recoverDelegatedTask(candidate.id, { sourceRunId: runId }).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (settledChildRuns.size > 1_000) settledChildRuns.clear();
+              settledChildRuns.add(runId);
+            }),
+          ),
           Effect.catchCause((cause) =>
             Effect.logWarning("orchestration-v2.pool-continuation.report-failed", {
               threadId: candidate.id,
@@ -281,7 +296,6 @@ const makeSweep = Effect.gen(function* () {
             : poolRouter.releaseReservation(plan.target.reservationId),
         ),
       );
-      poolResumes.add(candidate.id);
       if (retryAtMs !== null) {
         wakeAtMs = Math.min(wakeAtMs, retryAtMs);
         yield* settle(candidate, plan, nowMs);
@@ -302,7 +316,7 @@ const makeSweep = Effect.gen(function* () {
       });
     }
     heldByBackgroundWork = waitsForBackgroundWork;
-    return { poolResumes, started, wakeAtMs };
+    return { poolResumes, rateLimited, started, wakeAtMs };
   });
 
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
@@ -317,6 +331,7 @@ const makeSweep = Effect.gen(function* () {
         Effect.logWarning("orchestration-v2.pool-continuation.sweep-failed", { cause }).pipe(
           Effect.as({
             poolResumes: new Set<ThreadId>(),
+            rateLimited: new Set<ThreadId>(),
             started: true,
             wakeAtMs: Infinity,
           }),
@@ -331,6 +346,8 @@ const makeSweep = Effect.gen(function* () {
       snooze: preferences.snoozeLimitedThreads,
     });
     for (const thread of candidates) {
+      // A plain 429 is retried within minutes; it is no limit to snooze or arm a resume for.
+      if (continued.rateLimited.has(thread.id)) continue;
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,

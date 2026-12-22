@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   type OrchestrationV2DomainEvent,
@@ -16,6 +17,7 @@ import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
@@ -72,6 +74,8 @@ const outOfQuota = (resetsIn: Duration.Input) =>
 const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
   readonly accountRouting?: ThreadAccountRouting;
   readonly autoResume?: boolean;
+  /** The thread is a task of a linked environment. */
+  readonly linkedTask?: boolean;
 }) {
   yield* TestClock.setTime(Date.parse("2026-12-22T07:00:00.000Z"));
   const cwd = yield* checkpointWorkspace("pool-failover");
@@ -206,6 +210,19 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
       interactionMode: "default",
       branch: null,
       worktreePath: cwd,
+      ...(options?.linkedTask === true
+        ? {
+            linkOrigin: {
+              sessionId: "session:laptop",
+              label: "Laptop",
+            },
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("environment:laptop"),
+              threadId: ThreadId.make("thread:laptop"),
+              title: "Laptop",
+            },
+          }
+        : {}),
       createdBy: "user",
       creationSource: "web",
     });
@@ -275,6 +292,13 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
           isRunning,
         );
       }),
+      /** The user deletes the account. */
+      deleteAccount: ({ instanceId }: ServerProvider) => {
+        providers.splice(
+          providers.findIndex((provider) => provider.instanceId === instanceId),
+          1,
+        );
+      },
       /** The account's usage page shows its week as spent. */
       spendWeek: Effect.fnUntraced(function* (
         { instanceId }: ServerProvider,
@@ -622,6 +646,79 @@ it.effect("a delegated task changes account without reporting a failure to its p
     yield* thread.end(yield* outOfQuota("3 hours"));
     yield* thread.sweep();
     expect(thread.ranOn().slice(3)).toEqual(["claudeTeam", "claudeAgent"]);
+  }),
+);
+
+it.effect("a queued message follows its thread off an account that is deleted meanwhile", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.send("Then the docs", { dispatchMode: { type: "queue_after_active" } });
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep();
+    thread.deleteAccount(claudeAu);
+    yield* thread.end("completed");
+    expect(thread.turns.at(-1)!.turn.message.text).toBe("Then the docs");
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam", "claudeTeam"]);
+  }),
+);
+
+it.effect("a linked environment's task is not settled while its failed run continues", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup({ linkedTask: true });
+    yield* thread.start("Run the suite");
+    yield* thread.end(killed);
+    const settle = (id: string) =>
+      Effect.gen(function* () {
+        return yield* thread.orchestrator.dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make(id),
+          threadId,
+          snapshotAt: (yield* thread.projection).thread.updatedAt,
+        });
+      }).pipe(Effect.exit);
+    expect(Exit.isFailure(yield* settle("settle-early"))).toBe(true);
+    yield* thread.sweep("5 seconds");
+    expect(thread.ranOn()).toHaveLength(2);
+    yield* thread.end("completed");
+    expect(Exit.isSuccess(yield* settle("settle-done"))).toBe(true);
+  }),
+);
+
+it.effect("a rate limit that names a retry time is retried once a minute, with the request", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup({ accountRouting: pinned });
+    const rateLimited = Effect.map(outOfQuota("5 seconds"), (failure) => ({
+      ...failure,
+      limitKind: "throttle" as const,
+    }));
+    yield* thread.start("Fix the tests");
+    yield* thread.end(yield* rateLimited);
+    yield* thread.sweep();
+    yield* thread.sweep("6 seconds");
+    yield* thread.sweep("30 seconds");
+    expect(thread.ranOn()).toHaveLength(1);
+    expect((yield* thread.projection).thread.limitRecovery ?? null).toBeNull();
+    yield* thread.sweep("24 seconds");
+    expect(thread.turns).toHaveLength(2);
+    expect(thread.turns[1]!.turn.message.text).toBe("Fix the tests");
+  }),
+);
+
+it.effect("an error the agent prints as its reply is no answer and no progress", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    for (const after of ["5 seconds", "1 minute"] as const) {
+      yield* thread.say("\n⚠ UNAVAILABLE (code 503): The service is overloaded.\n");
+      yield* thread.end({ ...killed, class: "provider_error", code: "UNAVAILABLE" });
+      yield* thread.sweep(after);
+      expect(thread.turns.at(-1)!.turn.message.text).toBe("Fix the tests");
+    }
+    yield* thread.say("\n⚠ UNAVAILABLE (code 503): The service is overloaded.\n");
+    yield* thread.end({ ...killed, class: "provider_error", code: "UNAVAILABLE" });
+    yield* thread.sweep("10 minutes");
+    expect(thread.ranOn()).toHaveLength(3);
   }),
 );
 

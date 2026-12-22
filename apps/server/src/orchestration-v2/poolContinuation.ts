@@ -301,6 +301,12 @@ const MOVE_REASON: Record<PoolFailureSignalKind, string> = {
   model_unavailable: "model not available",
 };
 
+const ERROR_REPLY = /^\s*(?:⚠ |API Error:|Failed to authenticate\. |You've hit your [^\n]*limit)/u;
+
+/** Whether an item is the error that ended a turn, which agents print as a reply. */
+export const isProviderErrorReply = (item: OrchestrationV2TurnItem) =>
+  item.type === "assistant_message" && ERROR_REPLY.test(item.text);
+
 /** The command that continues a failed run as planned. */
 export function poolContinuationCommand(input: {
   readonly candidate: ProjectionFailoverCandidate;
@@ -321,7 +327,7 @@ export function poolContinuationCommand(input: {
           reason: MOVE_REASON[plan.signal],
           requestText:
             requestMessage?.notification === undefined ? requestMessage?.text : undefined,
-          failedRunItems: input.failedRunItems,
+          failedRunItems: input.failedRunItems.filter((item) => !isProviderErrorReply(item)),
           worktreePath: candidate.worktreePath,
         })
       : CONTINUE_PROMPT;

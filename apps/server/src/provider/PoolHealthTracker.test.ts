@@ -149,6 +149,26 @@ describe("PoolHealthTracker", () => {
     ),
   );
 
+  it.effect("a spent plan closes the account even when a parallel 429 is recorded first", () =>
+    withTracker((tracker) =>
+      Effect.gen(function* () {
+        const until = T0 + 3 * HOUR;
+        const report = (kind: "limit" | "quota", failedAtMs: number, resetAtMs?: number) =>
+          tracker.recordFailure({ identityKey: ID, scope: SCOPE, kind, failedAtMs, resetAtMs });
+        yield* report("limit", T0);
+        yield* report("quota", T0 - 5, until);
+        expect(yield* tracker.getMark(ID, SCOPE)).toMatchObject({
+          kind: "quota_hard",
+          untilMs: until,
+        });
+        // A refusal without a reset must not hide the reset another run was given.
+        yield* report("quota", T0 - 6, until + HOUR);
+        expect(yield* tracker.getMark(ID, SCOPE)).toMatchObject({ untilMs: until + HOUR });
+        expect(yield* report("quota", T0 - 6, until + HOUR)).toMatchObject({ changed: false });
+      }),
+    ),
+  );
+
   it.effect("opens after a run that started later completes, and not for an older run", () =>
     withTracker((tracker) =>
       Effect.gen(function* () {

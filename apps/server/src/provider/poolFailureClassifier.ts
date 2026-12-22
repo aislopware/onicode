@@ -56,6 +56,7 @@ const CODE_SIGNALS: ReadonlyMap<string, PoolFailureSignalKind> = new Map([
   ["server_error", "provider_error"],
   ["INTERNAL", "provider_error"],
   ["UNAVAILABLE", "provider_error"],
+  ["DEADLINE_EXCEEDED", "provider_error"],
 ]);
 
 const HARD_QUOTA_TEXT =
@@ -106,7 +107,8 @@ export function classifyPoolFailureSignal(
   if (code === "NOT_FOUND") {
     return failure.retryable === true ? "provider_error" : "model_unavailable";
   }
-  const status = /^api_error_(\d{3})$/u.exec(code ?? "")?.[1];
+  // Antigravity reports a proxy's status line, such as "502 Bad Gateway".
+  const status = /^(?:api_error_(?=\d{3}$))?(\d{3})(?: |$)/u.exec(code ?? "")?.[1];
   const signal =
     (code == null ? undefined : CODE_SIGNALS.get(code)) ??
     (status === undefined ? undefined : httpStatusSignal(Number(status)));

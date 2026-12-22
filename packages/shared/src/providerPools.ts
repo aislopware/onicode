@@ -1221,6 +1221,7 @@ export function earliestPoolResetAt(input: {
           );
     // Signing in, not time, brings this account back.
     if (health?.authBroken) continue;
+    if (model !== undefined && health?.unavailableModels?.has(model)) continue;
     const headroom = providerHeadroom(member.provider, nowMs, model);
     // Every blocking deadline has to pass, and a window that is not spent blocks nothing.
     const deadlines = [
