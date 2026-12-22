@@ -12643,3 +12643,4 @@ b77f904a64	take	fix(review): order CommonJS JSON dependencies before their impor
 3180281ef2	take	fix(gitlab): render emoji shortcodes in merge request comments and descriptions (#62541)
 4e552cefc1	take	fix(server): keep RTF notes and text boxes inside their table cell (#62552)
 5f190892bc	take	fix(web): hidden project icon stays hidden on grouped thread rows (#62564)
+34f109c076	take	fix(web): typing in an open file no longer overwrites an agent's change (#62524)
