@@ -12227,3 +12227,4 @@ fa1236bb44	take	fix(desktop): SnapShot accessibility omits bounds for elements s
 18c8d04f50	take	fix(web): hide the unavailable side panel action in thread pop-outs (#60972)
 d327381872	take	perf(cli): skip apt-cache policy probes for single-choice browser library packages (#61459)
 d658bfd40f	take	fix(web): RTF preview shows the chosen entry of a drop-down form field (#61529)
+9950cb66e9	take	fix(server): keep stalled Chrome detection from blocking Claude startup (#60885)
