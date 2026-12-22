@@ -12151,3 +12151,4 @@ f2d270310b	take	perf(client-runtime): keep single-row shell replacements through
 e40e7def8a	take	fix(terminal-ghostty): link hadolint Dockerfiles with spaces in their path (#61354)
 62efaaf75b	take	perf(client-runtime): skip rebuilding the older settled count key on single-row patches (#61373)
 9c254daf52	take	perf(web): skip redundant ancestor slicing when collecting diff tree directories (#61360)
+6d59d14f04	take	fix(server): refuse a branch switch while a thread works in a subfolder or symlink of the checkout (#61368)
