@@ -11888,3 +11888,4 @@ f4d3199cbb	take	fix(mobile-nitro): re-check attachment cap before committing pas
 9db8fed6d8	take	fix(provider-core): show separate outcome counts when delegated tasks finish with mixed results (#60772)
 75a0add4f1	take	fix(shared): read GitHub and GitLab filenames aloud without URL escapes (#60744)
 736c11c92f	take	fix(desktop): legacy local-storage merge keeps up to 100 stashed prompts (#60756)
+60ced788c2	take	fix(web): show Unicode filenames in Markdown code block headers (#60787)
