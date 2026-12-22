@@ -12672,3 +12672,4 @@ e6bedfe69d	take	perf(mobile-nitro): minute ticks no longer refresh every Home th
 90d5cf0ab8	take	fix(server): macOS launchd service install and restart from inside Onicode no longer leave the service stopped (#62333)
 5f4335e726	take	fix(server): PowerPoint text decodes Symbol characters when the font is inherited (#62623)
 54ecf18e3d	take	fix(forgejo): render emoji shortcodes in pull request comments and descriptions (#62620)
+0283c42bdf	take	fix(web): preserve RTL reading order in thread search results (#48223)
