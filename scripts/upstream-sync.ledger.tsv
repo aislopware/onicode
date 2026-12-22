@@ -11051,3 +11051,4 @@ f8bb70f05e	take	fix(client-runtime): shortened chat paths open on Windows when o
 f79f8748a3	take	fix(shared): preview xcprivacy and xcstrings attachments as text (#58807)
 180b54c5c5	take	perf(server): bound history timeline counts and window reads to covering indexes (#58816) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 a547990295	take	fix(web): keep local Shift-drags local in mouse-tracking terminals (#58826)
+7bd064634c	take	fix(web): clamp terminal mouse reports to the shared PTY width (#58825)
