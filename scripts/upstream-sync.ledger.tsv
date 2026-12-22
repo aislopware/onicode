@@ -11369,3 +11369,4 @@ bfb5f72fbb	take	fix(server): keep the edited interval when a scheduled run is in
 0ad0286eb2	take	perf(web,mobile): skip secret request card renders on unrelated server config updates (#59464) (omitted: apps/mobile-nitro/src/features/thread/AgentRequestCards.tsx)
 3a4f89e93e	take	fix(server): keep literal percent escapes in download filenames (#59572)
 d2497ace2a	take	perf(server): index legacy command receipts for maintenance pruning (#59633) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+2d1321925b	take	perf(web): skip side thread pane renders when only provider check times change (#59616)
