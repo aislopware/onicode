@@ -12481,3 +12481,4 @@ c77e3da42f	take	test(server): rejected-stored-input story requires a fresh nativ
 f86a4c9f4b	take	fix(web): keep ThemeJsonEditor syntax overlay aligned on trailing newlines (#62092)
 bea931f065	take	docs: Delete now is in Settings → Maintenance → Cleanup, not Worktrees (#62103)
 bda99363d2	take	fix(web): voice recordings named by another tab's saved draft are no longer pruned (#62110)
+c5867ba0b7	take	fix(shared): keep raised and lowered numbers when tags include surrounding spaces (#62077)
