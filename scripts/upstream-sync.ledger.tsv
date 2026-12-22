@@ -12181,3 +12181,4 @@ b125fd12cf	take	fix(shared): match zero-padded pull request reference queries in
 951c532082	take	perf(server): Find in Thread keeps CRLF messages on the plain-text path (#61418)
 a63537d790	take	fix(shared): strip multiple leading HTML comments on the same line before a plan title (#61396)
 6c2a4bafe4	take	fix(server): match small test model tokens on word boundaries in TextGenerators (#61415)
+7774583db3	take	perf(server): open symbol searches without rescanning the same separator (#61409)
