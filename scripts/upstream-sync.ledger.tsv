@@ -11669,3 +11669,4 @@ e033d6dc89	take	fix(web): terminal links open the C or C++ source of a test fail
 ecaa63e988	take	fix(server): stop repeated probes while a previous child is stuck (#60420)
 27fdecb6e5	take	perf(web): binary search overlapping chunks in PartitionReader.read (#60408)
 081eb585ee	take	fix(server): shared sessions are marked stopped after their last thread detaches (#60399)
+49742bc81d	take	fix(server): send an unstarted first message after a planned restart (#60406)
