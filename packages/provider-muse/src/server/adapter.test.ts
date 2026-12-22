@@ -21,11 +21,14 @@ import type { ProviderUsageLimitsReport } from "@onicode/provider-core/server/sn
 import * as AdapterHarness from "@onicode/provider-testing/adapterHarness";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
@@ -39,6 +42,7 @@ import {
   type FakeMuse,
 } from "./fakeMuseHost.ts";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
+import { museWorkspaceRoot } from "./sdk.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
@@ -294,6 +298,32 @@ describe("MuseAdapter", () => {
       Effect.scoped,
       Effect.provide(MUSE_TEST_LAYER),
     ),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "sends one root when extra roots name a link and its target",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "oni-muse-repo-" });
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "oni-muse-roots-" });
+        const target = path.join(base, "target");
+        const link = path.join(base, "link");
+        yield* fs.makeDirectory(target);
+        yield* fs.symlink(target, link);
+        const fake = yield* makeMuse();
+        const { thread } = yield* openMuse(fake, {
+          runtimePolicy: { cwd: repo, workspace: { folders: [], extraRoots: [link, target] } },
+        });
+        yield* startTurn(thread, fake);
+        const turnStart = fake.calls.find((call) => call.method === "turn/start");
+        // WorkspaceFolders lists a link and its target; Muse rejects a turn that repeats a root.
+        assert.deepStrictEqual(turnStart?.params.workspaceRoots, [
+          yield* museWorkspaceRoot(repo),
+          yield* museWorkspaceRoot(target),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("stops at a Meta usage limit until every exhausted window resets", () =>

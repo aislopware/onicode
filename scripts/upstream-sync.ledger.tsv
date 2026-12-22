@@ -12350,3 +12350,4 @@ e4bdb32035	take	feat(server): accept original M4A recordings for remote dictatio
 3fdb61fb82	take	perf(server): trace diagnostics compares span times as numbers (#61791)
 c509e49a58	take	fix(mobile): match fuzzy skill names in the slash menu (#61765) (omitted: apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx)
 72ccd65289	take	fix(web): fix thread find position across forwarded and hidden rows (#61779)
+fd35a1d598	take	fix(muse): turns start when a tracked folder sits behind a junction (#44664)
