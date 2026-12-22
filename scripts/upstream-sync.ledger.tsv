@@ -11865,3 +11865,4 @@ cade9f3c11	take	fix(ssh): ignore unreadable directories when expanding Include g
 5b8ded7516	take	fix(web,mobile): show project icons beside titles in Move to project (#60761) (omitted: apps/mobile-nitro/src/features/thread/ThreadWorkspaceSheet.tsx)
 89600d01d2	take	fix(server): explain how to unlock an interrupted Onicode worktree (#59132)
 781a72173f	take	fix(server): preserve significant whitespace in regex content search (#60746)
+4799360dd0	take	fix(client-runtime): skip empty keycap marks when choosing provider initials (#60745)
