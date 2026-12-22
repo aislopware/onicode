@@ -11022,3 +11022,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 01d71a1fde	take	fix(desktop): respect a held shortcut key repeating after the window regains focus (#58736)
 6bb16fedfd	take	fix(server): PR edits no longer wait for background sync reads of the same PR (#58762)
 741f0bc08f	take	fix(desktop): report truncated SnapShot accessibility roles and actions (#58737)
+07d005265e	take	fix(web): show recent searches inline in the sidebar (#58774)
