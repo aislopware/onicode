@@ -11459,3 +11459,4 @@ de40ef175a	take	fix(web): environment-wide settings say to select All projects, 
 47f440f265	take	fix(web): Diagnostics doesn't claim there's no data while it is still loading (#59870)
 4110f2899b	take	perf(desktop): decode copied context-menu images with the native base64 decoder (#59842)
 fd2850f128	take	fix(markdown): preserve image alt text when copying tables (#59871)
+fd9e3a450e	take	fix(web): Changes row shows placeholders instead of +0 −0 while Git status loads (#59873)
