@@ -11457,3 +11457,4 @@ f887baaea9	take	fix(web): link Bash errors from script paths with spaces (#59840
 60731df456	take	chore(release): prepare v0.1.17
 de40ef175a	take	fix(web): environment-wide settings say to select All projects, the step that unlocks them (#59865)
 47f440f265	take	fix(web): Diagnostics doesn't claim there's no data while it is still loading (#59870)
+4110f2899b	take	perf(desktop): decode copied context-menu images with the native base64 decoder (#59842)
