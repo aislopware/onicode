@@ -10857,3 +10857,4 @@ b64de68fe8	take	fix(server): keep visible picture descriptions in PPTX attachmen
 bd6a616427	take	fix(gitlab): stop autolinking 8-digit hex colors as commit SHAs (#58378)
 0919322fea	take	perf(web): skip project enumeration for unfiltered issue lists (#58363)
 aeaaa3455f	take	fix(server): editing a provider's model list no longer stops its running sessions (#58342)
+7e73481b26	take	fix(server): match accented text with literal punctuation in project search (#58388)
