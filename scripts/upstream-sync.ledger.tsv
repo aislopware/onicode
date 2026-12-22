@@ -11353,3 +11353,4 @@ aa2fcf84e3	take	fix(server,web): handle paths with spaces and file:/// URIs in H
 1c67b28eb4	take	fix(desktop): recorded key badges release only on their own key (#59499)
 25d00e3b21	take	fix(server): keep raised minus signs in RTF attachment text (#59508)
 558e088a94	take	perf(web): opt guest page into delta/compact streams and skip redundant work (#58915) (omitted: apps/web/src/components/guest/GuestPage.tsx, apps/web/src/components/guest/guestStream.logic.test.ts, apps/web/src/components/guest/guestStream.logic.ts)
+080d15dde8	take	fix(web): pipeline per-machine server updates in Update everything (#59483)
