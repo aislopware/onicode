@@ -12503,3 +12503,4 @@ ce80655ef9	take	fix(terminal-ghostty): link spaced Python paths after a Ruff arr
 45e64b48e7	take	fix(server): keep repeating decimals distinct in MathML attachments (#62144)
 46c382298c	take	fix(web): serialize read-aloud math locale setup and guard rule lookups (#62125)
 60863d9108	take	fix(web): avoid counting WSL storage twice in thread details (#62151)
+0c576dba4e	take	fix(shared): unescape tab sequences in Git config values (#62155)
