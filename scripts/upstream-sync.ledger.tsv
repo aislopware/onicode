@@ -12118,3 +12118,4 @@ caed5a3e25	take	perf(server): skip repeated background compaction checks while t
 192e344af9	take	perf(shared): jump directly to closing quotes and skip over-limit columns in delimitedPreview (#61318)
 928b30b6d2	take	perf(shared): Find in Thread skips the Markdown parse for plain identifiers (#61322)
 96e39a7056	take	fix(server): accept null optional model names and content text in text generators (#61304)
+b18496af77	take	perf(shared): seek every fuzzy character with indexOf and avoid boundary prefix allocations (#61312)
