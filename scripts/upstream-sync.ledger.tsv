@@ -12001,3 +12001,4 @@ d29d98dc16	take	fix(web): keep nested numbered items aligned and renumbered afte
 c8d5e8f2c0	take	perf(server): scoped thread search drops other projects' hits before run lookups (#60954)
 2cd53f0012	take	fix(web): Escape during IME composition no longer stops the turn (#61046)
 a7871cf317	take	perf(server): storage cleanup probes only worktrees inside plain folders (#60372)
+3385430eb3	take	perf(client-runtime): queries no longer refetch when a resume probe confirms the socket (#59475)
