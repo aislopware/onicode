@@ -11158,3 +11158,4 @@ e663ac1378	take	perf(web): skip scheduled task editor renders when only provider
 ce6a846482	take	fix(web): terminal links open the file of a doc8 error at its line (#59047)
 829810c777	take	perf(server): avoid decoding each legacy Git line just to validate UTF-8 (#59051)
 40662a881d	take	fix(provider-core): follow Omarchy 4.6.1 account dispatchers in ~/.local/state (#59055)
+e701838484	take	fix(server): force file token storage for Antigravity Google sign-in (#55951)
