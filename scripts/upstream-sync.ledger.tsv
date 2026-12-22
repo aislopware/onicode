@@ -11385,3 +11385,4 @@ e8a481e832	take	fix(server): keep numbers raised or lowered by a Word character 
 20f854eb7a	take	perf(server): find two-character CJK words in any message (#59700) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 14cbb15bca	take	fix(server): a running Claude turn keeps its model catalog through a steer (#59689)
 63a036c1be	take	fix(server): skill picker shows project skills linked by a worktree setup script (#59701)
+901ad8c0c9	take	fix(server): explain Antigravity exits when its log reports a full disk (#59682)
