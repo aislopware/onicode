@@ -12606,3 +12606,4 @@ f79b7714c1	take	fix(shared): keep ordered list numbers when a table cell is copi
 85bb9d2dbb	take	perf(shared): speed up Find in Thread for test logs with relative paths and progress counts (#62456)
 dcd280aa26	take	fix(shared): keep ion charges raised when copied (#62295)
 b2bf083c80	take	refactor(server): one version number per extracted text format (#62482)
+caa6e160b4	take	refactor(shared): one sentence-end rule for Read Aloud (#62489)
