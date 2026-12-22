@@ -11354,3 +11354,4 @@ aa2fcf84e3	take	fix(server,web): handle paths with spaces and file:/// URIs in H
 25d00e3b21	take	fix(server): keep raised minus signs in RTF attachment text (#59508)
 558e088a94	take	perf(web): opt guest page into delta/compact streams and skip redundant work (#58915) (omitted: apps/web/src/components/guest/GuestPage.tsx, apps/web/src/components/guest/guestStream.logic.test.ts, apps/web/src/components/guest/guestStream.logic.ts)
 080d15dde8	take	fix(web): pipeline per-machine server updates in Update everything (#59483)
+e4dc083913	take	perf(web): skip sidebar provider update pill renders when only provider check times change (#59518)
