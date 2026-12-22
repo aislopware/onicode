@@ -11028,3 +11028,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 8ffcbbac6a	take	fix(web): route pasted images and files when composer is blurred (#58568)
 3c47d2ef4e	take	fix(web): make Escape step back in CommandPalette submenus (#58562)
 3f9d184b1e	take	fix(web): toggle file checkbox on filename click in Commit edit mode (#58558)
+4e699b659a	take	fix(web): skip type-to-focus composer redirect when preview has focus (#58567)
