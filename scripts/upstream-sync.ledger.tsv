@@ -11240,3 +11240,4 @@ b79546f46b	take	feat(voice): add Cohere Transcribe 2 local dictation models (#50
 76ebddad6b	take	perf(web): reuse a terminal selection buffer across range queries (#59194)
 ce79f86193	take	perf(web): find the next sidebar thread after deletion in one pass (#59200)
 db5a48f483	take	fix(web): keep raised and lowered numbers in collapsed comment previews (#59213)
+e8e9691f6f	take	perf(server): avoid conhost.exe for console-free Windows git reads an… (#59167)
