@@ -12037,3 +12037,4 @@ e82a877591	take	fix(mobile-nitro): attachments Nitro cannot draw open as text or
 bb4e926bae	take	fix(mobile): allow Android searchable lists and pickers to scroll above the keyboard (#61031)
 28d84c0cac	take	fix(web): attach images with generic MIME types as images (#61099)
 e64c218e0e	take	fix(gitlab): strip `@` prefix from all handles in issue assignment notes (#61092)
+93dac0ddd4	take	fix(source-control): recognize Forgejo and Bitbucket PR commit URLs (#61091)
