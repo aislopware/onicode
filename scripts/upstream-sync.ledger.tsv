@@ -11109,3 +11109,4 @@ d5145a741a	take	fix(web): pasting into a focused preview panel no longer fills t
 631e689d32	take	fix(mobile): show and edit thread group icons and colors (#58658) (omitted: apps/mobile-nitro/src/features/home/ThreadGroupEditSheet.tsx, apps/mobile-nitro/src/features/home/ThreadListParts.tsx, apps/mobile-nitro/src/features/home/ThreadListRow.tsx, apps/mobile-nitro/src/features/home/threadGroupActions.ts, apps/mobile-nitro/src/features/settings/LabsScreen.tsx, apps/mobile-nitro/src/navigation/detailScreens.tsx and 6 more)
 e2b8d72fe4	take	fix(server): Word captions holding a text box no longer drop the document text (#58945)
 f07ce912c2	take	fix(shared): Read Aloud starts after an Arabic question mark with no space (#58940)
+588073aadb	take	fix(server): ACP MCP stdio bridge sends 2026-07-28 protocol and method headers (#58956)
