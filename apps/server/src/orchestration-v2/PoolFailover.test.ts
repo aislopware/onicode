@@ -1,0 +1,546 @@
+import { expect, it } from "@effect/vitest";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadProjection,
+  type ServerProvider,
+  type ThreadAccountRouting,
+  ThreadId,
+  TurnItemId,
+} from "@onicode/contracts";
+import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as Pools from "../../testkit/AccountPools.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+
+/**
+ * Account failover end to end: the real orchestrator, recovery sweep, pool router and health
+ * tracker over scripted providers.
+ */
+const model = "claude-opus-5-5";
+const threadId = ThreadId.make("thread:pool-failover");
+const auto: ThreadAccountRouting = { mode: "auto", poolId: Pools.claudePoolId };
+const pinned: ThreadAccountRouting = { mode: "pinned", poolId: Pools.claudePoolId };
+const { claudeAu, claudeTeam, claudeReserve } = Pools.accounts;
+
+type DispatchCommand = Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>;
+
+const killed: OrchestrationV2ProviderFailure = {
+  class: "transport_error",
+  code: "process_killed_by_signal",
+  message: "Claude Code process terminated by signal SIGTERM.",
+  retryable: true,
+};
+const signedOut: OrchestrationV2ProviderFailure = {
+  class: "permission_error",
+  code: "authentication_failed",
+  message: "OAuth token has expired.",
+  retryable: false,
+};
+const outOfQuota = (resetsIn: Duration.Input) =>
+  Effect.map(DateTime.now, (now): OrchestrationV2ProviderFailure => ({
+    class: "usage_limit",
+    code: "api_error_429",
+    message: "You've hit your session limit.",
+    retryable: true,
+    limitKind: "quota",
+    resetAt: DateTime.formatIso(DateTime.addDuration(now, resetsIn)),
+  }));
+
+const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
+  readonly accountRouting?: ThreadAccountRouting;
+  readonly autoResume?: boolean;
+}) {
+  yield* TestClock.setTime(Date.parse("2026-12-22T07:00:00.000Z"));
+  const cwd = yield* checkpointWorkspace("pool-failover");
+  const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+  const sweeps = new Map<string, Effect.Effect<void>>();
+  const base = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "oni-pool-failover-",
+    name: "pool-failover",
+    settings: { ...Pools.settings, autoResumeLimitedThreads: options?.autoResume ?? true },
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(
+      [claudeAu, claudeTeam, claudeReserve].map(({ instanceId, driver }: ServerProvider) =>
+        McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId,
+          driver,
+          model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        }),
+      ),
+    ),
+  });
+  const services = yield* Layer.build(
+    UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.succeed(Scheduler.Scheduler, {
+          kick: () => Effect.void,
+          register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+            Effect.gen(function* () {
+              const context = yield* Effect.context<R>();
+              sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+            }),
+        }),
+      ),
+      Layer.provideMerge(base),
+      Layer.provideMerge(Pools.layerRouter),
+    ),
+  );
+  return yield* Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const settled = Effect.gen(function* () {
+      for (let pass = 0; pass < 3; pass += 1) {
+        yield* worker.drain();
+        yield* Effect.yieldNow;
+      }
+    });
+    /** Runs `action` and waits until it committed an event that matches. */
+    const until = Effect.fnUntraced(function* <E, R>(
+      action: Effect.Effect<unknown, E, R>,
+      predicate: (event: OrchestrationV2DomainEvent) => boolean,
+    ) {
+      const afterSequence = yield* eventSink.latestSequence();
+      const seen = yield* orchestrator
+        .streamDomainEventsFrom(afterSequence)
+        .pipe(Stream.filter(predicate), Stream.take(1), Stream.runDrain, Effect.forkScoped);
+      yield* action;
+      yield* worker.drain();
+      yield* Fiber.join(seen);
+      yield* settled;
+    });
+    const isRunning = (event: OrchestrationV2DomainEvent) =>
+      event.type === "provider-turn.updated" && event.payload.status === "running";
+    let sent = 0;
+    const send = (text: string, overrides: Partial<DispatchCommand> = {}) => {
+      sent += 1;
+      return orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send:${sent}`),
+        threadId,
+        messageId: MessageId.make(`message:${sent}`),
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+        ...overrides,
+      });
+    };
+    const end = Effect.fnUntraced(function* (
+      outcome: "completed" | OrchestrationV2ProviderFailure,
+      started = turns.at(-1)!,
+    ) {
+      const { turn, events } = started;
+      const now = yield* DateTime.now;
+      const projection = yield* orchestrator.getThreadProjection(turn.threadId);
+      const providerTurn = projection.providerTurns.find(
+        (entry) => entry.runAttemptId === turn.attemptId,
+      )!;
+      const driver = claudeAu.driver;
+      const status = outcome === "completed" ? "completed" : "failed";
+      yield* until(
+        Queue.offerAll(events, [
+          {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: { ...providerTurn, status, completedAt: now },
+          },
+          {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: providerTurn.providerThreadId,
+            providerTurnId: providerTurn.id,
+            runOrdinal: turn.runOrdinal,
+            failureItemOrdinal: 1,
+            ...(outcome === "completed"
+              ? { status: "completed" as const }
+              : { status: "failed" as const, failure: outcome }),
+            threadDisposition: "reusable",
+          },
+        ]),
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === turn.runId &&
+          event.payload.status === status,
+      );
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create"),
+      threadId,
+      projectId: ProjectId.make("project:pool-failover"),
+      title: "Failover",
+      modelSelection: { instanceId: claudeAu.instanceId, model },
+      accountRouting: options?.accountRouting ?? auto,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: cwd,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return {
+      orchestrator,
+      turns,
+      send,
+      end,
+      until,
+      say: (text: string, started = turns.at(-1)!) =>
+        Effect.gen(function* () {
+          const { turn, events } = started;
+          const now = yield* DateTime.now;
+          const { providerTurns } = yield* orchestrator.getThreadProjection(turn.threadId);
+          const itemId = TurnItemId.make(`item:${turn.attemptId}`);
+          yield* until(
+            Queue.offer(events, {
+              type: "turn_item.updated",
+              driver: claudeAu.driver,
+              turnItem: {
+                id: itemId,
+                type: "assistant_message",
+                threadId: turn.threadId,
+                runId: turn.runId,
+                nodeId: turn.rootNodeId,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId: providerTurns.find(
+                  (entry) => entry.runAttemptId === turn.attemptId,
+                )!.id,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: turn.runOrdinal * 100 + 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                messageId: MessageId.make(`answer:${turn.attemptId}`),
+                text,
+                streaming: false,
+              },
+            }),
+            (event) => event.type === "turn-item.updated" && event.payload.id === itemId,
+          );
+        }),
+      start: (text: string, overrides?: Partial<DispatchCommand>) =>
+        until(send(text, overrides), isRunning),
+      /** One tick of the recovery sweep, `after` a while. */
+      sweep: (after: Duration.Input = 0) =>
+        TestClock.adjust(after).pipe(
+          Effect.andThen(Effect.suspend(() => sweeps.get("usage-limit-recovery")!)),
+          Effect.andThen(settled),
+        ),
+      settled,
+      /** The accounts the thread's started turns ran on. */
+      ranOn: () => turns.map(({ turn }) => turn.modelSelection.instanceId),
+      projection: orchestrator.getThreadProjection(threadId),
+    };
+  }).pipe(Effect.provide(services));
+});
+
+const summaries = (projection: Pick<OrchestrationV2ThreadProjection, "messages">) =>
+  projection.messages.flatMap((message) => message.notification?.summary ?? []);
+
+it.effect("a killed agent process is retried on its own account", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(killed);
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu"]);
+
+    yield* thread.sweep("5 seconds");
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu"]);
+    // The agent never answered, so it gets the request itself.
+    expect(thread.turns[1]!.turn.message.text).toBe("Fix the tests");
+    expect(summaries(yield* thread.projection)).toEqual([
+      "Retried after the agent process stopped",
+    ]);
+
+    yield* thread.end("completed");
+    yield* thread.sweep("1 hour");
+    expect(thread.ranOn()).toHaveLength(2);
+  }),
+);
+
+it.effect("an account whose agent keeps dying hands over once, then the thread stops", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(killed);
+    yield* thread.sweep("5 seconds");
+    yield* thread.end(killed);
+    yield* thread.sweep("59 seconds");
+    expect(thread.ranOn()).toHaveLength(2);
+    yield* thread.sweep("1 second");
+    yield* thread.end(killed);
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu", "claudeAu", "claudeTeam"]);
+
+    yield* thread.end(killed);
+    yield* thread.sweep("5 minutes");
+    yield* thread.sweep("1 hour");
+    expect(thread.ranOn()).toHaveLength(4);
+  }),
+);
+
+it.effect("a spent account moves an Auto thread once and stays Auto", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep();
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam"]);
+    const projection = yield* thread.projection;
+    expect(projection.thread.accountRouting).toEqual(auto);
+    expect(projection.runs.at(-1)?.automaticContinuation).toEqual({
+      cause: "quota",
+      fromInstanceId: "claudeAu",
+    });
+    expect(summaries(projection)).toEqual([
+      "Moved from claudeAu to claudeTeam: usage limit reached",
+    ]);
+
+    // A message from a client that still shows the old account follows the thread.
+    yield* thread.end("completed");
+    yield* thread.start("And the docs", {
+      modelSelection: { instanceId: claudeAu.instanceId, model },
+    });
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam", "claudeTeam"]);
+    expect((yield* thread.projection).thread.accountRouting).toEqual(auto);
+  }),
+);
+
+it.effect("a queued message waits for the failed turn to continue, then follows its account", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.send("Then the docs", { dispatchMode: { type: "queue_after_active" } });
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    expect(thread.ranOn()).toEqual(["claudeAu"]);
+
+    yield* thread.sweep();
+    expect(thread.turns).toHaveLength(2);
+    expect(thread.turns[1]!.turn.message.text).toMatch(/User message:\nFix the tests$/);
+    yield* thread.end("completed");
+    expect(thread.turns.at(-1)!.turn.message.text).toBe("Then the docs");
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam", "claudeTeam"]);
+  }),
+);
+
+it.effect("a signed-out account moves the thread and is not used again", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(signedOut);
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam"]);
+    expect(summaries(yield* thread.projection)).toEqual([
+      "Moved from claudeAu to claudeTeam: sign-in needed",
+    ]);
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam", "claudeAgent"]);
+  }),
+);
+
+it.effect("a thread with every account spent continues at the first reset", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep();
+    yield* thread.end(yield* outOfQuota("1 hour"));
+    yield* thread.sweep();
+    yield* thread.end(yield* outOfQuota("2 hours"));
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam", "claudeAgent"]);
+
+    yield* thread.sweep("59 minutes");
+    expect(thread.ranOn()).toHaveLength(3);
+    // The account that already refused this thread is the first one back.
+    yield* thread.sweep("2 minutes");
+    expect(thread.ranOn().slice(3)).toEqual(["claudeTeam"]);
+  }),
+);
+
+it.effect("a pinned thread never changes account", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup({ accountRouting: pinned });
+    yield* thread.start("Fix the tests");
+    yield* thread.end(yield* outOfQuota("1 hour"));
+    yield* thread.sweep();
+    yield* thread.sweep("30 minutes");
+    expect(thread.ranOn()).toEqual(["claudeAu"]);
+    yield* thread.sweep("31 minutes");
+    expect(new Set(thread.ranOn())).toEqual(new Set(["claudeAu"]));
+    expect((yield* thread.projection).thread.accountRouting).toEqual(pinned);
+  }),
+);
+
+it.effect("nothing continues a thread whose automatic resume the user cancelled", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    const failure = yield* outOfQuota("1 hour");
+    yield* thread.end(failure);
+    const runId = (yield* thread.projection).runs[0]!.id;
+    yield* thread.orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("cancel-resume"),
+      threadId,
+      limitRecovery: { runId, resetAt: failure.resetAt!, autoResume: false },
+    });
+    yield* thread.sweep();
+    yield* thread.sweep("2 hours");
+    expect(thread.ranOn()).toEqual(["claudeAu"]);
+  }),
+);
+
+it.effect("an agent that names another account pins the thread to it", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests", {
+      modelSelection: { instanceId: claudeReserve.instanceId, model },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    expect(thread.ranOn()).toEqual(["claudeAgent"]);
+    expect((yield* thread.projection).thread.accountRouting).toEqual(pinned);
+  }),
+);
+
+it.effect("a turn cut off midway continues: in place, or with its work on another account", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.say("I fixed the parser. Next is the lexer.");
+    yield* thread.end(killed);
+    yield* thread.sweep("5 seconds");
+    expect(thread.turns[1]!.turn.message.text).toMatch(/^Continue where you left off\./);
+
+    yield* thread.say("The lexer is half done.");
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep();
+    const { text } = thread.turns[2]!.turn.message;
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu", "claudeTeam"]);
+    expect(text).toContain("Fix the tests");
+    expect(text).toContain("The lexer is half done.");
+  }),
+);
+
+it.effect("a thread returns to its account after the reset, once", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("One");
+    yield* thread.end(yield* outOfQuota("1 hour"));
+    yield* thread.sweep();
+    yield* thread.end(yield* outOfQuota("5 hours"));
+    yield* thread.sweep();
+    yield* thread.end("completed");
+    // On the reserve account now, while a balanced one is back.
+    yield* thread.sweep("2 hours");
+    yield* thread.start("Two");
+    yield* thread.end("completed");
+    yield* thread.start("Three");
+    yield* thread.end("completed");
+    expect(thread.ranOn()).toEqual([
+      "claudeAu",
+      "claudeTeam",
+      "claudeAgent",
+      "claudeAu",
+      "claudeAu",
+    ]);
+  }),
+);
+
+it.effect("a stopped thread stays stopped", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(killed);
+    yield* thread.orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop"),
+      threadId,
+    });
+    yield* thread.sweep("5 seconds");
+    yield* thread.sweep("1 minute");
+    expect(thread.ranOn()).toEqual(["claudeAu"]);
+  }),
+);
+
+it.effect("a snoozed thread continues when its snooze ends", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze"),
+      threadId,
+      snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 })),
+    });
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu"]);
+    yield* thread.sweep("5 minutes");
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeTeam"]);
+  }),
+);
+
+it.effect("a delegated task changes account without reporting a failure to its parent", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Delegate a review");
+    const parentRun = (yield* thread.projection).runs[0]!;
+    yield* thread.until(
+      thread.orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId: threadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Review the change",
+        modelSelection: { instanceId: claudeAu.instanceId, model },
+        accountRouting: auto,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+      (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+    );
+    const task = Effect.map(thread.projection, ({ subagents }) => subagents[0]!);
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    expect((yield* task).status).toBe("running");
+    yield* thread.sweep();
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu", "claudeTeam"]);
+    expect((yield* task).status).toBe("running");
+    yield* thread.end("completed");
+    expect((yield* task).status).toBe("completed");
+  }),
+);
