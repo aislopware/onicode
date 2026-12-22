@@ -12266,3 +12266,4 @@ c18d2abb1f	take	fix(shared): map macOS US Option+Shift letter glyphs in shortcut
 62da8d8e7c	take	fix(server): keep ODT form radio buttons in attachment text (#61570)
 c3b39196a7	take	fix(shared): search for bare email addresses in the Browser address bar (#61640)
 7fea651170	take	fix(shared): notebook previews hide terminal control strings that span lines (#61638)
+2ce0dfc3ba	take	fix(terminal-ghostty): link the spaced source of Google Test and doctest failures (#61583)
