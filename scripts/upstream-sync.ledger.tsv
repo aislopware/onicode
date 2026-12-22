@@ -11407,3 +11407,4 @@ af0b484001	take	fix(web): Ctrl+S and Cmd+S save workflow definitions on non-Lati
 f0e0f17fa4	take	test(server): block breaking managed policy changes in CI (#57987) (omitted: docs/operations/03_release.md)
 e655f25e56	take	fix(web): keep citation comments visible when Cite is clicked in the margin (#59729)
 4d0b5b9ffb	take	fix(server): keep MathML accents distinct from EPUB equation limits (#59017)
+8052c74c1c	take	fix(web): terminal drags work on WSLg (#59713)
