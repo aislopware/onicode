@@ -11411,3 +11411,4 @@ e655f25e56	take	fix(web): keep citation comments visible when Cite is clicked in
 80cec63468	take	fix(web): terminal links open a gdb frame source path with spaces as one link (#59727)
 3786c7d240	take	fix(acp): long echoed or replayed prompts no longer show Onicode's instructions (#59740)
 acf4c66d58	take	fix(clips): create missing output directories before encoding (#59748)
+93479bda56	take	fix(scenarios): strip carriage returns from uploaded capture URLs (#59751)
