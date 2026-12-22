@@ -12200,3 +12200,4 @@ b6d017c9ad	take	fix(terminal-ghostty): link Git config error files with spaces i
 d7e740de0d	take	fix(server): reject unguarded cyclic $ref JSON schemas in runOutput instead of overflowing the stack (#61444)
 41526a5f34	take	fix(server): parallel multi-repo worktree renames pick distinct branch names (#61452)
 5958330c20	take	fix(server): keep prior edits out of turn diffs in shared worktrees (#61457)
+642780fefb	take	fix(desktop): WSL terminals open the user's shell instead of exiting at once (#61421)
