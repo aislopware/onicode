@@ -10901,3 +10901,4 @@ f9834d702a	take	fix(web): terminal links open roff diagnostic lines at their lin
 c486f74ba5	take	fix(server): keep table columns separate in inline ODT frames (#58480)
 ab0a71548d	take	fix(server): allow slow Git repository discovery (#58448)
 d16eed566f	take	fix(web): compact raw HTML definition lists detect right-to-left text direction (#58494)
+c17b23f559	take	fix(web): theme editor Inspect probes CSS-variable color utilities (#58477)
