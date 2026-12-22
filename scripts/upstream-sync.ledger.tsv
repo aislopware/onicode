@@ -12475,3 +12475,4 @@ b696318ecd	take	fix(web): right-to-left thoughts keep their opening words in the
 45748d57b4	take	fix(server): removing a custom provider clears the settings that name it (#62070)
 7b0ccc33bb	take	fix(terminal-ghostty): link the spaced script of a Node error header (#62033)
 de5af2aad9	take	perf(shared): skip Markdown parsing for plain thread logs with pipes and shell operators (#62056)
+9925327145	take	fix(server): forward termination signals from agent-device launcher to child (#62068)
