@@ -1,6 +1,7 @@
 import { scriptPunctuationAfterAscii } from "@onicode/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@onicode/shared/fileLinks";
 import { isMacPlatform } from "@onicode/shared/keybindings";
+import { unescapeShellPath } from "@onicode/shared/path";
 
 export type TerminalLinkKind = "url" | "path";
 
@@ -703,9 +704,8 @@ function collectMatches(
     };
 
     if (rawMatch.groups?.escaped) {
-      candidate.text = candidate.text.replaceAll("\\ ", " ");
-      if (candidate.fallback)
-        candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
+      candidate.text = unescapeShellPath(candidate.text);
+      if (candidate.fallback) candidate.fallback.text = unescapeShellPath(candidate.fallback.text);
     }
 
     const from = firstOverlapping(candidate);
