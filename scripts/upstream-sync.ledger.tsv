@@ -10942,3 +10942,4 @@ d9fd2147f3	take	fix(web): keep ThreadGroupDialog open when saving groups fails (
 94e0b5d754	take	perf(server): structured result submission reads only its run (#58589)
 5378148629	take	perf(acp): keep small writes fast when client terminal output fills up (#58553)
 8d08f8359e	take	perf(server): answered delegated questions read only the parent's queued runs (#58615)
+c98bbb18d9	take	perf(server): first workflow snapshot counts steps per run instead of ranking them (#58605)
