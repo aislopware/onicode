@@ -11164,3 +11164,4 @@ e84f109883	take	fix(server): a WSL server can no longer take over the Windows de
 5074f4816d	take	perf(web): skip thread indexing when the home page has one project (#59044)
 34e6e0e058	take	fix(server): Antigravity threads recover after saved media outgrows the request limit (#57144)
 3bff50dd0b	take	fix(web): grouped thread rows keep the provider icon at the end of the line (#59038)
+e614ea731f	take	perf(workspace): avoid per-byte arrays in ignore glob matching (#59057)
