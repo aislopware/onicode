@@ -12101,3 +12101,4 @@ b4e17566f9	take	fix(server): show submodule updates when reviewing a single comm
 f183edcf74	take	perf(server): filter keep-awake work events before the live buffer (#61244)
 e232500984	take	fix(acp): record per-turn prompt usage for all ACP agents (#61253)
 e3932dcd99	take	fix(web): Save's tooltip no longer covers a fresh citation comment (#61286)
+cf41a802fe	take	fix(terminal): link the file in pic, eqn, refer and soelim messages (#61272)
