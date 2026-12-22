@@ -278,7 +278,7 @@ export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.ONICODE_CACHED_TESTS),
+      ...cachedTestTasks(process.env.ONICODE_CACHED_TESTS_FILE),
     },
   },
   resolve: {

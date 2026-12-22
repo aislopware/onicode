@@ -10851,3 +10851,4 @@ a4082b9361	take	perf(web): reuse inherited namespaces on preview XML nodes witho
 cc2a69ecc7	take	perf(server): index prompt items once when checking scheduled fresh runs (#58348)
 b64de68fe8	take	fix(server): keep visible picture descriptions in PPTX attachments (#58374)
 8d78c444e8	take	perf(web): reuse the sorted review file list for patch queries and retries (#58360)
+398e5fcb3f	take	fix(scripts): let test:cached start with large test lists on Linux (#58373)
