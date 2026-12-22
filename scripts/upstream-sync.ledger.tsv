@@ -11771,3 +11771,4 @@ fa4db47cf0	take	perf(terminal-ghostty): index link overlap checks to avoid quadr
 fed61597b1	take	fix(speech): keep read-aloud word timings when spans split without spaces (#60635)
 ec7ffd5e09	take	fix(speech): oversized partial files no longer fail model downloads with HTTP 416 (#60645)
 d223dd6d92	take	fix(web): keep RTL label names readable in the issue label picker (#60642)
+d3ee236d01	take	fix(web): keep MathML fractions and square roots in EPUB chapter titles (#60654)
