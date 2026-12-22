@@ -11096,3 +11096,4 @@ d9108a3d1a	take	perf(server): skip temporary arrays when finding model switches 
 5adc151070	take	fix(server): keep desktop power updates ordered after clock changes (#58858)
 95077eb0a1	take	fix(server): imported Claude threads no longer show other agents' messages as yours (#58896)
 fca4aa1763	take	fix(web): switching projects keeps a draft holding only pasted API keys (#58912)
+75c65966ab	take	fix(server): worktree handoff includes every repository in folders with more than 8 (#58918)
