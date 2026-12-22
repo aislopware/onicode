@@ -11934,3 +11934,4 @@ e798ca5683	take	fix(server): read EPUB chapters whose spine IDs have surrounding
 ea800f67a2	take	perf(web): short-circuit workflow inbox firstQuestion traversal (#60847)
 797aa748ff	take	perf(web): cache normalized archive paths and folder rows (#60836)
 6f05e8a8f3	take	fix(server): list project branches when a removed worktree folder remains (#60850)
+2f81838734	take	fix(github): stop linking hex colors as commits in GitHub text (#60841)
