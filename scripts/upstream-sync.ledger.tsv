@@ -12191,3 +12191,4 @@ c4110f040a	take	fix(client-runtime): keep styled Markdown intact when inserting 
 9f440bf6c7	take	perf(mobile): thread list rows reuse parsed times and translate each elapsed label once per build (#61432)
 228ba69e51	take	fix(shared): opening a message result keeps an unquoted query as typed (#61462)
 13df8580d6	take	feat(web): desktop notifications can skip finished turns (#61466) (omitted: apps/mobile-nitro/src/features/notifications/pushRegistration.ts, apps/mobile/src/features/agent-awareness/registrationPayload.ts)
+6d840bd2e1	take	feat(mobile): empty Scheduled tasks screens offer the same example tasks as web (#61468) (omitted: apps/mobile-nitro/src/features/settings/ScheduledTasksScreen.tsx, apps/mobile-nitro/src/routes.ts)
