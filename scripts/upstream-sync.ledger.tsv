@@ -11272,3 +11272,4 @@ e9a553a553	take	fix(desktop): Google sign-in in browser tabs gets past the email
 b3ac3e7c09	take	fix(web): terminal links open ksh's bracketed script location at its line (#59270)
 e193d2c873	take	fix(server): macOS preview port scan no longer floods auditd with failed close() calls (#59275)
 820d937965	take	fix(web): show grouped project icons in the thread switcher (#59287)
+2a5a3a5f68	take	perf(web): skip workflow run feed renders when only provider check times change (#59276)
