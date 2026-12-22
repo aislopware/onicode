@@ -229,7 +229,7 @@ function makeSubcommandEntries(
     {
       name: "feedback",
       description:
-        "Send feedback about Onicode to the Onicode team. Needs Agent feedback set to Automatic in Settings > Labs; to approve a report first, ask your agent in a thread.",
+        "Send feedback about Onicode to the Onicode team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
       load: () => import("./cli/feedback.ts").then((m) => m.feedbackCommand),
     },
     {
