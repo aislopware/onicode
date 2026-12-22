@@ -11425,3 +11425,4 @@ bcca74f102	take	fix(scenarios): keep spaces and parentheses inside proof image l
 4f7134c4e8	take	fix(mobile): keep form ScrollViews tappable while keyboard is open (#59771)
 99327ac1a4	take	fix(server): keep powers of parenthesized expressions intact in Word and PowerPoint text (#59786)
 e81f61d36c	take	fix(web): wait for the base branch on the first worktree send (#59486)
+747c7d7711	take	fix(web): screen readers hear when a command was copied (#59785)
