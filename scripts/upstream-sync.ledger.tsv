@@ -11506,3 +11506,4 @@ c2ef796cdb	take	fix(web): unsent voice recordings survive the server's 24-hour u
 a8462e77ff	take	fix(shared): replay explicit line scrolling in command output (#59967)
 898f531da3	take	perf(speech): speak each repeated formula once per request (#59988)
 135ed47f53	take	fix(web): Diagnostics shows process names that contain spaces in full (#59878)
+16abd43420	take	fix(chat): fork side chats directly and keep them in their original project (#59996) (omitted: apps/mobile-nitro/src/features/home/ThreadListRow.tsx, apps/mobile-nitro/src/features/keyboard/CommandPalette.tsx, apps/mobile-nitro/src/features/thread/ThreadScreen.tsx, apps/mobile-nitro/src/features/thread/ThreadWorkspaceSheet.tsx)
