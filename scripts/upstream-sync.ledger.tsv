@@ -12176,3 +12176,4 @@ d7dc1c18f8	take	perf(web,mobile-nitro): opening Subagents mounts only the agents
 bacacfbcb3	take	fix(shared): keep the labels of adjacent badge images apart when copying a table (#61394)
 1b22e76e9d	take	fix(server): fall back to native spawn for NUL bytes in env and cwd (#61404)
 a512dd69f3	take	perf(server): stop viewed-file revision cache from refetching on every read after a file is unticked (#61388)
+b125fd12cf	take	fix(shared): match zero-padded pull request reference queries in completion (#61405)
