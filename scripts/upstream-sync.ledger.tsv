@@ -11035,3 +11035,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 adb7fd8876	take	fix(web): preserve microphone disconnect error during empty mic test stop (#58556)
 39c9e06365	take	fix(antigravity): sync managed runtime state from active.json (#58781)
 41a83f9620	take	fix(desktop): wait for active remote update operations before rejecting a stale offer (#58738)
+803b640bf9	take	fix(markdown): keep skill and file links clickable with math enabled (#58778)
