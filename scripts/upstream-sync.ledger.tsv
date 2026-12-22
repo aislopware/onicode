@@ -11207,3 +11207,4 @@ db6b8872a3	take	fix(server): keep worktrees still used by another thread (#59129
 3a4971e28a	take	fix(desktop): stop downloading the same failed update on every wake and restart (#59130)
 99c6b4a8eb	take	fix(threads): hide settled groups from pickers when active members are hidden (#58482) (omitted: apps/mobile-nitro/src/features/home/ThreadListRow.tsx, apps/mobile-nitro/src/features/home/threadGroupActions.ts)
 570135a87d	take	fix(server): preserve left scripts in Word and PowerPoint equations (#59141)
+c94ad6ca3d	take	perf(web): skip lifecycle and model-switch row renders when only provider check times change (#59113)
