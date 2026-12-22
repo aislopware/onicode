@@ -11152,3 +11152,4 @@ a9024d663a	take	fix(web): keep footnote numbers separate when copying tables (#5
 9aeb2a4417	take	fix(web): terminal links open mdl rule lines at their line (#59030)
 194019c399	take	perf(workspace): skip unrelated rooted ignore patterns before glob matching (#59043)
 a33e0cbd85	take	perf(server): reuse UTC usage date labels across a full day (#59042)
+53c57ea05b	take	feat(web): mask sensitive details during screen sharing (#57681) (omitted: apps/web/src/components/auth/ConnectAgentSurface.tsx, apps/web/src/components/chat/GuestShareControls.tsx, apps/web/src/components/guest/GuestPage.tsx)
