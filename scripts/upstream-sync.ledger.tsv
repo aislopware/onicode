@@ -11528,3 +11528,4 @@ fa4dcc1ff3	take	fix(acp): clear finished commands when their wake never starts (
 3030fa335f	take	fix(check): select surviving sibling tests after source deletion (#60014)
 436535b80a	take	fix(server): Antigravity gemini-4-neon-b usage prices as gemini-4-neon (#60029)
 be9e06b54e	take	fix(workspace): support named ASCII classes in ignore rules (#60017)
+f68c693cb3	take	fix(server): Usage prices models LiteLLM lists only as alias_of (#60032)
