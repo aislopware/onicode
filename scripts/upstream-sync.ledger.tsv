@@ -11632,3 +11632,4 @@ e3338b088a	take	fix(web): RTF preview shows Symbol font characters as symbols (#
 a549e55a28	take	perf(server): skip submodule traversal when rewind finds no gitlinks (#53260)
 1b7ab49875	take	fix(server): steering no longer backgrounds a command later calls in its batch wait on (#60333)
 ea1bb8ceff	take	perf(server): ACP session ownership lookups use the native-id index (#60338)
+f56a3d3664	take	test(web): cover fractional wheel carry-over from terminal scrollbar to grid (#60312)
