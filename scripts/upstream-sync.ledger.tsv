@@ -11862,3 +11862,4 @@ c7768586d3	take	fix(web): keep bundled ZWJ emoji halves joined in Word previews 
 b3b92d51aa	take	fix(shared): honor Cursor totalPercentUsed for named models and single-pool Antigravity limits (#59546)
 cade9f3c11	take	fix(ssh): ignore unreadable directories when expanding Include globs (#60740)
 26ce945180	take	fix(shared): backfill subagent childThreadId on duplicate taskIds in derivePendingBackgroundWork (#59536)
+5b8ded7516	take	fix(web,mobile): show project icons beside titles in Move to project (#60761) (omitted: apps/mobile-nitro/src/features/thread/ThreadWorkspaceSheet.tsx)
