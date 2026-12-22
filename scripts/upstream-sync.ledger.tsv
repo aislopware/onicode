@@ -11046,3 +11046,4 @@ acfbfbfb48	take	fix(opencode): re-read usage limits on the provider health inter
 5872e71563	take	fix(server): healthy Codex no longer starts app-server on every health check (#58147)
 28df6c2120	take	fix(server): idle side chats stop syncing PR links inherited from a settled parent (#58804)
 f8bb70f05e	take	fix(client-runtime): shortened chat paths open on Windows when only their case differs (#58787) (omitted: apps/mobile-nitro/src/features/thread/MessageMarkdown.tsx)
+0cf50e1d02	take	fix(server): preserve numeric superscripts and subscripts in EPUB body text (#58801)
