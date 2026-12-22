@@ -12232,3 +12232,4 @@ be27b27f1d	take	fix(shared): clamp relocated review comment diffs and labels to 
 8b27095803	take	perf(server): agent thread searches read only the fields they score (#61493)
 869357d157	take	fix(source-control): keep pull requests stacked on a reopened branch (#61490)
 e8a66f3993	take	fix(terminal-ghostty): link Raku stack frame scripts in folders with a space (#61500)
+b091fadcc9	take	fix(server): do not cache failed npm release lookups (#61501)
