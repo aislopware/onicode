@@ -12326,3 +12326,4 @@ aafb4ad27b	take	fix(server): strip data-URL image bytes from stored tool output 
 b8178e30dc	take	fix(web): reveal a drawer terminal from behind the right panel (#61761)
 09cd4ee593	take	fix(git): gate push and PR actions on having a remote (#61715)
 c75831ebea	take	fix(web): page scrolls when the pointer is over the Welcome projects list (#61778)
+a72b04e1e4	take	fix(mobile-nitro): Open diff on an inherited user message reads the thread it was sent in (#61785) (omitted: apps/mobile-nitro/src/features/terminal/TerminalOutputScreen.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx, apps/mobile-nitro/src/features/thread/composerChips.ts)
