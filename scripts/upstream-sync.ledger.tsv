@@ -11996,3 +11996,4 @@ ffaf109b56	take	fix(web): removing an attachment mid-paste no longer drops the p
 fd36a439f0	take	fix(web): Copy snapshot and Copy code buttons announce Copied after copying (#61043)
 7817305181	take	fix(web): EPUB chapter picker leaves aria-hidden icon text out of titles (#61044)
 022896978f	take	fix(server): linked thread lookup finds issue keys with uppercase non-ASCII letters (#61038)
+35614a3276	take	fix(web): an edited paste is kept next to a file restored after reload (#61041)
