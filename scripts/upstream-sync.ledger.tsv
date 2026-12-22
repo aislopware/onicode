@@ -12623,3 +12623,4 @@ f60cb8061d	take	fix(web): open EPUB previews when archive paths have leading or 
 68244a06f9	take	test(mobile): reproduce review comment relocation on truncated diff excerpts (#62480) (omitted: apps/mobile-nitro/src/features/review/nativeReviewDiffAdapter.ts)
 7ba16332f6	take	fix(server): bound XLSX column parsing before copying cell references (#62477)
 e8a5bbb5e2	take	fix(desktop): a missing PowerShell 7 no longer logs a warning on every Windows startup (#62500)
+b0d4a7d3e2	take	fix(server): Claude picks up MCP server edits in open gateway threads (#62509)
