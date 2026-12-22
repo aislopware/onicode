@@ -12372,3 +12372,4 @@ dd2cb44cc9	take	fix(mobile): a thread tapped during Back no longer opens without
 422a1debc5	take	fix(speech): honor identifier boundaries in fuzzy dictionary corrections (#44494)
 ac042a2c86	take	fix(server): do not treat cleared default-checked ODT checkboxes as checked (#61815)
 8d6d78ac57	take	fix(server): match CRLF line anchors in project content search (#61814)
+1f0ffc23e9	take	perf(mobile): skip word diffs that can never fit the highlight limit (#61811) (omitted: apps/mobile-nitro/src/features/review/nativeReviewDiffAdapter.ts)
