@@ -12188,3 +12188,4 @@ cec986fd79	take	fix(clients): pull request actions follow the same rules on web 
 c4110f040a	take	fix(client-runtime): keep styled Markdown intact when inserting attachments after punctuation (#61379)
 0fbe6bc58f	take	perf(web): reuse the sorted Settled shelf while other sidebar threads stream (#61397)
 0237b8470a	take	fix(server): skip blank Codex MCP env/header entries and deduplicate headers (#61420)
+9f440bf6c7	take	perf(mobile): thread list rows reuse parsed times and translate each elapsed label once per build (#61432)
