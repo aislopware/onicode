@@ -11684,3 +11684,4 @@ d973e8f312	take	fix(web): terminal links open SWIG errors and warnings at their 
 a6efebdd9e	take	fix(web): link the stylesheet in xsltproc errors (#60427)
 34308412ca	take	perf(web): skip environment context chip renders on unrelated server config updates (#60392)
 4c52e47727	take	fix(web): issue error screens show the issue icon, not the pull request icon (#60425)
+1798004c44	take	test(server): deleted-task launcher stop no longer races the stop timeout (#60452)
