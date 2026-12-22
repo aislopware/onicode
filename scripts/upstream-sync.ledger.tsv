@@ -12605,3 +12605,4 @@ e8625480aa	take	fix(client-runtime): a message sent during a reconnect is no lon
 f79b7714c1	take	fix(shared): keep ordered list numbers when a table cell is copied (#62442)
 85bb9d2dbb	take	perf(shared): speed up Find in Thread for test logs with relative paths and progress counts (#62456)
 dcd280aa26	take	fix(shared): keep ion charges raised when copied (#62295)
+b2bf083c80	take	refactor(server): one version number per extracted text format (#62482)
