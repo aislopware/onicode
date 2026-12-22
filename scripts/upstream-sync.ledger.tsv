@@ -11371,3 +11371,4 @@ bfb5f72fbb	take	fix(server): keep the edited interval when a scheduled run is in
 d2497ace2a	take	perf(server): index legacy command receipts for maintenance pruning (#59633) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 2d1321925b	take	perf(web): skip side thread pane renders when only provider check times change (#59616)
 0acdc77d18	take	fix(client-runtime): reuse section keys for grouped thread move availability (#59642)
+8384c84170	take	perf(web): skip speech input hook renders on unrelated settings and config updates (#59513)
