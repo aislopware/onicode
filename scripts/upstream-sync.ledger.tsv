@@ -11174,3 +11174,4 @@ c9b87b7616	take	perf(workspace): skip file read effects on ignore cache hits (#5
 852ff0713b	take	fix(web): copied tables keep adjacent email links pointing to the right address (#59077)
 c45d039c33	take	fix(shared): preserve earlier output when a command moves to a blank row (#59076)
 7b8ecf33fb	take	perf(workspace): match slash-free ignore wildcards against the basename (#59075)
+c0f5bc92f6	take	perf(workspace): reuse directory ignore decisions within a Git search (#59070)
