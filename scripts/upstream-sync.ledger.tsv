@@ -12327,3 +12327,4 @@ b8178e30dc	take	fix(web): reveal a drawer terminal from behind the right panel (
 09cd4ee593	take	fix(git): gate push and PR actions on having a remote (#61715)
 c75831ebea	take	fix(web): page scrolls when the pointer is over the Welcome projects list (#61778)
 a72b04e1e4	take	fix(mobile-nitro): Open diff on an inherited user message reads the thread it was sent in (#61785) (omitted: apps/mobile-nitro/src/features/terminal/TerminalOutputScreen.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx, apps/mobile-nitro/src/features/thread/composerChips.ts)
+a61b0c0b0d	take	fix(mobile-nitro): fallback cards on Android no longer say to open the file in Safari (#61796) (omitted: apps/mobile-nitro/src/features/files/AudioFilePreview.tsx, apps/mobile-nitro/src/features/files/FilePreviews.tsx, apps/mobile-nitro/src/features/files/VideoFilePreview.tsx, apps/mobile-nitro/src/features/files/ZipArchiveView.tsx)
