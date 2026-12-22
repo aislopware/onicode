@@ -12493,3 +12493,4 @@ a582660c16	take	fix(web): format diagnostics history window labels with localize
 f0cc08ae1b	take	fix(web): map bg-code utility to codeBackground in Theme Editor Inspect (#62108)
 bc5b3368f3	take	perf(shared): stop code metadata traversal at inline containers (#61990)
 c9704d2f30	take	fix(client-runtime): provider picker stays unlocked after an MCP provider change (#62104)
+8508e88831	take	fix(web,mobile): system voice read aloud plays at the chosen speed above 1x on Safari and iOS (#62093)
