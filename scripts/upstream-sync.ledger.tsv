@@ -11226,3 +11226,4 @@ e0730f305d	take	fix: move No project threads between machines (#59012) (omitted:
 3ad9a81d66	take	fix(web): link tsc summary lines with a spaced path whole (#59175)
 1213b520a0	take	feat(mcp): find a launched thread by request ID without retrying (#57518)
 9f4a2e2b7b	take	fix(server): keep delegated reports out of Codex user input (#59203)
+89e18055ff	take	fix(web): keep tool timestamps aligned when labels wrap (#59209)
