@@ -12275,3 +12275,4 @@ d56b975a14	take	fix(terminal-ghostty): link spaced C#, F#, VB and MSVC compiler 
 9528e0d234	take	fix(server): failed Claude commands record their exit code (#61672)
 1c7f143cb8	take	fix(cli): follow chained symlinks when detecting the onicode launcher (#61611)
 bad5d26a5b	take	fix(server): usage scans treat incomplete zstd transcripts as failed reads (#61682)
+5e8c1d23ac	take	perf(server): skip unneeded lookups when linking created pull requests (#61600)
