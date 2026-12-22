@@ -11178,3 +11178,4 @@ c0f5bc92f6	take	perf(workspace): reuse directory ignore decisions within a Git s
 5a98ec1e9e	take	fix(shared): preview .bicep attachments as text (#59067)
 d20f7f79f6	take	perf(workspace): reuse buffered lines for adjacent grep matches (#59073)
 802ac612a0	take	perf(web): skip chat composer renders on unrelated server config updates (#59065)
+324f07ab6d	take	perf(server): skip legacy detection for UTF-8 records in mixed Git output (#59078)
