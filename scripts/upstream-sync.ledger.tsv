@@ -11991,3 +11991,4 @@ ffaf109b56	take	fix(web): removing an attachment mid-paste no longer drops the p
 4606446aae	take	perf(server): skip git worktree listing for file search in plain checkouts (#60952)
 2a616555ee	take	perf(client-runtime): Nitro thread list resolves each row time label once per elapsed time (#60944)
 256c036d34	take	fix(server): retried rejected attachment send reports the original rejection (#61045)
+3b749dc6e0	take	fix(devices): stopping a remote device hub keeps its record when the hub survives SIGKILL (#61039)
