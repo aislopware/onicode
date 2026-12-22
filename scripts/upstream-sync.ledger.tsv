@@ -12590,3 +12590,4 @@ b32e93bf11	take	fix(server): Browser tab titles follow a title element inserted 
 1fd25d49b2	take	fix(mobile): new threads no longer default to a hidden model (#62433)
 47628a4257	take	perf(server): on Linux, browser tabs no longer use CPU to draw when nobody watches (#62391)
 7b52a9bfdb	take	perf(server): Codex threads start browser MCP servers only when an agent uses them (#62394)
+b379b69443	take	perf(server): start Claude MCP commands on first use (#59040) (omitted: apps/mobile-nitro/src/features/settings/LabsScreen.tsx, apps/mobile-nitro/src/features/settings/ToolsScreen.tsx, apps/server/src/mcp/McpGateway.test.ts, apps/server/src/mcp/McpGateway.ts, apps/server/src/mcp/McpGatewayHttp.ts, apps/server/src/mcp/mcpGatewayPolicy.ts)
