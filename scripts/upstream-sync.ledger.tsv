@@ -12030,3 +12030,4 @@ eb54453b89	take	fix(web): drop stale saved file overlay when rereading a deleted
 6bdb7f014a	take	fix(server): forks and side chats no longer inherit the source's rewind, limit recovery and Active anchor (#61085)
 9a18eb312c	take	fix(server): keep spaced superscripts and subscripts in RTF attachment text (#61054)
 b4fc3210fb	take	fix(terminal-ghostty): link spaced and absolute file paths in groff troff and tbl messages (#61047)
+4aa93ac1e7	take	fix(terminal): stop Ctrl+backquote printing stray characters (#61059)
