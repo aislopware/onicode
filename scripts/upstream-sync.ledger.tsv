@@ -12413,3 +12413,4 @@ f96d91fcea	take	fix(terminal-ghostty): link spaced ksh bracketed script location
 3ba5ecbad0	take	fix(web): stop downward timeline selection from selecting composer text (#61869)
 fd4f62b4cb	take	fix(terminal-ghostty): link .rakumod and .rakutest files in Raku frames (#61900)
 011f93aaff	take	fix(terminal-ghostty): link spaced CMake error paths at their line (#61905)
+201aa686f6	take	fix(shared): pair non-Latin VS Code theme names (#61939)
