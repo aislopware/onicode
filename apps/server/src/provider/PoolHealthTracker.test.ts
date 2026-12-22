@@ -36,7 +36,9 @@ const fail = (
 ) =>
   TestClock.setTime(atMs).pipe(
     Effect.andThen(
-      tracker.recordFailure({ identityKey: ID, scope: SCOPE, kind, failedAtMs: atMs, ...options }),
+      tracker
+        .recordFailure({ identityKey: ID, scope: SCOPE, kind, failedAtMs: atMs, ...options })
+        .pipe(Effect.map(({ mark }) => mark)),
     ),
   );
 
@@ -89,7 +91,7 @@ describe("PoolHealthTracker", () => {
         const first = yield* fail(tracker, "quota", T0);
         yield* TestClock.setTime(T0 + 20 * MINUTE);
         // The recovery sweep reports the same run again after the mark ran out.
-        const again = yield* tracker.recordFailure({
+        const { mark: again } = yield* tracker.recordFailure({
           identityKey: ID,
           scope: SCOPE,
           kind: "quota",

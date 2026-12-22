@@ -82,7 +82,7 @@ export interface PoolHealthTrackerShape {
     readonly resetAtMs?: number | null | undefined;
     readonly model?: string | undefined;
     readonly nowMs?: number | undefined;
-  }) => Effect.Effect<PoolHealthMarkRecord>;
+  }) => Effect.Effect<{ readonly mark: PoolHealthMarkRecord; readonly changed: boolean }>;
 
   /** A run that started after a mark and finished proves the account works again. */
   readonly recordSuccess: (input: {
@@ -368,7 +368,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
       yield* persist(mark, nowMs);
       yield* PubSub.publish(changePubSub, undefined);
     }
-    return mark;
+    return { mark, changed };
   });
 
   const recordSuccess: PoolHealthTrackerShape["recordSuccess"] = Effect.fn(

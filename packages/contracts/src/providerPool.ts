@@ -143,6 +143,23 @@ export const ThreadAccountRouting = Schema.Struct({
 });
 export type ThreadAccountRouting = typeof ThreadAccountRouting.Type;
 
+/** Why the server continued a failed run by itself. Kept on the run that took over. */
+export const AutomaticContinuation = Schema.Struct({
+  cause: Schema.Literals([
+    "quota",
+    "limit",
+    "auth",
+    "model_unavailable",
+    "crash",
+    "network",
+    "hang",
+    "provider_error",
+  ]),
+  /** The account that failed; the run's own instance when it was retried in place. */
+  fromInstanceId: ProviderInstanceId,
+});
+export type AutomaticContinuation = typeof AutomaticContinuation.Type;
+
 export const ProviderPoolMutationInput = Schema.Union([
   Schema.Struct({
     op: Schema.Literal("setMemberTier"),

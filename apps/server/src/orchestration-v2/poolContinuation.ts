@@ -1,0 +1,296 @@
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2Command,
+  type OrchestrationV2TurnItem,
+  type ProviderInstanceId,
+} from "@onicode/contracts";
+import { buildFailoverContinuationPrompt } from "@onicode/provider-core/server/handoffBudget";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import {
+  classifyPoolFailureSignal,
+  isTransientPoolFailure,
+  type PoolFailureSignalKind,
+} from "../provider/poolFailureClassifier.ts";
+import type {
+  FailoverTargetSelection,
+  ProviderPoolRouterShape,
+} from "../provider/ProviderPoolRouter.ts";
+import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import type { ProjectionFailoverCandidate } from "./ProjectionStore.ts";
+import { CONTINUE_PROMPT } from "./RestartBackgroundNote.ts";
+
+const MINUTE_MS = 60_000;
+/** An interrupted turn is continued soon or not at all: hours later the user may have moved on. */
+export const CONTINUE_WITHIN_MS = 10 * MINUTE_MS;
+/** Waits before each retry on the same account, counted since the agent last got something done. */
+export const RETRY_DELAYS_MS = [5_000, MINUTE_MS] as const;
+/** A bare 429 needs longer than a crash, and its second one closes the account. */
+export const RATE_LIMIT_RETRY_DELAY_MS = MINUTE_MS;
+const CHAIN_WINDOW_MS = 60 * MINUTE_MS;
+const MAX_CHAIN_RUNS_IN_WINDOW = 12;
+/** Accounts can refuse one after the other, and again after a wrong reset time, but not forever. */
+const MAX_FRUITLESS_RUNS = 8;
+
+export type PoolContinuationPlan =
+  | {
+      readonly type: "start";
+      readonly signal: PoolFailureSignalKind;
+      readonly modelSelection: ModelSelection;
+      /** Set when a pool picked the account; its reservation is still held. */
+      readonly target?: FailoverTargetSelection;
+    }
+  | {
+      readonly type: "wait";
+      readonly signal: PoolFailureSignalKind;
+      /** `null` when only an event can change the answer. */
+      readonly untilMs: number | null;
+      readonly reason: string;
+    }
+  | { readonly type: "stop"; readonly reason: string };
+
+/** Runs at the end of the chain that continued the request without getting anything done. */
+function fruitlessContinuations(chain: ProjectionFailoverCandidate["chain"]): number {
+  let count = 0;
+  for (let index = chain.length - 1; index > 0; index -= 1) {
+    if (chain[index]!.progressed) break;
+    count += 1;
+  }
+  return count;
+}
+
+export type PoolContinuationRouter = Pick<
+  ProviderPoolRouterShape,
+  | "routeFor"
+  | "accountReadiness"
+  | "recordFailure"
+  | "selectFailoverTarget"
+  | "earliestResetForPool"
+>;
+
+/**
+ * Decides whether the server continues a failed run by itself, when, and on which account.
+ *
+ * A failure that says nothing about the account is retried in place. A spent, signed-out or
+ * model-less account is marked, and an Auto thread moves to the next one. Health marks decide which
+ * accounts can run, so an account that already refused this thread is used again once it recovers.
+ */
+export const planPoolContinuation = Effect.fn("poolContinuation.plan")(function* (input: {
+  readonly candidate: ProjectionFailoverCandidate;
+  readonly nowMs: number;
+  readonly autoResumeLimitedThreads: boolean;
+  readonly router: PoolContinuationRouter | undefined;
+  readonly activeRunsByInstance: ReadonlyMap<ProviderInstanceId, number> | undefined;
+}) {
+  const { candidate, nowMs, router } = input;
+  const { failure, failedAtMs, failedRun, chain, message } = candidate;
+  const stop = (reason: string): PoolContinuationPlan => ({ type: "stop", reason });
+  const reported = classifyPoolFailureSignal(failure, failedAtMs);
+  if (reported === null) return stop("not-recoverable");
+  if (candidate.stopRequested) return stop("user-stopped");
+  if (candidate.providerInstanceId !== failedRun.providerInstanceId) return stop("account-changed");
+  if (message === null || isNativeMaintenanceCommand(message)) return stop("maintenance-command");
+  const recovery =
+    candidate.limitRecovery?.runId === failedRun.id ? candidate.limitRecovery : undefined;
+  // With the setting on, only cancelling the resume of this very run stores `false`.
+  if (input.autoResumeLimitedThreads && recovery?.autoResume === false) {
+    return stop("auto-resume-cancelled");
+  }
+  const wait = (reason: string, untilMs: number | null = null): PoolContinuationPlan => ({
+    type: "wait",
+    signal: reported,
+    untilMs,
+    reason,
+  });
+  if (candidate.continuationPending) return wait("restart-continuation");
+  const snoozedUntilMs =
+    candidate.snoozedUntil === null ? 0 : DateTime.toEpochMillis(candidate.snoozedUntil);
+  // A limit snooze ends at the failed account's own reset, and another account may be ready sooner.
+  if (snoozedUntilMs > nowMs && snoozedUntilMs !== Date.parse(recovery?.resetAt ?? "")) {
+    return wait("snoozed", snoozedUntilMs);
+  }
+  if (candidate.hasPendingBackgroundTasks) return wait("background-work");
+
+  const recentRuns = chain.filter(
+    (link) => link.completedAtMs !== null && nowMs - link.completedAtMs < CHAIN_WINDOW_MS,
+  );
+  const fruitless = fruitlessContinuations(chain);
+  if (recentRuns.length >= MAX_CHAIN_RUNS_IN_WINDOW || fruitless >= MAX_FRUITLESS_RUNS) {
+    return stop("too-many-attempts");
+  }
+  const overdue = nowMs - failedAtMs > CONTINUE_WITHIN_MS;
+  const account = {
+    instanceId: failedRun.providerInstanceId,
+    model: failedRun.modelSelection.model,
+  };
+  const pool = {
+    currentSelection: candidate.modelSelection,
+    accountRouting: candidate.accountRouting,
+    projectId: candidate.projectId,
+  };
+  const route = yield* (
+    router?.routeFor({
+      instanceId: account.instanceId,
+      accountRouting: candidate.accountRouting,
+      projectId: candidate.projectId,
+    }) ?? Effect.succeed({ mode: "pinned" } as const)
+  );
+  const canMove = route.mode === "auto" && route.autoFailover;
+  const move = (excludeCurrent: boolean) =>
+    router === undefined
+      ? Effect.succeed(null)
+      : router.selectFailoverTarget({
+          ...pool,
+          excludeCurrent,
+          activeRunsByInstance: input.activeRunsByInstance,
+        });
+  const startOn = (target: FailoverTargetSelection): PoolContinuationPlan => ({
+    type: "start",
+    signal: reported,
+    modelSelection: target.targetModelSelection,
+    target,
+  });
+  const startHere: PoolContinuationPlan = {
+    type: "start",
+    signal: reported,
+    modelSelection: candidate.modelSelection,
+  };
+
+  let signal = reported;
+  if (router !== undefined && !isTransientPoolFailure(signal)) {
+    // The run-end reaction records this too, but it can still be on its way.
+    yield* router.recordFailure({
+      ...account,
+      kind: signal as Exclude<typeof signal, "crash" | "network" | "hang" | "provider_error">,
+      failedAtMs,
+      resetAtMs: Date.parse(failure.resetAt ?? "") || null,
+    });
+    // Enough bare 429s in a row close the account like a spent plan.
+    if (signal === "limit" && !(yield* router.accountReadiness(account)).ready) signal = "quota";
+  }
+
+  if (isTransientPoolFailure(signal) || signal === "limit") {
+    if (overdue) return stop("too-old");
+    // An undelivered result wake has its own retry, which also returns the result to its task.
+    if (message.delegatedCompletion !== undefined && !candidate.promptAnswered) {
+      return stop("result-wake-retries-itself");
+    }
+    if (fruitless < RETRY_DELAYS_MS.length) {
+      const delayMs = signal === "limit" ? RATE_LIMIT_RETRY_DELAY_MS : RETRY_DELAYS_MS[fruitless]!;
+      return failedAtMs + delayMs > nowMs ? wait("retry-delay", failedAtMs + delayMs) : startHere;
+    }
+    // A process that keeps dying here may be this account's own setup, so another one gets a try.
+    const movedAlready = chain.some((link) => link.providerInstanceId !== account.instanceId);
+    if (signal !== "crash" || !canMove || movedAlready) return stop("retries-spent");
+    const target = yield* move(true);
+    return target === null ? stop("retries-spent") : startOn(target);
+  }
+
+  const autoResume = input.autoResumeLimitedThreads || recovery?.autoResume === true;
+  if (canMove) {
+    // Moving right away is failover; starting hours later is a resume, which the user can turn off.
+    if (overdue && !(signal === "quota" && autoResume)) return stop("too-old");
+    const target = yield* move(signal === "quota" && !autoResume);
+    if (target !== null) return startOn(target);
+    const earliest =
+      signal === "quota"
+        ? yield* router!.earliestResetForPool({
+            currentInstanceId: account.instanceId,
+            model: account.model,
+            accountRouting: candidate.accountRouting,
+            projectId: candidate.projectId,
+          })
+        : null;
+    return wait("no-account-ready", earliest === null ? null : Date.parse(earliest.resetsAt));
+  }
+  if (signal !== "quota") return stop("needs-user");
+  // `usageLimitRecovery` arms and resumes a limit that names its reset.
+  if (Date.parse(failure.resetAt ?? "") > failedAtMs) return stop("resumes-at-reset");
+  if (!autoResume || router === undefined) return stop("auto-resume-off");
+  const readiness = yield* router.accountReadiness(account);
+  return readiness.ready ? startHere : wait("account-limited", readiness.readyAtMs);
+});
+
+const RETRY_SUMMARY: Record<PoolFailureSignalKind, string> = {
+  crash: "Retried after the agent process stopped",
+  network: "Retried after the connection to the provider dropped",
+  hang: "Retried after the agent stopped responding",
+  provider_error: "Retried after a provider error",
+  limit: "Retried after a rate limit",
+  quota: "Resumed after the usage limit reset",
+  auth: "Resumed after sign-in",
+  model_unavailable: "Resumed on an available model",
+};
+
+const MOVE_REASON: Record<PoolFailureSignalKind, string> = {
+  crash: "the agent process kept stopping",
+  network: "the connection kept dropping",
+  hang: "the agent stopped responding",
+  provider_error: "provider error",
+  limit: "rate limit",
+  quota: "usage limit reached",
+  auth: "sign-in needed",
+  model_unavailable: "model not available",
+};
+
+/** The command that continues a failed run as planned. */
+export function poolContinuationCommand(input: {
+  readonly candidate: ProjectionFailoverCandidate;
+  readonly plan: Extract<PoolContinuationPlan, { readonly type: "start" }>;
+  readonly failedRunItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> {
+  const { candidate, plan } = input;
+  const { failedRun, message, requestMessage } = candidate;
+  const moved = plan.target !== undefined && !plan.target.sameAccountResume;
+  // Nothing came back, so the agent may never have seen the prompt: send it again as it was.
+  const resend = !candidate.promptAnswered && message !== null;
+  const losesSession = moved && !plan.target!.continuesNatively;
+  const text = resend
+    ? message.text
+    : losesSession
+      ? buildFailoverContinuationPrompt({
+          failedAccount: plan.target!.currentName,
+          reason: MOVE_REASON[plan.signal],
+          requestText:
+            requestMessage?.notification === undefined ? requestMessage?.text : undefined,
+          failedRunItems: input.failedRunItems,
+          worktreePath: candidate.worktreePath,
+        })
+      : CONTINUE_PROMPT;
+  const summary = moved
+    ? `Moved from ${plan.target!.currentName} to ${plan.target!.targetName}: ${MOVE_REASON[plan.signal]}`
+    : RETRY_SUMMARY[plan.signal];
+  const id = `pool-continue:${candidate.id}:${failedRun.id}`;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(id),
+    messageId: MessageId.make(id),
+    threadId: candidate.id,
+    failoverContinuationOfRunId: failedRun.id,
+    automaticContinuation: {
+      cause: plan.signal,
+      fromInstanceId: failedRun.providerInstanceId,
+    },
+    modelSelection: plan.modelSelection,
+    text,
+    notification: {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary,
+      detail: text,
+    },
+    ...(resend && message.context !== undefined ? { context: message.context } : {}),
+    // A new session starts from text alone, so the request's files go with it.
+    attachments: resend
+      ? message.attachments
+      : losesSession
+        ? (requestMessage?.attachments ?? [])
+        : [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}

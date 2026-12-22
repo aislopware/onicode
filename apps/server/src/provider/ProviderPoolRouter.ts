@@ -54,7 +54,6 @@ import * as PoolHealthTrackerModule from "./PoolHealthTracker.ts";
 import {
   type AccountFailureKind,
   PoolHealthTracker,
-  type PoolHealthMarkRecord,
   type PoolHealthTrackerShape,
 } from "./PoolHealthTracker.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
@@ -107,6 +106,10 @@ export interface FailoverTargetSelection {
   readonly poolId: ProviderPoolId;
   readonly reservationId: string;
   readonly sameAccountResume: boolean;
+  /** The target can open the thread's own provider session, so nothing has to be summarized. */
+  readonly continuesNatively: boolean;
+  readonly currentName: string;
+  readonly targetName: string;
 }
 
 export interface PoolResetSummary {
@@ -221,7 +224,7 @@ export interface ProviderPoolRouterShape {
     readonly kind: AccountFailureKind;
     readonly failedAtMs: number;
     readonly resetAtMs?: number | null | undefined;
-  }) => Effect.Effect<PoolHealthMarkRecord | null>;
+  }) => Effect.Effect<void>;
 
   /** A completed run proves its account works. */
   readonly recordSuccess: (input: {
@@ -845,13 +848,14 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     ) {
       return null;
     }
+    const currentProvider = providers.find(
+      (provider) => provider.instanceId === currentSelection.instanceId,
+    );
     const picked = yield* reserveBest({
       prefix: "pool-failover",
       pool,
       model: currentSelection.model,
-      currentProvider: providers.find(
-        (provider) => provider.instanceId === currentSelection.instanceId,
-      ),
+      currentProvider,
       currentInstanceId: currentSelection.instanceId,
       purpose: "failover",
       excludedInstanceIds: input.excludeCurrent
@@ -870,6 +874,12 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       poolId: pool.poolId,
       reservationId: picked.reservationId,
       sameAccountResume,
+      continuesNatively:
+        sameAccountResume ||
+        (currentProvider?.continuation?.groupKey !== undefined &&
+          currentProvider.continuation.groupKey === member.provider.continuation?.groupKey),
+      currentName: currentProvider?.displayName ?? currentSelection.instanceId,
+      targetName: member.provider.displayName ?? member.instanceId,
     };
   });
 
@@ -907,7 +917,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     const provider = (yield* providerRegistry.getProviders).find(
       (candidate) => candidate.instanceId === input.instanceId,
     );
-    if (provider === undefined) return null;
+    if (provider === undefined) return;
     const identityKey = providerAccountIdentityKey(provider);
     const scope = poolMeterScopeForModel(provider.driver, provider, input.model);
     // A refusal without a reset often follows a reading that shows the spent window's own.
@@ -917,7 +927,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         : undefined;
     const readingResetMs =
       headroom?.exhausted === true ? Date.parse(headroom.unblocksAt ?? "") : Number.NaN;
-    const mark = yield* healthTracker.recordFailure({
+    const { mark, changed } = yield* healthTracker.recordFailure({
       identityKey,
       scope,
       kind: input.kind,
@@ -926,6 +936,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       model: input.model,
       nowMs,
     });
+    if (!changed) return;
     yield* Effect.logInfo("provider-pool.account-marked", {
       instanceId: input.instanceId,
       signal: input.kind,
@@ -939,7 +950,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         .refreshUsageLimits(input.instanceId, { fresh: true })
         .pipe(Effect.ignore, Effect.forkIn(routerScope));
     }
-    return mark;
   });
 
   const recordSuccess: ProviderPoolRouterShape["recordSuccess"] = Effect.fn(

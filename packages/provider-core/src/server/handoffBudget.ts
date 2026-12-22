@@ -394,114 +394,102 @@ function isNonTerminalItemStatus(status: string): boolean {
   );
 }
 
+const MAX_LISTED_ACTIONS = 20;
+const MAX_LISTED_SUBAGENTS = 20;
+const MAX_LISTED_STEPS = 25;
+const MAX_REQUEST_CHARS = 4_000;
+
 /**
- * Deterministic working-state continuation packet for cross-account failover handoffs
- * (replaces bare "Continue where you left off." with zero extra LLM calls).
+ * What an agent on another account needs, beside the thread's own history, to pick up a turn that
+ * was cut short. Built from the failed run alone, without a model call.
  */
 export function buildFailoverContinuationPrompt(input: {
-  readonly failedInstanceId: string;
+  readonly failedAccount: string;
   readonly reason: string;
+  /** The message the failed run was working on, when a person or another agent wrote it. */
+  readonly requestText?: string | undefined;
   readonly failedRunItems: ReadonlyArray<OrchestrationV2TurnItem>;
-  readonly latestTodoList?:
-    | Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>
-    | undefined;
   readonly worktreePath?: string | null | undefined;
 }): string {
-  const userMessage = input.failedRunItems.find(
-    (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
-      item.type === "user_message",
-  );
-  const sideEffects: Array<string> = [];
+  const actions: Array<string> = [];
+  const openSubagents: Array<string> = [];
+  const endedSubagents: Array<string> = [];
   for (const item of input.failedRunItems) {
+    const open = isNonTerminalItemStatus(item.status);
     if (item.type === "file_change") {
       const paths = item.changes?.length
-        ? item.changes.map((c) => c.path).join(", ")
+        ? item.changes.map((change) => change.path).join(", ")
         : item.fileName;
-      const note = isNonTerminalItemStatus(item.status)
-        ? "interrupted (verify git status)"
-        : item.status;
-      sideEffects.push(`- [file_change:${item.id}] ${paths} (${note})`);
+      actions.push(
+        `- [file_change:${item.id}] ${paths} (${open ? "interrupted; check git status" : item.status})`,
+      );
     } else if (item.type === "command_execution") {
-      const note = isNonTerminalItemStatus(item.status)
-        ? "outcome unknown; verify before repeating"
-        : `exit=${item.exitCode ?? "unknown"}`;
-      sideEffects.push(`- [command:${item.id}] ${compactLedgerLabel(item.input, 120)} (${note})`);
+      actions.push(
+        `- [command:${item.id}] ${compactLedgerLabel(item.input, 120)} (${open ? "outcome unknown; its process may be gone, so check before repeating" : `exit=${item.exitCode ?? "unknown"}`})`,
+      );
     } else if (item.type === "dynamic_tool") {
-      const note = isNonTerminalItemStatus(item.status)
-        ? "outcome unknown; verify before repeating"
-        : item.status;
-      sideEffects.push(
-        `- [tool:${item.id}] ${item.toolName ?? "tool"} ${compactLedgerLabel(item.input, 100)} (${note})`,
+      actions.push(
+        `- [tool:${item.id}] ${item.toolName ?? "tool"} ${compactLedgerLabel(item.input, 100)} (${open ? "outcome unknown; check before repeating" : item.status})`,
       );
     } else if (item.type === "subagent") {
-      const note = isNonTerminalItemStatus(item.status)
-        ? "outcome unknown; verify before repeating"
-        : item.status;
-      const child = item.childThreadId ? ` child=${item.childThreadId}` : "";
-      sideEffects.push(
-        `- [subagent:${item.id}] ${item.driver}${child} ${compactLedgerLabel(item.prompt, 100)} (${note})`,
+      const child = item.childThreadId ? ` thread=${item.childThreadId}` : "";
+      (open ? openSubagents : endedSubagents).push(
+        `- [subagent:${item.id}] ${item.driver}${child} ${compactLedgerLabel(item.prompt, 160)} (${item.status})`,
       );
     }
   }
-  const latestPartial = [...input.failedRunItems]
-    .reverse()
-    .find(
-      (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
-        item.type === "assistant_message" && item.text.trim().length > 0,
-    );
-
   const lines: Array<string> = [
-    `The previous account (${input.failedInstanceId}) stopped mid-turn (${input.reason}). Continue the task seamlessly on this account without repeating completed work or external side effects.`,
+    `This turn started on another account (${input.failedAccount}) and was cut short there: ${input.reason}. Continue it from here. Before you repeat an action that changes state, confirm it did not already take effect; if you cannot tell, say so instead of repeating it.`,
   ];
-  if (userMessage && userMessage.text.trim().length > 0) {
-    // Unwrap prior failover continuation headers on multi-hop failovers so the original request
-    // stays readable instead of nesting "Interrupted request: The previous account (...) ...".
-    let requestText = userMessage.text.trim();
-    while (/^The previous account \([^)]+\) stopped mid-turn \(/u.test(requestText)) {
-      const marker = "\n\nInterrupted request: ";
-      const idx = requestText.indexOf(marker);
-      if (idx === -1) {
-        requestText = "";
-        break;
-      }
-      const remainder = requestText.slice(idx + marker.length);
-      const nextSection = remainder.search(
-        /\n(?:Workspace: |\nInterrupted run side-effect|\nLatest plan\/checklist|\nLast partial output)/u,
-      );
-      requestText = (nextSection === -1 ? remainder : remainder.slice(0, nextSection)).trim();
-    }
-    if (requestText.length > 0) {
-      lines.push("", `Interrupted request: ${compactLedgerLabel(requestText, 400)}`);
-    }
-  }
-  if (input.worktreePath) {
-    lines.push(`Workspace: ${input.worktreePath}`);
-  }
-  if (sideEffects.length > 0) {
+  const requestText = input.requestText?.trim() ?? "";
+  if (requestText.length > 0) {
     lines.push(
       "",
-      "Interrupted run side-effect & tool ledger (verify non-terminal items and `git status` before redoing):",
-      ...sideEffects.slice(-20),
+      "The request being worked on:",
+      requestText.length > MAX_REQUEST_CHARS
+        ? `${requestText.slice(0, MAX_REQUEST_CHARS)}... (shortened; the thread has the full message)`
+        : requestText,
     );
   }
-  if (input.latestTodoList && input.latestTodoList.steps.length > 0) {
-    const MAX_FAILOVER_TODO_STEPS = 25;
-    const shownSteps = input.latestTodoList.steps
-      .slice(0, MAX_FAILOVER_TODO_STEPS)
-      .map((step) => `- [${step.status}] ${compactLedgerLabel(step.text, 160)}`);
-    const omittedSteps = input.latestTodoList.steps.length - shownSteps.length;
+  if (input.worktreePath) lines.push("", `Workspace: ${input.worktreePath}`);
+  // Apart from the other actions, so a long run of commands cannot push them out.
+  const subagents = [...openSubagents, ...endedSubagents.toReversed()];
+  if (subagents.length > 0) {
     lines.push(
       "",
-      "Latest plan/checklist:",
-      ...shownSteps,
-      ...(omittedSteps > 0 ? [`- ... (${omittedSteps} more steps omitted)`] : []),
+      "Subagents that turn started, unfinished first. Read or wait for these instead of delegating the same work again:",
+      ...subagents.slice(0, MAX_LISTED_SUBAGENTS),
+      ...(subagents.length > MAX_LISTED_SUBAGENTS
+        ? [`- ... (${subagents.length - MAX_LISTED_SUBAGENTS} more)`]
+        : []),
     );
   }
-  if (latestPartial) {
+  if (actions.length > 0) {
     lines.push(
       "",
-      `Last partial output before interruption: ${compactLedgerLabel(latestPartial.text, 300)}`,
+      actions.length > MAX_LISTED_ACTIONS
+        ? `Last ${MAX_LISTED_ACTIONS} of ${actions.length} actions in that turn:`
+        : "Actions in that turn:",
+      ...actions.slice(-MAX_LISTED_ACTIONS),
     );
+  }
+  const todo = input.failedRunItems.findLast((item) => item.type === "todo_list");
+  if (todo?.type === "todo_list" && todo.steps.length > 0) {
+    const omitted = todo.steps.length - MAX_LISTED_STEPS;
+    lines.push(
+      "",
+      "Its plan:",
+      ...todo.steps
+        .slice(0, MAX_LISTED_STEPS)
+        .map((step) => `- [${step.status}] ${compactLedgerLabel(step.text, 160)}`),
+      ...(omitted > 0 ? [`- ... (${omitted} more steps)`] : []),
+    );
+  }
+  const partial = input.failedRunItems.findLast(
+    (item) => item.type === "assistant_message" && item.text.trim().length > 0,
+  );
+  if (partial?.type === "assistant_message") {
+    lines.push("", `Its last words: ${compactLedgerLabel(partial.text, 600)}`);
   }
   return lines.join("\n");
 }
