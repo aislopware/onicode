@@ -11866,3 +11866,4 @@ cade9f3c11	take	fix(ssh): ignore unreadable directories when expanding Include g
 89600d01d2	take	fix(server): explain how to unlock an interrupted Onicode worktree (#59132)
 781a72173f	take	fix(server): preserve significant whitespace in regex content search (#60746)
 4799360dd0	take	fix(client-runtime): skip empty keycap marks when choosing provider initials (#60745)
+f8cf181794	take	fix(web): track the caret during selections in the theme CSS editor (#60752)
