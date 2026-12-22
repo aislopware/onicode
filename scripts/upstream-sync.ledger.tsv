@@ -11728,3 +11728,4 @@ d03a4b22e9	take	fix(web): right-to-left issue titles keep their order while deta
 f15c6d2654	take	perf(web): skip linked thread renders on unrelated server config updates (#60527)
 ac0acadd7f	take	perf(web): skip thread link picker renders on unrelated server config updates (#60529)
 cfe4cff2ff	take	fix(web): clicking outside the composer closes the command menu drawer (#60534)
+4eeb30f1d8	take	perf(web): unclosed \( no longer makes chat Markdown quadratic (#60532)
