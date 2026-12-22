@@ -11381,3 +11381,4 @@ e8a481e832	take	fix(server): keep numbers raised or lowered by a Word character 
 7a4b0dcbae	take	fix(dev): reserve the explicit server port when choosing a web port (#59685)
 1544d0c820	take	fix(server): ODT attachments keep formulas (#59683)
 8e80494b24	take	fix(web): voice input no longer distorts 24 kHz and 44.1 kHz microphones (#59678)
+4f9dc9106a	take	fix(server): preserve interval edits during Run now (#59680)
