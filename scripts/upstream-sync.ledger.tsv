@@ -11818,3 +11818,4 @@ f26700c9bf	take	fix(desktop): serialize backend onReady with stop and finalize (
 f59e3bffc0	take	fix(web): keep orphan-cleared stash entries from overwriting storage (#59607)
 0ad938c20c	take	fix(server): overwrite stale secret values on retry and clean up on decline (#59581)
 e8727667a6	take	fix(server): re-check host under lock in DeviceService.open and readiness before releasing launchers (#59566)
+962484cdcc	take	perf(cursor): skip redundant path lookups during skill discovery (#60703)
