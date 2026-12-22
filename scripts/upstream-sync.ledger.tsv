@@ -11772,3 +11772,4 @@ fed61597b1	take	fix(speech): keep read-aloud word timings when spans split witho
 ec7ffd5e09	take	fix(speech): oversized partial files no longer fail model downloads with HTTP 416 (#60645)
 d223dd6d92	take	fix(web): keep RTL label names readable in the issue label picker (#60642)
 d3ee236d01	take	fix(web): keep MathML fractions and square roots in EPUB chapter titles (#60654)
+26f4cad545	take	fix(i18n): localize kilobyte values in attachment sizes (#60659)
