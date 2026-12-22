@@ -11762,3 +11762,4 @@ fc3b3966fa	take	fix(web): paged pull request file counts read "30+ files", not "
 42ad6a3c7f	take	fix(shared): keep file operations for single-file OpenCode 2 patches (#60622)
 e96db6f7a4	take	fix(web): keep RTL project names readable in setting overrides (#60628)
 4ef6a3c2e5	take	fix(server): one slow Codex resume no longer stalls every thread's turn (#60633)
+f7b454fc21	take	fix(terminal-ghostty): link Graphviz graph files whose path has spaces (#60623)
