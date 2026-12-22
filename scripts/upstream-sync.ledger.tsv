@@ -11359,3 +11359,4 @@ d200741650	take	fix(workflows): keep daily schedules on their original weekdays 
 521d23cb95	take	fix(web): clicking a terminal wrap gap no longer opens the next line's file link (#59490)
 a1d77f27bb	take	fix(server): keep commas inside quoted ETags in If-None-Match (#59514)
 3cb559ed22	take	fix(client-runtime): ignore line-commented imports in review order (#59522)
+63a921e091	take	fix(client-runtime): recognize import paths on the next diff line (#59523) (omitted: apps/mobile-nitro/src/features/review/reviewModel.ts)
