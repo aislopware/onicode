@@ -11801,3 +11801,4 @@ abc2af8766	take	fix(web): keep Greek matches visible when Issues filter search e
 178acece88	take	fix(server): guard workflow reconcile pause against stale run snapshots (#59542)
 1705c6f033	take	fix(server): prevent concurrent scheduled task upsert from resurrecting stale next_run_at (#59551)
 54af950aa5	take	fix(server): rotate usage-limit recovery requestId when blocked by archived thread (#59554)
+d713ef6f18	take	fix(terminal-ghostty): link spaced file paths in flawfinder hits (#60686)
