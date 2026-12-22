@@ -11078,3 +11078,4 @@ e488274998	take	fix(mobile): ruby readings no longer run into the word they anno
 3a78b7b6ac	take	fix(server): holding a queued agent run on Stop settles its delegated parent (#58871)
 50f2cc63d9	take	fix(server): keep raised digits in ODP slide text (#58884)
 48cbeb4833	take	fix(web): cancel SnapShot recorder on second click and warn on unmodified keys (#58557)
+cffefc4b0f	take	fix(mobile): add bottom safe-area padding to iOS KeyboardSheetBody toolbar (#58549)
