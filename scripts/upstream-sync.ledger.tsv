@@ -11157,3 +11157,4 @@ aa740e9408	take	perf(server): skip paragraph scans for unmarked thread search ex
 e663ac1378	take	perf(web): skip scheduled task editor renders when only provider check times change (#59039)
 ce6a846482	take	fix(web): terminal links open the file of a doc8 error at its line (#59047)
 829810c777	take	perf(server): avoid decoding each legacy Git line just to validate UTF-8 (#59051)
+40662a881d	take	fix(provider-core): follow Omarchy 4.6.1 account dispatchers in ~/.local/state (#59055)
