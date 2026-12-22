@@ -10832,3 +10832,4 @@ ad336c618b	take	perf(shared): format pretty JSON strings in a single pass (#5832
 813213155d	take	fix(server): keep spreadsheet sheet names from creating extra rows (#58311)
 9b2b9de017	take	perf(workspace): narrow regex range lookups to matching files (#58319)
 5edc4ae599	take	fix(client-runtime): extract filename after encoded slashes in media URLs (#58333)
+cecb6fc8c3	take	fix(web): terminal links open hadolint rule lines at their line (#58340)
