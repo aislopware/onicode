@@ -12613,3 +12613,4 @@ ba8436cfcf	take	fix(web): the 50 MB attachment error says a direct connection al
 84fc5a1935	take	fix(terminal-ghostty): keep diagnostic links behind pipe log prefixes (#62473)
 bf2aad8acf	take	perf(server): sends to a thread with an unused fork no longer read its whole history (#62498)
 4038bd0750	take	fix(server): skip expired system CAs that break valid TLS connections (#62458)
+fc2238edba	take	fix(shared): live and saved terminal output move the cursor the same way (#62487)
