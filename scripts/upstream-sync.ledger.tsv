@@ -12240,3 +12240,4 @@ cb6e605b09	take	fix(terminal): keep Windows PowerShell error paths with spaces i
 388327cc29	take	fix(terminal-ghostty): link the spaced script of a groovyc error (#61520)
 0a94ef3cb3	take	fix(provider-core): slow version checks keep their one-minute retry wait (#61509)
 79bf7b20af	take	perf(client-runtime): skip the import matcher on lines that cannot name a module (#61524)
+34bb4ed832	take	fix(server): read the EPUB fallback when a chapter file is missing (#61531)
