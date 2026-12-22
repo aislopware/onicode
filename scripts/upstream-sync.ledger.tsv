@@ -12187,3 +12187,4 @@ cec986fd79	take	fix(clients): pull request actions follow the same rules on web 
 0b3711d08d	take	fix(client-runtime): new scheduled tasks start on the same model on every client (#61425) (omitted: apps/mobile-nitro/src/features/settings/ScheduledTasksScreen.tsx, apps/mobile-nitro/src/features/settings/scheduledTaskDraft.test.ts, apps/mobile-nitro/src/features/settings/scheduledTaskDraft.ts)
 c4110f040a	take	fix(client-runtime): keep styled Markdown intact when inserting attachments after punctuation (#61379)
 0fbe6bc58f	take	perf(web): reuse the sorted Settled shelf while other sidebar threads stream (#61397)
+0237b8470a	take	fix(server): skip blank Codex MCP env/header entries and deduplicate headers (#61420)
