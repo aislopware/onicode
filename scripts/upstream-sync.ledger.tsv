@@ -12197,3 +12197,4 @@ c4110f040a	take	fix(client-runtime): keep styled Markdown intact when inserting 
 b6d017c9ad	take	fix(terminal-ghostty): link Git config error files with spaces in the path (#61436)
 4c66f86f10	take	perf(mobile): reparse only new paragraphs when autolinking streaming replies on iOS (#61400)
 704a041d1c	take	feat(mobile): pin, settle and snooze a whole thread group (#61472) (omitted: apps/mobile-nitro/src/features/home/HomeScreen.tsx, apps/mobile-nitro/src/features/home/ThreadListParts.tsx, apps/mobile-nitro/src/features/home/threadGroupActions.ts)
+d7e740de0d	take	fix(server): reject unguarded cyclic $ref JSON schemas in runOutput instead of overflowing the stack (#61444)
