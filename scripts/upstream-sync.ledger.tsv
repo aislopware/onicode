@@ -10860,3 +10860,4 @@ aeaaa3455f	take	fix(server): editing a provider's model list no longer stops its
 7e73481b26	take	fix(server): match accented text with literal punctuation in project search (#58388)
 a930d15d3e	take	fix(server): preserve exponents in Word and PowerPoint attachment text (#58379)
 77bb1d2419	take	fix(codex): threads no longer fail when managed requirements forbid full access (#42319)
+945257e06b	take	fix(client-runtime): sidebar keeps thread groups after an older client saved the shell cache (#58395)
