@@ -10917,3 +10917,4 @@ ce2784c953	take	fix(web): Copy as PNG keeps CSS-styled SVG fill and stroke color
 d46fdba6c6	take	perf(check): stop scanning colored output at the first primary diagnostic (#58518)
 72b97ddf0d	take	perf(test): probe explicit Vitest file filters in bounded batches (#58522)
 12eadf20bd	take	perf(check): read each changed directory once when collecting adjacent tests (#58521)
+3efeff7c82	take	perf(workspace): skip remote comparison and sorting for local-only branch lists (#58514)
