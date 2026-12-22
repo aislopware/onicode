@@ -1,4 +1,4 @@
-import { ComposerContextRecord, ForwardCompatibleArray } from "@onicode/contracts";
+import { ComposerContextRecord, EnvironmentId, ForwardCompatibleArray } from "@onicode/contracts";
 import {
   collectComposerContextReferences,
   toKindScopedComposerContextId,
@@ -26,6 +26,7 @@ const StashEntrySchema = Schema.Struct({
   id: Schema.String,
   createdAt: Schema.String,
   prompt: Schema.String,
+  secretEnvironmentId: Schema.optionalKey(EnvironmentId),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerFileAttachment)),
   droppedImageNames: Schema.Array(Schema.String),
