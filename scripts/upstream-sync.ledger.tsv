@@ -11948,3 +11948,4 @@ e06509db9b	take	test(server): cover regex whitespace with a folder filter (#6087
 dd077d8de4	take	perf(server): skip per-CSI body slicing and closure allocation in terminal history sanitizer (#60879)
 9ec833e707	take	fix(fx): Stop ends the subagents fx started in the thread (#60822)
 7dcb36ef22	take	fix(shared): keep commit scope on GitHub pull request changes links (#60864)
+76da02b1f4	take	perf(web): speed up Theme Editor inspect hover with binary search (#60858)
