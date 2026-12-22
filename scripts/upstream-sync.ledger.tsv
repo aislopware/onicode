@@ -10825,3 +10825,4 @@ ec7579ee61	take	perf(server): replay budget check reads payload sizes without lo
 2dace24fcb	take	perf(server): Codex usage tier lookup reads only run.updated events (#58328) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 44f7594e0e	take	perf(server): online cleanup no longer scans every event to find stream heads (#58334)
 503e6167c9	take	perf(server): cut hung MCP handshake stalls from 3s to 1s by bounding forge waits once (#58281)
+e62b3d65f9	take	fix(client-runtime): changing read aloud speed no longer replays a completed chunk (#58227)
