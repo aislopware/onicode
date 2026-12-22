@@ -263,6 +263,8 @@ describe("attachment preview classification", () => {
     ["deploy.rake", "", "text"],
     ["onicode.gemspec", "application/octet-stream", "text"],
     ["Widget.podspec", "", "text"],
+    ["user.rbi", "", "text"],
+    ["rack@3.1.8.rbi", "application/octet-stream", "text"],
     ["launcher.pyw", "", "text"],
     ["vector.pxd", "application/octet-stream", "text"],
     ["helpers.pxi", "", "text"],
