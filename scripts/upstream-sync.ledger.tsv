@@ -11759,3 +11759,4 @@ fc3b3966fa	take	fix(web): paged pull request file counts read "30+ files", not "
 4413b5b754	take	fix(server): keep finding a shared worktree branch after 50 names are taken (#60605)
 48de72d4ea	take	fix(workflows): keep issue triggers on their original labels (#60595)
 166f7d6fc9	take	fix(server): custom branch names get a free suffix when taken (#60626)
+42ad6a3c7f	take	fix(shared): keep file operations for single-file OpenCode 2 patches (#60622)
