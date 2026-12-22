@@ -11443,3 +11443,4 @@ f0dba6cc38	take	test(client-runtime): subagent entry points drop an archived set
 f1520d69ae	take	fix(scenarios): keep repeated before-and-after captures in proof tables (#59841)
 93ffb31035	take	fix(server): keep task list checkboxes in Word attachment text (#59828)
 b860151c19	take	fix(web): terminal links keep paths with shell-escaped spaces in one link (#59838)
+a66b022a05	take	perf(source-control): split only the part of a CI log the tail can show (#59848)
