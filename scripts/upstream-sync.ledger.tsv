@@ -10946,3 +10946,4 @@ c98bbb18d9	take	perf(server): first workflow snapshot counts steps per run inste
 b8fa92d3bb	take	fix(server): alternating threads keep the turn-start decode cache (#58609)
 37d6d9177e	take	perf(server): skip background-compaction invalidation for non-compaction turn items (#58619)
 fc5f14a773	take	fix(client-runtime): insert word-boundary spaces for Cyrillic, Greek, Hebrew, and Korean dictation (#58542)
+4b840c7db7	take	fix(server): idle /compact no longer undoes a Snooze or Settle that lands first (#58620)
