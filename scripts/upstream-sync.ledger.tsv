@@ -11116,3 +11116,4 @@ f75463bcaf	take	fix(server): find in thread matches answered question cards (#58
 fd984a5221	take	fix(web): keep right-panel tab controls clickable in macOS fullscreen (#56050)
 096b36f5d7	take	fix(web): terminal links open the file of a Docutils message at its line (#58962)
 22dc361d7e	take	fix(desktop): Browser Back on a tab's first page no longer shows a blank page (#58908)
+4a22bb1bbc	take	fix(scripts): make the untranslated copy audit report counts again (#58982)
