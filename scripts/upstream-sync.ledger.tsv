@@ -12525,3 +12525,4 @@ cea1bfcbb5	take	perf(client-runtime): refresh LRU order on thread shell decode c
 694f13f825	take	fix(web): arrows keep their shaft while typing in text fields with ligature fonts (#62192)
 ee2cfc3002	take	fix(terminal-ghostty): link spaced Typst and Gleam diagnostic locations (#62208)
 e76a02215f	take	fix(shared): keep parsing bare repo config after Unicode line-separator comments (#62207)
+2c4daef530	take	fix(server): preview browser downloads Chrome 159.0.8154.112 with the December security fixes (#62233)
