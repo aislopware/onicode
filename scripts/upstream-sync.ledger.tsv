@@ -11933,3 +11933,4 @@ d50e17d4cb	take	fix(terminal-ghostty): link spaced file of Docutils and doc8 mes
 e798ca5683	take	fix(server): read EPUB chapters whose spine IDs have surrounding spaces (#60833)
 ea800f67a2	take	perf(web): short-circuit workflow inbox firstQuestion traversal (#60847)
 797aa748ff	take	perf(web): cache normalized archive paths and folder rows (#60836)
+6f05e8a8f3	take	fix(server): list project branches when a removed worktree folder remains (#60850)
