@@ -11533,3 +11533,4 @@ f68c693cb3	take	fix(server): Usage prices models LiteLLM lists only as alias_of 
 09d926b4de	take	fix(server): keep voice batches over Codex's decoded audio budget out of native audio (#60035)
 ffb4a06077	take	fix(shared): .pls playlists preview as text instead of a broken audio player (#60036)
 a9b42f6031	take	fix(web): keep scrollbar wheel input in terminal scrollback (#60041)
+e437d05703	take	fix(web): terminal links open a gdb breakpoint source path with spaces as one link (#60034)
