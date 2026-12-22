@@ -12473,3 +12473,4 @@ b696318ecd	take	fix(web): right-to-left thoughts keep their opening words in the
 65185ebb66	take	fix(server): keep shared remote delegations in peer project root (#62062)
 023d763d94	take	perf(server): the first file edit rereads only changed folders for symlinks (#62036)
 45748d57b4	take	fix(server): removing a custom provider clears the settings that name it (#62070)
+7b0ccc33bb	take	fix(terminal-ghostty): link the spaced script of a Node error header (#62033)
