@@ -12310,3 +12310,4 @@ e76ef8064b	take	fix(terminal-ghostty): link spaced LuaJIT script paths in errors
 0bf6eb5210	take	fix(web): Copy as PNG preserves color-scheme and custom properties on sprite icons (#61722)
 aa25549a12	take	fix(server): omit empty shared branch in service protect undo (#61728)
 c1bd1337c1	take	fix(terminal-ghostty): link the spaced module path of a webpack error (#61721)
+2e21b1be8b	take	fix(server): keep ODT form textarea, formatted, and date fields in attachment text (#61714)
