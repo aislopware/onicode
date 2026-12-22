@@ -551,10 +551,10 @@ const probeClaudeCapabilities = (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
-  includeStatus: boolean | "usageOnly" = true,
+  includeStatus: boolean | "usageOnly" | "withoutUsage" = true,
 ) => {
-  const includeUsage = includeStatus !== false;
-  const includeSettings = includeStatus === true;
+  const includeUsage = includeStatus === true || includeStatus === "usageOnly";
+  const includeSettings = includeStatus === true || includeStatus === "withoutUsage";
   const abort = new AbortController();
   const abortProbe = Effect.sync(() => {
     if (!abort.signal.aborted) abort.abort();
@@ -668,6 +668,14 @@ const probeClaudeCapabilities = (
                 rate_limits: usageResult.success.rate_limits,
               }
             : undefined;
+        // The check itself succeeds, so without this a frozen reading has no trace.
+        if (usageResult && Result.isFailure(usageResult)) {
+          yield* Effect.logWarning("Claude usage read failed.", {
+            errorTag: usageResult.failure._tag,
+          });
+        } else if (usage?.rate_limits_available && !usage.rate_limits) {
+          yield* Effect.logWarning("Claude usage read returned no limits.");
+        }
         const settings =
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined;
         const effortCapSources = parseClaudeEffortCapSources(settings);

@@ -9,7 +9,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { usageProbeTime } from "@onicode/provider-core/server/usageLimits";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
+
+import { restoreUsageLimits } from "./restoredUsageLimits.ts";
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
@@ -79,6 +82,7 @@ export const hydrateCachedProvider = (input: {
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
   const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
+  const usageLimits = restoreUsageLimits(input.cachedProvider, input.fallbackProvider);
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
     models: input.fallbackProvider.auth.subscriptionSharing
@@ -93,6 +97,7 @@ export const hydrateCachedProvider = (input: {
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
+    ...(usageLimits ? { usageLimits } : {}),
   };
 
   return input.cachedProvider.message
@@ -142,7 +147,13 @@ export const writeProviderStatusCache = (input: {
   readonly filePath: string;
   readonly provider: ServerProvider;
 }) => {
-  const { updateState: _updateState, ...cacheableProvider } = input.provider;
+  const { updateState: _updateState, ...provider } = input.provider;
+  // After a restart nothing tells streamed windows from read ones, so store the read's time.
+  const probedAt = usageProbeTime(input.provider);
+  const cacheableProvider =
+    provider.usageLimits && probedAt
+      ? { ...provider, usageLimits: { ...provider.usageLimits, checkedAt: probedAt } }
+      : provider;
   return writeFileStringAtomically({
     filePath: input.filePath,
     contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,

@@ -45,6 +45,7 @@ import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import { keepRestoredUsageLimits } from "./restoredUsageLimits.ts";
 import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
@@ -451,6 +452,7 @@ export const mergeProviderSnapshot = (
   ) {
     return nextProvider;
   }
+  const usageLimits = keepRestoredUsageLimits(previousProvider, nextProvider);
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
   const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
@@ -478,6 +480,7 @@ export const mergeProviderSnapshot = (
   return {
     ...(savedAccount?.status === "ready" ? nextWithoutMessage : nextProvider),
     ...savedAccount,
+    ...(usageLimits === nextProvider.usageLimits ? {} : { usageLimits }),
     models,
     ...(retainsReadyCatalog(
       previousProvider,

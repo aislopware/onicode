@@ -418,12 +418,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               draft: {
                 ...draft,
                 auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
-                usageLimits: cliRead
-                  ? probed
-                  : resolveUsageLimitsAfterProbe({
-                      published: draft.usageLimits,
-                      probed,
-                    }),
+                usageLimits:
+                  cliRead && isOtherAccount(draft, cliEmail)
+                    ? probed
+                    : resolveUsageLimitsAfterProbe({
+                        published: draft.usageLimits,
+                        probed,
+                        keepMissingWindows: true,
+                      }),
               },
             };
           }),

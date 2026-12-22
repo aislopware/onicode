@@ -2202,7 +2202,7 @@ describe("multi-account pool limit grouping & weighting", () => {
     expect(codexCredits).toBeUndefined();
   });
 
-  it("overlays claude:<family> poolHealth closed quota marks onto shared and matching family windows only", () => {
+  it("overlays claude:<family> poolHealth closed quota marks onto the matching family window only", () => {
     const claudeLimits = {
       checkedAt,
       windows: [
@@ -2227,11 +2227,12 @@ describe("multi-account pool limit grouping & weighting", () => {
       ],
     );
     const byId = new Map(overlaid.windows.map((w) => [w.id, w.usedPercent]));
-    expect(byId.get("five_hour")).toBe(100);
+    // Session quota other families can still use stays as measured.
+    expect(byId.get("five_hour")).toBe(15);
     expect(byId.get("seven_day_opus")).toBe(100);
     expect(byId.get("seven_day_sonnet")).toBe(20);
 
-    // An expired closed quota mark must not keep windows pinned to 100% once nowMs >= until.
+    // The server, not the clock, reopens a hard mark; its passed time is not a reset to show.
     const expiredOverlay = overlayPoolHealthOnUsageLimits(
       ProviderDriverKind.make("claudeAgent"),
       claudeLimits,
@@ -2247,7 +2248,9 @@ describe("multi-account pool limit grouping & weighting", () => {
       ],
       Date.parse("2026-09-03T16:05:00.000Z"),
     );
-    expect(expiredOverlay.windows.find((w) => w.id === "seven_day_opus")?.usedPercent).toBe(30);
+    const pastUntil = expiredOverlay.windows.find((w) => w.id === "seven_day_opus");
+    expect(pastUntil?.usedPercent).toBe(100);
+    expect(pastUntil?.resetsAt).toBeUndefined();
 
     // A later refusal reset time supersedes an earlier 5h window.resetsAt (e.g. weekly limit hit).
     const laterUntilOverlay = overlayPoolHealthOnUsageLimits(

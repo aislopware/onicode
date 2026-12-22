@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 import {
   findPoolForInstance,
+  isProjectedClosedMarkActive,
   rankPoolMembers,
   resolveEffectiveProviderPools,
 } from "./providerPools.ts";
@@ -178,6 +179,90 @@ export function exhaustedUsageWindow(
       );
     default:
       return exhausted[0];
+  }
+}
+
+/** A window whose reset has passed is unused until the next reading says otherwise. */
+function currentUsedPercent(window: ServerProviderUsageWindow, nowMs: number): number {
+  const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+  return Number.isFinite(resetMs) && resetMs <= nowMs ? 0 : window.usedPercent;
+}
+
+const highestUsedPercent = (windows: ReadonlyArray<ServerProviderUsageWindow>, nowMs: number) =>
+  Math.max(0, ...windows.map((window) => currentUsedPercent(window, nowMs)));
+
+/**
+ * The windows that limit a turn on `model`, so headroom, meters and exhaustion count the same ones.
+ * A window for another model or model family is left out: a spent Fable week does not limit Opus.
+ * Without a model, returns what limits the account as a whole, which is what its least limited
+ * model family can still use.
+ */
+export function bindingUsageWindows(
+  provider: Pick<ServerProvider, "driver" | "models" | "usageLimits">,
+  model: string | null | undefined,
+  nowMs: number,
+): ReadonlyArray<ServerProviderUsageWindow> {
+  const all = planUsageWindows(provider.driver, provider.usageLimits?.windows ?? []);
+  const windows = all.filter((window) =>
+    model == null
+      ? window.modelIds === undefined && window.providerIds === undefined
+      : (window.modelIds === undefined || window.modelIds.includes(model)) &&
+        (window.providerIds === undefined ||
+          window.providerIds.includes(model.split("/")[0] ?? "")),
+  );
+  switch (provider.driver) {
+    case "claudeAgent": {
+      // Extra spend is a fallback when the subscription includes rolling plan allowances.
+      const hasPlanWindows = all.some(
+        ({ id, kind }) => id.startsWith("seven_day") || kind === "session" || kind === "weekly",
+      );
+      return windows.filter(
+        (window) =>
+          (window.id !== "monthly_spend" || !hasPlanWindows) &&
+          windowLimitsModel(window, model ?? null),
+      );
+    }
+    case "antigravity": {
+      const meter = (window: ServerProviderUsageWindow) => /^(gemini|3p)-/.exec(window.id)?.[1];
+      const boundBy = (pool: string) =>
+        windows.filter((window) => (meter(window) ?? pool) === pool);
+      if (model == null) {
+        const pools = [...new Set(windows.flatMap((window) => meter(window) ?? []))];
+        return (
+          pools
+            .map(boundBy)
+            .sort(
+              (left, right) => highestUsedPercent(left, nowMs) - highestUsedPercent(right, nowMs),
+            )[0] ?? windows
+        );
+      }
+      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+      const family = /^(gemini|claude|gpt)-/.exec(slug)?.[1];
+      return family === undefined ? windows : boundBy(family === "gemini" ? "gemini" : "3p");
+    }
+    case "cursor": {
+      const only = (id: string) => windows.filter((window) => window.id === id);
+      const api = only("apiPercentUsed");
+      const auto = only("autoPercentUsed");
+      if (api.length === 0 || auto.length === 0) {
+        const total = only("totalPercentUsed");
+        if (total.length > 0) return total;
+      }
+      // Auto models fall back to the API pool when the Auto pool is spent.
+      if (model != null && !/^(auto|default|grok|composer)/.test(model)) return api;
+      if (api.length === 0)
+        return highestUsedPercent(auto, nowMs) < EXHAUSTED_USED_PERCENT ? auto : [];
+      return auto.length > 0 && highestUsedPercent(auto, nowMs) <= highestUsedPercent(api, nowMs)
+        ? auto
+        : api;
+    }
+    case "opencode":
+      return windows.filter(
+        (window) =>
+          model == null || !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
+      );
+    default:
+      return windows;
   }
 }
 
@@ -995,6 +1080,11 @@ const POOL_TIER_DISPLAY_RANK: Record<ProviderPoolMemberTier, number> = {
   paused: 3,
 };
 
+const limitsClaudeFamily = (window: ServerProviderUsageWindow, family: string) =>
+  family.length > 0 &&
+  window.id.startsWith(SCOPED_WINDOW_PREFIX) &&
+  window.id.toLowerCase().includes(family);
+
 function healthMarkMatchesWindow(
   driver: ServerProvider["driver"],
   scope: string,
@@ -1013,14 +1103,9 @@ function healthMarkMatchesWindow(
     }
     if (lowerScope.startsWith("claude:")) {
       const family = lowerScope.slice("claude:".length);
-      if (family.length === 0) return true;
-      const lowerId = window.id.toLowerCase();
       // Shared session/weekly buckets apply to every Claude family; model-scoped weekly buckets
       // (e.g. seven_day_opus, seven_day_sonnet) match only their own family.
-      if (window.kind === "session" || lowerId === "five_hour" || lowerId === "seven_day") {
-        return true;
-      }
-      return lowerId.includes(family);
+      return !window.id.startsWith(SCOPED_WINDOW_PREFIX) || limitsClaudeFamily(window, family);
     }
     return window.id.toLowerCase().includes(lowerScope);
   }
@@ -1028,8 +1113,9 @@ function healthMarkMatchesWindow(
 }
 
 /**
- * Overlays active `PoolHealthTracker` closed quota marks onto usage windows so Usage bars and
- * widgets never display a freshly 429'd account as green/available.
+ * Shows an active closed quota mark on the window it exhausted, so a freshly refused account never
+ * reads as free. The mark is a time block, not a measurement: it never fills a weekly window that
+ * still has quota, nor a window shared with other models when the mark is for one model family.
  */
 export function overlayPoolHealthOnUsageLimits(
   driver: ServerProvider["driver"],
@@ -1038,53 +1124,40 @@ export function overlayPoolHealthOnUsageLimits(
   nowMs?: number,
 ): ServerProviderUsageLimits {
   if (!poolHealth || poolHealth.length === 0) return limits;
-  const closedQuotaMarks = poolHealth.filter((mark) => {
-    if (mark.state !== "closed") return false;
-    if (mark.kind !== "quota_hard" && mark.kind !== "quota_soft") return false;
-    if (nowMs !== undefined && mark.until !== undefined) {
-      const untilMs = Date.parse(mark.until);
-      if (Number.isFinite(untilMs) && untilMs <= nowMs) return false;
-    }
-    return true;
-  });
+  const closedQuotaMarks = poolHealth.filter(
+    (mark) =>
+      mark.state === "closed" &&
+      (mark.kind === "quota_hard" || mark.kind === "quota_soft") &&
+      (nowMs === undefined || isProjectedClosedMarkActive(mark, nowMs)),
+  );
   if (closedQuotaMarks.length === 0) return limits;
+  const fills = (mark: ProviderPoolHealthMarkSummary, window: ServerProviderUsageWindow) => {
+    if (!healthMarkMatchesWindow(driver, mark.scope, window)) return false;
+    const family =
+      driver === "claudeAgent" ? /^claude:(.+)$/.exec(mark.scope.toLowerCase())?.[1] : undefined;
+    if (family !== undefined) {
+      if (limitsClaudeFamily(window, family)) {
+        return mark.kind === "quota_hard" || window.usedPercent >= 95;
+      }
+      if (limits.windows.some((candidate) => limitsClaudeFamily(candidate, family))) return false;
+      // Blocked for longer than this window lasts: another limit refused the model.
+      if (Date.parse(mark.until ?? "") > Date.parse(window.resetsAt ?? "")) return false;
+    }
+    const isWeekly = window.kind === "weekly" || (window.windowDurationMins ?? 0) >= 1440;
+    return !isWeekly || window.usedPercent >= 95;
+  };
   let changed = false;
   const windows = limits.windows.map((window) => {
-    const matchingMarks = closedQuotaMarks.filter((mark) =>
-      healthMarkMatchesWindow(driver, mark.scope, window),
-    );
-    if (matchingMarks.length === 0) return window;
-    // Prefer overlaying the session window unless a weekly mark/window is explicitly exhausted.
-    const isWeekly = window.kind === "weekly" || (window.windowDurationMins ?? 0) >= 1440;
-    if (isWeekly && window.usedPercent < 95 && limits.windows.some((w) => w.kind === "session")) {
-      return window;
-    }
+    const marks = closedQuotaMarks.filter((mark) => fills(mark, window));
+    if (marks.length === 0) return window;
     changed = true;
-    const windowResetMs = window.resetsAt !== undefined ? Date.parse(window.resetsAt) : NaN;
-    let latestMarkUntil: string | undefined = undefined;
-    let latestMarkUntilMs = NaN;
-    for (const mark of matchingMarks) {
-      if (mark.until === undefined) continue;
-      const untilMs = Date.parse(mark.until);
-      if (Number.isFinite(untilMs)) {
-        if (!Number.isFinite(latestMarkUntilMs) || untilMs > latestMarkUntilMs) {
-          latestMarkUntilMs = untilMs;
-          latestMarkUntil = mark.until;
-        }
-      } else if (latestMarkUntil === undefined) {
-        latestMarkUntil = mark.until;
-      }
-    }
-    const useMarkUntil =
-      latestMarkUntil !== undefined &&
-      (window.resetsAt === undefined ||
-        (Number.isFinite(latestMarkUntilMs) &&
-          (!Number.isFinite(windowResetMs) || latestMarkUntilMs > windowResetMs)));
-    return {
-      ...window,
-      usedPercent: 100,
-      ...(useMarkUntil ? { resetsAt: latestMarkUntil } : {}),
-    };
+    const { resetsAt: windowReset, ...rest } = window;
+    const resetsAt = [windowReset, ...marks.map((mark) => mark.until)]
+      .flatMap((at) => (at !== undefined && Number.isFinite(Date.parse(at)) ? [at] : []))
+      .sort((left, right) => Date.parse(right) - Date.parse(left))[0];
+    // A mark can outlast its time until the server reopens it; a past reset would read as refilled.
+    const pending = resetsAt && (nowMs === undefined || Date.parse(resetsAt) > nowMs);
+    return { ...rest, usedPercent: 100, ...(pending ? { resetsAt } : {}) };
   });
   return changed ? { ...limits, windows } : limits;
 }

@@ -99,6 +99,7 @@ const refreshedSnapshotSecond: ServerProvider = {
 
 function layerProviderHost(input: {
   readonly runBackgroundWork: boolean;
+  readonly hasActiveRuns?: Effect.Effect<boolean>;
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
   readonly awaitServerReady?: Effect.Effect<void>;
 }) {
@@ -120,6 +121,7 @@ function layerProviderHost(input: {
         subscribe: Effect.succeed(Stream.empty),
       },
       shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
+      ...(input.hasActiveRuns ? { hasActiveRuns: input.hasActiveRuns } : {}),
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
       resolveAttachmentPath: () => null,
       credentials: () => Effect.die("unused"),
@@ -265,6 +267,63 @@ describe("makeManagedServerProvider", () => {
       ),
     ),
   );
+
+  it.effect("keeps reading usage without a client only while agents are running", () => {
+    let running = true;
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const checks = yield* Ref.make(0);
+        const usageReads = yield* Queue.unbounded<void>();
+        const usageLimits = (checkedAt: string, usedPercent: number) => ({
+          checkedAt,
+          windows: [{ id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent }],
+        });
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.update(checks, (count) => count + 1).pipe(
+            Effect.as({
+              ...refreshedSnapshot,
+              usageLimits: usageLimits("2026-04-10T00:00:01.000Z", 20),
+            }),
+          ),
+          checkUsageLimits: Queue.offer(usageReads, undefined).pipe(
+            Effect.as(usageLimits("2026-04-10T00:05:01.000Z", 60)),
+          ),
+          refreshInterval: "5 minutes",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+
+        const read = yield* Stream.take(provider.streamChanges, 1).pipe(
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("5 minutes");
+        const [published] = yield* Fiber.join(read);
+        assert.strictEqual(published?.usageLimits?.windows[0]?.usedPercent, 60);
+        assert.strictEqual(yield* Ref.get(checks), 1);
+
+        yield* Queue.takeAll(usageReads);
+        running = false;
+        yield* TestClock.adjust("10 minutes");
+        assert.strictEqual(yield* Queue.size(usageReads), 0);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderHost({
+            runBackgroundWork: false,
+            hasActiveRuns: Effect.sync(() => running),
+          }),
+          TestClock.layer(),
+        ),
+      ),
+    );
+  });
 
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>
     Effect.scoped(
