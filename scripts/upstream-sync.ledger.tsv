@@ -10819,3 +10819,4 @@ ec7579ee61	take	perf(server): replay budget check reads payload sizes without lo
 2b7677c036	take	fix(server): checking a previous Codex run for errors no longer walks the whole thread (#58317)
 725240729b	take	perf(server): worktree safety checks skip stopped sessions via index (#58318)
 05ecf8939c	take	perf(server): read messages in table order during migration 134 (#58296)
+7b526c7e59	take	fix(web): terminal links open the bare file name in a php -l error at its line (#58287)
