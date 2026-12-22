@@ -11126,3 +11126,4 @@ e2e3d179da	take	perf(web): skip settings model picker renders when only provider
 6b6a9f2955	take	fix(web): screen readers hear when a diff file path was copied (#58988)
 9a28527d9b	take	fix(bitbucket): honor a confirmed development branch named null (#46498)
 7a4d5dd03c	take	fix(web): terminal links open the script of a checkbashisms warning at its line (#58991)
+18b5412706	take	fix(server): preserve operator limits in EPUB equations (#58994)
