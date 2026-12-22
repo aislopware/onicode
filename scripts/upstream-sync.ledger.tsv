@@ -11010,3 +11010,4 @@ cde9d54ffd	take	fix(server): reinstall works after uninstalling during a pending
 58a7ebf899	take	fix(antigravity): subagent woken by the root after going idle keeps the tree at work (#58758)
 6735943819	take	fix(mobile): image previews name remote files after their last encoded slash (#58725)
 e69b4cb9d1	take	fix(web): encode a single non-BMP terminal key as UTF-8 (#58733)
+74a14be5c0	take	fix(server): keep matrix entries separate in Word and PowerPoint attachments (#58752)
