@@ -11681,3 +11681,4 @@ df9014cb94	take	fix(web): Device sources explains why it's locked in project sco
 9d15ee47ca	take	fix(antigravity): keep the model and thinking level on child threads (#60397)
 21eb38eeff	take	fix(web): Scheduled tasks shows loading, not disconnected, while server config arrives (#60416)
 d973e8f312	take	fix(web): terminal links open SWIG errors and warnings at their line (#60419)
+a6efebdd9e	take	fix(web): link the stylesheet in xsltproc errors (#60427)
