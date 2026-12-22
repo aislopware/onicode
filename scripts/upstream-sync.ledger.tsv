@@ -12120,3 +12120,4 @@ caed5a3e25	take	perf(server): skip repeated background compaction checks while t
 96e39a7056	take	fix(server): accept null optional model names and content text in text generators (#61304)
 b18496af77	take	perf(shared): seek every fuzzy character with indexOf and avoid boundary prefix allocations (#61312)
 1c9d987750	take	fix(desktop): honor the current shell telemetry setting on first restart (#61267) (omitted: apps/server/src/telemetry/AnalyticsService.test.ts, apps/server/src/telemetry/AnalyticsService.ts)
+0eaffa329d	take	fix(server): avoid broadcasting refused environment theme publishes before rollback (#61308)
