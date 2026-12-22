@@ -11492,3 +11492,4 @@ a2c5b34f26	take	fix(mobile): iOS empty thread list card keeps the rows' side mar
 cd7033c272	take	fix(web): chat links replace Google's 16px fallback globe with GlobeIcon (#53640)
 2392dc22e6	take	fix(server): long migrations no longer roll back an update at the 30-minute deadline (#59933)
 6e8a33948e	take	fix(server): prevent voice notes from failing on ChatGPT sharing (#59940)
+3f84d63bb5	take	fix(web): first row in a command palette submenu highlights on hover (#59949)
