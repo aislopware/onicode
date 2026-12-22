@@ -11483,3 +11483,4 @@ ee092fb701	take	fix(shared): start Read from here after German and French-style 
 a70a5691a5	take	fix(server): shared sessions are marked stopped after their last thread idle-unloads (#59908)
 5b5053fd88	take	fix(web): show thread shortcuts after a missed Shift release (#59922)
 6e181420c1	take	fix(server): a voice note that hit a usage limit reaches the next provider after a switch (#59911)
+0ce03e7dc7	take	fix(web): file downloads show a pending toast while the file is fetched (#59931)
