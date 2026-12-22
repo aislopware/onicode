@@ -11553,3 +11553,4 @@ d4f95431e4	take	fix(antigravity): keep agy alive for a command whose post-settle
 f54e639244	take	perf(server): skip redundant index refresh copies during local git status (#59341)
 dbd9ca9035	take	fix(review): keep one file row per path in a generated guide (#60081)
 bd1260648b	take	fix(web): Arabic prose with inline tildes stays right-to-left (#60087)
+b3f115b2e4	take	fix(shared): a failed SQLite transaction fails with its own error, not two defects (#60085)
