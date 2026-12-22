@@ -11308,3 +11308,4 @@ e98e9e5744	take	perf(shared): avoid copying every active key on lock acquisition
 fa4a85f15e	take	fix(web): copy all CSV preview rows with Select All on non-Latin layouts (#59339)
 f306052b85	take	perf(build): reuse resolved package manifests when collecting licenses (#59356)
 748761fee1	take	fix(cli): resolve projects from explicitly tracked folders (#59369)
+d3aac481d1	take	fix(mcp): restore mode limit note in oni_thread_launch and clarify active launch lookup (#59312)
