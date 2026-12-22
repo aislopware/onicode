@@ -11551,3 +11551,4 @@ ed6fd4a9ac	take	fix(server): count rewound Codex chats once during import (#6007
 8a0bd0980a	take	fix(web): complete user mentions inside parentheses in PR descriptions (#60074) (omitted: apps/mobile-nitro/src/features/pull-requests/PullRequestCompletions.tsx)
 d4f95431e4	take	fix(antigravity): keep agy alive for a command whose post-settle hold expired (#60065)
 f54e639244	take	perf(server): skip redundant index refresh copies during local git status (#59341)
+dbd9ca9035	take	fix(review): keep one file row per path in a generated guide (#60081)
