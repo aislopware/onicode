@@ -10898,3 +10898,4 @@ e6f435f13a	take	fix(gitlab): preserve nonbreaking spaces in merge request source
 f9834d702a	take	fix(web): terminal links open roff diagnostic lines at their line (#58472)
 94e580354f	take	fix(shared): prose inside <preview_annotation> blocks stays plain text (#58474)
 9870fc8e53	take	perf(server): MCP app notes find the last /clear run through an index (#58483) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+c486f74ba5	take	fix(server): keep table columns separate in inline ODT frames (#58480)
