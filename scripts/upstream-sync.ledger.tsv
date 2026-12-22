@@ -12663,3 +12663,4 @@ ad93931a6e	take	fix(server): find fork PRs when the remote name starts with refs
 0e6d4946ef	take	fix(server): HTML renders keep image tags as text in a self-closed textarea inside SVG (#62624)
 857c1f11e9	take	fix(web): EPUB chapter titles no longer show gaps inside raised or lowered numbers (#62618)
 9b7e660fe1	take	fix(server): PR watches skip Codex review progress without findings (#62603)
+bbe4e2e16f	take	fix(server): a new Claude waits until the old one of its conversation has exited (#62600)
