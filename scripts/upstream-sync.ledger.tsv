@@ -11775,3 +11775,4 @@ d3ee236d01	take	fix(web): keep MathML fractions and square roots in EPUB chapter
 26f4cad545	take	fix(i18n): localize kilobyte values in attachment sizes (#60659)
 2f7d9d9218	take	fix(web): show text in RTF previews whose runs star their character style (#60669)
 a83ce09905	take	fix(server): anchor workflow interval triggers to dueAt to prevent sweep drift (#59561)
+b0907995a1	take	fix(server): keep late viewer lookups from restoring a previous account (#60655)
