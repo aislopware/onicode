@@ -12447,3 +12447,4 @@ ee04a98781	take	fix(web): keep joined emoji whole in right-to-left Word previews
 977934460c	take	fix(terminal-ghostty): link spaced spec paths on RSpec rerun lines (#61967)
 bf26d60645	take	perf(shared): skip directive traversal without Codex markers (#61987)
 dafcb3d471	take	fix(server): clear cached MCP session on ACP stdio bridge re-initialize (#61952)
+059c38d76d	take	fix(server): decode Symbol-font runs in Word attachment text (#61960)
