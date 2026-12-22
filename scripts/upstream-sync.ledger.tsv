@@ -10934,3 +10934,4 @@ c4f3181dee	take	perf(web): reuse bounded scrollback text while the terminal sear
 f27dea371c	take	fix(web): terminal links open the file of a ChkTeX message at its line (#58535)
 a00766079a	take	fix(mobile): place caret after trailing space when updating a citation chip (#58510) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx)
 cc8cfd8591	take	fix(models): show the latest Codex model per tier by default (#58586)
+0bcc9132c0	take	fix(web): show update check error instead of Up to date when check fails (#58503)
