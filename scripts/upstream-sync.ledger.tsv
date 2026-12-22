@@ -12492,3 +12492,4 @@ c827536432	take	fix(server): a restart during a scheduled task's first launch no
 a582660c16	take	fix(web): format diagnostics history window labels with localized digits (#62091)
 f0cc08ae1b	take	fix(web): map bg-code utility to codeBackground in Theme Editor Inspect (#62108)
 bc5b3368f3	take	perf(shared): stop code metadata traversal at inline containers (#61990)
+c9704d2f30	take	fix(client-runtime): provider picker stays unlocked after an MCP provider change (#62104)
