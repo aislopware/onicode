@@ -11295,3 +11295,4 @@ a2298df9bc	take	fix(packaging): reject stale duplicate CLI entries when preparin
 40b8f6d0bf	take	perf(desktop): avoid repeated failed links when seeding an already warm compile cache (#59330)
 327c0df39d	take	fix(web): keep right-to-left names in reading order in the file tree (#59329)
 42e86c8e73	take	fix(web): keep raised and lowered numbers in ODS cell previews (#59318)
+9501089718	take	fix(web): skip expected-offline machines when listing issues (#59112)
