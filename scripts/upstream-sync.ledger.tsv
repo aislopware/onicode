@@ -11971,3 +11971,4 @@ c5be61f0bb	take	fix(web): open favorite editor shortcut works in thread pop-outs
 1207078db5	take	perf(server): short accented search words skip the accent pattern on ASCII messages (544 → 194 ms) (#60916)
 62d7b8c390	take	perf(web): index remote refs once in buildBaseRefChoices (#60919)
 f10e4bcd05	take	fix(web): find unassigned shortcuts by their label in Keybindings (#60924)
+1f1a402d23	take	fix(web): keep literal text intact when recalling prompts with terminal labels (#60903)
