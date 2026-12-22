@@ -12100,3 +12100,4 @@ b4e17566f9	take	fix(server): show submodule updates when reviewing a single comm
 63468145ee	take	fix(server): keep the worktree base branch when a tag shares its name (#61238)
 f183edcf74	take	perf(server): filter keep-awake work events before the live buffer (#61244)
 e232500984	take	fix(acp): record per-turn prompt usage for all ACP agents (#61253)
+e3932dcd99	take	fix(web): Save's tooltip no longer covers a fresh citation comment (#61286)
