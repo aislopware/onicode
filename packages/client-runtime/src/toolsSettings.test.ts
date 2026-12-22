@@ -5,7 +5,7 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInOni } from "./toolsSettings.logic";
+import { isAgentMcpServerInOni } from "./toolsSettings.ts";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
