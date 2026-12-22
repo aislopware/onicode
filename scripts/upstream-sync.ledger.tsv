@@ -11451,3 +11451,4 @@ ecd0916040	take	fix(web): Cmd/Ctrl+F focuses pull request search on non-Latin la
 4ad6996ace	take	fix(web): link spaced psql script paths (#59851)
 31ed1df778	take	perf(source-control): return short-line diffs without splitting them into lines (#59845)
 e9da3db3e0	take	perf(server): read plain ASCII runs at once when extracting RTF attachment text (#59844)
+2ac49dfd30	take	perf(terminal): skip link extraction for rows that cannot contain a link (#59843)
