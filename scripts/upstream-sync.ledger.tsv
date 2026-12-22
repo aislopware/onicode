@@ -11871,3 +11871,4 @@ f8cf181794	take	fix(web): track the caret during selections in the theme CSS edi
 0e5987384c	take	fix(web): settings root links keep their section anchor (#60749)
 ba550fd805	take	fix(web): find nonbreaking hyphens in PDFs with a regular hyphen (#60753)
 1328ce0d33	take	fix(shared,web): read aloud keeps words separate across raw <br> tags (#60720)
+b4ee75e7fb	take	fix(web): keep the start of RTL labels visible in pull request filters (#60754)
