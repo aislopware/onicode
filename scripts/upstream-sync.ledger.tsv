@@ -11236,3 +11236,4 @@ decbfd0e3a	take	perf(web): reuse scratch storage for terminal mouse position rep
 821f41ed75	take	perf(web): reuse scratch space for terminal key text (#59192)
 b79546f46b	take	feat(voice): add Cohere Transcribe 2 local dictation models (#50877)
 969a7b7857	take	perf(web): skip subagents panel renders when only provider check times change (#59169)
+124cc59c8a	take	perf(web): encode repeated terminal wheel reports once per event (#59195)
