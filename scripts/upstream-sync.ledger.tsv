@@ -11645,3 +11645,4 @@ c6260c3c4d	take	fix(client-runtime): collapse selection after replacing text wit
 439021009b	take	fix(client-runtime): delegated follow-ups count as one agent in the mobile counter (#60328)
 0927a71ba1	take	fix(terminal-ghostty): link relative paths whose first segment has an escaped space (#60330)
 36ec019733	take	fix(web): right-to-left folded agent and automation messages keep their opening words (#60290)
+b5466a74df	take	fix(web): right-to-left titles keep their opening words in the recent threads switcher (#60351)
