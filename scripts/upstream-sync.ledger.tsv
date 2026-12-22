@@ -11025,3 +11025,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 07d005265e	take	fix(web): show recent searches inline in the sidebar (#58774)
 727ae1b7be	take	fix(web): restore mixed line endings when undoing a file edit (#58426)
 7d32ecfdeb	take	fix(server): apply Claude compactions when the queue entry omits the command text (#58784)
+8ffcbbac6a	take	fix(web): route pasted images and files when composer is blurred (#58568)
