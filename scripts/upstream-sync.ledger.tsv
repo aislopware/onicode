@@ -12097,3 +12097,4 @@ b4e17566f9	take	fix(server): show submodule updates when reviewing a single comm
 31aba624e1	take	fix(server): server-browser downloads keep their file extension so clients can open them (#61264)
 0902090b8e	take	perf(web): reuse unchanged work entries when the timeline rebuilds at turn end (#61226)
 1fefa5afea	take	fix(server): keep other threads' earlier edits out of turn diffs (#61232)
+63468145ee	take	fix(server): keep the worktree base branch when a tag shares its name (#61238)
