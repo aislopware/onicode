@@ -239,7 +239,20 @@ private final class ImmediateImageProvider: NSItemProvider {
   init(image: UIImage) {
     self.image = image
     super.init()
-    registerObject(image, visibility: .all)
+    // Only PNG: a registered UIImage lists synthesized HEIC first, which the editor would pass through.
+    registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
+      completion(image.pngData(), nil)
+      return nil
+    }
+  }
+
+  override func loadDataRepresentation(
+    forTypeIdentifier typeIdentifier: String,
+    completionHandler: @escaping @Sendable (Data?, Error?) -> Void
+  ) -> Progress {
+    loadCount += 1
+    completionHandler(image.pngData(), nil)
+    return Progress(totalUnitCount: 1)
   }
 
   override func loadObject(
