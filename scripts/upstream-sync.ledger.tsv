@@ -11878,3 +11878,4 @@ b8fdd10445	take	fix(client-runtime): stamp relay generation at discovery start s
 3548ddedea	take	fix(client-runtime): do not treat an already-sent triage outbox entry as cancelled on device (#59548)
 ecd58acbcb	take	fix(server): workflows recover issues after a partial tracker listing (#60560)
 91aefe9295	take	fix: resume a message that failed because its workspace folder was missing (#60016)
+3261011ea2	take	fix(server): folder scans no longer hold every file-system thread on protected folders (#60773)
