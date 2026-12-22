@@ -12132,3 +12132,4 @@ b758532882	take	fix(tanstack-source): normalize TanStack Source page URLs withou
 4b93d067eb	take	perf(web): decode each styled terminal run once per row (#61331)
 92faad2271	take	fix(server): read EPUB chapters with literal percent signs in filenames (#61329)
 48d6635b1d	take	fix(cli): recognize managed launchers across symlinked home paths (#61339)
+6a6d2f17db	take	fix(web): anchor split diff scroll restore to the top visible line (#61342)
