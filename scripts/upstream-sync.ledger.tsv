@@ -11963,3 +11963,4 @@ bfd9dba008	take	perf(web): skip Sidebar renders on unrelated server config updat
 18769836d0	take	fix(server): ignored tunnel recovery requests no longer extend the next cooldown (#60861) (omitted: apps/server/src/cloud/CloudLink.lifecycle.test.ts, apps/server/src/cloud/CloudLink.ts, apps/server/src/cloud/managedTunnelStartup.test.ts, apps/server/src/cloud/managedTunnelStartup.ts)
 040767c370	take	fix(mobile): format the quote length limit in the app language (#60880) (omitted: apps/mobile-nitro/src/features/thread/AssistantCitationSheet.tsx)
 f43b708ef2	take	fix(shared): don't open the skill menu after a price in brackets (#60889)
+6061e69512	take	perf(server): skip full working tree scans during PR discovery (#60881)
