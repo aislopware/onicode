@@ -11673,3 +11673,4 @@ ecaa63e988	take	fix(server): stop repeated probes while a previous child is stuc
 4b928a03ff	take	fix(web): unpinning several selected threads asks once (#60404)
 ba153b80c2	take	fix(web): Issues label and assignee filters list every choice, not just 30 (#60396)
 d675db089e	take	fix(web): hide Latest turn in the Diff scope menu before any turn completes (#60417)
+ceb89b5917	take	fix(web): Maintenance no longer warns about restart continuation while config loads (#60405)
