@@ -11136,3 +11136,4 @@ e410533bc2	take	fix(server): Settings → Tools reads MCP servers from each prov
 46f293a3df	take	fix(server): keep ion charges raised in Word, ODT and PowerPoint attachments (#59019)
 b8684a914c	take	perf(mobile): Android dictation probe waits for the first frame (#52958)
 79b62e3ae3	take	fix(provider-pi): Pi default offers its active model's options such as Fast (#52847)
+e5e4425f40	take	fix(web): canceling IME composition with Escape no longer closes Settings (#52917)
