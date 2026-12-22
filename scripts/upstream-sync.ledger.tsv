@@ -12018,3 +12018,4 @@ ac8be544cf	take	fix(client-runtime): a pending guest request moves a thread out 
 dad9b96c3b	take	perf(server): orphan sweep reads only unfinished runs, not every cancelled run (#61078)
 391dbd0ed5	take	fix(mobile): Personal Team iOS builds use their own bundle ID for Keychain access (#58684)
 463f127759	take	fix(shared): notebook previews no longer crash on CSI b after a lone combining mark (#60973)
+49fd64eaeb	take	perf(server): storage cleanup reads only deleted threads with a worktree (#61087) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
