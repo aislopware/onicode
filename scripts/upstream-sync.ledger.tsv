@@ -12121,3 +12121,4 @@ caed5a3e25	take	perf(server): skip repeated background compaction checks while t
 b18496af77	take	perf(shared): seek every fuzzy character with indexOf and avoid boundary prefix allocations (#61312)
 1c9d987750	take	fix(desktop): honor the current shell telemetry setting on first restart (#61267) (omitted: apps/server/src/telemetry/AnalyticsService.test.ts, apps/server/src/telemetry/AnalyticsService.ts)
 0eaffa329d	take	fix(server): avoid broadcasting refused environment theme publishes before rollback (#61308)
+743e3e7556	take	perf(server): background reactors skip streaming progress they never read (#61292) (omitted: apps/server/src/relay/AgentAwarenessRelay.test.ts, apps/server/src/relay/AgentAwarenessRelay.ts, apps/server/src/telemetry/DelegatedTaskAnalytics.ts)
