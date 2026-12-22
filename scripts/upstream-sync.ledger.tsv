@@ -11887,3 +11887,4 @@ d71edb43df	take	fix(web): keep the opening words of RTL pending subagent titles 
 f4d3199cbb	take	fix(mobile-nitro): re-check attachment cap before committing pasted imports (#59614) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/composerAttachments.ts)
 9db8fed6d8	take	fix(provider-core): show separate outcome counts when delegated tasks finish with mixed results (#60772)
 75a0add4f1	take	fix(shared): read GitHub and GitLab filenames aloud without URL escapes (#60744)
+736c11c92f	take	fix(desktop): legacy local-storage merge keeps up to 100 stashed prompts (#60756)
