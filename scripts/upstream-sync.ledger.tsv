@@ -11720,3 +11720,4 @@ c37fae3ba4	take	perf(server): opening a long thread no longer reads its whole at
 7a51f7c57b	take	fix(server): host memory stalls no longer warn while most memory is free without an agents slice (#60518)
 d4ff9eb714	take	fix(web): show the start of right-to-left titles in recent browser pages (#60519)
 1633d1ae1f	take	fix(pi): skip prompt suggestions after locally handled input (#60502)
+84d9dc7812	take	fix(shared): trim OTEL_RESOURCE_ATTRIBUTES keys and values (#60522)
