@@ -11972,3 +11972,4 @@ c5be61f0bb	take	fix(web): open favorite editor shortcut works in thread pop-outs
 62d7b8c390	take	perf(web): index remote refs once in buildBaseRefChoices (#60919)
 f10e4bcd05	take	fix(web): find unassigned shortcuts by their label in Keybindings (#60924)
 1f1a402d23	take	fix(web): keep literal text intact when recalling prompts with terminal labels (#60903)
+c809266607	take	fix(web): stop open edit and create rows from repeating the file path (#60922)
