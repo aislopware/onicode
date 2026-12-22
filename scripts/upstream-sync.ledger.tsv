@@ -12530,3 +12530,4 @@ b720a66cc7	take	fix(server): Keep PR unlink tombstones and skip shared-checkout 
 e5bd73d9ff	take	fix(terminal-ghostty): keep spaced paths after a diagnostic arrow whole in any language (#62242)
 19b16c1faf	take	fix(usage): price one-hour Pi cache writes at their own rate (#62225)
 ae89dd03d2	take	fix(mobile-nitro): keep matched saved view active after filter changes (#62182) (omitted: apps/mobile-nitro/src/features/forge/SavedViews.tsx)
+158417be4a	take	fix(server): keep RTF Symbol and Wingdings list bullets in attachment text (#62228)
