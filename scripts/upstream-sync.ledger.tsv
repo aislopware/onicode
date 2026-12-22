@@ -10866,3 +10866,4 @@ a930d15d3e	take	fix(server): preserve exponents in Word and PowerPoint attachmen
 460f4cfe7e	take	fix(web): open the file of a codespell typo line (#58391)
 9a20dd5e54	take	perf(web): parse each PR timeline timestamp once before sorting (#58352)
 597758af02	take	perf(web): skip project ordering when the sidebar has no project filter (#58411)
+430d0fe19b	take	perf(server): usage access prompts no longer wait on the pricing download (#58397)
