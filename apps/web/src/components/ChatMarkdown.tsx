@@ -230,7 +230,10 @@ import {
 import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@onicode/shared/inlineSkills";
 import { collectComposerModelMentions } from "@onicode/client-runtime/composer-model-mentions";
-import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
+import {
+  splitMarkdownStreamBlocks,
+  type MarkdownStreamBlocks,
+} from "@onicode/shared/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
