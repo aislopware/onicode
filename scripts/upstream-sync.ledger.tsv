@@ -11329,3 +11329,4 @@ ebb97af153	take	fix(server): wake PR watches when CI finishes without a host eve
 42bf1b5647	take	perf(web): skip HTML render frame renders on unrelated server config updates (#59371)
 2e370738a5	take	fix(web): theme follows an OS appearance change made before the first subscriber (#59449)
 fea2135bd0	take	fix(desktop): recognize PATH aliases to the installed WSL launcher (#59400)
+d8e07759c1	take	fix(desktop): reopen a launch made while the previous instance is still closing (#59424) (omitted: apps/desktop/src/app/DesktopClerk.test.ts, apps/desktop/src/app/DesktopClerk.ts)
