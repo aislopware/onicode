@@ -12616,3 +12616,4 @@ bf2aad8acf	take	perf(server): sends to a thread with an unused fork no longer re
 fc2238edba	take	fix(shared): live and saved terminal output move the cursor the same way (#62487)
 cef4491dcc	take	refactor: one rule for raised and lowered numbers (#62492)
 79698dde41	take	fix(server): avoid duplicating nested RTF table cells in agent text (#62479)
+685faa5b42	take	fix(server): lost SSH device host connections no longer pile up on the host (#62512)
