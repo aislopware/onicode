@@ -11260,3 +11260,4 @@ fcbe9f7178	take	fix(shared): preview text attachments with unfamiliar file types
 6b45b6611d	take	perf(shared): index Windows PATH directory listings and batch-stat lo… (#59166)
 67b94098cc	take	fix(server): keep Codex message references across steering restarts (#59238)
 22832409ff	take	fix(web): open Go stack frame paths with spaces as one link (#59242)
+16aad1d166	take	fix(server): relinking a pull request refreshes its state on a settled thread (#59244)
