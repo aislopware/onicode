@@ -12080,3 +12080,4 @@ df070d3aca	take	fix(server): report child exit instead of stdin write error on e
 78b39fa536	take	fix(web): follow Word preview links using the preview window selection (#61165)
 1683bd6218	take	fix(mobile): show open folder arrows in file search results (#61192)
 554a0fdabe	take	fix(server): keep embedded object settings out of DOCX attachment text (#61200)
+6f455be597	take	fix(server): unwrap bracketed IPv6 host literals in port probes and CLI config (#61187)
