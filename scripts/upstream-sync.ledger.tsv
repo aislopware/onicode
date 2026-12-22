@@ -11203,3 +11203,4 @@ b4702d2d49	take	fix(server): keep equation array rows apart in Word and PowerPoi
 45b14b7014	take	fix(server): prevent out-of-memory crashes when switching providers on long threads (#59133)
 5cda55608f	take	fix(server): keep Word and PowerPoint equation limits readable (#59127)
 9beedc0f0a	take	fix(server): ODP text leaves out picture file names saved as descriptions (#59117)
+db6b8872a3	take	fix(server): keep worktrees still used by another thread (#59129)
