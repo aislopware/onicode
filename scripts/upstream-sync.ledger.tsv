@@ -11737,3 +11737,4 @@ dc651357c0	take	fix(usage): keep cache savings unavailable when cache read price
 abedb259b6	take	fix(server): an in-turn stream retry no longer leaves its partial reply behind (#60539)
 8d0c18126d	take	fix(terminal-ghostty): link the spaced document path of an xmllint error (#60556)
 7b6c35c0d9	take	fix(web): keep MathML numbers raised in EPUB chapter titles (#60559)
+5d3c9a939f	take	fix(server): keep PR refresh from moving worktrees with hidden changes (#60544)
