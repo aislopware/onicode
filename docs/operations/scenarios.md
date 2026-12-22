@@ -278,29 +278,20 @@ its own native code.
 
 ## In CI
 
-[`scenarios.yml`](../../.github/workflows/scenarios.yml) runs on pull requests and pushes to `main`
-that change a scenario, the harness, or what the harness starts the app through, on a nightly
-schedule, and by hand from the Actions tab (`suite`: `full` or `pr`; `target`: `all`, `desktop`, or
-`ios`). Neither suite is part of the `Check` gate: an app change that breaks a scenario does not
-fail its own pull request. Run the suite locally before a change to a surface the scenarios cover.
+[`scenarios.yml`](../../.github/workflows/scenarios.yml) runs only by hand, from the Actions tab
+(`suite`: `full` or `pr`; `target`: `all`, `desktop`, or `ios`). No pull request, push, or schedule
+starts it: t3code tests the app Onicode shares with it.
 
-Pull requests and routine pushes to `main` stay 100% Linux: only the desktop suite runs, using a
-2-tier selection ([`scenario-selection.ts`](../../scripts/lib/scenario-selection.ts)) that unions
-the curated Tier-1 list ([`tier1-pr.json`](../../scripts/scenarios/tier1-pr.json)), any scenario
-changed in the diff, and feature-area-matched scenarios (capped on extra area additions while
-keeping every Tier-1 and PR-changed scenario). That subset balances across three Linux runners by
-run time from [`shard-weights.json`](../../scripts/scenarios/shard-weights.json), scaling to six
-runners when a large diff selects more than 90 scenarios. Nightly runs and manual `suite=full`
-dispatches execute every desktop scenario across six Linux runners. A scenario with no entry in
-`shard-weights.json` still runs; add one when a scenario takes more than about 15 seconds.
+`suite=full` runs every desktop scenario across six Linux runners. `suite=pr` runs the curated
+Tier-1 list ([`tier1-pr.json`](../../scripts/scenarios/tier1-pr.json)) across three. Run time comes
+from [`shard-weights.json`](../../scripts/scenarios/shard-weights.json), and a scenario with no
+entry there still runs.
 
-The iOS job runs only on the nightly schedule and on manual `workflow_dispatch` (`target: ios` or
-`all`), never on pull requests or routine pushes. It runs on a maintainer's MacBook, which keeps
+The iOS job runs on a maintainer's MacBook, which keeps
 the dev client, CocoaPods and Metro's cache on its own cache disk, while that reports in, and on a
 hosted macOS runner that restores them from the Actions cache otherwise
 ([CI runners](../../infra/ci-runners/README.md)).
-[`ios-dev-client.yml`](../../.github/workflows/ios-dev-client.yml) runs nightly (45 minutes before
-nightly Scenarios) and on manual dispatch, checking the native fingerprint on Linux first so it
+[`ios-dev-client.yml`](../../.github/workflows/ios-dev-client.yml) runs nightly and on manual dispatch, checking the native fingerprint on Linux first so it
 takes a macOS runner only when native code changed.
 
 ## What a scenario cannot cover
