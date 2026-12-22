@@ -11942,3 +11942,4 @@ a8beef1771	take	fix(server): always pass --base-dir in service update recovery c
 2c63f1cce1	take	fix(voice): dictation no longer replaces a whole selected draft (#60867)
 862b763cf5	take	fix(server): keep existing task folder repositories on the thread's renamed branch (#60857)
 098167be2f	take	fix(shared): link bare file paths with GitHub-style line anchors (#60871)
+5d75f23fda	take	fix(server): show Claude skills with bracketed argument hints in the skill picker (#60860)
