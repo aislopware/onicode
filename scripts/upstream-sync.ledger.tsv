@@ -12528,3 +12528,4 @@ e76a02215f	take	fix(shared): keep parsing bare repo config after Unicode line-se
 2c4daef530	take	fix(server): preview browser downloads Chrome 159.0.8154.112 with the December security fixes (#62233)
 b720a66cc7	take	fix(server): Keep PR unlink tombstones and skip shared-checkout discovery (#62097) (omitted: apps/mobile-nitro/src/state/forge.ts)
 e5bd73d9ff	take	fix(terminal-ghostty): keep spaced paths after a diagnostic arrow whole in any language (#62242)
+19b16c1faf	take	fix(usage): price one-hour Pi cache writes at their own rate (#62225)
