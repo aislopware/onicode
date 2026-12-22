@@ -11844,3 +11844,4 @@ ec7ac5d746	take	fix(shared): saved notebook output removes characters deleted wi
 19291d0457	take	fix(server): skip unchanged project refreshes split across shell frames (#60716)
 f845b1141f	take	test(server): auto-pull test no longer depends on concurrent read order (#60741)
 79285c7974	take	fix(provider-core): keep providerAuthFlow permanently closed after scope teardown (#59550)
+8813212ec7	take	fix(effect-acp): settle terminationFailure even if classify is interrupted or defects (#59539)
