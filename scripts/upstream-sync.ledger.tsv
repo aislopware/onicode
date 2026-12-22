@@ -11787,3 +11787,4 @@ e1effd7cea	take	fix(server): stop orphaned branch rename fiber when thread prepa
 dea1b23f12	take	fix(server): preserve existing branches when retrying a failed worktree layout (#60663)
 7416abd87b	take	fix(server): preserve branches reused by a cancelled worktree layout (#60667)
 11febb5d62	take	fix(server): re-check thread deletion under lock during session import (#59591)
+349a289d78	take	fix(server): verify merge-back source thread is not deleted at commit time (#59580)
