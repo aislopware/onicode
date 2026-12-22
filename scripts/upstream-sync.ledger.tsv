@@ -10904,3 +10904,4 @@ d16eed566f	take	fix(web): compact raw HTML definition lists detect right-to-left
 c17b23f559	take	fix(web): theme editor Inspect probes CSS-variable color utilities (#58477)
 572172edaf	take	perf(web): only read and repaint visible minimap strips (#58450)
 46403c8ed9	take	fix(client-runtime): keep Tomorrow snoozes on the intended local day (#58489)
+296266bc17	take	fix(web): use referenced EPUB chapter names in the picker (#58486)
