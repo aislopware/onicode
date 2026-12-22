@@ -11281,3 +11281,4 @@ aafbbc2b53	take	feat(chat): fork from the last agent reply with /fork (#56335) (
 e79ae12902	take	fix(server): keep EPUB function names with scripts bare in attachment text (#59294)
 fb926965e2	take	fix(desktop): macOS updates stop redownloading unchanged Office fonts and engines (#59291)
 700fd3b9ef	take	test(web): gallery cancel test waits until request interception is active (#59320)
+11bf6265d4	take	fix(server): Claude alias-target models keep their modelPicker label (#59315)
