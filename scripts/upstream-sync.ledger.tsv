@@ -10996,3 +10996,4 @@ f70c7f2298	take	fix(desktop): keep comparison signs from swallowing adjacent rel
 05223d9e81	take	fix(web): recall keeps text between a context example and appended context (#58716)
 5e97878ab4	take	fix(server): custom model edits survive usage updates from a draining session (#58709)
 0a4c948249	take	fix(server): Codex updates and refreshes stop the idle app-server helper (#58708)
+d535be8762	take	fix(server): settle reopened snoozed threads when their PR merges or closes (#58669)
