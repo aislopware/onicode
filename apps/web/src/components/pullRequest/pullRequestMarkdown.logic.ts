@@ -13,7 +13,7 @@ import {
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
-import { scriptNumber } from "@onicode/shared/markdownClipboard";
+import { scriptNumber } from "@onicode/shared/scriptNumber";
 
 type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 

@@ -4,7 +4,7 @@ import {
   splitsSurrogatePair,
 } from "@onicode/shared/assistantCitations";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
-import { scriptNumber } from "@onicode/shared/markdownClipboard";
+import { scriptNumber } from "@onicode/shared/scriptNumber";
 import { parseThreadLinkHref } from "@onicode/shared/threadLinks";
 import {
   isAttachmentOnlyBootstrapPrompt,

@@ -8,7 +8,7 @@ import { stripInlineContextReferences } from "@onicode/client-runtime/composer-e
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
-import { scriptNumber } from "@onicode/shared/markdownClipboard";
+import { scriptNumber } from "@onicode/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@onicode/shared/String";
 import { expandGithubEmojiAliases } from "@onicode/client-runtime/pull-request-markdown";
 import { orderByTime } from "@onicode/client-runtime/time-order";
