@@ -12174,3 +12174,4 @@ d7dc1c18f8	take	perf(web,mobile-nitro): opening Subagents mounts only the agents
 57b87a87d8	take	fix(server): a thread folder rebuilt by the project's worktree layout runs setup again (#61384)
 2408ae32fc	take	fix(mobile): show detached HEAD instead of the thread's old branch (#61224) (omitted: apps/mobile-nitro/src/features/thread/git/GitBranchesScreen.tsx, apps/mobile-nitro/src/features/thread/git/GitOverviewScreen.tsx, apps/mobile-nitro/src/features/thread/git/useThreadGitMenu.ts)
 bacacfbcb3	take	fix(shared): keep the labels of adjacent badge images apart when copying a table (#61394)
+1b22e76e9d	take	fix(server): fall back to native spawn for NUL bytes in env and cwd (#61404)
