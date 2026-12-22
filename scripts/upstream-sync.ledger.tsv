@@ -11766,3 +11766,4 @@ f7b454fc21	take	fix(terminal-ghostty): link Graphviz graph files whose path has 
 0cf908f121	take	fix(web): keep RTL label names readable in the issue label filter (#60631)
 34ab662ce5	take	fix(web): keep RTL sidebar search result titles readable (#60625)
 b0a0e21cef	take	perf(server): history pages read each row's size and payload by the rowid the window read found (#60619)
+fa4db47cf0	take	perf(terminal-ghostty): index link overlap checks to avoid quadratic scans on long lines (#60634)
