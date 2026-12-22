@@ -11415,3 +11415,4 @@ acf4c66d58	take	fix(clips): create missing output directories before encoding (#
 1a8be56ba3	take	perf(server): compress hashed build assets once instead of on every fresh page load (#59744)
 d244900df4	take	fix(server): keep spaced numbers distinct in EPUB and ODT equations (#59745)
 9a2d648041	take	fix(profiling): keep hashbang-only modules valid during instrumentation (#59749)
+46b5a64e97	take	fix(server): ODP attachments keep formulas (#59732)
