@@ -328,6 +328,40 @@ describe("ProviderPoolRouter thread routing", () => {
     ),
   );
 
+  it.effect("a built-in pool of two still routes its thread when one signs out or is removed", () =>
+    Effect.gen(function* () {
+      for (const change of ["signed out", "removed"]) {
+        yield* withRouter(
+          CLAUDE.slice(0, 2).map((account) => ({ ...account, pool: null })),
+          (router, providers) =>
+            Effect.gen(function* () {
+              yield* Ref.update(providers, (current) =>
+                change === "removed"
+                  ? current.filter((entry) => entry.instanceId !== "claudeAu")
+                  : current.map((entry) =>
+                      entry.instanceId === "claudeAu"
+                        ? { ...entry, auth: { status: "unauthenticated" as const } }
+                        : entry,
+                    ),
+              );
+              expect(
+                yield* router.routeFor({ instanceId: id("claudeAu"), accountRouting: auto }),
+              ).toMatchObject({ mode: "auto" });
+              expect(
+                yield* router.selectForNextTurn({
+                  threadId,
+                  modelSelection: on("claudeAu"),
+                  accountRouting: auto,
+                }),
+              ).toMatchObject({ switched: true, modelSelection: on("claudeAgent") });
+              expect(yield* router.listEffectivePools()).toEqual([]);
+            }),
+          { deleted: change === "removed" ? ["claudeAu"] : [] },
+        );
+      }
+    }),
+  );
+
   it.effect("a signed-out account is not ready and names no time", () =>
     withRouter(CLAUDE, (router, providers) =>
       Effect.gen(function* () {

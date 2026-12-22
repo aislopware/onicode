@@ -34,6 +34,7 @@ import {
   usageLimitRunPresentedAsLatest,
 } from "@onicode/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import { CONTINUE_WITHIN_MS, shellRunRecovery } from "./runRecovery.ts";
 import {
   anchorsModelSwitch,
@@ -7533,15 +7534,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             candidate.runRecovery?.runId === candidate.failedRun.id
               ? candidate.runRecovery.waitingUntil
               : null;
-          const listedFrom =
-            candidate.blockedBy === null
-              ? Math.max(
-                  candidate.failedAtMs,
-                  Date.parse(candidate.failure.resetAt ?? "") || 0,
-                  Date.parse(waitingUntil ?? "") || 0,
-                )
-              : candidate.failedAtMs;
-          const listedMs = candidate.blockedBy === null ? FAILOVER_LISTED_MS : CONTINUE_WITHIN_MS;
+          // A compaction stays listed up to its reset, so that nothing resumes it then.
+          const isLongListed =
+            candidate.blockedBy === null ||
+            (candidate.message !== null && isNativeMaintenanceCommand(candidate.message));
+          const listedFrom = isLongListed
+            ? Math.max(
+                candidate.failedAtMs,
+                Date.parse(candidate.failure.resetAt ?? "") || 0,
+                Date.parse(waitingUntil ?? "") || 0,
+              )
+            : candidate.failedAtMs;
+          const listedMs = isLongListed ? FAILOVER_LISTED_MS : CONTINUE_WITHIN_MS;
           if (nowMs - listedFrom <= listedMs) candidates.push(candidate);
         }
         return candidates;

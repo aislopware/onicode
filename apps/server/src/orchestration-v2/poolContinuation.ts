@@ -246,10 +246,11 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
       : null;
     const untilMs = canMove
       ? Date.parse(earliest?.resetsAt ?? "") || null
-      : (yield* router.accountReadiness(current)).readyAtMs;
-    if (!autoResume && untilMs !== null && untilMs - failedAtMs > CONTINUE_WITHIN_MS) {
-      return stop("maintenance-command");
-    }
+      : // A sign-in or a new model opens the account, at a time nobody knows.
+        signal === "quota" || signal === "limit"
+        ? (yield* router.accountReadiness(current)).readyAtMs
+        : null;
+    // The wait ends early when an account is ready now, so a late reset does not rule it out yet.
     return wait("queue-behind-compaction", untilMs);
   }
   const move = (excludeCurrent: boolean) =>
@@ -279,6 +280,12 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
       return stop("result-wake-retries-itself");
     }
     if (fruitless < RETRY_DELAYS_MS.length) {
+      // Right after a start the account may not be loaded, and then nobody knows if it is closed.
+      const readiness =
+        signal === "limit" && router !== undefined ? yield* router.accountReadiness(account) : null;
+      if (readiness?.ready === false && readiness.readyAtMs === null) {
+        return wait("account-not-ready");
+      }
       const delayMs = signal === "limit" ? RATE_LIMIT_RETRY_DELAY_MS : RETRY_DELAYS_MS[fruitless]!;
       return failedAtMs + delayMs > nowMs ? wait("retry-delay", failedAtMs + delayMs) : startHere;
     }

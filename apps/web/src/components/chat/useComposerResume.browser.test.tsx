@@ -15,7 +15,11 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
   }) as never,
 }));
 
+import { scopeThreadRef } from "@onicode/client-runtime/environment";
+import { ProviderPoolId } from "@onicode/contracts";
+
 import { render } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useComposerResume } from "./useComposerResume";
 
@@ -100,5 +104,30 @@ it.each([
   });
   expect((turn as { readonly modelSelection?: unknown }).modelSelection).toEqual(
     testCase.threadModel === threadAModel ? undefined : threadAModel,
+  );
+});
+
+it("continues on the account the user just picked, and drops the pick", async () => {
+  const { startedTurn } = setup();
+  const threadRef = scopeThreadRef(EnvironmentId.make("environment:test"), threadA);
+  const accountRouting = { mode: "pinned", poolId: ProviderPoolId.make("claude") } as const;
+  useComposerDraftStore
+    .getState()
+    .setModelSelection(threadRef, threadBModel, { explicit: true, accountRouting });
+  await using screen = await render(
+    <ResumeButton
+      threadModel={threadAModel}
+      composerRef={{ current: composerShowing(threadBModel) }}
+      persistSettings={async () => AsyncResult.success(undefined)}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Resume" }).click();
+
+  expect(await startedTurn.promise).toMatchObject({ modelSelection: threadBModel, accountRouting });
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(threadRef)?.modelSelectionExplicit,
+    ).toBeUndefined(),
   );
 });

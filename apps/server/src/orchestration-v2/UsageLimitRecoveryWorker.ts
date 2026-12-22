@@ -257,7 +257,13 @@ const makeSweep = Effect.gen(function* () {
           started = true;
           continue;
         }
-        if (queue === "empty") plan = { type: "stop", reason: "maintenance-command" };
+        const startsTooLate =
+          !autoResumeLimitedThreads &&
+          plan.untilMs !== null &&
+          plan.untilMs - candidate.failedAtMs > CONTINUE_WITHIN_MS;
+        if (queue === "empty" || startsTooLate) {
+          plan = { type: "stop", reason: "maintenance-command" };
+        }
       }
       const outcome = plan.type === "start" ? "start" : `${plan.type}:${plan.reason}`;
       if (plan.type !== "start" && reported.get(runId) !== outcome) {

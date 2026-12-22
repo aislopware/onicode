@@ -159,8 +159,8 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
 } from "@onicode/shared/composerContextReferences";
-import { draftModelSelectionApplies, threadHasStarted } from "../../lib/chatThreadActions";
-import { turnModelSelection } from "../../lib/turnModelSelection";
+import { threadHasStarted } from "../../lib/chatThreadActions";
+import { composerTurnModel } from "../../lib/composerTurnModel";
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
@@ -893,16 +893,8 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
     // Capture the pick and its routing before any attachment uploads await.
-    const draftAtSend = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-    const pickAtSend =
-      draftAtSend?.activeProvider &&
-      draftModelSelectionApplies(draftAtSend, threadHasStarted(activeThread))
-        ? draftAtSend.modelSelectionByProvider[draftAtSend.activeProvider]
-        : undefined;
-    const outgoingAccountRouting = pickAtSend ? draftAtSend?.accountRouting : undefined;
-    const outgoingModelSelection = turnModelSelection({
+    const { turnModel, releasePick } = composerTurnModel(composerDraftTarget, {
       started: threadHasStarted(activeThread),
-      draft: draftAtSend,
       thread: activeThread.modelSelection,
       shown: ctxSelectedModelSelection,
       serverPicksAccount: sendCtx.serverPicksAccount,
@@ -1669,10 +1661,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...outgoingModelSelection,
-          ...(outgoingAccountRouting !== undefined
-            ? { accountRouting: outgoingAccountRouting }
-            : {}),
+          ...turnModel,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           waitForSession: true,
@@ -1756,10 +1745,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          ...outgoingModelSelection,
-          ...(outgoingAccountRouting !== undefined
-            ? { accountRouting: outgoingAccountRouting }
-            : {}),
+          ...turnModel,
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
@@ -1800,10 +1786,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        // The server has the pick now and may run it on another account of the pool.
-        if (pickAtSend && typeof composerDraftTarget !== "string") {
-          useComposerDraftStore.getState().releaseModelSelection(composerDraftTarget, pickAtSend);
-        }
+        releasePick();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

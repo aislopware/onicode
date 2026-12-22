@@ -195,7 +195,12 @@ export function autoRoutesPastAccount(input: {
 }): boolean {
   const { settings, providers, projectId, selection, accountRouting } = input;
   const route = resolveThreadAccountRoute({
-    pools: resolveEffectiveProviderPools({ settings, providers, projectId }),
+    pools: resolveEffectiveProviderPools({
+      settings,
+      providers,
+      projectId,
+      keptFor: accountRouting,
+    }),
     providers,
     instanceId: selection.instanceId,
     accountRouting,

@@ -16,9 +16,8 @@ import {
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
-import { useComposerDraftStore } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import { turnModelSelection } from "../../lib/turnModelSelection";
+import { composerTurnModel } from "../../lib/composerTurnModel";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -117,13 +116,10 @@ export function useComposerResume(input: ComposerResumeInput) {
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model.
       const context = composerRef.current?.getSendContext();
-      const outgoingModelSelection =
+      const outgoing =
         context &&
-        turnModelSelection({
+        composerTurnModel(scopeThreadRef(environmentId, threadId), {
           started: true,
-          draft: useComposerDraftStore
-            .getState()
-            .getComposerDraft(scopeThreadRef(environmentId, threadId)),
           thread: activeThread.modelSelection,
           shown: context.selectedModelSelection,
           serverPicksAccount: context.serverPicksAccount,
@@ -144,7 +140,7 @@ export function useComposerResume(input: ComposerResumeInput) {
         input: {
           threadId,
           manualContinuationOfRunId: resumableRunId,
-          ...outgoingModelSelection,
+          ...outgoing?.turnModel,
           message: {
             messageId: newMessageId(),
             role: "user",
@@ -156,6 +152,7 @@ export function useComposerResume(input: ComposerResumeInput) {
           dispatchMode: "start",
         },
       });
+      if (turnResult._tag !== "Failure") outgoing?.releasePick();
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);
       return resumeThreadQueue({ environmentId, input: { threadId } });

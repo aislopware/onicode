@@ -26,19 +26,24 @@ interface AccountRouteInput {
   readonly accountRouting: ThreadAccountRouting | null | undefined;
 }
 
-const configPools = (config: ServerConfig, projectId: ProjectId | null) =>
+const configPools = (
+  config: ServerConfig,
+  projectId: ProjectId | null,
+  keptFor?: ThreadAccountRouting | null,
+) =>
   config
     ? resolveEffectiveProviderPools({
         settings: config.settings,
         providers: config.providers,
         projectId,
+        keptFor,
       })
     : [];
 
 /** How the server routes a thread on `instanceId`, by the project's pools. */
 export function accountRouteFor(input: AccountRouteInput): ThreadAccountRoute {
   return resolveThreadAccountRoute({
-    pools: configPools(input.config, input.projectId),
+    pools: configPools(input.config, input.projectId, input.accountRouting),
     providers: input.config?.providers ?? [],
     instanceId: input.instanceId,
     accountRouting: input.accountRouting,

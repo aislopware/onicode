@@ -149,6 +149,22 @@ describe("PoolHealthTracker", () => {
     ),
   );
 
+  it.effect("a refusal from while the account was closed does not close it again later", () =>
+    withTracker((tracker) =>
+      Effect.gen(function* () {
+        yield* fail(tracker, "quota", T0, { model: "other" });
+        yield* TestClock.setTime(T0 + 16 * MINUTE);
+        yield* tracker.recordFailure({
+          identityKey: ID,
+          scope: SCOPE,
+          kind: "quota",
+          failedAtMs: T0 + 14 * MINUTE,
+        });
+        expect(yield* isClosed(tracker, T0 + 16 * MINUTE)).toBe(false);
+      }),
+    ),
+  );
+
   it.effect("a 429 from while the account was closed does not close it again once it opens", () =>
     withTracker((tracker) =>
       Effect.gen(function* () {

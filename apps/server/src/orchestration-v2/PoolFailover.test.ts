@@ -531,6 +531,25 @@ it.effect("a message behind a compaction takes whichever account resets first", 
   }),
 );
 
+it.effect(
+  "a message behind a compaction takes an account that opens soon without auto-resume",
+  () =>
+    Effect.gen(function* () {
+      const thread = yield* setup({ autoResume: false });
+      yield* thread.start("Fix the tests");
+      yield* thread.end("completed");
+      yield* thread.spendWeek(claudeTeam, "5 minutes");
+      yield* thread.spendWeek(claudeReserve, "2 days");
+      yield* thread.start("/compact");
+      yield* thread.send("Then the docs", { dispatchMode: { type: "queue_after_active" } });
+      yield* thread.end(yield* outOfQuota("3 hours"));
+      yield* thread.sweep();
+      expect(thread.turns).toHaveLength(2);
+      yield* thread.sweep("6 minutes");
+      expect(thread.ranOn().at(-1)).toBe("claudeTeam");
+    }),
+);
+
 it.effect("a refused compaction with nothing behind it starts no turn at the reset", () =>
   Effect.gen(function* () {
     for (const accountRouting of [auto, pinned]) {
@@ -605,6 +624,23 @@ it.effect("the user can start a message that waits behind a refused compaction",
     yield* thread.settled;
     expect(thread.turns).toHaveLength(3);
     expect(thread.turns.at(-1)!.turn.message.text).toMatch(/Then the docs$/);
+  }),
+);
+
+it.effect("a refused compaction in a finished task is not resumed at the reset", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Delegate a review");
+    yield* thread.delegate;
+    const child = thread.turns.at(-1)!;
+    yield* thread.end("completed", child);
+    yield* thread.start("/compact", { threadId: child.turn.threadId });
+    const turns = thread.turns.length;
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    for (const after of [0, "11 minutes", "3 hours", "1 minute"] as const) {
+      yield* thread.sweep(after);
+    }
+    expect(thread.turns).toHaveLength(turns);
   }),
 );
 
@@ -949,8 +985,11 @@ it.effect("a rate limit on an account that is closed already waits until it open
     yield* thread.sweep("12 minutes");
     yield* thread.start("Try again");
     yield* thread.end(rateLimited);
+    // After a restart the account may not be loaded yet.
+    thread.deleteAccount(claudeAu);
     yield* thread.sweep("1 minute");
     expect(thread.turns).toHaveLength(3);
+    thread.addAccount(claudeAu);
     yield* thread.sweep("2 minutes");
     expect(thread.turns).toHaveLength(4);
     expect(thread.turns[3]!.turn.message.text).toBe("Try again");

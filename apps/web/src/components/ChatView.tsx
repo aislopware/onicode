@@ -3193,6 +3193,7 @@ export default function ChatView(props: ChatViewProps) {
     settings,
     providers: providerStatuses,
     projectId: activeProject?.id ?? null,
+    keptFor: activeThreadShell?.accountRouting,
   });
   const poolResetDeadlines = (() => {
     if (activeThreadPools.length === 0) return EMPTY_DEADLINES;

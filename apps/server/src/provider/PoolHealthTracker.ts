@@ -145,12 +145,12 @@ function markAfterFailure(input: {
   readonly kind: AccountFailureKind;
   readonly failedAtMs: number;
   readonly resetAtMs?: number | null | undefined;
-  readonly nowMs: number;
 }): PoolHealthMarkRecord {
-  const { previous, kind, failedAtMs, nowMs } = input;
+  const { previous, kind, failedAtMs } = input;
   const resetAtMs =
     input.resetAtMs != null && Number.isFinite(input.resetAtMs) ? input.resetAtMs : null;
-  const closed = previous !== undefined && isMarkClosed(previous, nowMs);
+  // A sweep may report a refusal again after the account opened, and that closes nothing.
+  const closed = previous !== undefined && isMarkClosed(previous, failedAtMs);
   // Runs refused together arrive in any order, and the one that names the spent plan decides.
   const saysMore =
     previous !== undefined &&
@@ -166,9 +166,8 @@ function markAfterFailure(input: {
   };
 
   if (kind === "limit") {
-    // A bare 429 never shortens or weakens what is already known about the account. A sweep may
-    // report one again after the account opened, and that closes nothing either.
-    if (previous !== undefined && isMarkClosed(previous, failedAtMs)) return previous;
+    // A bare 429 never shortens or weakens what is already known about the account.
+    if (closed) return previous;
     const recent =
       previous?.kind === "throttle" &&
       previous.strikes > 0 &&
@@ -393,7 +392,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const key = markKey(input.identityKey, scope);
     const { mark, changed, closes } = yield* Ref.modify(marksRef, (current) => {
       const previous = current.get(key);
-      const mark = markAfterFailure({ ...input, previous, scope, nowMs });
+      const mark = markAfterFailure({ ...input, previous, scope });
       const changed = mark !== previous;
       const closes =
         isMarkClosed(mark, nowMs) && (previous === undefined || !isMarkClosed(previous, nowMs));

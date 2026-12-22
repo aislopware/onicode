@@ -486,6 +486,8 @@ export function resolveEffectiveProviderPools(input: {
     | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId?: ProjectId | null | undefined;
+  /** Routing of a thread. The built-in pool it is Auto in stays while one account can still run. */
+  readonly keptFor?: ThreadAccountRouting | null | undefined;
 }): ReadonlyArray<ResolvedProviderPool> {
   const byId = new Map(input.providers.map((provider) => [provider.instanceId, provider]));
   const explicit = input.settings?.providerPools ?? {};
@@ -576,7 +578,9 @@ export function resolveEffectiveProviderPools(input: {
     readonly isManaged: boolean;
     readonly candidates: ReadonlyArray<ServerProvider>;
   }) => {
-    if (options.candidates.length < 2 || Object.hasOwn(explicit, options.poolId)) return;
+    const { keptFor } = input;
+    const minMembers = keptFor?.mode === "auto" && keptFor.poolId === options.poolId ? 1 : 2;
+    if (options.candidates.length < minMembers || Object.hasOwn(explicit, options.poolId)) return;
     const sorted = [...options.candidates].sort((left, right) => {
       const leftDefault = left.instanceId === options.defaultInstanceId ? 0 : 1;
       const rightDefault = right.instanceId === options.defaultInstanceId ? 0 : 1;
@@ -601,7 +605,7 @@ export function resolveEffectiveProviderPools(input: {
         identityHash: computeProviderIdentityHash(identityKey),
       });
     }
-    if (members.length >= 2) {
+    if (members.length >= minMembers) {
       pools.push({
         poolId: options.poolId,
         driver: options.driver,

@@ -396,7 +396,10 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       ? (schedulerOption.value.kick?.("usage-limit-recovery") ?? Effect.void).pipe(Effect.ignore)
       : Effect.void;
 
-  const loadPools = Effect.fnUntraced(function* (projectId?: ProjectId | null) {
+  const loadPools = Effect.fnUntraced(function* (
+    projectId?: ProjectId | null,
+    keptFor?: ThreadAccountRouting | null,
+  ) {
     const [settings, providers] = yield* Effect.all([
       serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined)),
       providerRegistry.getProviders,
@@ -408,6 +411,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         settings,
         providers,
         projectId: projectId ?? null,
+        keptFor,
       }),
     };
   });
@@ -607,7 +611,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       reasonCode,
     });
     if (accountRouting?.mode === "pinned") return keep("pinned", accountRouting);
-    const { pools, providers } = yield* loadPools(input.projectId);
+    const { pools, providers } = yield* loadPools(input.projectId, accountRouting);
     const pool = poolForThread(pools, providers, modelSelection.instanceId, accountRouting);
     if (pool === undefined || leavesAccountToPeople(pool, accountRouting)) {
       return keep("pinned", accountRouting);
@@ -657,7 +661,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     });
     if (accountRouting?.mode === "pinned") return stay("pinned", accountRouting);
     const nowMs = yield* Clock.currentTimeMillis;
-    const { settings, pools, providers } = yield* loadPools(input.projectId);
+    const { settings, pools, providers } = yield* loadPools(input.projectId, accountRouting);
     const currentProvider = providers.find(
       (provider) => provider.instanceId === modelSelection.instanceId,
     );
@@ -778,7 +782,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     "ProviderPoolRouter.selectForDelegation",
   )(function* (input) {
     if (input.accountRouting?.mode === "pinned") return null;
-    const { pools, providers } = yield* loadPools(input.projectId);
+    const { pools, providers } = yield* loadPools(input.projectId, input.accountRouting);
     const driver =
       input.driver ??
       providers.find((provider) => provider.instanceId === input.preferredInstanceId)?.driver;
@@ -868,7 +872,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const routeFor: ProviderPoolRouterShape["routeFor"] = Effect.fn("ProviderPoolRouter.routeFor")(
     function* ({ instanceId, accountRouting, projectId }) {
       if (accountRouting?.mode === "pinned") return { mode: "pinned" };
-      const { pools, providers } = yield* loadPools(projectId);
+      const { pools, providers } = yield* loadPools(projectId, accountRouting);
       const pool = poolForThread(pools, providers, instanceId, accountRouting);
       return pool === undefined || leavesAccountToPeople(pool, accountRouting)
         ? { mode: "pinned" }
@@ -881,7 +885,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   )(function* (input) {
     const { currentSelection, accountRouting } = input;
     if (accountRouting?.mode === "pinned") return null;
-    const { pools, providers } = yield* loadPools(input.projectId);
+    const { pools, providers } = yield* loadPools(input.projectId, accountRouting);
     const pool = poolForThread(pools, providers, currentSelection.instanceId, accountRouting);
     if (pool === undefined || !pool.autoFailover || leavesAccountToPeople(pool, accountRouting)) {
       return null;

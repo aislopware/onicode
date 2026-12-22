@@ -93,7 +93,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@onicode/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { threadHasStarted } from "../../lib/chatThreadActions";
-import { turnModelSelection } from "../../lib/turnModelSelection";
+import { composerTurnModel } from "../../lib/composerTurnModel";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
@@ -570,9 +570,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const context = composerRef.current?.getSendContext();
     if (!context?.providerAvailable) return;
 
-    const outgoingModelSelection = turnModelSelection({
+    const { turnModel, releasePick } = composerTurnModel(composerDraftTarget, {
       started: threadHasStarted(activeThread),
-      draft: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
       thread: activeThread.modelSelection,
       shown: context.selectedModelSelection,
       serverPicksAccount: context.serverPicksAccount,
@@ -612,7 +611,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             input: {
               threadId,
               message: { messageId, role: "user", text, attachments: [] },
-              ...outgoingModelSelection,
+              ...turnModel,
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,
@@ -629,6 +628,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         setThreadError(threadId, thrownErrorMessage(error, messages) ?? failureMessage);
       }
     } else {
+      releasePick();
       clearUsageLimitsFor(routeThreadKey);
     }
     sendInFlightRef.current = false;
