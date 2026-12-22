@@ -10912,3 +10912,4 @@ d8c73e2564	take	fix(web): preserve archive list scroll when returning from a fil
 ee472b503b	take	fix(shared): preview Sorbet .rbi attachments as text (#58498)
 b8042de9f2	take	perf(server): deleted-thread purge checks walk only fork chains, not every live thread (#58492) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 ce2784c953	take	fix(web): Copy as PNG keeps CSS-styled SVG fill and stroke colors (#58499)
+8e88e8aa97	take	fix(web): give the sidebar thread menu more room (#58526)
