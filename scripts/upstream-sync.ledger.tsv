@@ -11006,3 +11006,4 @@ b237bba845	take	fix(web): failed issue loads offer the linked issue on its host 
 f899e27076	take	fix(web): Lineage shows one row per linked-environment thread (#58724)
 6a328c88b2	take	fix(mobile): slash command search finds provider commands with decomposed accents (#58697) (omitted: apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx)
 cde9d54ffd	take	fix(server): reinstall works after uninstalling during a pending update (#58732)
+48387444d7	take	fix(speech): keep silent emoji from shifting spoken word timings (#58742)
