@@ -11982,3 +11982,4 @@ c415c73379	take	perf(web): speed up TIFF preview pixel packing in image decode w
 4709c22d70	take	fix(terminal-ghostty): link spaced file paths in mandoc messages (#60937)
 d2dc1b2b28	take	perf(web): speed up encrypted OpenDocument preview unlocking (#60921)
 6894b2eea8	take	fix(web): show saved Markdown in notebook previews instead of the IPython object label (#60938)
+332bff2502	take	fix(server): keep spaced superscripts and subscripts in OpenDocument attachment text (#60940)
