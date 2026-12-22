@@ -11303,3 +11303,4 @@ b83f359a45	take	perf(server): scan binary git index flags in-process for checkpo
 c4905e1895	take	perf(web): skip pull request chip renders on unrelated server config updates (#59337)
 e98e9e5744	take	perf(shared): avoid copying every active key on lock acquisition and release (#59357)
 6cb2077889	take	perf(release): classify repeated bundle package names only once (#59328)
+1e52e39df2	take	fix(web): the timeline minimap tooltip keeps raised and lowered numbers apart (#59359)
