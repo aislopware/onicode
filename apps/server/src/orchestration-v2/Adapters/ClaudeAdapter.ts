@@ -109,7 +109,7 @@ import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { applyClaudePromptEffortPrefix } from "@onicode/shared/model";
+import { applyClaudePromptEffortPrefix, SLASH_COMMAND_PATTERN } from "@onicode/shared/model";
 import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import {
@@ -3724,7 +3724,7 @@ const withClaudeAppContext = (
   const content = message.message.content;
   if (
     appContext.length === 0 ||
-    (!message.client_composed && typeof content === "string" && content.startsWith("/"))
+    (!message.client_composed && typeof content === "string" && SLASH_COMMAND_PATTERN.test(content))
   ) {
     return message;
   }

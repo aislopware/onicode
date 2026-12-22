@@ -11711,3 +11711,4 @@ f04f0d90b1	take	fix(mobile): grouped thread rows keep earlier provider icons (#6
 ad43993941	take	fix(server): ODT, ODP and ODS attachment text keeps Symbol font characters (#60499)
 baa9817ce4	take	fix(web): terminal links open the script of a groovyc error at its line (#60495)
 9396380ce4	take	fix(server): extract EPUB chapters with spaces around the manifest href (#60496)
+114abb2ee1	take	fix(server): keep MCP app context on Claude prompts starting with a path (#60501)
