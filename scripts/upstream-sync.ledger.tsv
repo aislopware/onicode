@@ -12656,3 +12656,4 @@ a382090f2e	take	fix(claude): switching to a prepared compaction no longer compac
 e64c9c4be9	take	fix(desktop): restoring a minimized Windows window stays on its previous display (#62539)
 c227f08438	take	fix(server): oni_theme_read says none when no theme is published (#62589)
 ef91a3471a	take	fix(server): keep task list checkboxes in ODT attachment text (#62586)
+d542563275	take	fix(shared): read aloud highlights the right word after table cells, line breaks and links (#62505)
