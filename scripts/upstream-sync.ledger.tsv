@@ -12003,3 +12003,4 @@ c8d5e8f2c0	take	perf(server): scoped thread search drops other projects' hits be
 a7871cf317	take	perf(server): storage cleanup probes only worktrees inside plain folders (#60372)
 3385430eb3	take	perf(client-runtime): queries no longer refetch when a resume probe confirms the socket (#59475)
 024556d14f	take	perf(web): read unstyled terminal rows in bulk from Ghostty (#60957)
+65e82ed870	take	fix(client-runtime): commented-out media stays hidden after bare-CR paragraphs (#61056)
