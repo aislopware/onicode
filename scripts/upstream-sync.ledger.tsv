@@ -10945,3 +10945,4 @@ d9fd2147f3	take	fix(web): keep ThreadGroupDialog open when saving groups fails (
 c98bbb18d9	take	perf(server): first workflow snapshot counts steps per run instead of ranking them (#58605)
 b8fa92d3bb	take	fix(server): alternating threads keep the turn-start decode cache (#58609)
 37d6d9177e	take	perf(server): skip background-compaction invalidation for non-compaction turn items (#58619)
+fc5f14a773	take	fix(client-runtime): insert word-boundary spaces for Cyrillic, Greek, Hebrew, and Korean dictation (#58542)
