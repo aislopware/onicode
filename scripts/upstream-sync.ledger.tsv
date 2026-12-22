@@ -11121,3 +11121,4 @@ eab4a27cb2	take	feat: offer to move heavy threads off an overloaded machine (#46
 011236d964	take	fix(server): preserve equation accents in Word and PowerPoint text (#58971)
 e2e3d179da	take	perf(web): skip settings model picker renders when only provider check times change (#58960)
 8514e45b25	take	fix(server): keep separate SVG labels distinct in EPUB attachment text (#58984)
+3ebb719383	take	fix(server): usage-limit cancel test no longer misses events that commit before its watch subscribes (#58989)
