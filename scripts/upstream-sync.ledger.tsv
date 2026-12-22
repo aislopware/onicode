@@ -10861,3 +10861,4 @@ aeaaa3455f	take	fix(server): editing a provider's model list no longer stops its
 a930d15d3e	take	fix(server): preserve exponents in Word and PowerPoint attachment text (#58379)
 77bb1d2419	take	fix(codex): threads no longer fail when managed requirements forbid full access (#42319)
 945257e06b	take	fix(client-runtime): sidebar keeps thread groups after an older client saved the shell cache (#58395)
+1c2dd6f335	take	fix(server): queued turns no longer wait forever behind agent auto steers (#58381)
