@@ -11517,3 +11517,4 @@ c74399534b	take	fix(web): Read Aloud seeks to the clicked word in a popped-out t
 87f00c7485	take	perf(web): skip speech offsets when Read Aloud is off (#50561)
 b98950ca60	take	fix(server): ElevenLabs read aloud works when the voice list passes 1 MiB (#58389)
 6e2ecacf57	take	perf(server): idle compaction reads a thread's latest token usage with one index seek (#60009) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
+7e709c074b	take	fix(speech): show why voice model downloads fail (#58927)
