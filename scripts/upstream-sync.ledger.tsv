@@ -11923,3 +11923,4 @@ b082c8812c	take	fix(server): keep confirming thread handoff fenced on link or au
 a299781874	take	fix(shared): a repeated /btw no longer stops the side chat before it answers (#60839)
 0c1f6cd8dd	take	test(web): audio filename test no longer depends on example.com (#60843)
 4cd2f0fcee	take	fix(clients): do not fork a duplicate side chat after an unknown start-turn outcome (#59558) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/features/thread/composerLocalCommands.ts)
+04bfea2130	take	perf(workspace): reuse sparse sets and ASCII bytes in ignore matcher (#60835)
