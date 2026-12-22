@@ -11542,3 +11542,4 @@ cea5e0fc0d	take	fix(server): provider updates no longer hang indefinitely when a
 3354ca5c7c	take	fix(web): show disabled reason tooltip on Annotate preview button (#59765)
 b7a9cb0125	take	fix(server): skip the empty context handoff after editing a thread's only message (#60061)
 6d4823a2f6	take	fix(server): bare Z.AI, Moonshot and MiniMax model names are priced again (#60073)
+ec2db10876	take	fix(web): match the snooze date to the picker calendar (#60066)
