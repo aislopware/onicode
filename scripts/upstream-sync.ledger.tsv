@@ -12414,3 +12414,4 @@ f96d91fcea	take	fix(terminal-ghostty): link spaced ksh bracketed script location
 fd4f62b4cb	take	fix(terminal-ghostty): link .rakumod and .rakutest files in Raku frames (#61900)
 011f93aaff	take	fix(terminal-ghostty): link spaced CMake error paths at their line (#61905)
 201aa686f6	take	fix(shared): pair non-Latin VS Code theme names (#61939)
+c6b578420e	take	fix(scripts): startup profiling ends leading // comments at any line terminator (#61944)
