@@ -11850,3 +11850,4 @@ b1cdc6e21c	take	fix(web): localize speech model download sizes in voice settings
 d39a0b1a31	take	fix(tanstack-source): scope credential invalidation and viewer cache by account (#59611)
 11318cd53d	take	fix(client-runtime): avoid stray space when inserting attachments at start of styled text (#60704)
 59497185d6	take	fix(web): keep fx Auto off the reasoning bar scale (#60732)
+78289b253a	take	fix(provider-acp): serialize cancel with prompt dispatch and track released in-flight prompts (#59537)
