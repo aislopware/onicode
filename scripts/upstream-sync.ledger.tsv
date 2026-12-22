@@ -11636,3 +11636,4 @@ f56a3d3664	take	test(web): cover fractional wheel carry-over from terminal scrol
 64c6c74aff	take	perf(github): answer an HTTP 304 with the value already decoded (#60343)
 8ea167cb4c	take	fix(web): terminal history recall announces after a separate erase frame (#60329)
 4c86d6b8d4	take	test(web): cover spaced extensionless Bash script errors (#60327)
+f8e4b44288	take	perf(mobile): PR diff comments index only the lines they point at (#60337) (omitted: apps/mobile-nitro/src/features/pull-requests/pullRequestDiffComments.ts)
