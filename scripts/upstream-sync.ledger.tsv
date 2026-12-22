@@ -11490,3 +11490,4 @@ aa58290c6f	take	fix(server): keep picture descriptions in Word footnotes and end
 a866e19c94	take	fix(mobile): Android tab labels stay on one line in long languages (#54480)
 a2c5b34f26	take	fix(mobile): iOS empty thread list card keeps the rows' side margins (#37362)
 cd7033c272	take	fix(web): chat links replace Google's 16px fallback globe with GlobeIcon (#53640)
+2392dc22e6	take	fix(server): long migrations no longer roll back an update at the 30-minute deadline (#59933)
