@@ -12384,3 +12384,4 @@ b9f800f4ac	take	fix(web): rebind speech level meter after seek and stop old trac
 33441ec9c8	take	fix(server): Antigravity runtime download resumes after a dropped connection (#61870)
 3292698d57	take	fix(usage): model price errors no longer blame one environment mid-entry (#61857)
 8cc1d96e74	take	fix(desktop): snapshot window lookup survives endpoint security agents (#35148)
+1614aef774	take	fix(server): keep file filters and whitespace when folding non-ASCII search queries (#61846)
