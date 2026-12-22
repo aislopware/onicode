@@ -11998,3 +11998,4 @@ fd36a439f0	take	fix(web): Copy snapshot and Copy code buttons announce Copied af
 022896978f	take	fix(server): linked thread lookup finds issue keys with uppercase non-ASCII letters (#61038)
 35614a3276	take	fix(web): an edited paste is kept next to a file restored after reload (#61041)
 d29d98dc16	take	fix(web): keep nested numbered items aligned and renumbered after Shift+Tab (#61032)
+c8d5e8f2c0	take	perf(server): scoped thread search drops other projects' hits before run lookups (#60954)
