@@ -11223,3 +11223,4 @@ e0730f305d	take	fix: move No project threads between machines (#59012) (omitted:
 37ae888600	take	fix(shared): preview .bicepparam attachments as text (#59177)
 8bd3347afc	take	perf(web): reuse terminal point storage during coordinate mapping (#59162)
 05006a85a8	take	perf(workspace): skip regular files before building folder picker paths (#59157)
+3ad9a81d66	take	fix(web): link tsc summary lines with a spaced path whole (#59175)
