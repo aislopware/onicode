@@ -12036,3 +12036,4 @@ e82a877591	take	fix(mobile-nitro): attachments Nitro cannot draw open as text or
 328d137693	take	fix(shared): open colon skill completion after full-width punctuation (#61048)
 bb4e926bae	take	fix(mobile): allow Android searchable lists and pickers to scroll above the keyboard (#61031)
 28d84c0cac	take	fix(web): attach images with generic MIME types as images (#61099)
+e64c218e0e	take	fix(gitlab): strip `@` prefix from all handles in issue assignment notes (#61092)
