@@ -12341,3 +12341,4 @@ db115d6acd	take	fix(web): a panel picked while the turn's diff waits for its che
 4006d31887	take	fix(voice): send raw recordings without waiting for microphone release (#58238)
 17ec18462c	take	fix(server): unconstrained systemd services no longer trigger false low-memory warnings (#61818)
 91dba5f054	take	fix(web): sync code block language picker with editor editable state (#61746)
+8928ec08a0	take	perf(provider-opencode): send a streaming part's running node once per change (#61777)
