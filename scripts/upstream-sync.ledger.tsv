@@ -12363,3 +12363,4 @@ fd46a5b5e3	take	fix(terminal-ghostty): link full xsltproc stylesheet paths with 
 d8455c64b5	take	fix(shared): round halfway token counts consistently across units (#61806)
 12ee9e6499	take	fix(markdown): keep escaped GitHub alert markers literal (#61783)
 05a72bf0ca	take	fix(server): Codex voice messages over the audio_url limit no longer block the thread (#61823)
+2a4ec17c0e	take	fix(shared): Cmd+, on Dvorak no longer closes the focused preview tab (#60692)
