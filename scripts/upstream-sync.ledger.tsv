@@ -11287,3 +11287,4 @@ c567c1a07c	take	fix(mobile): link bare URLs with a double hyphen in the host (#5
 915b2baa81	take	fix(web): link Texinfo manual errors to their line (#59319)
 1acb72b0f5	take	perf(test): compute one deterministic audit rank per cache hit (#59327)
 33a8765564	take	perf(metrics): reuse inclusive source and package sets for recurring profiler nodes (#59333)
+6cb6ee7a41	take	perf(metrics): narrow Chromium trace scans to dispatch and layout events (#59334)
