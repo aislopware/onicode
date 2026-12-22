@@ -12050,3 +12050,4 @@ fc867678f5	take	fix(web): keep task completion markers in timeline previews (#61
 3f0d2b71ec	take	perf(shared): keep heading fast path for blank-prefixed and bracketed plans (#61122)
 8ed3065892	take	fix(server): keep spaced superscripts and subscripts in PowerPoint and Excel attachment text (#61118)
 b2e1e550a4	take	perf(shared): scan 3+ char ASCII thread searches without folding text (#61109)
+7bd151fc2e	take	fix(composer): restart remaining nested ordered items when Enter lifts an empty item (#61111)
