@@ -11836,3 +11836,4 @@ dbc079265d	take	fix(server): check shared checkout idle state inside checkout le
 d8969ece1f	take	fix(acp-registry): keep cleared commands out of refreshed provider snapshots (#60657)
 16580d2759	take	perf(mobile): speed up opening cached threads (#60694)
 cf5b30db1d	take	fix(secret-provider-core): recompute secret provider plans inside resolver semaphore (#59576)
+aa0541eeec	take	fix(opencode): guard concurrent interruptTurn resets and heldEnd settle lock (#59604)
