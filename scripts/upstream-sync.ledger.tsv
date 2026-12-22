@@ -12515,3 +12515,4 @@ ad501c7f86	take	fix(mcp): explain untrusted certificates in Tools settings (#622
 3971524765	take	fix(web): show Waiting for awaited commands in background work details (#62161)
 da7dc993f6	take	fix(server): question card answers can get a next-prompt suggestion (#62189)
 dfaa48d9de	take	fix(shared): keep grep matches whose filename looks like a summary line (#62154)
+13ddcf369c	take	fix(server): oni_thread_send refuses a reused clientRequestId for a different message (#62198)
