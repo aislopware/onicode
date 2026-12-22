@@ -10889,3 +10889,4 @@ b872c03afd	take	perf(server): traces say why storage cleanup kept a worktree (#5
 53f084f648	take	perf(web): reuse normalization for unchanged rich draft fragments (#58445)
 d6c67e75dc	take	perf(server): cut daily usage scan time by 79% after unchanged rate refreshes (#58405)
 3e00dc8d81	take	perf(check): fingerprint regular changes without binary patches (#58458)
+0a33dba8a0	take	perf(web): reuse OSC 8 hover ranges until viewport paint (#58444)
