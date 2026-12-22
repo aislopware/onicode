@@ -11834,3 +11834,4 @@ fea0b309ad	take	fix(server): RTF attachment text keeps Symbol font characters (#
 dbc079265d	take	fix(server): check shared checkout idle state inside checkout lease (#59532)
 08ae096249	take	fix(cursor): clear background shell stops that finish immediately (#60647)
 d8969ece1f	take	fix(acp-registry): keep cleared commands out of refreshed provider snapshots (#60657)
+16580d2759	take	perf(mobile): speed up opening cached threads (#60694)
