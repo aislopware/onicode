@@ -11467,3 +11467,4 @@ a849eacd13	take	fix(server): forks can still read omitted history after the sour
 c0880a1a71	take	fix(web): Voice and Read aloud device preferences are read-only while a project is selected (#59872)
 44850da7d7	take	perf(client-runtime): index review diff preview file fingerprints for O(1) lookup (#59798)
 26c346e2e6	take	fix(server): resume a move left behind by a restart once its thread is unarchived (#59868)
+29c2c3181f	take	fix(gitlab): a merge request GitLab answers 404 for shows as not found (#59879)
