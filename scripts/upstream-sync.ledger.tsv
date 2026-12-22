@@ -11668,3 +11668,4 @@ db9d1e7942	take	fix(ssh): a second host on a shared home names the machine that 
 e033d6dc89	take	fix(web): terminal links open the C or C++ source of a test failure at its line (#60394)
 ecaa63e988	take	fix(server): stop repeated probes while a previous child is stuck (#60420)
 27fdecb6e5	take	perf(web): binary search overlapping chunks in PartitionReader.read (#60408)
+081eb585ee	take	fix(server): shared sessions are marked stopped after their last thread detaches (#60399)
