@@ -11879,3 +11879,4 @@ b8fdd10445	take	fix(client-runtime): stamp relay generation at discovery start s
 ecd58acbcb	take	fix(server): workflows recover issues after a partial tracker listing (#60560)
 91aefe9295	take	fix: resume a message that failed because its workspace folder was missing (#60016)
 3261011ea2	take	fix(server): folder scans no longer hold every file-system thread on protected folders (#60773)
+89404fd409	take	fix(web): keep the opening words of RTL tasks visible in compact thread details (#60767)
