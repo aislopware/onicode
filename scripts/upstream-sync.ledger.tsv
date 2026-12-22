@@ -11846,3 +11846,4 @@ f845b1141f	take	test(server): auto-pull test no longer depends on concurrent rea
 79285c7974	take	fix(provider-core): keep providerAuthFlow permanently closed after scope teardown (#59550)
 8813212ec7	take	fix(effect-acp): settle terminationFailure even if classify is interrupted or defects (#59539)
 540ca82c80	take	fix(terminal): link spaced codespell files at their line (#60721)
+b1cdc6e21c	take	fix(web): localize speech model download sizes in voice settings (#60723)
