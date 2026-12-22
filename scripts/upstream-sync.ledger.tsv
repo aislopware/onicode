@@ -12009,3 +12009,4 @@ a7871cf317	take	perf(server): storage cleanup probes only worktrees inside plain
 f2e435ab44	take	fix(web): Resource monitor tiles draw borders only between tiles (#61060)
 ecac20cf02	take	fix(web): focus lost while a requested panel loads returns when the request times out (#61065)
 1200615a00	take	perf(web): parse long prompts once per keystroke in the composer (#60961)
+fc9cb6b8e2	take	fix(server): long background commands no longer push oni_thread_list over its budget (#61063)
