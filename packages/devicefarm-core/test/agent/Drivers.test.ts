@@ -908,9 +908,12 @@ describe("Vphone driver", () => {
         model: "iPad17,1",
         os_version: "27.3.1",
         class: "tablet",
-        props: { udid: "0000FE01-AA", product: "iPad17,1" },
+        props: { product: "iPad17,1" },
       };
-      expect((yield* driver.scan).devices[0]).toMatchObject({ ...identity, state: "ready" });
+      const ready = (yield* driver.scan).devices[0];
+      expect(ready).toMatchObject({ ...identity, state: "ready" });
+      // The guest could claim another phone's UDID, which would aim this lease's commands at that phone.
+      expect(ready?.props.udid).toBeUndefined();
       command = "";
       expect((yield* driver.scan).devices[0]).toMatchObject({ ...identity, state: "stopped" });
     }).pipe(Effect.provide(PlatformLayer)),

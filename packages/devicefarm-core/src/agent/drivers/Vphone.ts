@@ -117,12 +117,12 @@ export const make = Effect.fn("Vphone.make")(function* (
     const saved = yield* readState(name, "info");
     const identity = parseVphoneIdentity(info);
     if (identity !== undefined) {
-      const line = `${identity.udid} ${identity.product} ${identity.os}`;
+      const line = `${identity.product} ${identity.os}`;
       if (line !== saved) yield* Effect.ignore(fs.writeFileString(stateFile(name, "info"), line));
       return identity;
     }
-    const [udid, product, os] = saved.split(/\s+/);
-    return udid && product && os ? ({ udid, product, os } satisfies VphoneIdentity) : undefined;
+    const [product, os] = saved.split(/\s+/);
+    return product && os ? ({ product, os } satisfies VphoneIdentity) : undefined;
   });
 
   const vpSpec = (
@@ -283,12 +283,11 @@ export const make = Effect.fn("Vphone.make")(function* (
       }
 
       // CoreDevice does not list vphone 3.x guests.
-      const identity = byName.get(name) ?? (yield* reportedIdentity(name, deviceInfoVal));
+      const core = byName.get(name);
+      const identity = core ?? (yield* reportedIdentity(name, deviceInfoVal));
       const props: Record<string, string> = {};
-      if (identity !== undefined) {
-        props.udid = identity.udid;
-        props.product = identity.product;
-      }
+      if (core !== undefined) props.udid = core.udid;
+      if (identity !== undefined) props.product = identity.product;
       const dims = parseVphoneScreenDimensions(deviceInfoVal);
       if (dims !== undefined) {
         props.screen = `${dims[0]}x${dims[1]}`;
