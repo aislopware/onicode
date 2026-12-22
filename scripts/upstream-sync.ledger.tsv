@@ -11641,3 +11641,4 @@ f8e4b44288	take	perf(mobile): PR diff comments index only the lines they point a
 3c1a93716a	take	fix(server): launch completion notices reach a caller that stays in its turn (#60353)
 c6260c3c4d	take	fix(client-runtime): collapse selection after replacing text with pasted image (#60318)
 9d4864c19f	take	fix(web): allow /fork in side chats (#60334)
+0f4062fb63	take	fix(server): onicode serve exits 0 when a supervisor stops it with SIGTERM (#60358)
