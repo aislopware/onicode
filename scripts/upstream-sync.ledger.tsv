@@ -11432,3 +11432,4 @@ d8366ec9fa	take	fix(desktop): handle Cmd/Ctrl+Q quit shortcut while Browser webv
 c51f90080d	take	fix(mobile): use row-hover token for RecentSearchList press feedback (#59762)
 a25ba6ce7f	take	perf(server): add covering partial index for provider thread nativeId ownership lookup (#59796) (omitted: apps/server/src/persistence/Migrations.test.ts, apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 bc53b79c22	take	fix(web): Cmd/Ctrl+C copies spreadsheet preview cells on non-Latin layouts (#59790)
+fb5ec11e98	take	fix(server): keep task list checkboxes in EPUB text (#59811)
