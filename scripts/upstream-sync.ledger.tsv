@@ -12074,3 +12074,4 @@ ed1bbb508a	take	fix(terminal-ghostty): link SWIG files with spaces in their path
 5ee2fad260	take	fix(web): show the latest thread activity time in the command palette (#61177)
 df070d3aca	take	fix(server): report child exit instead of stdin write error on early exit (#61176)
 19ef31b777	take	fix(shared): switch project-less Azure DevOps HTTPS remotes to SSH (#61181)
+6913a54fda	take	fix(server): skip already archived Codex children after a restart (#61180)
