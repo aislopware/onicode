@@ -11423,3 +11423,4 @@ e2088b0b02	take	perf(server): cap default macOS checkout.workers to avoid APFS c
 bcca74f102	take	fix(scenarios): keep spaces and parentheses inside proof image links (#59750)
 70ff954f11	take	fix(mobile): use themed Dialog.alert in SavedViewsMenu (#59773)
 4f7134c4e8	take	fix(mobile): keep form ScrollViews tappable while keyboard is open (#59771)
+99327ac1a4	take	fix(server): keep powers of parenthesized expressions intact in Word and PowerPoint text (#59786)
