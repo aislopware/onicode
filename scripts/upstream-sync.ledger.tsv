@@ -12061,3 +12061,4 @@ b34c65b32d	take	fix(server): retire imported and rewound provider sessions compa
 0640d70d47	take	fix(client-runtime): avoid splitting emoji in long thread group names (#61140)
 12d9101d4b	take	fix(shared): open pull request completion after full-width punctuation (#61157)
 ed50ba785b	take	fix(web): show dotfile names in chat code block headers (#61162)
+c92561e7c7	take	fix(client-runtime): show exact project mentions before partial matches (#61160)
