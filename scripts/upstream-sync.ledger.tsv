@@ -11838,3 +11838,4 @@ d8969ece1f	take	fix(acp-registry): keep cleared commands out of refreshed provid
 cf5b30db1d	take	fix(secret-provider-core): recompute secret provider plans inside resolver semaphore (#59576)
 aa0541eeec	take	fix(opencode): guard concurrent interruptTurn resets and heldEnd settle lock (#59604)
 ec7ac5d746	take	fix(shared): saved notebook output removes characters deleted with CSI P (#60563)
+81e4f6c539	take	perf(web): narrow chat, command palette, and workflow useEnvironment callers (#60682)
