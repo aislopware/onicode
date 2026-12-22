@@ -11859,3 +11859,4 @@ cefa122571	take	fix(acp-registry): filter stale PubSub watcher updates by revisi
 ae3a66a81c	take	fix(server): clear previous sentence words at sentence boundaries in clock formatting (#60735)
 c7768586d3	take	fix(web): keep bundled ZWJ emoji halves joined in Word previews (#60738)
 5a7fa2fb0b	take	fix(source-control-github): serialize GitHub App sign-in session writes against refresh and cancel (#59557)
+b3b92d51aa	take	fix(shared): honor Cursor totalPercentUsed for named models and single-pool Antigravity limits (#59546)
