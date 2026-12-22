@@ -11899,3 +11899,4 @@ d5df7f7445	take	fix(web): skip preview when a terminal script write is cancelled
 424942268d	take	perf(server): run background PR watch, discovery, and settlement reads in VcsProcess.Background (#60791)
 b03898f0f2	take	fix(web): keep the start of RTL profile names visible in browser preview (#60771)
 2fc1cf069f	take	fix(install): repair incomplete standalone CLI installs (#60793)
+d7449c9349	take	fix(web): display math inside right-to-left blocks no longer renders garbled (#60799)
