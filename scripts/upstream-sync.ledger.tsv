@@ -11625,3 +11625,4 @@ b44c50fc9c	take	fix(test): spreadsheet Ctrl+C test no longer flakes when the key
 7f1fc05dc2	take	fix(web): terminal links open the file of a scalac error at its line (#60287)
 d799b287e9	take	fix(terminal-ghostty): keep adjacent Markdown links separate (#60301)
 c0caa190c3	take	fix(acp): a model the agent keeps after declining a change is reported, not replayed (#60319)
+81321029de	take	fix(web): a right-to-left group name reads in order while editing the group (#60310)
