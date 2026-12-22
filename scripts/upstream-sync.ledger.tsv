@@ -11259,3 +11259,4 @@ fcbe9f7178	take	fix(shared): preview text attachments with unfamiliar file types
 1d8d29d816	take	fix(server): auto-pull branches named like Git status markers (#59239)
 6b45b6611d	take	perf(shared): index Windows PATH directory listings and batch-stat lo… (#59166)
 67b94098cc	take	fix(server): keep Codex message references across steering restarts (#59238)
+22832409ff	take	fix(web): open Go stack frame paths with spaces as one link (#59242)
