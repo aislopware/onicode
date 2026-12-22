@@ -12347,3 +12347,4 @@ eaeade25bd	take	fix(terminal-ghostty): link ChkTeX files whose path has a space 
 c731db3713	take	fix(web): Cmd/Ctrl+F focuses Files search on non-Latin keyboard layouts (#61832)
 4054f695a5	take	perf(server): skip CRF posteriors when Viterbi returns no active spans (#61799)
 e4bdb32035	take	feat(server): accept original M4A recordings for remote dictation and voice messages (#58229)
+3fdb61fb82	take	perf(server): trace diagnostics compares span times as numbers (#61791)
