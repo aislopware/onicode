@@ -11959,3 +11959,4 @@ c2e5693d71	take	fix(web): preserve user message context chips copied in thread p
 5bea5a61bf	take	perf(opencode): skip JSON round-trip in compaction middleware when unchanged (#60887)
 121f8b82a4	take	fix(server): reverting files keeps force-added ignored files that predate the turn (#60876)
 127c664e50	take	fix(web): stale diff expansion notices non-breaking space edits (#60897)
+bfd9dba008	take	perf(web): skip Sidebar renders on unrelated server config updates (#60866)
