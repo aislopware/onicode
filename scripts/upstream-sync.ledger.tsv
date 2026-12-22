@@ -12248,3 +12248,4 @@ d87c8b5e07	take	fix(terminal-ghostty): link PHP error scripts in folders with a 
 30d33dc386	take	perf(mobile): streaming replies prepare only the open Markdown block (#61586) (omitted: apps/mobile-nitro/src/features/markdown/Markdown.tsx, apps/mobile-nitro/src/features/markdown/markdownDocument.test.ts, apps/mobile-nitro/src/features/markdown/markdownDocument.ts)
 26e5ffbe11	take	fix(server): provider handoff keeps Read, Grep and MCP tool calls (#61588)
 22ef9e6b79	take	perf(shared): skip block-opener regexes on plain Markdown prose lines (#61538)
+fef6b219dc	take	perf(client-runtime): speed up model picker search with two-phase slot scoring (#61536)
