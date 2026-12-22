@@ -11505,3 +11505,4 @@ aba85780c7	take	fix(acp): integer form answers are no longer silently rounded (#
 c2ef796cdb	take	fix(web): unsent voice recordings survive the server's 24-hour upload cleanup (#59982)
 a8462e77ff	take	fix(shared): replay explicit line scrolling in command output (#59967)
 898f531da3	take	perf(speech): speak each repeated formula once per request (#59988)
+135ed47f53	take	fix(web): Diagnostics shows process names that contain spaces in full (#59878)
