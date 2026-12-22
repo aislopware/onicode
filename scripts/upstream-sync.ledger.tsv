@@ -12090,3 +12090,4 @@ aa0de7423c	take	fix(web): keep a space between adjacent badge images in chat pre
 fc489bb9aa	take	perf(server): speed up contiguous base64 image data-URL validation (#61228)
 ab71cb6993	take	fix(shared): honor proven quoted delimiter when finishing truncated CSV previews (#61223)
 eb1ba4f977	take	perf(workspace): skip redundant folder state and prefilter prefixes for basename ignore wildcards (#61242)
+cdead077c4	take	perf(server): PR descriptions read only the thread's history rows (#61197)
