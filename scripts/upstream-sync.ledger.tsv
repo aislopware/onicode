@@ -11018,3 +11018,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 24fd619817	take	fix(server): delegate_task worktree children of Git-root projects keep nested repositories (#58763)
 9d2b91c7a7	take	fix(test): ThreadHandoff stopped-subagent test no longer flakes when Stop sees the child's turn (#58767)
 62fe94687a	take	fix(desktop): keep the Windows capture helper stopped after disabling SnapShot (#58734)
+2d59394e6d	take	fix(server): switching back to a provider after another one compacted no longer resumes its old session (#58768)
