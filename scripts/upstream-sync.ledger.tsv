@@ -11735,3 +11735,4 @@ eade063e4c	take	fix(shared): preserve encoded POSIX paths in Codex sandbox citat
 9726d1ee49	take	test(web): reproduce spaced relative Bash script error links (#60548)
 dc651357c0	take	fix(usage): keep cache savings unavailable when cache read price is unpublished (#60546)
 abedb259b6	take	fix(server): an in-turn stream retry no longer leaves its partial reply behind (#60539)
+8d0c18126d	take	fix(terminal-ghostty): link the spaced document path of an xmllint error (#60556)
