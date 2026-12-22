@@ -16,7 +16,7 @@ Onicode drives the coding agents already installed on your computer or server, i
   <img src="./assets/readme/mobile.webp" alt="Onicode on iPhone and Android. On iPhone, the Dynamic Island expands over Safari to list the threads that need you, and a thread shows a review from a Codex subagent. On Android, a Live Update in the status bar opens a card with two requests waiting and buttons to approve or dismiss, and a thread reports a Codex re-review and a Claude Haiku test update." />
 </p>
 
-Onicode is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). We keep porting upstream commits one at a time.
+Onicode is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). We regularly merge everything new from it.
 
 ## From source
 
