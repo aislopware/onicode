@@ -10868,3 +10868,4 @@ a930d15d3e	take	fix(server): preserve exponents in Word and PowerPoint attachmen
 597758af02	take	perf(web): skip project ordering when the sidebar has no project filter (#58411)
 430d0fe19b	take	perf(server): usage access prompts no longer wait on the pricing download (#58397)
 3ff2d61bff	take	perf(server): cut overlapping usage transcript opens by 30-36% by sharing cold reads (#58404)
+dfdd898df9	take	fix(server): opening a long thread after removing queued messages no longer walks its whole run history (#58432)
