@@ -109,7 +109,7 @@ const readFarmPackageVersion = (repoRoot: string): string => {
   } catch {
     // Fall back to default version when package.json cannot be read.
   }
-  return "0.5.0";
+  return "0.5.1";
 };
 
 const readGitSha = (repoRoot: string): string => {

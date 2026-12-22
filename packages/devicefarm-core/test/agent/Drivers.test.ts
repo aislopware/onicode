@@ -868,7 +868,10 @@ describe("Vphone driver", () => {
       yield* fs.writeFileString(path.join(machines, "ipad", "config.plist"), "<plist/>");
       yield* fs.writeFileString(path.join(vpHome, "state", "ipad.port"), "18081\n");
 
-      let command = `/Bundles/3.2.0/vphone-hv --config ${machines}/ipad/config.plist`;
+      const running = `/Bundles/3.2.0/vphone-hv --config ${machines}/ipad/config.plist`;
+      let command = running;
+      let model = "iPad17,1";
+      let version = "27.3.1";
       const fake = CommandRunner.makeFake();
       fake.onMatch(
         (spec) => spec.program === "/usr/bin/pgrep",
@@ -883,7 +886,7 @@ describe("Vphone driver", () => {
             request,
             new Response(
               JSON.stringify({
-                result: { udid: "0000FE01-AA", model: "iPad17,1", ios_version: "27.3.1" },
+                result: { udid: "0000FE01-AA", model, ios_version: version },
               }),
               { status: 200 },
             ),
@@ -916,6 +919,28 @@ describe("Vphone driver", () => {
       expect(ready?.props.udid).toBeUndefined();
       command = "";
       expect((yield* driver.scan).devices[0]).toMatchObject({ ...identity, state: "stopped" });
+
+      // An update is still known once the guest stops, even when it could not be saved.
+      const infoFile = path.join(vpHome, "state", "ipad.info");
+      yield* fs.remove(infoFile);
+      yield* fs.makeDirectory(infoFile);
+      command = running;
+      model = "iPad Pro";
+      version = "27.4";
+      const updated = { model, os_version: version, class: "tablet" };
+      expect((yield* driver.scan).devices[0]).toMatchObject({ ...updated, state: "ready" });
+      command = "";
+      expect((yield* driver.scan).devices[0]).toMatchObject({ ...updated, state: "stopped" });
+
+      // A new guest under the same name does not inherit the old one's identity.
+      yield* fs.rename(path.join(machines, "ipad"), path.join(tmp, "old-ipad"));
+      yield* fs.makeDirectory(path.join(machines, "ipad"));
+      yield* fs.writeFileString(path.join(machines, "ipad", "config.plist"), "<plist/>");
+      expect((yield* driver.scan).devices[0]).toMatchObject({
+        model: "vphone",
+        os_version: "",
+        state: "stopped",
+      });
     }).pipe(Effect.provide(PlatformLayer)),
   );
 });

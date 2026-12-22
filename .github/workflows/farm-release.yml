@@ -203,7 +203,9 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
+            # install.sh and install.ps1 read the app's version from the release marked latest.
             gh release create "$TAG" release-assets/* \
               --title "farm v${VERSION}" \
+              --latest=false \
               --generate-notes
           fi

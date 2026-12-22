@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpBody from "effect/http/HttpBody";
@@ -98,6 +99,8 @@ export const make = Effect.fn("Vphone.make")(function* (
   const vpHome = config.vphone_home ?? path.join(home, "vphone");
   const machinesDir = config.vphone_machines ?? path.join(home, ".vphone/machines");
   const leased = new Set<string>();
+  /** The last `.info` line of each guest, for when the file could not be written. */
+  const identities = new Map<string, string>();
   const bootLock = Semaphore.makeUnsafe(1);
 
   const fail = (operation: string, device: DeviceInfo | undefined, detail: string) =>
@@ -114,15 +117,24 @@ export const make = Effect.fn("Vphone.make")(function* (
   // Covered by Vphone.scan's enclosing span.
   /** What the guest itself last reported, kept so a stopped guest still shows its model and OS. */
   const reportedIdentity = Effect.fnUntraced(function* (name: string, info: unknown) {
+    // A guest recreated under the same name gets a new directory, so the inode tells the two apart.
+    const machine = yield* fs.stat(path.join(machinesDir, name)).pipe(
+      Effect.map((stat) => Option.getOrUndefined(stat.ino)),
+      Effect.orElseSucceed(() => undefined),
+    );
     const saved = yield* readState(name, "info");
     const identity = parseVphoneIdentity(info);
     if (identity !== undefined) {
-      const line = `${identity.product} ${identity.os}`;
+      if (machine === undefined) return identity;
+      const line = `${identity.product} ${identity.os} ${machine}`;
+      identities.set(name, line);
       if (line !== saved) yield* Effect.ignore(fs.writeFileString(stateFile(name, "info"), line));
       return identity;
     }
-    const [product, os] = saved.split(/\s+/);
-    return product && os ? ({ product, os } satisfies VphoneIdentity) : undefined;
+    const [, product, os, owner] = /^(.+) (\S+) (\d+)$/.exec(identities.get(name) ?? saved) ?? [];
+    return product && os && owner === String(machine)
+      ? ({ product, os } satisfies VphoneIdentity)
+      : undefined;
   });
 
   const vpSpec = (
