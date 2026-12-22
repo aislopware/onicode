@@ -11274,3 +11274,4 @@ e193d2c873	take	fix(server): macOS preview port scan no longer floods auditd wit
 820d937965	take	fix(web): show grouped project icons in the thread switcher (#59287)
 2a5a3a5f68	take	perf(web): skip workflow run feed renders when only provider check times change (#59276)
 50c5d78c74	take	fix(web): fully opaque glass no longer leaves a backdrop-filter active (#40813)
+aafbbc2b53	take	feat(chat): fork from the last agent reply with /fork (#56335) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx, apps/mobile-nitro/src/features/thread/ForkButton.tsx, apps/mobile-nitro/src/features/thread/composerLocalCommands.ts, apps/mobile-nitro/src/state/threadRun.ts)
