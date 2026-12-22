@@ -12282,3 +12282,4 @@ d5e481b55b	take	fix(server): ONICODE_LOG_LEVEL=debug no longer crashes the serve
 0fe5621259	take	fix(web,mobile): /fork from the composer menu leaves a draft with attachments or context alone (#61673) (omitted: apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx)
 bdca8190c7	take	fix(terminal-ghostty): link spaced Lua script paths in errors and tracebacks (#61622)
 89bf2d468d	take	fix(contracts): preserve edge spaces in source control lookup and publish cwd (#61642)
+ab8fb2af94	take	fix(mobile): secret cards offer providers only when the secretProviders flag is on (#61676) (omitted: apps/mobile-nitro/src/features/thread/AgentRequestCards.tsx, apps/mobile-nitro/src/features/thread/ComposerSecretSheet.tsx)
