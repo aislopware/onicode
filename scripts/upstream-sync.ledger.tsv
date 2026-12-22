@@ -12420,3 +12420,4 @@ c6b578420e	take	fix(scripts): startup profiling ends leading // comments at any 
 d55f369b50	take	fix(terminal-ghostty): link spaced Prettier syntax error paths (#61901)
 5526c4f2eb	take	fix(web): Refresh microphones works while a project is selected (#61950)
 09eb4fb327	take	perf(web,mobile): skip read-aloud subscriptions when off and scope updates per message (#61896)
+9acd36c099	take	perf(web): stream terminal output without forcing layout each frame (#61912)
