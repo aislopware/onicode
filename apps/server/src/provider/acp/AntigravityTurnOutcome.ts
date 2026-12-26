@@ -71,6 +71,10 @@ const INVALID_MEDIA_MESSAGE =
   /^Unable to process input: the file or media data is empty, corrupted, or malformed\./;
 const INVALID_MEDIA_GO_DETAILS =
   /Status: INVALID_ARGUMENT, Details: \[map\[[^\n]*\breason:INVALID_MEDIA\b/;
+// Antigravity sniffs a file's type from its first bytes, so an uncompressed TGA, like an ICO or
+// CUR, reads as `image/x-icon`. Gemini refuses that type wherever it sits in the saved history.
+const UNSUPPORTED_MEDIA_TYPE =
+  /^Unsupported mime type: ([^\s;]{1,100})(?:;[^\n]{0,100}?)? in contents\b/i;
 const decodeInvalidMediaError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -397,6 +401,21 @@ function turnFailure(
         message:
           "Antigravity's saved conversation contains empty or corrupted media and can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
         code: "INVALID_MEDIA",
+        retryable: true,
+      }),
+      threadDisposition: "broken",
+    };
+  }
+  const unsupportedMediaType =
+    httpStatus === "400" && status === "INVALID_ARGUMENT"
+      ? UNSUPPORTED_MEDIA_TYPE.exec(message!.trim())?.[1]
+      : undefined;
+  if (unsupportedMediaType !== undefined) {
+    return {
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message: `Antigravity's saved conversation contains a file it read as ${unsupportedMediaType}, which the model does not accept. The next message starts a fresh Antigravity session with this thread's context. Convert TGA, ICO or CUR files to PNG before Antigravity reads them.`,
+        code: "UNSUPPORTED_MEDIA_TYPE",
         retryable: true,
       }),
       threadDisposition: "broken",

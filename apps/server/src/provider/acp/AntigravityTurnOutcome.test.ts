@@ -106,6 +106,16 @@ const INVALID_MEDIA_GO_MAP_ERROR = errorPayload(
 const INVALID_MEDIA_STATUS_ERROR = errorPayload(
   "INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
 );
+// Antigravity 1.6 read an uncompressed TGA as an icon, then Gemini refused the tool result.
+const UNSUPPORTED_MEDIA_TYPE_ERROR = errorPayload(
+  "generating and executing: transport error (InvalidArgument, HTTP 400): Unsupported mime type: image/x-icon in contents.function_response.inline_data. Only image/*, text/*, video/*, audio/*, and document MIME types are supported in function response parts.: INVALID_ARGUMENT (code 400): Unsupported mime type: image/x-icon in contents.function_response.inline_data. Only image/*, text/*, video/*, audio/*, and document MIME types are supported in function response parts.",
+);
+const UNSUPPORTED_MEDIA_TYPE_API_ERROR = errorPayload(
+  "Error 400, Message: Unsupported mime type: image/x-icon in contents.function_response.inline_data., Status: INVALID_ARGUMENT, Details: []",
+);
+const UNSUPPORTED_MIME_OUTSIDE_HISTORY_ERROR = errorPayload(
+  "INVALID_ARGUMENT (code 400): Unsupported mime type: text/x-foo in generation_config.response_mime_type.",
+);
 const GENERIC_INVALID_ARGUMENT_ERROR = errorPayload(
   "INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
 );
@@ -541,6 +551,8 @@ describe("watchAntigravityPromptOutcome", () => {
         [INVALID_MEDIA_JSON_ERROR, "INVALID_MEDIA"],
         [INVALID_MEDIA_GO_MAP_ERROR, "INVALID_MEDIA"],
         [INVALID_MEDIA_STATUS_ERROR, "INVALID_MEDIA"],
+        [UNSUPPORTED_MEDIA_TYPE_ERROR, "UNSUPPORTED_MEDIA_TYPE"],
+        [UNSUPPORTED_MEDIA_TYPE_API_ERROR, "UNSUPPORTED_MEDIA_TYPE"],
       ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
@@ -553,6 +565,7 @@ describe("watchAntigravityPromptOutcome", () => {
       for (const [error, code] of [
         [GENERIC_INVALID_ARGUMENT_ERROR, "INVALID_ARGUMENT"],
         [EMPTY_DETAILS_QUOTING_INVALID_MEDIA, "INVALID_ARGUMENT"],
+        [UNSUPPORTED_MIME_OUTSIDE_HISTORY_ERROR, "INVALID_ARGUMENT"],
       ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
