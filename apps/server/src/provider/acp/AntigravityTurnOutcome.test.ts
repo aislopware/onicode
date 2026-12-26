@@ -113,6 +113,18 @@ const UNSUPPORTED_MEDIA_TYPE_ERROR = errorPayload(
 const UNSUPPORTED_MEDIA_TYPE_API_ERROR = errorPayload(
   "Error 400, Message: Unsupported mime type: image/x-icon in contents.function_response.inline_data., Status: INVALID_ARGUMENT, Details: []",
 );
+const unsupportedMimeJsonError = (location: string) =>
+  errorPayload(
+    `Agent execution terminated due to error.\u0012INVALID_ARGUMENT (code 400): Request failed.\u001aHTTP 400 Bad Request\n\n${JSON.stringify(
+      {
+        error: {
+          code: 400,
+          message: `Unsupported mime type: image/x-icon in ${location}.`,
+          status: "INVALID_ARGUMENT",
+        },
+      },
+    )}\n`,
+  );
 const UNSUPPORTED_MIME_OUTSIDE_HISTORY_ERROR = errorPayload(
   "INVALID_ARGUMENT (code 400): Unsupported mime type: text/x-foo in generation_config.response_mime_type.",
 );
@@ -553,6 +565,10 @@ describe("watchAntigravityPromptOutcome", () => {
         [INVALID_MEDIA_STATUS_ERROR, "INVALID_MEDIA"],
         [UNSUPPORTED_MEDIA_TYPE_ERROR, "UNSUPPORTED_MEDIA_TYPE"],
         [UNSUPPORTED_MEDIA_TYPE_API_ERROR, "UNSUPPORTED_MEDIA_TYPE"],
+        [
+          unsupportedMimeJsonError("contents.function_response.inline_data"),
+          "UNSUPPORTED_MEDIA_TYPE",
+        ],
       ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
@@ -566,6 +582,7 @@ describe("watchAntigravityPromptOutcome", () => {
         [GENERIC_INVALID_ARGUMENT_ERROR, "INVALID_ARGUMENT"],
         [EMPTY_DETAILS_QUOTING_INVALID_MEDIA, "INVALID_ARGUMENT"],
         [UNSUPPORTED_MIME_OUTSIDE_HISTORY_ERROR, "INVALID_ARGUMENT"],
+        [unsupportedMimeJsonError("generation_config"), "INVALID_ARGUMENT"],
       ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],

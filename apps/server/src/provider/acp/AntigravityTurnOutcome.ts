@@ -86,6 +86,17 @@ const decodeInvalidMediaError = Schema.decodeUnknownOption(
     }),
   ),
 );
+const decodeInvalidArgumentMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({
+        code: Schema.Literal(400),
+        status: Schema.Literal("INVALID_ARGUMENT"),
+        message: Schema.String,
+      }),
+    }),
+  ),
+);
 const isInvalidMediaErrorInfo = Schema.is(
   Schema.Struct({
     "@type": Schema.Literal("type.googleapis.com/google.rpc.ErrorInfo"),
@@ -302,6 +313,18 @@ function isInvalidMedia(text: string, httpStatus: string, message: string, statu
   return false;
 }
 
+function unsupportedMediaTypeIn(text: string, httpStatus: string, message: string, status: string) {
+  if (httpStatus !== "400" || status !== "INVALID_ARGUMENT") return undefined;
+  const stated = UNSUPPORTED_MEDIA_TYPE.exec(message.trim())?.[1];
+  if (stated !== undefined) return stated;
+  for (const json of errorJsonBodies(text)) {
+    const response = Option.getOrUndefined(decodeInvalidArgumentMessage(json));
+    const type = UNSUPPORTED_MEDIA_TYPE.exec(response?.error.message.trim() ?? "")?.[1];
+    if (type !== undefined) return type;
+  }
+  return undefined;
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -406,10 +429,7 @@ function turnFailure(
       threadDisposition: "broken",
     };
   }
-  const unsupportedMediaType =
-    httpStatus === "400" && status === "INVALID_ARGUMENT"
-      ? UNSUPPORTED_MEDIA_TYPE.exec(message!.trim())?.[1]
-      : undefined;
+  const unsupportedMediaType = unsupportedMediaTypeIn(text, httpStatus!, message!, status!);
   if (unsupportedMediaType !== undefined) {
     return {
       failure: makeProviderFailure({
