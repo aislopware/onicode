@@ -71,6 +71,10 @@ const INVALID_MEDIA_MESSAGE =
   /^Unable to process input: the file or media data is empty, corrupted, or malformed\./;
 const INVALID_MEDIA_GO_DETAILS =
   /Status: INVALID_ARGUMENT, Details: \[map\[[^\n]*\breason:INVALID_MEDIA\b/;
+// Antigravity sniffs a file's type from its first bytes, so an uncompressed TGA, like an ICO or
+// CUR, reads as `image/x-icon`. Gemini refuses that type wherever it sits in the saved history.
+const UNSUPPORTED_MEDIA_TYPE =
+  /^Unsupported mime type: ([^\s;]{1,100})(?:;[^\n]{0,100}?)? in contents\b/i;
 const decodeInvalidMediaError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -78,6 +82,17 @@ const decodeInvalidMediaError = Schema.decodeUnknownOption(
         code: Schema.Literal(400),
         status: Schema.Literal("INVALID_ARGUMENT"),
         details: Schema.Array(Schema.Unknown),
+      }),
+    }),
+  ),
+);
+const decodeInvalidArgumentMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({
+        code: Schema.Literal(400),
+        status: Schema.Literal("INVALID_ARGUMENT"),
+        message: Schema.String,
       }),
     }),
   ),
@@ -298,6 +313,18 @@ function isInvalidMedia(text: string, httpStatus: string, message: string, statu
   return false;
 }
 
+function unsupportedMediaTypeIn(text: string, httpStatus: string, message: string, status: string) {
+  if (httpStatus !== "400" || status !== "INVALID_ARGUMENT") return undefined;
+  const stated = UNSUPPORTED_MEDIA_TYPE.exec(message.trim())?.[1];
+  if (stated !== undefined) return stated;
+  for (const json of errorJsonBodies(text)) {
+    const response = Option.getOrUndefined(decodeInvalidArgumentMessage(json));
+    const type = UNSUPPORTED_MEDIA_TYPE.exec(response?.error.message.trim() ?? "")?.[1];
+    if (type !== undefined) return type;
+  }
+  return undefined;
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -397,6 +424,18 @@ function turnFailure(
         message:
           "Antigravity's saved conversation contains empty or corrupted media and can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
         code: "INVALID_MEDIA",
+        retryable: true,
+      }),
+      threadDisposition: "broken",
+    };
+  }
+  const unsupportedMediaType = unsupportedMediaTypeIn(text, httpStatus!, message!, status!);
+  if (unsupportedMediaType !== undefined) {
+    return {
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message: `Antigravity's saved conversation contains a file it read as ${unsupportedMediaType}, which the model does not accept. The next message starts a fresh Antigravity session with this thread's context. Convert TGA, ICO or CUR files to PNG before Antigravity reads them.`,
+        code: "UNSUPPORTED_MEDIA_TYPE",
         retryable: true,
       }),
       threadDisposition: "broken",
