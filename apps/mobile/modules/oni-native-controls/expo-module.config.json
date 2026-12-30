@@ -15,7 +15,6 @@
       "expo.modules.oninativecontrols.OniKeyboardCommandsModule",
       "expo.modules.oninativecontrols.OniFoldPostureModule",
       "expo.modules.oninativecontrols.OniSecretInputModule",
-      "expo.modules.oninativecontrols.OniStoreUpdateModule",
       "expo.modules.oninativecontrols.OniBackgroundDownloadsModule"
     ]
   }

@@ -1,6 +1,6 @@
 /* One scene description, two renderers: inline SVG on screen and a 2D canvas for the PNG. */
 
-import { ONICODE_WORDMARK_PATH } from "../oniWordmarkPath";
+import { ONI_WORDMARKS } from "@onicode/shared/oniMark";
 
 /** A one-colour logo and the box its ink sits in. */
 export interface Mark {
@@ -14,13 +14,17 @@ export interface Mark {
   }>;
 }
 
-/* The T sits on y=93 and is 56 tall; the 3 overshoots that box slightly, as a round glyph should. */
+/* The pixel wordmark: its dot starts on row 1 and the letters end on row 12. */
 export const ONICODE_MARK: Mark = {
-  x: 15.5309,
-  y: 37,
-  w: 94.3941,
-  h: 56,
-  paths: [{ d: ONICODE_WORDMARK_PATH }],
+  x: 0,
+  y: 1,
+  w: ONI_WORDMARKS.onicode.width,
+  h: 11,
+  paths: [
+    { d: ONI_WORDMARKS.onicode.ink },
+    { d: ONI_WORDMARKS.onicode.muted },
+    { d: ONI_WORDMARKS.onicode.dot },
+  ],
 };
 
 export const SANS =

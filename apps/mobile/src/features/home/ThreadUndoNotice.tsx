@@ -16,7 +16,6 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { StoreUpdateToast } from "../app-store/StoreUpdateToast";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
@@ -163,7 +162,7 @@ export function ThreadUndoNotice(props: {
         <HostPressurePill
           onOpenThread={props.onOpenThread}
           onCollapsedHeightChange={reportPillHeight}
-          fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
+          fallback={null}
         />
       ) : (
         <Toast

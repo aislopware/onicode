@@ -12,6 +12,7 @@ import {
   deduplicateWrappedEnvironments,
   type EnvironmentWrappedStatus,
 } from "@onicode/client-runtime/state/wrapped";
+import { ONI_WORDMARKS } from "@onicode/shared/oniMark";
 import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@onicode/shared/wrappedReport";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -32,13 +33,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped } from "../../state/wrapped";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
-import { ONICODE_WORDMARK_PATH, ONICODE_WORDMARK_VIEWBOX } from "../oniWordmarkPath";
 import { Button } from "../ui/button";
 import { ENDING } from "./slides";
 import { cssVars } from "./stage";
 import { WrappedStory } from "./WrappedStory";
 
-const MARK_BOX = `${ONICODE_WORDMARK_VIEWBOX.x} ${ONICODE_WORDMARK_VIEWBOX.y} ${ONICODE_WORDMARK_VIEWBOX.width} ${ONICODE_WORDMARK_VIEWBOX.height}`;
+// From the dot of the "i" to the baseline.
+const MARK_BOX = `0 1 ${ONI_WORDMARKS.oni.width} 11`;
 
 const START_CSS = `
 .wr-mark{animation:wrMark 720ms cubic-bezier(.22,1,.36,1) both}
@@ -56,7 +57,8 @@ function Mark({ className }: { readonly className: string }) {
       aria-hidden="true"
       className={cn("block h-[clamp(132px,33vh,420px)] w-auto max-w-full fill-current", className)}
     >
-      <path d={ONICODE_WORDMARK_PATH} />
+      <path d={ONI_WORDMARKS.oni.ink} />
+      <path d={ONI_WORDMARKS.oni.dot} />
     </svg>
   );
 }

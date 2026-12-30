@@ -1,44 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { appStoreUpdate, createReviewPrompt, type ReviewPromptHistory } from "./appStore.ts";
+import { createReviewPrompt, type ReviewPromptHistory } from "./appStore.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-20T00:00:00Z");
-
-describe("appStoreUpdate", () => {
-  const lookup = {
-    results: [
-      {
-        version: "2.10.0",
-        currentVersionReleaseDate: "2026-12-15T19:52:53Z",
-        minimumOsVersion: "18.0",
-      },
-    ],
-  };
-  const device = { appVersion: "2.9.1", osVersion: "18.0", now: NOW };
-
-  it.each([
-    ["an older version", lookup, device, "2.10.0"],
-    ["the same version", lookup, { ...device, appVersion: "2.10" }, null],
-    ["a TestFlight version ahead of the store", lookup, { ...device, appVersion: "3.0.0" }, null],
-    ["a system too old for the release", lookup, { ...device, osVersion: "17.6.1" }, null],
-    [
-      "a release automatic updates may still deliver",
-      lookup,
-      { ...device, now: Date.parse("2026-12-16T07:00:00Z") },
-      null,
-    ],
-    [
-      "a release out for 12 hours",
-      lookup,
-      { ...device, now: Date.parse("2026-12-16T08:00:00Z") },
-      "2.10.0",
-    ],
-    ["an app without a listing", { results: [] }, device, null],
-  ])("on %s", (_case, response, on, expected) => {
-    expect(appStoreUpdate(response, on)).toBe(expected);
-  });
-});
 
 describe("createReviewPrompt", () => {
   const runIds = (count: number) => Array.from({ length: count }, (_, index) => `run-${index}`);
