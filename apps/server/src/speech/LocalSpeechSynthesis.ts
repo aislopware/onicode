@@ -372,7 +372,7 @@ const KOKORO_VOICES = [
 ];
 
 const ESPEAK_DATA = {
-  id: "aislopware/audio.cpp",
+  id: "pingdotgg/audio.cpp",
   revision: AUDIO_CPP_VERSION,
   ...AUDIO_CPP_ESPEAK_DATA,
 };
