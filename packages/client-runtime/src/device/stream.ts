@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
-import type { DevicePlatform } from "@onicode/contracts";
+import type { DevicePlatform } from "@onicode/contracts/device";
 import { mSource, msg, type M } from "gt-i18n";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";

@@ -1,4 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { planAutoSettleSettingsSync } from "./autoSettleSettingsSync";

@@ -1,4 +1,4 @@
-import type { SpeechSynthesisWord } from "@onicode/contracts";
+import type { SpeechSynthesisWord } from "@onicode/contracts/readAloud";
 
 /** The whitespace-separated words of `text`, as UTF-16 offsets. */
 export function textWords(text: string) {

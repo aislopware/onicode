@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";

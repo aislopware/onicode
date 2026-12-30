@@ -4,12 +4,11 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import {
-  ProjectId,
-  ThreadId,
-  type DesktopAppActivationRequest,
-  type DesktopAppActivationResponse,
-} from "@onicode/contracts";
+import { ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type {
+  DesktopAppActivationRequest,
+  DesktopAppActivationResponse,
+} from "@onicode/contracts/desktopAppActivation";
 import { resolveDesktopAppControlAddress } from "@onicode/shared/desktopAppControl";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { it } from "@effect/vitest";

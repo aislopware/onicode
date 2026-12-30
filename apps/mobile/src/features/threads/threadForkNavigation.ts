@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";

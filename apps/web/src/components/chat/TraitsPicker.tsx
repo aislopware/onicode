@@ -6,15 +6,11 @@ import {
   selectableProviderOptionChoices,
   isReasoningSelect,
 } from "@onicode/client-runtime/model-traits";
-import {
-  type ModelSelection,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-  type ScopedThreadRef,
-  type ServerProviderModel,
-} from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@onicode/contracts/model";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProviderModel } from "@onicode/contracts/server";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,

@@ -8,9 +8,10 @@ import {
   getThreadSortTimestamp,
   toSortableTimestamp,
 } from "@onicode/client-runtime/state/thread-sort";
-import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@onicode/contracts/environment";
 import type { SidebarProjectSortOrder } from "@onicode/contracts/settings";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
 
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";

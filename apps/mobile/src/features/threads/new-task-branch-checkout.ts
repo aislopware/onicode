@@ -1,9 +1,9 @@
 import type { AtomCommandResult } from "@onicode/client-runtime/state/runtime";
 import type { VcsRef } from "@onicode/client-runtime/state/vcs";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 export type BranchCheckoutResult = AtomCommandResult<VcsRef, unknown>;
 type BranchCheckoutFailure = Extract<BranchCheckoutResult, { readonly _tag: "Failure" }>;

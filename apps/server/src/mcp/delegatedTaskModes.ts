@@ -1,14 +1,12 @@
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@onicode/contracts/model";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
 import {
-  type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpRuntimeMode,
-  type ProviderInteractionMode,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-  type RuntimeMode,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestratorMcp";
+import type { ProviderInteractionMode, RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { ACP_SESSION_MODE_OPTION_ID } from "@onicode/provider-acp/server/sessionConfig";
 import { SLASH_COMMAND_PATTERN } from "@onicode/shared/model";
 import * as Effect from "effect/Effect";

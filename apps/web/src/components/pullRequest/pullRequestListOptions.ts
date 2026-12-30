@@ -1,4 +1,4 @@
-import type { PullRequestInvolvement, PullRequestListState } from "@onicode/contracts";
+import type { PullRequestInvolvement, PullRequestListState } from "@onicode/contracts/pullRequest";
 import {
   CalendarArrowDownIcon,
   CalendarArrowUpIcon,

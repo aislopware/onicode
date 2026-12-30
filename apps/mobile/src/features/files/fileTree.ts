@@ -1,4 +1,4 @@
-import type { ProjectEntry } from "@onicode/contracts";
+import type { ProjectEntry } from "@onicode/contracts/project";
 
 export interface FileTreeNode {
   readonly path: string;

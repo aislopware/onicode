@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
-import { EnvironmentId, RunId, type ScopedThreadRef, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { useRouterState } from "@tanstack/react-router";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";

@@ -1,11 +1,10 @@
-import {
-  type CustomModelSetting,
-  type ModelCapabilities,
-  type ModelSelection,
-  ProviderDriverKind,
-  type ServerProviderModel,
-  type ServerProviderUpdateRequiredModel,
-} from "@onicode/contracts";
+import type { CustomModelSetting, ModelCapabilities } from "@onicode/contracts/model";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type {
+  ServerProviderModel,
+  ServerProviderUpdateRequiredModel,
+} from "@onicode/contracts/server";
 import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import * as Option from "effect/Option";
 import {

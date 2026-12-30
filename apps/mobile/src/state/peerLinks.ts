@@ -6,8 +6,8 @@ import {
   offersLinkedEnvironments,
 } from "@onicode/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@onicode/client-runtime/state/peerLinks";
-import type { EnvironmentId } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";

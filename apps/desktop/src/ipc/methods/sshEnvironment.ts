@@ -5,8 +5,16 @@ import {
   type RemoteEnvironmentAuthError,
 } from "@onicode/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@onicode/client-runtime/environment";
+import { AuthAccessTokenResult, AuthSessionState } from "@onicode/contracts/auth";
+import { ExecutionEnvironmentDescriptor } from "@onicode/contracts/environment";
+import { EnvironmentScopeRequiredError } from "@onicode/contracts/environmentConnectHttp";
 import {
   EnvironmentAuthInvalidError,
+  EnvironmentInternalError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentRequestInvalidError,
+} from "@onicode/contracts/environmentHttp";
+import {
   DesktopDiscoveredSshHostSchema,
   DesktopSshBearerBootstrapInputSchema,
   DesktopSshBearerRequestInputSchema,
@@ -16,14 +24,7 @@ import {
   DesktopSshHttpBaseUrlInputSchema,
   DesktopSshPasswordPromptCancelledType,
   DesktopSshPasswordPromptResolutionInputSchema,
-  ExecutionEnvironmentDescriptor,
-  EnvironmentInternalError,
-  EnvironmentOperationForbiddenError,
-  EnvironmentRequestInvalidError,
-  EnvironmentScopeRequiredError,
-  AuthAccessTokenResult,
-  AuthSessionState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
 import { SshHttpBridgeError } from "@onicode/ssh/errors";
 import { resolveLoopbackSshHttpBaseUrl } from "@onicode/ssh/tunnel";
 import * as Effect from "effect/Effect";

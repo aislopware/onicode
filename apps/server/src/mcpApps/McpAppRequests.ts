@@ -1,3 +1,4 @@
+import type { ThreadId, TurnItemId } from "@onicode/contracts/baseSchemas";
 import {
   McpAppRequestError,
   type McpAppCallToolInput,
@@ -7,10 +8,8 @@ import {
   type McpAppToolInfo,
   type McpAppToolInfoInput,
   type McpAppUpdateModelContextInput,
-  type OrchestrationV2AppThread,
-  type ThreadId,
-  type TurnItemId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/mcpApps";
+import type { OrchestrationV2AppThread } from "@onicode/contracts/orchestrationV2";
 import { mcpAppToolCallableByApp, type McpAppReference } from "@onicode/shared/mcpApp";
 import { mcpAppFromToolItem } from "@onicode/shared/toolOutput";
 import * as Context from "effect/Context";

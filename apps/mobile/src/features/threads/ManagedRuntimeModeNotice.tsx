@@ -2,8 +2,8 @@ import { managedRuntimeModeDenial } from "@onicode/client-runtime/contract-label
 import {
   clampManagedRuntimeMode,
   type ManagedPolicySummary,
-  type RuntimeMode,
-} from "@onicode/contracts";
+} from "@onicode/contracts/managedPolicy";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 

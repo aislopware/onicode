@@ -2,7 +2,7 @@ import {
   createFilesystemEnvironmentAtoms,
   resolveFilesystemReadAccess,
 } from "@onicode/client-runtime/state/filesystem";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useMessages } from "gt-react";

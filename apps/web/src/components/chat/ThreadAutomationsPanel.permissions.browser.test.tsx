@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@onicode/contracts";
+import { EnvironmentId, ThreadId, ScheduledTaskId } from "@onicode/contracts/baseSchemas";
+import type { ScheduledTask } from "@onicode/contracts/scheduledTask";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));

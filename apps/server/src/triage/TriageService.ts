@@ -1,9 +1,9 @@
+import type { AuthClientPresentationMetadata } from "@onicode/contracts/auth";
 import {
-  type AuthClientPresentationMetadata,
   ServerPrepareTriageError,
   type ServerPrepareTriageInput,
   type ServerPrepareTriageResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -5,7 +5,7 @@ import {
   pullRequestCandidateForIssueLink,
 } from "../lib/pullRequestNavigation";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { useProjects, useThreadShell } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { appAtomRegistry } from "../state/atom-registry";

@@ -1,4 +1,4 @@
-import { trimUnescapedCliArgEdges } from "@onicode/contracts";
+import { trimUnescapedCliArgEdges } from "@onicode/contracts/baseSchemas";
 import { tokenizeCliArgs } from "@onicode/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

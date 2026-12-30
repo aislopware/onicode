@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestRef,
   PullRequestStack,
   PullRequestMergeMethod,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, Var, plural, part, select } from "gt-react";

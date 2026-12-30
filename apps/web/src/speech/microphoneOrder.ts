@@ -1,4 +1,4 @@
-import type { ClientSettings, VoiceMicrophoneEntry } from "@onicode/contracts";
+import type { ClientSettings, VoiceMicrophoneEntry } from "@onicode/contracts/settings";
 
 import type { BrowserMicrophone } from "./browserMicrophones";
 

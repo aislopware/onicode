@@ -12,7 +12,8 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@onicode/shared/model";
 import { expect } from "vite-plus/test";
 
-import { CodexSettings, ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { CodexSettings } from "@onicode/contracts/settings";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";

@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@onicode/contracts";
+import type { UsageProviderKind } from "@onicode/contracts/usage";
 import type { TranscriptUsageFormat } from "@onicode/provider-core/server/usage";
 import { piUsageFormat } from "@onicode/provider-pi/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";

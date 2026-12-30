@@ -4,11 +4,8 @@
  *
  * @module managedLimits
  */
-import type {
-  ManagedPolicyClient,
-  ManagedPolicyDocument,
-  ServerAuthPolicy,
-} from "@onicode/contracts";
+import type { ServerAuthPolicy } from "@onicode/contracts/auth";
+import type { ManagedPolicyClient, ManagedPolicyDocument } from "@onicode/contracts/managedPolicy";
 import {
   disableTailscaleServe,
   disableTailscaleServeTcp,

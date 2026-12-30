@@ -1,4 +1,6 @@
-import { ProjectId, type PullRequestStack, type ThreadPullRequestLink } from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestStack } from "@onicode/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@onicode/contracts/projectClone";
 import {
-  type ProjectCloneSnapshot,
-  ProjectId,
   type SourceControlCloneProtocol,
   SourceControlProviderKind,
   SourceControlRepositoryError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/sourceControl";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

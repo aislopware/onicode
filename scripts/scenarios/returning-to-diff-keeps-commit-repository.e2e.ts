@@ -1,4 +1,5 @@
-import { CommandId, EnvironmentHttpApi } from "@onicode/contracts";
+import { CommandId } from "@onicode/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

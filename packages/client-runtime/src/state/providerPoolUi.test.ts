@@ -1,16 +1,15 @@
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderPoolId,
   type ProviderPoolConfig,
   type ProviderPoolConfigMap,
   type ProviderPoolHealthMarkSummary,
   type ProviderPoolRoutingMode,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
   type ThreadAccountRouting,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerPool";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { describe, expect, it } from "vite-plus/test";
 import {

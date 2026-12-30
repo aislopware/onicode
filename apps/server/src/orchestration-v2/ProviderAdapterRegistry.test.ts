@@ -1,11 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  ProviderSetupError,
-} from "@onicode/contracts";
+import { ProviderSessionId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderSetupError } from "@onicode/contracts/providerSetup";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

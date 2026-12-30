@@ -6,8 +6,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { ONICODE_PROJECT_FILE_NAME, type OniProjectFile } from "@onicode/contracts";
+import { ONICODE_PROJECT_FILE_NAME, type OniProjectFile } from "@onicode/contracts/oniProjectFile";
 import { OniProjectFileFromJson } from "@onicode/shared/oniProjectFile";
+
+import { projectFileProbe } from "../workspace/WorkspacePaths.ts";
 
 const decodeOniProjectFileJson = Schema.decodeEffect(OniProjectFileFromJson);
 
@@ -28,8 +30,13 @@ export class OniProjectFileLoadError extends Schema.TaggedError<OniProjectFileLo
 export class OniProjectFileLoader extends Context.Service<
   OniProjectFileLoader,
   {
-    /** Never fails; missing/unreadable/invalid files return none, with warnings for invalid files. */
-    readonly load: (workspaceRoot: string) => Effect.Effect<Option.Option<OniProjectFile>>;
+    /**
+     * Missing/unreadable/invalid files return none, with warnings for invalid files. Fails only when
+     * the read timed out, because then the file may exist and callers must not cache its absence.
+     */
+    readonly load: (
+      workspaceRoot: string,
+    ) => Effect.Effect<Option.Option<OniProjectFile>, OniProjectFileLoadError>;
   }
 >()("onicode/project/OniProjectFileLoader") {}
 
@@ -51,20 +58,21 @@ export const make = Effect.gen(function* () {
   const load: OniProjectFileLoader["Service"]["load"] = Effect.fn("OniProjectFileLoader.load")(
     function* (workspaceRoot) {
       const filePath = path.join(workspaceRoot, ONICODE_PROJECT_FILE_NAME);
-      const raw = yield* fileSystem.readFileString(filePath).pipe(
+      const raw = yield* projectFileProbe(fileSystem.readFileString(filePath)).pipe(
         Effect.asSome,
         Effect.catchTags({
-          PlatformError: (error) =>
-            error.reason._tag === "NotFound"
-              ? Effect.succeed(Option.none<string>())
-              : logOniProjectFileLoadError(
-                  new OniProjectFileLoadError({
-                    operation: "read",
-                    workspaceRoot,
-                    filePath,
-                    cause: error,
-                  }),
-                ).pipe(Effect.as(Option.none<string>())),
+          PlatformError: (error) => {
+            if (error.reason._tag === "NotFound") return Effect.succeed(Option.none<string>());
+            const failure = new OniProjectFileLoadError({
+              operation: "read",
+              workspaceRoot,
+              filePath,
+              cause: error,
+            });
+            return error.reason._tag === "TimedOut"
+              ? Effect.fail(failure)
+              : logOniProjectFileLoadError(failure).pipe(Effect.as(Option.none<string>()));
+          },
         }),
       );
       if (Option.isNone(raw)) {

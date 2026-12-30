@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ModelCapabilities } from "@onicode/contracts";
+import type { ModelCapabilities } from "@onicode/contracts/model";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { createModelCapabilities } from "@onicode/shared/model";
 import * as Effect from "effect/Effect";

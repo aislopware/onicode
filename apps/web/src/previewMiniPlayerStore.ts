@@ -1,5 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
-import type { DevicePlatform, ScopedThreadRef, ThreadId } from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { DevicePlatform } from "@onicode/contracts/device";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { create } from "zustand";
 
 export interface PreviewMiniPlayerPosition {

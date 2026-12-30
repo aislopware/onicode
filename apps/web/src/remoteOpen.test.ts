@@ -4,7 +4,8 @@ import {
   SshConnectionProfile,
   SshConnectionTarget,
 } from "@onicode/client-runtime/connection";
-import { buildRemoteOpenUrl, EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { buildRemoteOpenUrl } from "@onicode/contracts/editor";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 

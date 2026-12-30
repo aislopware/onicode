@@ -1,4 +1,6 @@
-import { AuthAccessReadScope, type EnvironmentId, type TailnetDevice } from "@onicode/contracts";
+import { AuthAccessReadScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { TailnetDevice } from "@onicode/contracts/tailnet";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 

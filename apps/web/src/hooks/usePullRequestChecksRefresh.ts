@@ -1,5 +1,5 @@
 import { pullRequestChecksRefreshIntervalMs } from "@onicode/client-runtime/pull-request-checks";
-import type { PullRequestCheck } from "@onicode/contracts";
+import type { PullRequestCheck } from "@onicode/contracts/pullRequest";
 
 import { useLiveRefresh } from "./useLiveRefresh";
 

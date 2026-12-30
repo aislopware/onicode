@@ -3,9 +3,9 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "./atom-registry";

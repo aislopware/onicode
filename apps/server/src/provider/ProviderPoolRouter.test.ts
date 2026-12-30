@@ -1,17 +1,18 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
 import {
-  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
-  ProviderPoolId,
-  type ProviderPoolMutationInput,
-  type ServerProvider,
+} from "@onicode/contracts/providerInstance";
+import { ProviderPoolId, type ProviderPoolMutationInput } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
   type ServerSettings,
   type ServerSettingsPatch,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import {
   applyProviderPoolMutation,

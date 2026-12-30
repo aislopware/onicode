@@ -4,8 +4,8 @@ import {
   sameProjectGroupOrder,
   sortProjectsByGroupOrder,
 } from "@onicode/client-runtime/state/project-grouping";
-import type { SidebarProjectGroupingMode } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import type { SidebarProjectGroupingMode } from "@onicode/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { environmentProjects } from "../../state/projects";

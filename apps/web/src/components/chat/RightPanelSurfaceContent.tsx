@@ -1,16 +1,15 @@
 import { useGT } from "gt-react";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { EditorId } from "@onicode/contracts/editor";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { PreviewAnnotationPayload } from "@onicode/contracts/ipc";
+import type { IssueTrackerKind } from "@onicode/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@onicode/contracts/keybindings";
+import type { ProjectScript } from "@onicode/contracts/project";
 import type {
-  EditorId,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewAnnotationPayload,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@onicode/contracts";
+} from "@onicode/contracts/threadPullRequest";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";

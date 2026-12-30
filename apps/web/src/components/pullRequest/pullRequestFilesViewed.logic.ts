@@ -1,4 +1,7 @@
-import type { PullRequestFileViewedState, PullRequestFilesViewedResult } from "@onicode/contracts";
+import type {
+  PullRequestFileViewedState,
+  PullRequestFilesViewedResult,
+} from "@onicode/contracts/pullRequest";
 
 export type FileViewedStates = ReadonlyMap<string, PullRequestFileViewedState>;
 

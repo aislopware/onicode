@@ -1,11 +1,8 @@
 // oxlint-disable effecttsgo/global-fetch-in-effect -- the bridge is a real loopback debug endpoint, read as a driver reads it.
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  PreviewAutomationNoAvailableHostError,
-  ProviderInstanceId,
-  ThreadId,
-} from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { PreviewAutomationNoAvailableHostError } from "@onicode/contracts/previewAutomation";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import type { PreviewAutomationInvokeInput } from "../mcp/PreviewAutomationBroker.ts";

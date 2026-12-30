@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- CDP callbacks run outside the Effect runtime.
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
 import type { CDPSession } from "playwright-core";
 
 import { type CaptureClip, joinTiles, tileClip } from "./pngTiles.ts";
@@ -28,7 +28,7 @@ const withinFrameDeadline = <A>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      onExpired?.(capture.then(constVoid, constVoid));
+      onExpired?.(capture.then(Function.constVoid, Function.constVoid));
       reject(noFrames(message));
     }, SCREENSHOT_TIMEOUT_MS);
   });

@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@onicode/contracts";
+import type { ServerProviderSkill } from "@onicode/contracts/server";
 import { compareEntryNames, resolveEntryType } from "@onicode/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

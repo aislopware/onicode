@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { writeFakeCli } from "@onicode/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Duration from "effect/Duration";

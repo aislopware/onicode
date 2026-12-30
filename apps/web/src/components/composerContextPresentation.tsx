@@ -7,14 +7,14 @@ import {
   resolveReviewCommentSectionTitle,
 } from "@onicode/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ChatAttachment } from "@onicode/contracts/chatAttachment";
 import type {
-  ChatAttachment,
   ComposerContextId,
   EnvironmentContextRecord,
-  EnvironmentId,
-  PreviewAnnotationPayload,
   ThreadContextRecord,
-} from "@onicode/contracts";
+} from "@onicode/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@onicode/contracts/ipc";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@onicode/shared/video";

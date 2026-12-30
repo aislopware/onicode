@@ -7,7 +7,7 @@ import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
 } from "@onicode/client-runtime/scheduled-task-worktree";
-import { trimAsciiWhitespace } from "@onicode/contracts";
+import { trimAsciiWhitespace } from "@onicode/contracts/baseSchemas";
 import { sanitizeNewRefName } from "@onicode/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";

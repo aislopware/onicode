@@ -2,25 +2,26 @@ import type { ProviderMentionSkill } from "@onicode/client-runtime/providerSkill
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@onicode/client-runtime/state/models";
-import type {
-  ProviderApprovalDecision,
-  ResponseContextRecord,
-  RuntimeRequestId,
-  WorktreeSetupSnapshot,
-} from "@onicode/contracts";
 import {
+  type RuntimeRequestId,
   type EnvironmentId,
   type MessageId,
-  type OrchestrationV2TurnItem,
   type RunAttemptId,
-  type ScopedThreadRef,
   type RunId,
-  ThreadId,
   type TurnItemId,
-} from "@onicode/contracts";
-import type { AsyncResult, Atom } from "effect/reactivity";
+  ThreadId,
+} from "@onicode/contracts/baseSchemas";
+import type { AssistantCitation } from "@onicode/contracts/assistantCitations";
+import type { ResponseContextRecord } from "@onicode/contracts/composerContext";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@onicode/contracts/orchestrationV2";
+import type { ProviderApprovalDecision } from "@onicode/contracts/providerPolicy";
+import type { WorktreeSetupSnapshot } from "@onicode/contracts/worktreeSetup";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import type { CommandOutputView } from "@onicode/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@onicode/client-runtime/state/subagentRuntime";
+import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@onicode/shared/codexArtifactTemplates";
@@ -53,6 +54,10 @@ export interface TimelineRowSharedState {
   onRespondToApproval:
     | ((requestId: RuntimeRequestId, decision: ProviderApprovalDecision) => Promise<unknown>)
     | undefined;
+  onCiteAssistantText:
+    | ((citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
+  onAskAssistantTextInSideChat: ((citation: AssistantCitation) => boolean) | undefined;
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;

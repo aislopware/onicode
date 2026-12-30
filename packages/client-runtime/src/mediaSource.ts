@@ -1,4 +1,5 @@
-import type { AssetResource, ThreadId } from "@onicode/contracts";
+import type { AssetResource } from "@onicode/contracts/assets";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   audioMimeTypeFromExtension,
   mediaMimeType,

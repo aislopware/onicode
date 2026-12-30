@@ -13,7 +13,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { createDevRunnerEnv, resolveModePortOffsets, runDevRunnerWithInput } from "./dev-runner.ts";
 
@@ -218,6 +218,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(yield* homeFor("/tmp/oni-dev"), path.resolve("/tmp/oni-dev"));
         // An explicit ~/.onicode would put state in the live userdata; leaving it implicit selects ~/.onicode/dev.
         assert.equal(yield* homeFor("~/.onicode"), undefined);
+        assert.equal(yield* homeFor("~/.onicode/"), undefined);
         assert.equal(yield* homeFor("/home/dev/.onicode/"), undefined);
       }),
     );

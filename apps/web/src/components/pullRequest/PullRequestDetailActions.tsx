@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestAction,
   PullRequestMergeMethod,
   PullRequestRef,
   PullRequestUpdateMethod,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import {
   CheckIcon,

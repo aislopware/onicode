@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

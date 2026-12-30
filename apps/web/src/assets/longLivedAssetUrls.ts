@@ -6,8 +6,10 @@ import {
   blockedAssetUrlState,
   EMPTY_ASSET_URL_ATOM,
 } from "@onicode/client-runtime/state/assets";
-import type { AssetCreateUrlResult, AssetResource, EnvironmentId } from "@onicode/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { AssetCreateUrlResult, AssetResource } from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";

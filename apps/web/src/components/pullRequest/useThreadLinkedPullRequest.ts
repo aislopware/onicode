@@ -1,11 +1,8 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadLinkedPullRequest,
-  type VcsStatusResult,
-} from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { VcsStatusResult } from "@onicode/contracts/git";
+import type { ThreadLinkedPullRequest } from "@onicode/contracts/threadPullRequest";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -15,6 +12,7 @@ import { useMessages, msg } from "gt-react";
 import { useEffectEvent, useEffect, useRef } from "react";
 
 import {
+  openPanelInPlace,
   selectActiveRightPanelSurface,
   useRightPanelStore,
   withPullRequestUrlHost,
@@ -81,9 +79,11 @@ export function useThreadLinkedPullRequest(input: {
       openSurface.repository.toLowerCase() === persisted.repository.toLowerCase() &&
       openSurface.number === persisted.number
     ) {
-      useRightPanelStore
-        .getState()
-        .openPullRequest(serverThreadRef, withPullRequestUrlHost(replacement));
+      openPanelInPlace(() =>
+        useRightPanelStore
+          .getState()
+          .openPullRequest(serverThreadRef, withPullRequestUrlHost(replacement)),
+      );
     }
 
     relinkWriteRef.current = relinkWriteRef.current.then(async () => {

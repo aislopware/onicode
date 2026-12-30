@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
-import { type EnvironmentId, type RunId, ThreadId } from "@onicode/contracts";
+import { type EnvironmentId, type RunId, ThreadId } from "@onicode/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useState } from "react";

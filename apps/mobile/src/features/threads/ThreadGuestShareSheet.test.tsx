@@ -1,4 +1,5 @@
-import { EnvironmentId, GuestShareId, ThreadId, type ThreadGuestShare } from "@onicode/contracts";
+import { EnvironmentId, GuestShareId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ThreadGuestShare } from "@onicode/contracts/guestShare";
 import * as DateTime from "effect/DateTime";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";

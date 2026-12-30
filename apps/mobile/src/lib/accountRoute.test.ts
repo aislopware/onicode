@@ -1,9 +1,7 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
-  ProviderPoolId,
-  type ServerConfig,
-} from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
+import type { ServerConfig } from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

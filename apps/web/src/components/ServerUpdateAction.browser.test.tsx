@@ -1,8 +1,10 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthSessionState, type EnvironmentId } from "@onicode/contracts";
+import { AuthSessionState } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

@@ -4,7 +4,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";

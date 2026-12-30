@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the loopback listener and its path secrets come from Node.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { type PreviewAutomationStatus, PreviewTabId, type ThreadId } from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import { PreviewTabId } from "@onicode/contracts/preview";
+import type { PreviewAutomationStatus } from "@onicode/contracts/previewAutomation";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -13,7 +15,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type * as Socket from "effect/socket/Socket";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";

@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadProjection,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
 
 import { restoreSnapshotBodies } from "./orchestrationV2DedupedBodies.ts";
 

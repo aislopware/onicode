@@ -2,7 +2,7 @@ import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
 } from "@onicode/client-runtime/connection";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { ConnectionCatalogDocument, Persistence } from "@onicode/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

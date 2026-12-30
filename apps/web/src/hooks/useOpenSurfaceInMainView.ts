@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 
 import { type LinkedThreadSurface, linkedThreadRouteParams } from "../linkedThreadSurface";

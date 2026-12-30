@@ -1,10 +1,10 @@
 import { BearerConnectionTarget } from "@onicode/client-runtime/connection";
 import { VoiceInputController } from "@onicode/client-runtime/voice-input";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  EnvironmentId,
   type EnvironmentSpeechStatus,
-} from "@onicode/contracts";
+} from "@onicode/contracts/speech";
 import { decodeSpeechPcmRequest } from "@onicode/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 

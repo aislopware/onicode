@@ -21,8 +21,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
   it.each([
     // regression: #32897
     ["stable", "1.2.3", 1],
+    ["nightly", "1.2.4-nightly.20261020.200", 0],
     ["preview", "1.2.4-preview.20261019.50", 0],
-  ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
+  ])("finds %s %s in minified releases after %i HTTP 504s", async (channel, version, failures) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-install-index-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
     const server = NodeHttp.createServer((request, response) => {
@@ -33,13 +34,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
         request.headers.accept === "application/json"
           ? { tag_name: "v1.2.3" }
           : url.pathname === "/repos/aislopware/onicode/releases"
-            ? { "1": nightlies, "2": [{ tag_name: `v${version}` }, { tag_name: "v1.2.3" }] }[
-                url.searchParams.get("page") ?? ""
-              ]
+            ? {
+                "1": nightlies,
+                "2": [{ tag_name: "v1.2.4-preview.20261019.50" }, { tag_name: "v1.2.3" }],
+              }[url.searchParams.get("page") ?? ""]
             : undefined;
       if (body === undefined) response.statusCode = 404;
-      // The API pretty-prints and the installer reads it line by line.
-      response.end(JSON.stringify(body ?? [], null, 2));
+      response.end(JSON.stringify(body ?? []));
     });
     try {
       // An existing completed install isolates release resolution from archive downloads.
@@ -236,12 +237,124 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         await NodeFSP.rm(root, { recursive: true, force: true });
       }
     });
+
+    // regression: #67749
+    it("expands a home-relative ONICODE_HOME the way the server does", async () => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-install-tilde-"));
+      try {
+        const cwd = NodePath.join(root, "cwd");
+        const binDir = NodePath.join(root, "bin");
+        await NodeFSP.mkdir(cwd);
+        const installed = await installOver({
+          script: "install.sh",
+          home: NodePath.join(root, "oni-data"),
+          binDir,
+          cwd,
+          env: { HOME: root, ONICODE_HOME: "~/oni-data" },
+        });
+        expect(installed.code, installed.output).toBe(0);
+        expect(await NodeFSP.readFile(NodePath.join(binDir, "onicode"), "utf8")).toBe(
+          launcherScript(NodePath.join(installed.target, "onicode")),
+        );
+        expect(await NodeFSP.readdir(cwd)).toEqual([]);
+      } finally {
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    });
+
+    // regression: #66527
+    it("keeps a desktop launcher that runs a newer build than the default channel", async () => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-install-desktop-"));
+      try {
+        const home = NodePath.join(root, "home");
+        const binDir = NodePath.join(root, "bin");
+        const tools = NodePath.join(root, "tools");
+        const link = NodePath.join(binDir, "onicode");
+        // Like the real CLI, FORCE_COLOR styles the version even through a pipe.
+        const desktop = `#!/bin/sh
+if [ -n "$FORCE_COLOR" ] && [ -z "$NO_COLOR" ]; then printf '\\033[1mt3\\033[0m '; else printf 'onicode '; fi
+echo 'v1.2.4-nightly.20261226.1'
+`;
+        for (const dir of [binDir, tools, NodePath.join(home, "bin")]) {
+          await NodeFSP.mkdir(dir, { recursive: true });
+        }
+        await NodeFSP.writeFile(NodePath.join(home, "bin/onicode"), desktop, { mode: 0o755 });
+        await NodeFSP.symlink(NodePath.join(home, "bin/onicode"), link);
+        // Answers the latest stable release lookup; the output file is curl's last argument.
+        await NodeFSP.writeFile(
+          NodePath.join(tools, "curl"),
+          `#!/bin/sh\nfor out; do :; done\necho '{"tag_name": "v1.2.3"}' > "$out"\nprintf 200\n`,
+          { mode: 0o755 },
+        );
+
+        const env = {
+          HOME: root,
+          ONICODE_VERSION: "",
+          PATH: `${tools}:/usr/bin:/bin`,
+          FORCE_COLOR: "1",
+          NO_COLOR: "",
+        };
+        const result = await installOver({ script: "install.sh", home, binDir, env });
+        expect(await NodeFSP.readFile(link, "utf8"), result.output).toBe(desktop);
+        expect(result.code, result.output).toBe(0);
+        expect(result.output).toContain("it runs 1.2.4-nightly.20261226.1, newer than 1.2.3");
+
+        const chosen = await installOver({
+          script: "install.sh",
+          home,
+          binDir,
+          env: { ...env, ONICODE_CHANNEL: "stable" },
+        });
+        expect(await NodeFSP.readFile(link, "utf8"), chosen.output).toBe(
+          launcherScript(NodePath.join(chosen.target, "onicode")),
+        );
+
+        // A stable release is newer than its own nightlies.
+        await NodeFSP.writeFile(
+          NodePath.join(home, "bin/onicode"),
+          "#!/bin/sh\necho 'onicode v1.2.3-nightly.20261226.1'\n",
+        );
+        await NodeFSP.rm(link);
+        await NodeFSP.symlink(NodePath.join(home, "bin/onicode"), link);
+        const upgrade = await installOver({ script: "install.sh", home, binDir, env });
+        expect(await NodeFSP.readFile(link, "utf8"), upgrade.output).toBe(
+          launcherScript(NodePath.join(upgrade.target, "onicode")),
+        );
+      } finally {
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    });
   },
 );
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
   "install.ps1 onicode command",
   () => {
+    // regression: #67749
+    it("expands a home-relative ONICODE_HOME the way the server does", async () => {
+      // PowerShell takes its home folder from the account, so the test home has to be inside it.
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.homedir(), "oni-install-tilde-"));
+      try {
+        const cwd = NodePath.join(root, "cwd");
+        const binDir = NodePath.join(root, "bin");
+        await NodeFSP.mkdir(cwd);
+        const installed = await installOver({
+          script: "install.ps1",
+          home: NodePath.join(root, "oni-data"),
+          binDir,
+          cwd,
+          env: { ONICODE_HOME: `~/${NodePath.basename(root)}/oni-data` },
+        });
+        expect(installed.code, installed.output).toBe(0);
+        expect(await NodeFSP.readFile(NodePath.join(binDir, "onicode.cmd"), "utf8")).toContain(
+          `"${NodePath.join(installed.target, "onicode.exe")}"`,
+        );
+        expect(await NodeFSP.readdir(cwd)).toEqual([]);
+      } finally {
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    });
+
     it("replaces only its own onicode.cmd, also in non-ASCII and bracketed paths", async () => {
       const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-install-ps1-"));
       try {

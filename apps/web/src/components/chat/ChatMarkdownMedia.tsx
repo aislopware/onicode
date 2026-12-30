@@ -1,11 +1,12 @@
+import { projectPanelPath } from "@onicode/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@onicode/client-runtime/media-reference";
 import type {
   AssetImageDimensions,
   AssetResource,
-  EnvironmentId,
-  ScopedThreadRef,
   SOURCE_CONTROL_MEDIA_ASSET,
-} from "@onicode/contracts";
+} from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import {
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
@@ -477,7 +478,10 @@ export function assetMediaActionsSource(input: {
             const target = { environmentId, threadId: resource.threadId };
             useRightPanelStore
               .getState()
-              .openFile(target, resolvePanelFilePath(target, relativePath, input.workspaceRoot));
+              .openFile(
+                target,
+                resolvePanelFilePath(target, projectPanelPath(relativePath), input.workspaceRoot),
+              );
           },
         }
       : {}),

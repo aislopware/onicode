@@ -1,5 +1,5 @@
 import { wholeUploadPercent } from "@onicode/client-runtime/upload-progress";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { mSource, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";

@@ -3,7 +3,7 @@ import type {
   OrchestrationV2WorkflowAgent,
   OrchestrationV2WorkflowPhase,
   OrchestrationV2WorkflowRunHandles,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
 
 import { field, text } from "../unknownField.ts";
 

@@ -1,4 +1,5 @@
-import type { ThreadId, WorktreeSetupSnapshot } from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { WorktreeSetupSnapshot } from "@onicode/contracts/worktreeSetup";
 import {
   holdWorktreeSetupSnapshot,
   worktreeSetupSettledTurn,

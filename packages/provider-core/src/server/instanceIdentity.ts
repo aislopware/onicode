@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ServerProvider } from "@onicode/contracts";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
 import type { ServerProviderDraft } from "@onicode/provider-core/server/snapshotProbe";

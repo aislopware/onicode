@@ -1,4 +1,4 @@
-import { AgentChatFileAttachment, ChatImageAttachment } from "@onicode/contracts";
+import { AgentChatFileAttachment, ChatImageAttachment } from "@onicode/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 

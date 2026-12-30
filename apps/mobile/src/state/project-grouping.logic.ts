@@ -1,5 +1,5 @@
 import type { ProjectGroupingSettings } from "@onicode/client-runtime/state/project-grouping";
-import type { SidebarProjectGroupingMode } from "@onicode/contracts";
+import type { SidebarProjectGroupingMode } from "@onicode/contracts/settings";
 
 import type { Preferences } from "../persistence/mobile-preferences";
 

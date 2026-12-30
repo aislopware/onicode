@@ -14,7 +14,8 @@
       "expo.modules.oninativecontrols.OniWorkspaceNavigationModule",
       "expo.modules.oninativecontrols.OniKeyboardCommandsModule",
       "expo.modules.oninativecontrols.OniFoldPostureModule",
-      "expo.modules.oninativecontrols.OniSecretInputModule"
+      "expo.modules.oninativecontrols.OniSecretInputModule",
+      "expo.modules.oninativecontrols.OniBackgroundDownloadsModule"
     ]
   }
 }

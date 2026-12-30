@@ -1,4 +1,4 @@
-import { PreviewCaptureFailure } from "@onicode/contracts";
+import { PreviewCaptureFailure } from "@onicode/contracts/previewCapture";
 import * as Cause from "effect/Cause";
 import type { PreviewManagerError } from "./Manager.ts";
 

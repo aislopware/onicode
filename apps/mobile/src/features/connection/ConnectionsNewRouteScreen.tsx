@@ -13,7 +13,7 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -135,7 +135,8 @@ function PairingForm({
     };
   }, []);
   const [scannerLocked, setScannerLocked] = useState(false);
-  const showSignIn = account === "signed-out" || account === "loading";
+  const addsRoute = routeFor !== undefined && linked === null;
+  const showSignIn = !addsRoute && (account === "signed-out" || account === "loading");
   const signInFirst = showSignIn && !routeFor && !routePairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
@@ -170,19 +171,22 @@ function PairingForm({
     codeInputRef.current?.focus();
   };
 
-  const handleHostChange = (value: string) => {
+  // A pasted pairing link fills both fields, whichever one it lands in.
+  const fillFromPairingLink = (value: string): boolean => {
     const pairing = parsePairingUrl(value);
-    if (pairing.code) {
-      setHostInput(pairing.host);
-      setCodeInput(pairing.code);
-    } else {
-      setHostInput(value);
-    }
+    if (!pairing.code) return false;
+    setHostInput(pairing.host);
+    setCodeInput(pairing.code);
+    return true;
+  };
+
+  const handleHostChange = (value: string) => {
+    if (!fillFromPairingLink(value)) setHostInput(value);
     clearError();
   };
 
   const handleCodeChange = (value: string) => {
-    setCodeInput(value);
+    if (!fillFromPairingLink(value)) setCodeInput(value);
     clearError();
   };
 
@@ -268,12 +272,20 @@ function PairingForm({
 
   return (
     <SettingsScreen
-      title={linked ? gt`Connect to ${{ environment: linked.label }}` : gt`Add environment`}
+      title={
+        linked
+          ? gt`Connect to ${{ environment: linked.label }}`
+          : addsRoute
+            ? gt`Add route`
+            : gt`Add environment`
+      }
       actions={[
         {
           accessibilityLabel: connecting
             ? gt({ context: "connection status" })`Connecting`
-            : gt`Add environment`,
+            : addsRoute
+              ? gt`Add route`
+              : gt`Add environment`,
           loading: connecting,
           icon: "checkmark",
           tintColor: headerIconColor,
@@ -374,7 +386,7 @@ function PairingForm({
             onNeedsPairing={handleTailnetPairing}
           />
 
-          {account === "signed-in" ? <T3ConnectSection /> : null}
+          {account === "signed-in" && !addsRoute ? <T3ConnectSection /> : null}
           {!signInFirst ? signIn : null}
         </View>
       </ScrollView>

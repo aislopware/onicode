@@ -5,7 +5,7 @@ import {
 import type {
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 
 import { createNativeReviewDiffSourceLoader } from "../diffs/nativeReviewDiffSource";
 import {

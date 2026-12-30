@@ -1,4 +1,4 @@
-import type { EnvironmentId, RunId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { msg } from "gt-react-native";
 import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitations";
 import {

@@ -1,12 +1,8 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
-import {
-  type EnvironmentId,
-  type ProviderInteractionMode,
-  type RunId,
-  type RuntimeMode,
-} from "@onicode/contracts";
+import type { EnvironmentId, RunId } from "@onicode/contracts/baseSchemas";
+import type { ProviderInteractionMode, RuntimeMode } from "@onicode/contracts/providerPolicy";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,

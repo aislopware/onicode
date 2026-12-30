@@ -4,7 +4,7 @@
  *
  * @module provider-fx/client
  */
-import { ProviderDriverKind } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { defineProviderClient } from "@onicode/provider-core/client";
 
 import { FxSettings } from "./settings.ts";

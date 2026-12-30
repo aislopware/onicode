@@ -1,7 +1,7 @@
 import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-} from "@onicode/contracts";
+} from "@onicode/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
 import { isUserAuthoredReviewComment } from "@onicode/shared/reviewCommentFormat";

@@ -1,4 +1,5 @@
-import { AuthFilesystemWriteScope, EnvironmentId, ProjectId } from "@onicode/contracts";
+import { AuthFilesystemWriteScope } from "@onicode/contracts/auth";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 import { describe, it } from "@effect/vitest";
 
 import type { EnvironmentProject } from "../src/state/models.ts";

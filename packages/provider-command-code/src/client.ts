@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { defineProviderClient } from "@onicode/provider-core/client";
 
 import { CommandCodeSettings } from "./settings.ts";

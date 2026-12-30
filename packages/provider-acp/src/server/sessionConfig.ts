@@ -1,4 +1,4 @@
-import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@onicode/contracts";
+import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@onicode/contracts/model";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 export interface AcpSessionMode {

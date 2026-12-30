@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
 import { turnModelSelection } from "./turnModelSelection";

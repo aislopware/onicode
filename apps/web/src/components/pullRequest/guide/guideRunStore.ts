@@ -1,4 +1,5 @@
-import type { EnvironmentId, PullRequestRef } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestRef } from "@onicode/contracts/pullRequest";
 import { create } from "zustand";
 
 import type { PullRequestDetailTab } from "~/rightPanelStore";

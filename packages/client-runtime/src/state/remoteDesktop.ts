@@ -1,7 +1,8 @@
-import { type RemoteDesktopHostRequest, WS_METHODS } from "@onicode/contracts";
+import type { RemoteDesktopHostRequest } from "@onicode/contracts/remoteDesktop";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";

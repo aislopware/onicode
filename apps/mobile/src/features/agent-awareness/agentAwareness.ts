@@ -2,13 +2,15 @@
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
 import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId, PushTestResult } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PushTestResult } from "@onicode/contracts/push";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Application from "expo-application";
 import Constants from "expo-constants";
 import * as Device from "expo-device";

@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  type ProviderOptionDescriptor,
-  type RuntimeMode,
-} from "@onicode/contracts";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
+import type { ProviderOptionDescriptor } from "@onicode/contracts/model";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -86,7 +83,7 @@ export const makeCommandCodeAcpRuntime = Effect.fn(
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+  ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
   const { settings, environment, ...runtimeOptions } = input;
   const context = yield* Layer.build(

@@ -1,4 +1,6 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestAction, PullRequestListEntry } from "@onicode/contracts/pullRequest";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import {
   comparePullRequestsByRecency,
   mergePullRequestLists,
@@ -6,12 +8,7 @@ import {
 } from "@onicode/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@onicode/client-runtime/state/thread-sort";
 import { pullRequestMergeReadinessTier } from "@onicode/client-runtime/thread-pull-requests";
-import type {
-  EnvironmentId,
-  ProjectId,
-  PullRequestAction,
-  PullRequestListEntry,
-} from "@onicode/contracts";
+import { matchesPullRequestQuery } from "@onicode/shared/pullRequestComposerTrigger";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -20,7 +17,6 @@ import {
   filterPullRequestsByInvolvement,
   findProjectForRepository,
   matchesPullRequestFilters,
-  matchesPullRequestQuery,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,

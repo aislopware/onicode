@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
-import type { PullRequestListInput, PullRequestListResult, ProjectId } from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestListInput, PullRequestListResult } from "@onicode/contracts/pullRequest";
 import { expect } from "e2e";
 
 import { ONICODE_HOME } from "../e2e.config.ts";

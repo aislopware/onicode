@@ -6,12 +6,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 import {
   projectCloneDisplayName,
-  type EnvironmentId,
   type ProjectCloneSnapshot,
-  type ProjectId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/projectClone";
 import { projectCloneProgressSummary } from "@onicode/client-runtime/contract-labels";
 import { useEffect, useRef } from "react";
 import { getMessages, useLocale, useMessages, msg } from "gt-react";

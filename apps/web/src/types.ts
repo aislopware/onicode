@@ -1,22 +1,25 @@
 import { imageMimeType } from "@onicode/shared/image";
 import type {
+  MessageId,
+  PlanId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@onicode/contracts/baseSchemas";
+import type {
   ChatFileAttachment as ContractChatFileAttachment,
   ChatImageAttachment as ContractChatImageAttachment,
   ChatUnknownAttachment as ContractChatUnknownAttachment,
-  MessageId,
+} from "@onicode/contracts/chatAttachment";
+import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2PlanArtifact,
   OrchestrationV2UserMessageInputIntent,
-  PlanId,
-  ProjectScript as ContractProjectScript,
-  ProviderInteractionMode,
-  RunId,
-  RuntimeMode,
   OrchestrationV2LinkedSender,
-  ScheduledTaskId,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { ProjectScript as ContractProjectScript } from "@onicode/contracts/project";
+import type { ProviderInteractionMode, RuntimeMode } from "@onicode/contracts/providerPolicy";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -73,12 +76,16 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 }
 
 export interface ChatMessage {
-  readonly context?: import("@onicode/contracts").OrchestrationMessageContext | undefined;
+  readonly context?:
+    | import("@onicode/contracts/composerContext").OrchestrationMessageContext
+    | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
-  readonly mediaSizes?: import("@onicode/contracts").OrchestrationV2MessageMediaSizes | undefined;
+  readonly mediaSizes?:
+    | import("@onicode/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
+    | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly createdBy?: OrchestrationV2Actor;
@@ -86,7 +93,7 @@ export interface ChatMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@onicode/contracts").OrchestrationV2IdleCompaction;
+  readonly idleCompaction?: import("@onicode/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;

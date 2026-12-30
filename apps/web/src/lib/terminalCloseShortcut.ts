@@ -1,4 +1,4 @@
-import type { ResolvedKeybindingsConfig } from "@onicode/contracts";
+import type { ResolvedKeybindingsConfig } from "@onicode/contracts/keybindings";
 
 import { isTerminalCloseShortcut, type ShortcutEventLike } from "../keybindings";
 

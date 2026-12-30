@@ -1,10 +1,10 @@
+import { ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
-  ThreadId,
   type OrchestrationV2ThreadShell,
-  type ThreadPullRequestLink,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

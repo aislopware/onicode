@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 
 type SettleAndAdvance = (threadRef: ScopedThreadRef) => void;
 

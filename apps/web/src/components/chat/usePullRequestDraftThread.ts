@@ -1,7 +1,7 @@
 import { useMessages, msg } from "gt-react";
 
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import type { UnifiedSettings } from "@onicode/contracts";
+import type { UnifiedSettings } from "@onicode/contracts/settings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";

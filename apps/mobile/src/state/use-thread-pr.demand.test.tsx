@@ -1,11 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  WS_METHODS,
-  type PullRequestRef,
-} from "@onicode/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestRef } from "@onicode/contracts/pullRequest";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   EnvironmentRegistry,
@@ -22,7 +18,7 @@ import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { Activity, act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "@effect/vitest";

@@ -1,10 +1,7 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ThreadId,
-  type ContextMenuItem,
-} from "@onicode/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ContextMenuItem } from "@onicode/contracts/ipc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
@@ -195,7 +192,7 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
+  it.each(["delete"] as const)("%s rechecks after the menu closes", async (action) => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();
     state.show.mockReturnValue(choice.promise);

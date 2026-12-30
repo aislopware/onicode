@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import type { EnvironmentId, SourceControlSignInPrompt } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { SourceControlSignInPrompt } from "@onicode/contracts/sourceControl";
 import {
   readHostCredentialSettings,
   type SourceControlAppSignIn,

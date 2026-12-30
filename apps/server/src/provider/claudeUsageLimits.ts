@@ -3,7 +3,7 @@ import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerUsageLimits";
 import { claudeScopedWindowId } from "@onicode/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

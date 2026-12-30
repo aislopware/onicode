@@ -1,8 +1,6 @@
-import {
-  ProviderDriverKind,
-  type ProviderPoolHealthMarkSummary,
-  type ServerProviderUsageWindow,
-} from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ProviderPoolHealthMarkSummary } from "@onicode/contracts/providerPool";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { bindingUsageWindows, overlayPoolHealthOnUsageLimits } from "./usageLimits.ts";

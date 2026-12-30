@@ -1,9 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
-import {
-  ProviderDriverKind,
-  settingsSecretLiteral,
-  type ServerProviderModel,
-} from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProviderModel } from "@onicode/contracts/server";
+import { settingsSecretLiteral } from "@onicode/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";

@@ -3,7 +3,7 @@ import {
   pullRequestChecksRefreshIntervalMs,
   resolvePullRequestDetailChecks,
 } from "@onicode/client-runtime/pull-request-checks";
-import type { PullRequestDetail } from "@onicode/contracts";
+import type { PullRequestDetail } from "@onicode/contracts/pullRequest";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";

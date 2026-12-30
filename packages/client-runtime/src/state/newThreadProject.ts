@@ -1,11 +1,8 @@
-import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
-  type ProjectId,
-  type ServerConfig,
-  type ServerProvider,
-} from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@onicode/contracts/managedPolicy";
+import { isProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@onicode/contracts/server";
+import { resolveReportedProviderEnabled } from "@onicode/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import {

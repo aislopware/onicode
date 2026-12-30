@@ -3,17 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "import": "./src/index.ts"
-    },
+    ".": "./src/index.ts",
     "./localApi": {
       "types": "./src/localApi.ts",
       "import": "./src/localApi.ts"
     }
-  },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
     "@onicode/contracts": "workspace:*",

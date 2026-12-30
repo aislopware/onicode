@@ -1,4 +1,4 @@
-import type { ComposerContextClipboardFragment } from "@onicode/contracts";
+import type { ComposerContextClipboardFragment } from "@onicode/contracts/composerContextClipboard";
 import {
   formatComposerContextReference,
   replaceComposerContextReferences,

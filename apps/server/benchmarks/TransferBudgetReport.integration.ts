@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@onicode/contracts";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 
 import type {
   HttpTransferMeasurement,

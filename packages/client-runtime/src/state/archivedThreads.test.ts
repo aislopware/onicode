@@ -1,10 +1,9 @@
-import {
-  EnvironmentId,
-  type OrchestrationV2ArchivedShellSnapshot,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@onicode/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { OrchestrationV2ArchivedShellSnapshot } from "@onicode/contracts/orchestrationV2";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

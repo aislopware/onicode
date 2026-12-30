@@ -1,4 +1,10 @@
-import { CommandId, IsoDateTime, NonNegativeInt, ProjectId, ThreadId } from "@onicode/contracts";
+import {
+  CommandId,
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+} from "@onicode/contracts/baseSchemas";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";

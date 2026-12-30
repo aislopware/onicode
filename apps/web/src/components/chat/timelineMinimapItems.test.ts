@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@onicode/shared/assistantCitations";
 import {
   formatComposerContextReference,

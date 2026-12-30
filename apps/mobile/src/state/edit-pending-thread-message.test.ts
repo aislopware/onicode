@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProviderInstanceId,
-  ProviderPoolId,
-  ThreadId,
-} from "@onicode/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({

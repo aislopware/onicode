@@ -1,11 +1,10 @@
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
-  type EnvironmentId,
   type OrchestrationV2ThreadShell,
-  type Project,
-  type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { Project } from "@onicode/contracts/project";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -32,6 +31,21 @@ export type AgentAwarenessPhase =
  */
 export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
+
+/**
+ * A link card still asks the user after the run that posted it ends. So does a background agent
+ * that waits for an approval.
+ */
+export function requestOutlivesRun(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest" | "runningSubagentCount">,
+): boolean {
+  const request = thread.pendingRuntimeRequest;
+  if (request === null) return false;
+  return (
+    request.userOnly === true ||
+    (request.kind !== "user_input" && (thread.runningSubagentCount ?? 0) > 0)
+  );
+}
 
 export interface AgentAwarenessState {
   readonly environmentId: EnvironmentId;
@@ -76,6 +90,7 @@ export function childThreadRequestDetail(
     | "lineage"
     | "pendingBackgroundTasks"
     | "pendingRuntimeRequest"
+    | "runningSubagentCount"
     | "status"
   >,
 ): { readonly request: ChildThreadRequest; readonly id: string } | null {
@@ -100,8 +115,7 @@ export function childThreadRequestDetail(
   if (
     asks !== null &&
     request !== null &&
-    // A link card still asks the user after the run that posted it ends.
-    ((thread.activityRunStatus ?? null) !== null || asks === "user_input") &&
+    ((thread.activityRunStatus ?? null) !== null || requestOutlivesRun(thread)) &&
     (asks !== "user_input" || request.userOnly === true)
   ) {
     return { request: asks, id: request.id };
@@ -153,11 +167,14 @@ export function projectThreadAwarenessV2(
   input: ProjectThreadAwarenessV2Input,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
-  if (!isListedThreadLineage(thread.lineage)) return null;
+  const sideChat = thread.lineage.sideChat === true;
+  if (!sideChat && !isListedThreadLineage(thread.lineage)) return null;
   const phase = resolveThreadAwarenessPhaseV2(thread, input.childRequest ?? null, input.nowMs);
   if (phase === null) {
     return null;
   }
+  // A side chat only announces its result; its waits reach the user through its parent.
+  if (sideChat && phase !== "completed" && phase !== "failed") return null;
   // A stopped run, or a scheduled check that said nothing, has no result to announce.
   if (
     phase === "completed" &&

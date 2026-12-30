@@ -1,9 +1,9 @@
+import type { OrchestrationV2AppThread } from "@onicode/contracts/orchestrationV2";
 import type {
-  OrchestrationV2AppThread,
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-} from "@onicode/contracts";
+} from "@onicode/contracts/threadPullRequest";
 import { canonicalRepositoryPath } from "@onicode/shared/git";
 import { visibleThreadPullRequests } from "@onicode/shared/threadPullRequests";
 

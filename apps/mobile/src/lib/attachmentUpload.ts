@@ -8,16 +8,14 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { msg } from "gt-react-native";
 import { translatableDetail, translatableError } from "@onicode/client-runtime/errors";
-import type {
-  ChatFileAttachment,
-  ChatImageAttachment,
-  EnvironmentId,
-  UploadChatImageAttachment,
-} from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type UploadChatImageAttachment,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-} from "@onicode/contracts";
+} from "@onicode/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

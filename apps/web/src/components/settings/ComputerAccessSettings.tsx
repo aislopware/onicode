@@ -1,8 +1,8 @@
+import type { ComputerAccessStatus } from "@onicode/contracts/computer";
 import {
   type AgentComputerPermissionMode,
-  type ComputerAccessStatus,
   DEFAULT_SERVER_SETTINGS,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import { useEffect, useState } from "react";
 
 import {

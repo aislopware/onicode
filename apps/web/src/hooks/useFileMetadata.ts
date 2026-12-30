@@ -1,9 +1,7 @@
-import {
-  AuthFilesystemReadScope,
-  FILESYSTEM_METADATA_PATH_MAX_LENGTH,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@onicode/contracts";
+import { AuthFilesystemReadScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import { FILESYSTEM_METADATA_PATH_MAX_LENGTH } from "@onicode/contracts/filesystem";
 import {
   joinPath,
   parseFileUrlHref,

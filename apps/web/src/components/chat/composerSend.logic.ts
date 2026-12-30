@@ -1,4 +1,5 @@
-import type { EnvironmentId, ThreadContextRecord } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ThreadContextRecord } from "@onicode/contracts/composerContext";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "@onicode/client-runtime/composer-editor/inline-context-references";

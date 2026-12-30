@@ -1,6 +1,7 @@
 import { canCreateProjectInEnvironment } from "@onicode/client-runtime/operations/projects";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind } from "@onicode/contracts";
+import { AuthSourceControlWriteScope } from "@onicode/contracts/auth";
+import { resolveEnvironmentMachineKind } from "@onicode/contracts/server";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { useEnvironments } from "../state/environments";

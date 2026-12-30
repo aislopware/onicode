@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ResolvedKeybindingsConfig,
-  type ServerProvider,
-} from "@onicode/contracts";
+import type { ResolvedKeybindingsConfig } from "@onicode/contracts/keybindings";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -54,7 +51,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
             ],
           ])
         }
-        triggerAriaLabel="Choose model"
+        settingLabel="Fallback model"
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
     </>
@@ -103,7 +100,7 @@ it("shows why an account is closed and which one an Auto thread uses next", asyn
           ]),
         )
       }
-      triggerAriaLabel="Choose model"
+      triggerLabel="Choose model"
       onInstanceModelChange={() => {}}
     />,
   );
@@ -125,7 +122,7 @@ it("shows why an account is closed and which one an Auto thread uses next", asyn
 
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Fallback model: Original model" }).click();
   const search = page.getByPlaceholder("Search models...");
   await search.fill("Target");
   await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
@@ -152,7 +149,7 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect
     .element(screen.getByRole("status", { name: "Selected model" }))
     .toHaveTextContent("target");
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Fallback model: Target model" }).click();
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
@@ -175,7 +172,7 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
 
   const trigger = popout.document.querySelector<HTMLButtonElement>(
-    'button[aria-label="Choose model"]',
+    'button[aria-label="Fallback model: Original model"]',
   );
   if (trigger === null) throw new Error("expected model picker trigger in pop-out");
   await act(() => trigger.click());

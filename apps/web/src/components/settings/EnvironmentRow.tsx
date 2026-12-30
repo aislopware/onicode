@@ -4,7 +4,8 @@ import {
   connectionRouteLabelText,
   connectionRoutes,
 } from "@onicode/client-runtime/connection";
-import type { DesktopSshEnvironmentTarget, EnvironmentMachineKind } from "@onicode/contracts";
+import type { EnvironmentMachineKind } from "@onicode/contracts/environment";
+import type { DesktopSshEnvironmentTarget } from "@onicode/contracts/ipc";
 import * as Option from "effect/Option";
 import { mSource, msg, useMessages } from "gt-react";
 import type { ReactNode } from "react";

@@ -1,11 +1,9 @@
-import {
-  type EnvironmentId,
-  ONICODE_PROJECT_FILE_NAME,
-  type OniProjectFile,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { ONICODE_PROJECT_FILE_NAME, type OniProjectFile } from "@onicode/contracts/oniProjectFile";
 import { parseOniProjectFile } from "@onicode/shared/oniProjectFile";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
 import { createContext, type ReactNode, useContext } from "react";
 

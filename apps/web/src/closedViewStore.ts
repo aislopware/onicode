@@ -1,10 +1,8 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
-import {
-  ChatFileAttachment,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@onicode/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@onicode/contracts/browserProfile";
+import { ChatFileAttachment } from "@onicode/contracts/chatAttachment";
+import { ScopedThreadRef } from "@onicode/contracts/environment";
+import { PreviewSessionSnapshot } from "@onicode/contracts/preview";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";

@@ -1,5 +1,6 @@
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
-import type { EnvironmentId, PullRequestRef } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestRef } from "@onicode/contracts/pullRequest";
 import { T } from "gt-react";
 import { useState } from "react";
 

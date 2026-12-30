@@ -1,8 +1,6 @@
-import type {
-  ProviderUsageLimitsUpdate,
-  ServerProvider,
-  ServerSettingsError,
-} from "@onicode/contracts";
+import type { ProviderUsageLimitsUpdate } from "@onicode/contracts/providerUsageLimits";
+import type { ServerProvider } from "@onicode/contracts/server";
+import type { ServerSettingsError } from "@onicode/contracts/settings";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { ProviderMaintenanceCapabilities } from "./maintenance.ts";

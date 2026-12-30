@@ -1,9 +1,6 @@
-import {
-  ModelSelection,
-  OrchestrationV2ThreadProjection,
-  ProviderSessionId,
-  ThreadId,
-} from "@onicode/contracts";
+import { ProviderSessionId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ModelSelection } from "@onicode/contracts/modelSelection";
+import { OrchestrationV2ThreadProjection } from "@onicode/contracts/orchestrationV2";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

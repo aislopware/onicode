@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  PullRequestArtifactsInput,
-  PullRequestRef,
-  ScopedThreadRef,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { PullRequestArtifactsInput, PullRequestRef } from "@onicode/contracts/pullRequest";
 import { pullRequestArtifactDocument } from "@onicode/shared/pullRequestArtifact";
 import { T, useGT } from "gt-react";
 import {

@@ -1,9 +1,6 @@
-import {
-  AuthTerminalOperateScope,
-  type DesktopPortForward,
-  type EnvironmentId,
-  type ThreadId,
-} from "@onicode/contracts";
+import { AuthTerminalOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { DesktopPortForward } from "@onicode/contracts/ipc";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, useGT } from "gt-react";
 import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";

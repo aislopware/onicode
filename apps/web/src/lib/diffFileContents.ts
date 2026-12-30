@@ -4,17 +4,21 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
   PullRequestRef,
+} from "@onicode/contracts/pullRequest";
+import type {
   ReviewDiffFileContentsInput,
   ReviewDiffFileContentsResult,
   ReviewDiffPreviewSourceKind,
-} from "@onicode/contracts";
+} from "@onicode/contracts/review";
 
-import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
+import { GIT_IGNORED_WHITESPACE } from "@onicode/client-runtime/whitespace-changes";
+
+import { resolveFileDiffPath } from "./diffRendering";
 
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;

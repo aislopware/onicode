@@ -1,18 +1,17 @@
+import { type EnvironmentId, TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import {
-  type EnvironmentId,
   isProviderWorkspaceSnapshotPending,
-  ProviderInstanceId,
   type ServerConfig,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfigStreamEvent,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
   type ServerProviderWorkspaceSnapshot,
-  TrimmedNonEmptyString,
-  WS_METHODS,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@onicode/contracts/settings";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@onicode/shared/keybindings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

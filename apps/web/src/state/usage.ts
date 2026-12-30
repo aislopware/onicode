@@ -1,17 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthProvidersManageScope,
-  AuthDiagnosticsReadScope,
-  type EnvironmentId,
-  type UsageProviderKind,
-  type UsageSummaryInput,
-} from "@onicode/contracts";
+import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { UsageProviderKind, UsageSummaryInput } from "@onicode/contracts/usage";
 import { refreshUsage, usageSummaryInput } from "@onicode/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@onicode/client-runtime/state/usage-access";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, mSource, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 

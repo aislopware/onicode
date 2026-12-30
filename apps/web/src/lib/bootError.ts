@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@onicode/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@onicode/contracts/ipc";
 
 const FALLBACK_TRIAGE_COMMAND = "npx onicode triage";
 const DOWNLOAD_URL = "https://github.com/aislopware/onicode/blob/main/docs/user/install.md";

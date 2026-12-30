@@ -4,7 +4,8 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@onicode/client-runtime/environment";
-import type { DesktopPreviewFavicon, ScopedProjectRef, ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@onicode/contracts/environment";
+import type { DesktopPreviewFavicon } from "@onicode/contracts/ipc";
 import * as Option from "effect/Option";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";

@@ -1,15 +1,14 @@
+import { ClientActivityReportInput } from "@onicode/contracts/background";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import {
-  ClientActivityReportInput,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   ServerConfig,
   ServerConfigStreamEvent,
-  WS_METHODS,
   compactProviderModelCapabilities,
-  encodeSparseServerSettings,
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, encodeSparseServerSettings } from "@onicode/contracts/settings";
 import { splitSocketFrame } from "@onicode/shared/socketFrameParts";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";

@@ -1,5 +1,5 @@
 import { Alert, AlertDescription } from "../ui/alert";
-import type { AuthSessionState } from "@onicode/contracts";
+import type { AuthSessionState } from "@onicode/contracts/auth";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";

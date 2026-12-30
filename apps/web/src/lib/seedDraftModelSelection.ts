@@ -1,8 +1,6 @@
-import type {
-  ProviderInstanceId,
-  ScopedProjectRef,
-  ThreadAccountRouting,
-} from "@onicode/contracts";
+import type { ScopedProjectRef } from "@onicode/contracts/environment";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import {
   findPoolForInstance,

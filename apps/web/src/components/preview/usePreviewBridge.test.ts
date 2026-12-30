@@ -1,4 +1,5 @@
-import { ThreadId, type DesktopPreviewTabState } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { DesktopPreviewTabState } from "@onicode/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildReportInput } from "./usePreviewBridge";

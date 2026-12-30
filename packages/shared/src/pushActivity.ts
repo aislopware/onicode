@@ -1,4 +1,4 @@
-import type { PushDevicePreferences } from "@onicode/contracts";
+import type { PushDevicePreferences } from "@onicode/contracts/push";
 import {
   PUSH_ACTIVITY_MAX_ROWS,
   PushActivityRow,

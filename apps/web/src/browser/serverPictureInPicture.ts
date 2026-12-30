@@ -3,7 +3,7 @@ import {
   createPreviewStreamClient,
   type PreviewStreamClient,
 } from "@onicode/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { previewPdfAssetUrl } from "@onicode/shared/preview";
 import { useSyncExternalStore } from "react";

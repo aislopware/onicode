@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { useState } from "react";
 
 function toThreadRef(

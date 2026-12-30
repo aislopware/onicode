@@ -1,5 +1,6 @@
 import { Button } from "../../components/ui/Button";
-import type { ChatAttachment, EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ChatAttachment } from "@onicode/contracts/chatAttachment";
 import { voiceMessageDuration } from "@onicode/shared/speech";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { Image } from "expo-image";

@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel } from "@onicode/contracts";
+import type { EnvironmentSpeechModel } from "@onicode/contracts/speech";
 import { foldSearchText } from "@onicode/shared/path";
 
 const languageNames = new Map<string, Intl.DisplayNames>();

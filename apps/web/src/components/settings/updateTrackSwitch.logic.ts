@@ -1,5 +1,9 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import type { DesktopBridge, DesktopUpdateChannel, DesktopUpdateState } from "@onicode/contracts";
+import type {
+  DesktopBridge,
+  DesktopUpdateChannel,
+  DesktopUpdateState,
+} from "@onicode/contracts/ipc";
 import { acceptsTrackSwitchRelease } from "@onicode/shared/cliRelease";
 import { mSource, getMessages, msg } from "gt-react";
 

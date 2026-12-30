@@ -1,8 +1,8 @@
+import type { ServerSettings } from "@onicode/contracts/settings";
 import {
   requireSettingsSecretLiteral,
-  type ServerSettings,
   type SettingsSecretUnresolvedError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settingsSecretValue";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";

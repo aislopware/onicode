@@ -3,12 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type {
-  OrchestrationV2DomainEvent,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-} from "@onicode/contracts";
+import type { RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { increment, poolContinuationsTotal } from "../observability/Metrics.ts";
 import { classifyPoolFailureSignal } from "../provider/poolFailureClassifier.ts";
 import * as DueHint from "../scheduling/DueHint.ts";

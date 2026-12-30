@@ -5,11 +5,9 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type {
-  ManagedPolicyDocument,
-  PublicAccessStatus,
-  ServerSettings as ServerSettingsValue,
-} from "@onicode/contracts";
+import type { ManagedPolicyDocument } from "@onicode/contracts/managedPolicy";
+import type { PublicAccessStatus } from "@onicode/contracts/publicAccess";
+import type { ServerSettings as ServerSettingsValue } from "@onicode/contracts/settings";
 import {
   TailscaleFunnel,
   TailscaleFunnelError,

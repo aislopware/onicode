@@ -1,4 +1,4 @@
-import type { EnvironmentContextRecord } from "@onicode/contracts";
+import type { EnvironmentContextRecord } from "@onicode/contracts/composerContext";
 
 import { useGT } from "gt-react";
 

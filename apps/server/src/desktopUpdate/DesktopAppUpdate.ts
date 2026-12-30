@@ -1,10 +1,10 @@
+import type { DesktopUpdateState } from "@onicode/contracts/ipc";
+import type { DesktopUpdateStatusReport } from "@onicode/contracts/resourceTelemetry";
 import {
   ServerSelfUpdateError,
-  type DesktopUpdateState,
-  type DesktopUpdateStatusReport,
   type ServerSelfUpdateProgressStage,
   type ServerSelfUpdateResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";

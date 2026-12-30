@@ -1,15 +1,16 @@
-import { isWebhookDedupeTemplate, scheduledTaskThreadMode } from "@onicode/contracts";
-import type {
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ScheduledTask,
-  ScheduledTaskThreadMode,
-  ScheduledTaskSendMode,
-  ScheduledTaskUpsertSchedule,
-  ScheduledTaskWebhookSignature,
-  ThreadId,
-} from "@onicode/contracts";
+import type { ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
+import {
+  isWebhookDedupeTemplate,
+  scheduledTaskEffectiveIntervalMs,
+  scheduledTaskThreadMode,
+  type ScheduledTask,
+  type ScheduledTaskThreadMode,
+  type ScheduledTaskSendMode,
+  type ScheduledTaskUpsertSchedule,
+  type ScheduledTaskWebhookSignature,
+} from "@onicode/contracts/scheduledTask";
 
 import {
   parseMaxDeliveryAge,
@@ -67,7 +68,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
       return {
         ...DEFAULT_SCHEDULE,
         mode: "interval",
-        intervalMinutes: String(Math.max(1, task.schedule.everyMs / 60_000)),
+        intervalMinutes: String(scheduledTaskEffectiveIntervalMs(task.schedule.everyMs) / 60_000),
       };
     case "webhook":
       return {

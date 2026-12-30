@@ -1,4 +1,5 @@
-import { AuthPreviewOperateScope, EnvironmentHttpApi } from "@onicode/contracts";
+import { AuthPreviewOperateScope } from "@onicode/contracts/auth";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 

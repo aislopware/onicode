@@ -1,7 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { Volume2Icon } from "lucide-react";
-import type { EnvironmentId, ReadAloudSettings } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ReadAloudSettings } from "@onicode/contracts/readAloud";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@onicode/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";

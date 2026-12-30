@@ -1,4 +1,4 @@
-import { UsageProviderKind } from "@onicode/contracts";
+import { UsageProviderKind } from "@onicode/contracts/usage";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";

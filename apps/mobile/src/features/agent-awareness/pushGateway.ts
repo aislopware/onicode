@@ -8,7 +8,7 @@ import Constants from "expo-constants";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import type { HttpClient } from "effect/http";
+import type * as HttpClient from "effect/http/HttpClient";
 
 import {
   PushGatewayRequestError,

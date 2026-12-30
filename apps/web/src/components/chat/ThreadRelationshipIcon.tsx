@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ServerProvider } from "@onicode/contracts";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { mSource, msg } from "gt-react";
 import { BotIcon, type LucideIcon } from "lucide-react";
 import type { MessageResolver } from "../../i18n/messages";

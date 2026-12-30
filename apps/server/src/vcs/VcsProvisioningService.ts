@@ -2,12 +2,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import type { VcsInitInput } from "@onicode/contracts/git";
 import {
   type VcsDriverKind,
   type VcsError,
-  type VcsInitInput,
   VcsUnsupportedOperationError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/vcs";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 
 export class VcsProvisioningService extends Context.Service<

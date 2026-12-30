@@ -1,14 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderPoolId,
-  type ProviderPoolMemberTier,
-  type ServerProvider,
-  ThreadId,
-} from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId, type ProviderPoolMemberTier } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { resolveUsageLimitsAfterProbe } from "@onicode/provider-core/server/usageLimits";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";

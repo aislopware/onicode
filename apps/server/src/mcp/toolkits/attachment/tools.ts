@@ -3,18 +3,19 @@ import {
   AgentAttachmentCreateUploadUrlInput,
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
-  MessageId,
-  RunId,
-  ThreadId,
-  OrchestrationV2RunStatus,
+} from "@onicode/contracts/assets";
+import { MessageId, RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { OrchestrationV2RunStatus } from "@onicode/contracts/orchestrationV2";
+import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestratorMcp";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -36,7 +37,7 @@ const shared = {
 const AttachmentUploadTool = Tool.make("oni_attachment_prepare_upload", {
   ...shared,
   description:
-    "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send via `oni_thread_send_attachments` with the returned `attachmentId`.",
+    "POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send or launch with `attachmentId`.",
   parameters: Schema.Struct({ upload: AgentAttachmentCreateUploadUrlInput }),
   success: Schema.Struct({
     ...AttachmentCreateUploadUrlResult.fields,
@@ -53,7 +54,7 @@ const AttachmentSendTool = Tool.make("oni_thread_send_attachments", {
   ...shared,
   dependencies: [...shared.dependencies, DocumentText.DocumentText, Digest.Digest],
   description:
-    "Send attachments to a thread within your mode limits. Retry with the same `clientRequestId`. Success confirms Onicode accepted it.",
+    "Send attachments within your mode limits. Retry with the same `clientRequestId`. Success: Onicode accepted it.",
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

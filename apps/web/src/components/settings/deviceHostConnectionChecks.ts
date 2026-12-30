@@ -1,10 +1,10 @@
 import { translatableError, thrownErrorMessage } from "@onicode/client-runtime/errors";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   type DeviceHostSummary,
   type DevicePlatformAvailability,
-  type EnvironmentId,
   SshDeviceHostConfig,
-} from "@onicode/contracts";
+} from "@onicode/contracts/device";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
 

@@ -1,6 +1,6 @@
 import { DEFAULT_HOSTED_APP_URL } from "@onicode/shared/connectAuth";
 
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@onicode/shared/remote";
+import { getPairingTokenFromUrl } from "@onicode/shared/remote";
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -37,14 +37,6 @@ export function readHostedPairingRequest(url: URL = new URL(window.location.href
 
 export function hasHostedPairingRequest(url: URL = new URL(window.location.href)): boolean {
   return readHostedPairingRequest(url) !== null;
-}
-
-/** Without a hosted app, a pairing link opens the environment's own page. */
-export function buildHostedPairingUrl(input: {
-  readonly host: string;
-  readonly token: string;
-}): string {
-  return setPairingTokenOnUrl(new URL("/pair", input.host), input.token).toString();
 }
 
 export function buildHostedChannelSelectionUrl(_input: {

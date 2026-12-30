@@ -1,15 +1,13 @@
 import { it } from "@effect/vitest";
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
 import {
-  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
-  type ProviderPoolConfig,
-  ProviderPoolId,
-  type ServerSettings,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerInstance";
+import { type ProviderPoolConfig, ProviderPoolId } from "@onicode/contracts/providerPool";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@onicode/contracts/settings";
 import { IMPLICIT_CLAUDE_MANAGED_POOL_ID as MANAGED } from "@onicode/shared/providerPools";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";

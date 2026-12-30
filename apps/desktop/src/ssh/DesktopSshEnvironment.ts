@@ -3,7 +3,7 @@ import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
 import { CLI_RELEASE_BASE_URL_ENV } from "@onicode/shared/cliRelease";
 import * as NetService from "@onicode/shared/Net";
 import * as SshAuth from "@onicode/ssh/auth";

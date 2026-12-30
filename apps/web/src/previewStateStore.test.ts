@@ -1,10 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
-import {
-  type EnvironmentId,
-  type PreviewEvent,
-  type PreviewSessionSnapshot,
-  ThreadId,
-} from "@onicode/contracts";
+import { type EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { PreviewEvent, PreviewSessionSnapshot } from "@onicode/contracts/preview";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {

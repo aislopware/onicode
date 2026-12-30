@@ -1,9 +1,9 @@
-import {
-  type ProviderPoolHealthMarkKind,
-  type ProviderPoolHealthMarkSummary,
-  type ServerProviderUsageWindow,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
+import type {
+  ProviderPoolHealthMarkKind,
+  ProviderPoolHealthMarkSummary,
+} from "@onicode/contracts/providerPool";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
 import {
   MODEL_MARK_SCOPE_PREFIX,
   type PoolHealthMemberView,

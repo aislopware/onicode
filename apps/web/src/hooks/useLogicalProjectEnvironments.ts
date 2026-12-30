@@ -1,15 +1,12 @@
 import { availableScratchWorkspaceRoot } from "@onicode/client-runtime/operations/projects";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  resolveEnvironmentMachineKind,
-} from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@onicode/contracts/server";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {
-  deriveLogicalProjectKeyFromSettings,
+  selectGroupProjectPerEnvironment,
   selectProjectGroupingSettings,
 } from "@onicode/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
@@ -19,6 +16,8 @@ import { useClientSettings } from "./useSettings";
 export function useLogicalProjectEnvironments(
   activeProject: EnvironmentProject | null,
   scratchDraft: boolean,
+  /** An unsent chat can move machine, so each machine offers the chat's own folder of the repository. */
+  unsentChat = false,
 ): readonly EnvironmentOption[] {
   const { environments } = useEnvironments();
   const allProjects = useProjects();
@@ -59,13 +58,13 @@ export function useLogicalProjectEnvironments(
       pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
     }
   } else {
-    const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
-    const seen = new Set<string>();
-    for (const p of allProjects) {
-      if (seen.has(p.environmentId)) continue;
-      if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
-      seen.add(p.environmentId);
-      pushEnvironment(p.environmentId, p.id);
+    for (const project of selectGroupProjectPerEnvironment(
+      activeProject,
+      allProjects,
+      projectGroupingSettings,
+      { sameFolder: unsentChat },
+    )) {
+      pushEnvironment(project.environmentId, project.id);
     }
   }
   envs.sort((a, b) => {

@@ -1,9 +1,6 @@
-import type {
-  OrchestrationV2SearchThreadInput,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-} from "@onicode/contracts";
+import type { RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2SearchThreadInput } from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
 export type ThreadFindPositionReader = (query: string) => ThreadFindStart | undefined;

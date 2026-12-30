@@ -1,6 +1,6 @@
 import type { DeviceScreenSize } from "@onicode/client-runtime/device/stream";
-import type { EnvironmentId } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 export const deviceScreenKey = (environmentId: EnvironmentId, hostId: string, deviceId: string) =>
   `${environmentId}\u0000${hostId}\u0000${deviceId}`;

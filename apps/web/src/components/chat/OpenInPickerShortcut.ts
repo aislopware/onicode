@@ -1,9 +1,6 @@
-import {
-  buildRemoteOpenUrl,
-  type EditorId,
-  type EnvironmentId,
-  type ResolvedKeybindingsConfig,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { buildRemoteOpenUrl, type EditorId } from "@onicode/contracts/editor";
+import type { ResolvedKeybindingsConfig } from "@onicode/contracts/keybindings";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 

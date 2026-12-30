@@ -1,12 +1,7 @@
 import { presentThreadShell } from "@onicode/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  ThreadId,
-  ProjectId,
-  ModelSelection,
-  RuntimeMode,
-  ProviderInteractionMode,
-} from "@onicode/contracts";
+import type { EnvironmentId, ThreadId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { RuntimeMode, ProviderInteractionMode } from "@onicode/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-react-native";
 

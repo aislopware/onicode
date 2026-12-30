@@ -1,4 +1,4 @@
-import { ThreadId, TurnItemId } from "@onicode/contracts";
+import { ThreadId, TurnItemId } from "@onicode/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

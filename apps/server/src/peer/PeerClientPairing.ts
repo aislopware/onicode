@@ -1,16 +1,15 @@
+import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@onicode/contracts/auth";
+import type { AuthSessionId } from "@onicode/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
+import { managedCapabilityDenial } from "@onicode/contracts/managedPolicy";
 import {
-  type AuthEnvironmentScope,
-  type AuthSessionId,
-  AuthStandardClientScopes,
-  EnvironmentHttpApi,
-  managedCapabilityDenial,
   type PeerLinkClientPairingCredential,
   type PeerLinkClientPairingInput,
   type PeerLinkClientPairingRequest,
   type PeerLinkClientPairingResult,
-  PeerLinkError,
   type PeerLinkLinkPairingInput,
-} from "@onicode/contracts";
+  PeerLinkError,
+} from "@onicode/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

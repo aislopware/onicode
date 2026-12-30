@@ -1,10 +1,10 @@
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@onicode/contracts/orchestrationProject";
 import type {
-  ModelSelection,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
-  OrchestrationProjectShell,
-  ServerProvider,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { formatModelSlugName, resolveSelectableModel } from "@onicode/shared/model";
 import { fileDisplayName } from "@onicode/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@onicode/shared/String";

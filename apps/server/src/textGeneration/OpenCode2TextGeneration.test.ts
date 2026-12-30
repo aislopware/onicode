@@ -1,13 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeURL from "node:url";
-import { ChatAttachmentId, ChatImageAttachment, ProviderInstanceId } from "@onicode/contracts";
+import { ChatAttachmentId, ChatImageAttachment } from "@onicode/contracts/chatAttachment";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";

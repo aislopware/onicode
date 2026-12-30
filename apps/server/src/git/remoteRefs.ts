@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace } from "@onicode/contracts";
+import { trimAsciiWhitespace } from "@onicode/contracts/baseSchemas";
 
 export function parseRemoteNamesInGitOrder(stdout: string): ReadonlyArray<string> {
   const remoteNames: Array<string> = [];

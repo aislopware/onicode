@@ -1,8 +1,8 @@
-import {
-  SourceControlProviderKind,
-  type PullRequestReviewCapabilities,
-  type PullRequestReviewerCapabilities,
-} from "@onicode/contracts";
+import type {
+  PullRequestReviewCapabilities,
+  PullRequestReviewerCapabilities,
+} from "@onicode/contracts/pullRequest";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import {
   providerAuth,
   type SourceControlProviderDiscoverySpec,

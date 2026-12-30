@@ -10,7 +10,7 @@ import type {
   DesktopCaptureConfigApplied,
   DesktopCaptureConfigPreview,
   DesktopCaptureConfigRequest,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
 import {
   captureConfigKeys,
   editCaptureConfig,

@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@onicode/contracts";
+import type { DesktopBridge } from "@onicode/contracts/ipc";
 
 import { focusedThreadPopout } from "../threadPopoutStore";
 

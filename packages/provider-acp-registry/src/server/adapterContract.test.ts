@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { makeAcpContractDriver } from "@onicode/provider-acp/testing";
 import * as AdapterContract from "@onicode/provider-testing/adapterContract";
 import { resolveSelfInvocation } from "@onicode/shared/nodeRuntime";

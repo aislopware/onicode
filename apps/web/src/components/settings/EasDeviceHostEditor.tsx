@@ -4,13 +4,12 @@ import { type M, msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useId, useRef, useState } from "react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { DeviceEasAccount, EasDeviceHostConfig } from "@onicode/contracts/device";
 import {
   isSecretReference,
-  type DeviceEasAccount,
-  type EasDeviceHostConfig,
-  type EnvironmentId,
   type SettingsSecretValue,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settingsSecretValue";
 import { XIcon } from "lucide-react";
 
 import { deviceEasAccountCheck, deviceEnvironment } from "../../state/device";

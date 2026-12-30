@@ -9,9 +9,9 @@ import {
   presentConnectionDiagnosis,
   type EnvironmentPresentation,
 } from "@onicode/client-runtime/connection";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import Constants from "expo-constants";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 

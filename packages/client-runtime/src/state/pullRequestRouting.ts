@@ -1,16 +1,15 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import { ProjectId, type EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  WS_METHODS,
   PullRequestRef,
   PullRequestInvalidateInput,
   PullRequestState,
   PullRequestUnavailableError,
-  ProjectId,
-  type EnvironmentId,
   type PullRequestRoutingResult,
   type PullRequestRoutingIdentityResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";

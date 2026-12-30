@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 
 import { newFarmDeviceHost, planFarmDeviceHostSave } from "./farmDeviceHostsSettings.logic";
 

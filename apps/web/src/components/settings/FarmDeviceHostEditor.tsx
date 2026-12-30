@@ -1,16 +1,17 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState, type ReactNode } from "react";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
   DeviceFarmDiscoveredHub,
   DeviceFarmIdentity,
-  EnvironmentId,
   FarmDeviceHostConfig,
   FarmIosMode,
-} from "@onicode/contracts";
+} from "@onicode/contracts/device";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { XIcon } from "lucide-react";
 import { T, type M, useGT, useMessages, plural, part } from "gt-react";
 

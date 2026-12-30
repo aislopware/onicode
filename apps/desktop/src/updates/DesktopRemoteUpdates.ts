@@ -1,8 +1,8 @@
+import type { DesktopUpdateState } from "@onicode/contracts/ipc";
 import type {
   DesktopTelemetryRequestDesktopUpdate,
   DesktopUpdateRemoteOutcome,
-  DesktopUpdateState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/resourceTelemetry";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";

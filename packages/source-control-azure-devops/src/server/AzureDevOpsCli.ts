@@ -9,10 +9,9 @@ import {
   NonNegativeInt,
   TrimmedNonEmptyString,
   trimAsciiWhitespace,
-  type SourceControlRepositoryVisibility,
-  type VcsError,
-  type VcsProcessExitFailureKind,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { SourceControlRepositoryVisibility } from "@onicode/contracts/sourceControl";
+import type { VcsError, VcsProcessExitFailureKind } from "@onicode/contracts/vcs";
 
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import * as HostProcess from "@onicode/shared/HostProcess";

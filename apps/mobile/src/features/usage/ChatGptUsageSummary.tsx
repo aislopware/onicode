@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { CHATGPT_USAGE_URL } from "@onicode/shared/usageLimits";
 import { collectExternalUsageLinks } from "@onicode/shared/usageLimitsCopy";
 import { T, useMessages, Var } from "gt-react-native";
@@ -43,7 +43,7 @@ export function ChatGptUsageSummary({
           className="min-h-11 justify-center"
           onPress={() => void tryOpenExternalUrl(usage.url)}
         >
-          <Text className="text-sm font-oni-medium text-primary">
+          <Text className="text-sm font-oni-medium text-primary-text">
             <T>Manage usage</T>
           </Text>
         </Pressable>

@@ -12,8 +12,8 @@ import type {
   PullRequestMergeability,
   PullRequestReviewThread,
   PullRequestViewerPermissions,
-} from "@onicode/contracts";
-import { SourceControlProviderKind } from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,

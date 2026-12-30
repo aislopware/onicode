@@ -1,5 +1,5 @@
-import type { VcsRef } from "@onicode/contracts";
-import { refSearchMatches } from "@onicode/shared/git";
+import type { VcsRef } from "@onicode/contracts/git";
+import { refSearchMatches, sanitizeNewRefName } from "@onicode/shared/git";
 
 export interface BaseRefChoice {
   readonly id: string;
@@ -59,7 +59,7 @@ export function filterBaseRefChoices(
   choices: ReadonlyArray<BaseRefChoice>,
   query: string,
 ): ReadonlyArray<BaseRefChoice> {
-  const normalizedQuery = query.trim();
+  const normalizedQuery = sanitizeNewRefName(query);
   if (normalizedQuery.length === 0) return choices;
   return choices.filter(
     (choice) =>

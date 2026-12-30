@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  IssueTrackerKind,
-  ProjectId,
-  ThreadId,
-  type ThreadIssueLink,
-} from "@onicode/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { IssueTrackerKind, type ThreadIssueLink } from "@onicode/contracts/issue";
 import { expect, it } from "vite-plus/test";
 
 import "~/index.css";

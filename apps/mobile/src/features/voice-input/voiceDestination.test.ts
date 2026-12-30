@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";

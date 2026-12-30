@@ -1,4 +1,6 @@
-import type { ProviderInteractionMode } from "@onicode/contracts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- prompts are wrapped synchronously; Crypto.digest is effectful.
+import * as NodeCrypto from "node:crypto";
+import type { ProviderInteractionMode } from "@onicode/contracts/providerPolicy";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
@@ -28,21 +30,22 @@ Ordinary coding tasks need no Onicode tools.
 
 - ${
     nativeSubagents
-      ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. Background agent: \`delegate_task\`, never a background \`Agent\`.`
+      ? `Subagents: use your native tool for a child on your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or when named. Background agent: \`delegate_task\`, never a background \`Agent\`. Send async \`delegate_task\`s before any blocking \`Agent\`.`
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Start a new \`delegate_task\` by default for reviews and re-checks. Include the original brief, prior findings and objections.
-- If the user wants to keep working with a reviewer, continue the delegate's thread with \`oni_thread_send\` even after the review ends. For native reviewers, use the provider's follow-up tool if available.
-- Give reviewers in separate worktrees a commit they can access or a patch. Before asking a remote reviewer to check unpushed work, run \`git diff --binary\` locally against their base. Include relevant new files and uncommitted edits, then paste the complete patch into the initial task or follow-up.
-- Fix small findings yourself. If the user asks for fewer delegates or none, use \`task_cancel\` to stop the extras without replacing them.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`oni_thread_interrupt\` on a \`childThreadId\`.
-- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
-  `- \`oni_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
-- Given a thread id, \`oni_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`oni_thread_organize\`.
+- Reviews and re-checks: a new \`delegate_task\` by default, with original brief, prior findings and objections.
+- User wants to keep working with a reviewer: \`oni_thread_send\` to the delegate's thread even after it ends. Native: the provider's follow-up tool, if any.
+- Give reviewers in separate worktrees a reachable commit or patch. Remote review of unpushed work: paste the complete local \`git diff --binary\` against their base into the task or follow-up, plus new files and uncommitted edits.
+- Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.
+- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate you replace or no longer need with \`task_cancel\`, never \`oni_thread_interrupt\` on a \`childThreadId\`.
+- Subagent or child: do the work yourself. No subagents unless your task says to.`,
+  `- \`oni_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for one. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\` (without it: project root). Base: as asked; dependent or unpublished work: its local branch; else the default branch as \`remote/branch\` with \`startFromOrigin:true\`, or the local one with no remote. No setup in its prompt.
+- "Create a new worktree and do X there" moves this thread: \`oni_worktree_handoff\`, not \`git worktree add\` (only if already in one or for an extra checkout).
+- Given a thread id, \`oni_thread_read\` it before you answer about it. To look back past a compaction, \`oni_thread_read\` this thread (id: \`oni_thread_list\`), never a transcript file, even if the summary names it. To settle a thread, this one too: \`oni_thread_organize\`.
 - Another machine: \`oni_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to Onicode tools. Continuing this thread there: \`oni_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`oni_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
-- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
+- Link threads with \`[title](link)\` for bare URIs. Copy formatted links verbatim.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
 - Adding or changing an MCP server for Onicode's agents: \`oni_mcp_server_update\`, never settings.json.
 ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
@@ -51,7 +54,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
       ? `Asked by name to change what Onicode's own sidebar thread rows show: \`oni_theme_set\` does that too`
       : `\`oni_theme_set\` also arranges Onicode's own sidebar thread rows. Asked by name to change what they show: use it`
   }, never settings.json, and Onicode's source only when asked to edit it. Any other sidebar is the project's: edit its files.
-- Onicode tools may load late. Try the name once before you call it absent.`,
+- Onicode tools may load late. Try the name once before calling it absent.`,
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
@@ -119,7 +122,40 @@ export interface OniAcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
-/** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
+export function oniAcpInstructions(state: OniAcpInstructionState): string {
+  return [
+    state.interactionMode === "plan"
+      ? ONICODE_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    ...(state.hasOniMcp
+      ? [
+          ...(state.hasBrowserTools ? [ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(state.hasDeviceTools ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(state.toolExposure === "deferred-proxy"
+            ? [ONICODE_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            : []),
+          ONICODE_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+        ]
+      : []),
+  ].join("\n\n");
+}
+
+const ONICODE_REQUEST_OPEN = "<user_request>\n";
+const ONICODE_REQUEST_CLOSE = "\n</user_request>\n\n<oni_code_instructions>\n";
+const ONICODE_INSTRUCTIONS_CLOSE = "\n</oni_code_instructions>";
+
+/**
+ * Ends the guidance with its digest. Replay can then tell Onicode's block from one a user pasted and
+ * edited, also after an update changes the guidance.
+ */
+const signed = (guidance: string) =>
+  `${guidance}\n\n[Onicode ${NodeCrypto.createHash("sha256").update(guidance).digest("hex").slice(0, 16)}]`;
+
+/**
+ * ACP lacks system/developer fields; inject context on first prompt and tool/mode changes.
+ * The request goes first: Antigravity's compaction keeps only the start of each user message.
+ */
 export function oniAcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: OniAcpInstructionState;
@@ -134,28 +170,13 @@ export function oniAcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  const instructions = [
-    input.state.interactionMode === "plan"
-      ? ONICODE_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasOniMcp
-      ? [
-          ...(input.state.hasBrowserTools ? [ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-          ...(input.state.hasDeviceTools ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-          ...(input.state.toolExposure === "deferred-proxy"
-            ? [ONICODE_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-            : []),
-          ONICODE_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
-        ]
-      : []),
-  ];
-  return `<oni_code_instructions>\n${instructions.join("\n\n")}\n</oni_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `${ONICODE_REQUEST_OPEN}${input.prompt}${ONICODE_REQUEST_CLOSE}${signed(oniAcpInstructions(input.state))}${ONICODE_INSTRUCTIONS_CLOSE}`;
 }
 
-const ONICODE_PROMPT_START = /^<oni_code(?:_orchestration)?_instructions>/;
+const ONICODE_PROMPT_START = /^<(?:user_request|oni_code(?:_orchestration)?_instructions)>/;
+// Instructions-first: Cursor's envelope, and ACP conversations from before the request went first.
 const ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE =
-  /^<oni_code(?:_orchestration)?_instructions>[\s\S]*?<\/oni_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
+  /^<oni_code(?:_orchestration)?_instructions>[\s\S]*?<\/oni_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/d;
 const ONICODE_RUNTIME_START = "<runtime_info>In case you're asked: you are running in Onicode";
 const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).filter((line) => line !== "");
 
@@ -168,6 +189,7 @@ const skipSection = (text: string, open: string, close: string): string | null =
 
 /** Whether `text` is exactly a buildRuntimeInstructions block; a quoted one with more text after is not. */
 function isOniRuntimeBlock(text: string): boolean {
+  if (!text.startsWith(ONICODE_RUNTIME_START)) return false;
   const infoEnd = text.indexOf("</runtime_info>");
   if (infoEnd === -1 || /[\r\n]/.test(text.slice(0, infoEnd))) return false;
   const rest = skipSection(
@@ -186,9 +208,20 @@ function isOniRuntimeBlock(text: string): boolean {
   );
 }
 
-/** Whether text opens like Onicode's prompt envelope, before its end has been seen. */
-export function startsWithOniPromptInstructions(text: string): boolean {
-  return ONICODE_PROMPT_START.test(text);
+/** The request in Onicode's request-first envelope; the last close wins because a request can quote an envelope. */
+function requestFirstRange(text: string): readonly [start: number, end: number] | undefined {
+  if (!text.startsWith(ONICODE_REQUEST_OPEN)) return undefined;
+  const end = text.lastIndexOf(ONICODE_REQUEST_CLOSE);
+  if (end < ONICODE_REQUEST_OPEN.length) return undefined;
+  const block = text.slice(end + ONICODE_REQUEST_CLOSE.length);
+  const blockEnd = block.indexOf(ONICODE_INSTRUCTIONS_CLOSE);
+  if (blockEnd === -1) return undefined;
+  const guidanceEnd = block.lastIndexOf("\n\n[Onicode ", blockEnd);
+  if (guidanceEnd === -1 || block.slice(0, blockEnd) !== signed(block.slice(0, guidanceEnd))) {
+    return undefined;
+  }
+  const rest = block.slice(blockEnd + ONICODE_INSTRUCTIONS_CLOSE.length).trimStart();
+  return rest === "" || isOniRuntimeBlock(rest) ? [ONICODE_REQUEST_OPEN.length, end] : undefined;
 }
 
 /** The display cut can split the envelope or a trailing runtime block. */
@@ -196,22 +229,22 @@ export function mayContainOniPromptInstructions(text: string): boolean {
   return ONICODE_PROMPT_START.test(text) || text.includes(ONICODE_RUNTIME_START);
 }
 
-/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
-export function oniRuntimeSuffixStart(text: string): number {
+/** Where the user's own text sits in an echoed or replayed prompt; all of `text` when Onicode added nothing. */
+export function oniUserTextRange(text: string): readonly [start: number, end: number] {
+  const requestFirst = requestFirstRange(text);
+  if (requestFirst !== undefined) return requestFirst;
+  const instructionsFirst = ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text)?.indices;
+  const instructionsFirstRequest = instructionsFirst?.[1] ?? instructionsFirst?.[2];
+  if (instructionsFirstRequest !== undefined) return instructionsFirstRequest;
+  // ACP can append changed runtime instructions to a plain follow-up without a separator.
   const start = text.lastIndexOf(ONICODE_RUNTIME_START);
-  if (start === -1 || !isOniRuntimeBlock(text.slice(start))) return -1;
-  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
+  if (start === -1 || !isOniRuntimeBlock(text.slice(start))) return [0, text.length];
+  return [0, text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length];
 }
 
 /** Unwraps Onicode's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripOniPromptInstructions(text: string): string {
-  if (ONICODE_PROMPT_START.test(text)) {
-    const match = ONICODE_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-    return match?.[1] ?? match?.[2] ?? text;
-  }
-  // ACP can append changed runtime instructions to a plain follow-up without a separator.
-  const end = oniRuntimeSuffixStart(text);
-  return end === -1 ? text : text.slice(0, end);
+  return text.slice(...oniUserTextRange(text));
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>

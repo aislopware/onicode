@@ -11,7 +11,8 @@ import {
   type ThreadGroupHeadingAction,
   type ThreadListGroupHeading,
 } from "@onicode/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, type ThreadGroup } from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
+import type { ThreadGroup } from "@onicode/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
 

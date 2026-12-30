@@ -1,4 +1,4 @@
-import type { ProviderInstanceEnvironment } from "@onicode/contracts";
+import type { ProviderInstanceEnvironment } from "@onicode/contracts/providerInstance";
 import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { vendorCliInstallDirectories } from "@onicode/shared/vendorCliInstall";

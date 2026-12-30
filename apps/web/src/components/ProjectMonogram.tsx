@@ -1,4 +1,4 @@
-import type { ProjectIconColor } from "@onicode/contracts";
+import type { ProjectIconColor } from "@onicode/contracts/project";
 import { projectIconColorClassName } from "../projectIconColors";
 import { cn } from "~/lib/utils";
 

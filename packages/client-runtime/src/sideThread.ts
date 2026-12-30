@@ -1,4 +1,5 @@
-import type { OrchestrationV2AppThread, SideThreadOpenTarget } from "@onicode/contracts";
+import type { OrchestrationV2AppThread } from "@onicode/contracts/orchestrationV2";
+import type { SideThreadOpenTarget } from "@onicode/contracts/settings";
 
 /**
  * A thread that opens beside the one you are in. `linked` lives on a linked environment this client

@@ -1,16 +1,14 @@
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@onicode/client-runtime/state/pull-requests";
 import { scopedProjectKey } from "@onicode/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  ThreadId,
-  type PullRequestDetailView,
-} from "@onicode/contracts";
+} from "@onicode/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestDetailView } from "@onicode/contracts/pullRequest";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { ToastProvider } from "~/components/ui/toast";

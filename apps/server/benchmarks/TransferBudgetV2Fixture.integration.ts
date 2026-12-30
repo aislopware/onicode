@@ -1,3 +1,4 @@
+import type { ApplicationProjectEvent } from "@onicode/contracts/applicationEvent";
 import {
   CheckpointId,
   CheckpointRef,
@@ -8,18 +9,18 @@ import {
   NodeId,
   PlanId,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
-  type ApplicationProjectEvent,
-  type ProviderDriverKind,
-  type OrchestrationV2DomainEvent,
-  type RepositoryIdentity,
-  type OrchestrationV2TurnItem,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@onicode/contracts/environment";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@onicode/contracts/orchestrationV2";
+import { ProviderInstanceId, type ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import {
   diagnosticOutput,

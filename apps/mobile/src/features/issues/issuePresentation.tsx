@@ -4,8 +4,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import type { IssueDetail, IssueLabel, IssueState } from "@onicode/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { IssueDetail, IssueLabel, IssueState } from "@onicode/contracts/issue";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { View } from "react-native";
 

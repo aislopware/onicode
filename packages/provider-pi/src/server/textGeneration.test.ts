@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { createModelSelection } from "@onicode/shared/model";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

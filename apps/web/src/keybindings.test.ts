@@ -5,12 +5,12 @@ import {
   mergeWithDefaultKeybindings,
 } from "@onicode/shared/keybindings";
 
-import {
-  type KeybindingCommand,
-  type KeybindingShortcut,
-  type KeybindingWhenNode,
-  type ResolvedKeybindingsConfig,
-} from "@onicode/contracts";
+import type {
+  KeybindingCommand,
+  KeybindingShortcut,
+  KeybindingWhenNode,
+  ResolvedKeybindingsConfig,
+} from "@onicode/contracts/keybindings";
 import {
   findStepFromShortcut,
   formatShortcutLabel,

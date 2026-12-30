@@ -1,4 +1,5 @@
-import type { EnvironmentId, UsageLimitsReport } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { UsageLimitsReport } from "@onicode/contracts/providerUsageLimits";
 import type { TimestampFormat } from "@onicode/contracts/settings";
 import { limitsNotice } from "@onicode/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -77,6 +78,7 @@ export function usageLimitsBannerItem(
     description: summary,
     dismissLabel: resolve(msg("Dismiss usage limits")),
     onDismiss,
+    closesOnEscape: true,
     children: <UsageLimitsBannerBody report={report} environmentId={environmentId} />,
   };
 }

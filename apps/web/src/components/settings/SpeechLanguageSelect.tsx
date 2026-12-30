@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechStatus } from "@onicode/contracts";
+import type { EnvironmentSpeechStatus } from "@onicode/contracts/speech";
 import { speechLanguageLabel } from "@onicode/client-runtime/speech-model-search";
 import { effectiveSpeechLanguage } from "@onicode/shared/speech";
 import { useGT, useLocale } from "gt-react";

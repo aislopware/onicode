@@ -1,4 +1,4 @@
-import { type RemoteOpenTarget } from "@onicode/contracts";
+import type { RemoteOpenTarget } from "@onicode/contracts/editor";
 import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NetService from "@onicode/shared/Net";

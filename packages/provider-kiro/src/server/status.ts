@@ -1,23 +1,19 @@
 import { loadProviderModule } from "@onicode/provider-core/server/lazyAdapter";
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
-import {
-  type ModelCapabilities,
-  ProviderDriverKind,
-  type ProviderOptionDescriptor,
-  type ServerProviderAuth,
-  type ServerProviderModel,
-} from "@onicode/contracts";
+import type { ModelCapabilities, ProviderOptionDescriptor } from "@onicode/contracts/model";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProviderAuth, ServerProviderModel } from "@onicode/contracts/server";
 import type { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { createModelCapabilities } from "@onicode/shared/model";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { KIRO_AGENT_CONFIG_ID, KIRO_SUPPORTED_RUNTIME_MODES } from "./constants.ts";
 import {
@@ -79,8 +75,8 @@ const snapshot = (
   probe: ProviderProbeResult,
   listed?: ReadonlyArray<ServerProviderModel>,
   agents?: ProviderOptionDescriptor,
-) =>
-  buildServerProvider({
+): ServerProviderDraft => ({
+  ...buildServerProvider({
     // Gives the snapshot its version advisory; Kiro runs no enrichment pass.
     driver: KIRO_DRIVER_KIND,
     presentation: KIRO_PRESENTATION,
@@ -90,7 +86,9 @@ const snapshot = (
     // `/compact` runs `_kiro/session/compact`; see kiroCompactSession.
     slashCommands: [COMPACT_SLASH_COMMAND],
     probe,
-  });
+  }),
+  supportsTextGeneration: false,
+});
 
 export const buildInitialKiroProviderSnapshot = Effect.fn(
   "KiroProvider.buildInitialKiroProviderSnapshot",
@@ -357,11 +355,7 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
 export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<
-  ServerProviderDraft,
-  never,
-  ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom
-> {
+): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   if (!settings.enabled) {
     return snapshot(settings, checkedAt, {

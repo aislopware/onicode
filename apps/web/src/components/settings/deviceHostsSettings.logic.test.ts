@@ -1,4 +1,5 @@
-import type { EnvironmentId, SshDeviceHostConfig } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { SshDeviceHostConfig } from "@onicode/contracts/device";
 import { describe, expect, it } from "vite-plus/test";
 import {
   deviceHostRemoved,

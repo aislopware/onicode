@@ -1,9 +1,7 @@
-import {
-  ProviderDriverKind,
-  type OrchestrationV2ProviderCapabilities,
-  type ProviderOptionDescriptor,
-  type RuntimeMode,
-} from "@onicode/contracts";
+import type { ProviderOptionDescriptor } from "@onicode/contracts/model";
+import type { OrchestrationV2ProviderCapabilities } from "@onicode/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { AcpProviderCapabilities } from "@onicode/provider-acp/server/capabilities";
 
 export const FX_DRIVER_KIND = ProviderDriverKind.make("fx");

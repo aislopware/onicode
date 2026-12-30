@@ -1,4 +1,6 @@
-import { type AssetCreateUrlInput, type EnvironmentId, WS_METHODS } from "@onicode/contracts";
+import type { AssetCreateUrlInput } from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

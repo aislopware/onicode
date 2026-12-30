@@ -1,4 +1,4 @@
-import type { ServerProviderSubProvider } from "@onicode/contracts";
+import type { ServerProviderSubProvider } from "@onicode/contracts/server";
 
 export interface SubProviderGroup<Model> {
   readonly subProvider: ServerProviderSubProvider;

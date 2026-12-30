@@ -1,5 +1,10 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import type { UnifiedSettings } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { RuntimeMode } from "@onicode/contracts/providerPolicy";
+import type { ServerProvider } from "@onicode/contracts/server";
+import type { UnifiedSettings } from "@onicode/contracts/settings";
 import * as Equal from "effect/Equal";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import { createModelSelection, normalizeSelectionOptions } from "@onicode/shared/model";
@@ -14,15 +19,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { resolvePoolStickyModelOptions } from "./modelPickerPools";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
-import {
-  type EnvironmentId,
-  type ModelSelection,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ThreadAccountRouting,
-  type ThreadId,
-  RuntimeMode,
-} from "@onicode/contracts";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { deriveThreadStructureRuntime } from "@onicode/client-runtime/state/thread-execution";
@@ -83,6 +80,10 @@ interface ComposerSelectionInput {
     SetStateAction<Record<string, boolean>>
   >;
   readonly scheduleComposerFocus: () => void;
+}
+
+export function rememberedModelOptions(instanceId: ProviderInstanceId, model: string) {
+  return useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[model];
 }
 
 /**

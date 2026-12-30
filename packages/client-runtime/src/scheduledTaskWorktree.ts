@@ -1,4 +1,5 @@
-import { trimAsciiWhitespace, type VcsRef } from "@onicode/contracts";
+import { trimAsciiWhitespace } from "@onicode/contracts/baseSchemas";
+import type { VcsRef } from "@onicode/contracts/git";
 import { refSearchMatcher, sanitizeNewRefName } from "@onicode/shared/git";
 
 /** An empty base is automatic: the project's default branch, else `main` or `master`. */

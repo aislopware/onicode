@@ -1,4 +1,5 @@
-import type { EnvironmentId, EnvironmentMachineKind } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@onicode/contracts/environment";
 import { useGT } from "gt-react";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";

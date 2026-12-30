@@ -11,13 +11,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type ProjectId,
-} from "@onicode/contracts";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@onicode/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@onicode/contracts/orchestrationV2";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";

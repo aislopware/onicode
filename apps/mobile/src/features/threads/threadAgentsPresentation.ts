@@ -14,8 +14,8 @@ import { REASONING_EFFORT_OPTION_IDS } from "@onicode/client-runtime/state/threa
 import {
   orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2Subagent,
-  type ServerProvider,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { resolveSelectableModel } from "@onicode/shared/model";
 import { mSource, msg } from "gt-react-native";
 

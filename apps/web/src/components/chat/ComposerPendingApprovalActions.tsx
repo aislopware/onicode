@@ -1,10 +1,9 @@
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProviderApprovalDecision,
-  type ProviderApprovalOption,
-  type RuntimeRequestId,
-} from "@onicode/contracts";
+import { AuthSettingsWriteScope } from "@onicode/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId } from "@onicode/contracts/baseSchemas";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@onicode/contracts/providerPolicy";
 import { PROJECT_APPROVAL_LABEL } from "@onicode/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";

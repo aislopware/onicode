@@ -1,4 +1,5 @@
-import { type EnvironmentId, sessionGrantsScope } from "@onicode/contracts";
+import { sessionGrantsScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,

@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  type ComposerContextClipboardFragment,
-  type ComposerContextId,
-  EnvironmentId,
-} from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ComposerContextId } from "@onicode/contracts/composerContext";
+import type { ComposerContextClipboardFragment } from "@onicode/contracts/composerContextClipboard";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 
 const fragment: ComposerContextClipboardFragment = {

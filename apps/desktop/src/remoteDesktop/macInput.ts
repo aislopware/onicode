@@ -1,4 +1,4 @@
-import type { RemoteDesktopInputEvent } from "@onicode/contracts";
+import type { RemoteDesktopInputEvent } from "@onicode/contracts/remoteDesktop";
 
 /** A display's frame in the global point space CoreGraphics posts events into. */
 export interface DisplayBounds {

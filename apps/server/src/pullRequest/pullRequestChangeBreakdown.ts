@@ -1,4 +1,4 @@
-import type { PullRequestChangeBreakdown } from "@onicode/contracts";
+import type { PullRequestChangeBreakdown } from "@onicode/contracts/pullRequest";
 import { summarizeChangedFiles } from "@onicode/shared/changedFileKind";
 import type { ProviderFileStats } from "@onicode/source-control-core/server/PullRequestProvider";
 

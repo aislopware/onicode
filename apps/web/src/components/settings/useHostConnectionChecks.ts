@@ -1,8 +1,8 @@
-import { AuthSettingsWriteScope } from "@onicode/contracts";
+import { AuthSettingsWriteScope } from "@onicode/contracts/auth";
+import type { SshDeviceHostConfig } from "@onicode/contracts/device";
 import { readEnvironmentScope } from "../../state/session";
 import { useRef, useState } from "react";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { SshDeviceHostConfig } from "@onicode/contracts";
 import { deviceEnvironment } from "../../state/device";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {

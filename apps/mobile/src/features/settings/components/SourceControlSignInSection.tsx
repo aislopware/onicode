@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { type M, useGT, useMessages } from "gt-react-native";
-import type { SourceControlSignInPrompt } from "@onicode/contracts";
+import type { SourceControlSignInPrompt } from "@onicode/contracts/sourceControl";
 import {
   readHostCredentialSettings,
   type SourceControlAppSignIn,
@@ -74,6 +74,8 @@ export function AppSignInRow(props: {
           onPress: () => openUrl(prompt.verificationUri),
         },
       ],
+      // Android Back would otherwise press Cancel and end the sign-in on the server.
+      { cancelable: false },
     );
   };
 

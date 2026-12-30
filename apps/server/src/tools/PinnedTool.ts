@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
-import type { ComputerDriverInstall } from "@onicode/contracts";
+import type { ComputerDriverInstall } from "@onicode/contracts/computer";
 import { cliArchiveTarCommand } from "@onicode/shared/cliRelease";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -13,8 +13,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "node:crypto";
 
 /** One published build of a tool, pinned by size and hash. */

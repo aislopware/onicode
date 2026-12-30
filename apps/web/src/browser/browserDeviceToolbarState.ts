@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting } from "@onicode/contracts";
+import type { PreviewViewportSetting } from "@onicode/contracts/preview";
 
 export async function commitViewportAndAspectRatio(
   setting: PreviewViewportSetting,

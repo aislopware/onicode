@@ -14,7 +14,8 @@ import {
 } from "@onicode/client-runtime/link-request";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { PeerLinkHealth } from "@onicode/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@onicode/contracts";
+import { AuthAccessWriteScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";

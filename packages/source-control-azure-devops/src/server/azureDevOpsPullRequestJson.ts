@@ -6,6 +6,7 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { GitRefName, TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
 import type {
   PullRequestActor,
   PullRequestCheck,
@@ -14,8 +15,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestMergeability,
   PullRequestState,
-} from "@onicode/contracts";
-import { GitRefName, TrimmedNonEmptyString } from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import { decodeJsonResult } from "@onicode/shared/schemaJson";
 
 import { azureDevOpsPullRequestWebUrl } from "./azureDevOpsPullRequests.ts";

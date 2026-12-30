@@ -4,7 +4,7 @@ import type {
   RemoteDesktopViewer,
   RemoteDesktopViewerStats,
 } from "@onicode/client-runtime/remote-desktop/viewer";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { KeyboardIcon, MaximizeIcon, MonitorIcon } from "lucide-react";
 import { useRef, useState } from "react";

@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  type ServerConfig,
-} from "@onicode/contracts";
+} from "@onicode/contracts/chatAttachment";
+import type { ServerConfig } from "@onicode/contracts/server";
 import {
   indirectUploadRoute,
   type IndirectUploadRoute,

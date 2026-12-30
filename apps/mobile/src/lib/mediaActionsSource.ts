@@ -1,5 +1,6 @@
 import type { MediaReference } from "@onicode/client-runtime/media-reference";
-import type { AssetResource, EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { AssetResource } from "@onicode/contracts/assets";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import type { FileBackedComposerAttachment } from "./composerImages";
 
 export type AttachPreviewFile = (

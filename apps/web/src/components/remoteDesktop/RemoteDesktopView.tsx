@@ -4,7 +4,7 @@ import {
   type RemoteDesktopViewerStats,
   type RemoteDesktopViewerStatus,
 } from "@onicode/client-runtime/remote-desktop/viewer";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { getMessages, T, useGT } from "gt-react";
 import { useState } from "react";
 

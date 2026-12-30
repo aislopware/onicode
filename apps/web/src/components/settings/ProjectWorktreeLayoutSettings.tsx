@@ -1,10 +1,10 @@
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import {
-  AuthTerminalOperateScope,
-  type WorktreeLayoutCommand,
-  type WorktreeLayoutCommandKind,
-} from "@onicode/contracts";
+import { AuthTerminalOperateScope } from "@onicode/contracts/auth";
+import type {
+  WorktreeLayoutCommand,
+  WorktreeLayoutCommandKind,
+} from "@onicode/contracts/workspaceFolders";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

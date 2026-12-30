@@ -1,7 +1,5 @@
-import {
-  type OrchestrationV2TurnItem,
-  type UserInputAttachmentAnswerPayload,
-} from "@onicode/contracts";
+import type { OrchestrationV2TurnItem } from "@onicode/contracts/orchestrationV2";
+import type { UserInputAttachmentAnswerPayload } from "@onicode/contracts/providerPolicy";
 import { questionAnswerEntries } from "@onicode/shared/questionAnswers";
 import { mSource, msg, type M } from "gt-i18n";
 

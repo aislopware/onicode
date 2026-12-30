@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageLimits,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@onicode/contracts/providerUsageLimits";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";

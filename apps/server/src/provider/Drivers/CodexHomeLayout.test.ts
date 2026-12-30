@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { CodexSettings } from "@onicode/contracts";
+import { CodexSettings } from "@onicode/contracts/settings";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
@@ -16,15 +16,8 @@ import {
   withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
-const decodeCodexSettingsValue = Schema.decodeSync(CodexSettings);
 
-const decodeCodexSettings = (input: {
-  readonly enabled?: boolean;
-  readonly homePath?: string;
-  readonly shadowHomePath?: string;
-  readonly customModels?: readonly string[];
-  readonly binaryPath?: string;
-}): CodexSettings => decodeCodexSettingsValue(input);
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const makeTempDir = Effect.fn("CodexHomeLayout.test.makeTempDir")(function* (prefix: string) {
   const fileSystem = yield* FileSystem.FileSystem;

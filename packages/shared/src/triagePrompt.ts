@@ -1,4 +1,4 @@
-import { TRIAGE_PROMPT_FILE_NAME } from "@onicode/contracts";
+import { TRIAGE_PROMPT_FILE_NAME } from "@onicode/contracts/server";
 
 const PLAYBOOK_LINK_START = `[${TRIAGE_PROMPT_FILE_NAME}](`;
 

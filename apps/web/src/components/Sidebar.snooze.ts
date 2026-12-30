@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type { TimestampFormat } from "@onicode/contracts/settings";
 import { mSource, msg } from "gt-react";
 import {

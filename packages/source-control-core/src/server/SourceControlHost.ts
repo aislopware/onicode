@@ -1,14 +1,18 @@
 import type {
   GitCommandError,
+  VcsSwitchRefInput,
+  VcsSwitchRefResult,
+} from "@onicode/contracts/git";
+import type {
   ServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
+} from "@onicode/contracts/settings";
+import type {
   VcsError,
   VcsListRemotesResult,
   VcsProcessExitFailureKind,
-  VcsSwitchRefInput,
-  VcsSwitchRefResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/vcs";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";

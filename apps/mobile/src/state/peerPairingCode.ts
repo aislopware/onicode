@@ -1,6 +1,7 @@
 import { createPeerPairingCodeCommand } from "@onicode/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { AuthMcpClientAccess, EnvironmentId } from "@onicode/contracts";
+import type { AuthMcpClientAccess } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import * as Result from "effect/Result";
 
 import { connectionAtomRuntime } from "../connection/runtime";

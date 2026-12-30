@@ -1,6 +1,6 @@
 import { graphemePrefix } from "@onicode/shared/graphemes";
 
-import { TextGenerationError } from "@onicode/contracts";
+import { TextGenerationError } from "@onicode/contracts/git";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

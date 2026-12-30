@@ -1,4 +1,5 @@
-import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@onicode/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@onicode/contracts/model";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { foldSearchText } from "@onicode/shared/path";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
 import { mSource, msg, select, part } from "gt-i18n";

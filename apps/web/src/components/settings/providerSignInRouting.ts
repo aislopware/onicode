@@ -1,5 +1,5 @@
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { isLoopbackHost } from "@onicode/shared/preview";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";

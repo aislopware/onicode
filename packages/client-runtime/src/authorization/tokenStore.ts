@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { RelayManagedEndpoint } from "@onicode/contracts/relay";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";

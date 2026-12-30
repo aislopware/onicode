@@ -5,13 +5,13 @@ import {
   secretRequestPrivacyNote,
 } from "@onicode/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
-import { ComposerContextId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { ComposerContextId } from "@onicode/contracts/composerContext";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
-import type { EnvironmentId } from "@onicode/contracts";
 import { encodeComposerContextFragment } from "@onicode/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@onicode/shared/composerContextReferences";
 import { resolveComposerChipRange } from "@onicode/shared/composerInlineTokens";
@@ -155,6 +155,7 @@ export function ComposerEditor({
           draftKey,
           { ...result, context: { ...result.context, records } },
           insertion,
+          operation.addition,
         )
       ) {
         Dialog.alert(

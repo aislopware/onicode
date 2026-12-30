@@ -1,3 +1,4 @@
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   type DeviceError,
   type DeviceHostId,
@@ -8,8 +9,7 @@ import {
   type DeviceSummary,
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
-  type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/device";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -315,7 +315,15 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
-      const state = yield* devices.list;
+      const known = yield* devices.state;
+      const knownHostId = yield* resolveHostId(known.hosts, input.hostId).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      // open checks the device itself; list only to find it, as listing waits on every host.
+      const listed = known.devices.some(
+        (device) => device.id === input.deviceId && device.hostId === knownHostId,
+      );
+      const state = listed ? known : yield* devices.list;
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
           reason:

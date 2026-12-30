@@ -1,4 +1,4 @@
-import { VoiceTranscriptionDestination } from "@onicode/contracts";
+import { VoiceTranscriptionDestination } from "@onicode/contracts/settings";
 import * as Schema from "effect/Schema";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";

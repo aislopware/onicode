@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@onicode/contracts";
+import { SecretProviderId } from "@onicode/contracts/secretReference";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@onicode/contracts/speech";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

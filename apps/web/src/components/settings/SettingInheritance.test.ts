@@ -1,4 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@onicode/contracts";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 

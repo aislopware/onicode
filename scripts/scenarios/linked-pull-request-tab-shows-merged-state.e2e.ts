@@ -1,11 +1,6 @@
 /// <reference lib="dom" />
-import {
-  CommandId,
-  type ProjectId,
-  ThreadId,
-  type PullRequestActivity,
-  type PullRequestDetail,
-} from "@onicode/contracts";
+import { CommandId, ThreadId, type ProjectId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestActivity, PullRequestDetail } from "@onicode/contracts/pullRequest";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

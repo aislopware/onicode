@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 
 interface FilterProject {
   readonly id: ProjectId;

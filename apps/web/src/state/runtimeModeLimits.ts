@@ -1,8 +1,6 @@
-import type {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderRuntimeModeLimit,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ProviderRuntimeModeLimit } from "@onicode/contracts/server";
 import { createContext } from "react";
 
 import { useEnvironmentQuery } from "./query";

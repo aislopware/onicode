@@ -24,16 +24,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ProviderPoolId,
-  type ProviderPoolMemberTier,
-  type ProviderPoolMutationInput,
-  type ProviderPoolSnapBackMode,
-  type ServerSettings,
-} from "@onicode/contracts";
+import { AuthProvidersManageScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type {
+  ProviderPoolId,
+  ProviderPoolMemberTier,
+  ProviderPoolMutationInput,
+  ProviderPoolSnapBackMode,
+} from "@onicode/contracts/providerPool";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import {
   resolveEffectiveProviderPools,
   type ResolvedProviderPool,
@@ -209,7 +209,6 @@ export function SettingsProviderPoolRouteScreen({
 
   const dispatchMutation = (mutation: ProviderPoolMutationInput) => {
     if (!canManage || !environmentId || serverConfig === null) return;
-    // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
     const clientOpId = `mobile-pool-op-${Date.now()}-${++opSeqRef.current}`;
     const readLatestServerPools = () =>
       registry.get(environmentServerConfigsAtom).get(environmentId)?.settings.providerPools ??
@@ -346,7 +345,7 @@ export function SettingsProviderPoolRouteScreen({
 
   const openAccountSignIn = (instanceId: ProviderInstanceId) => {
     if (!environmentId) return;
-    navigation.navigate("SettingsProviderAccounts", {
+    navigation.navigate("SettingsProvider", {
       environmentId,
       instanceId,
     });
@@ -499,7 +498,7 @@ export function SettingsProviderPoolRouteScreen({
           stepMemberInTier(pool, tierMembers, indexInTier, "down");
           return;
         case "account:settings":
-          navigation.navigate("SettingsProviderAccounts", {
+          navigation.navigate("SettingsProvider", {
             environmentId,
             instanceId: member.instanceId,
           });

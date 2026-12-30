@@ -1,16 +1,18 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@onicode/contracts/model";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
   type ProviderInstanceConfig,
-  type ProviderPoolId,
-  type ProviderPoolMemberTier,
-  type ProviderPoolMutationInput,
-  type ProviderPoolSnapBackMode,
-  type ServerProvider,
-  type ServerSettings,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerInstance";
+import type {
+  ProviderPoolId,
+  ProviderPoolMemberTier,
+  ProviderPoolMutationInput,
+  ProviderPoolSnapBackMode,
+} from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

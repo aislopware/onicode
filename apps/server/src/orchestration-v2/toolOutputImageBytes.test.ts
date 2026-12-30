@@ -1,4 +1,5 @@
-import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
+import { NodeId, ThreadId, TurnItemId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@onicode/contracts/orchestrationV2";
 import { toolOutputImages } from "@onicode/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";

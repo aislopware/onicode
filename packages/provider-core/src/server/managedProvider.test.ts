@@ -1,11 +1,7 @@
 import { describe, it, assert } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettingsError,
-  type ServerProvider,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@onicode/contracts/settings";
 import { createModelCapabilities } from "@onicode/shared/model";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -436,6 +432,7 @@ describe("makeManagedServerProvider", () => {
         yield* TestClock.adjust("5 minutes");
         yield* TestClock.adjust("1 minute");
 
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
         assert.strictEqual((yield* provider.getSnapshot).status, "ready");
         assert.deepStrictEqual(
           (yield* Ref.get(published)).filter((snapshot) => snapshot.status === "error"),

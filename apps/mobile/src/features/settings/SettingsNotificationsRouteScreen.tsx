@@ -1,9 +1,9 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Notifications from "expo-notifications";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Platform } from "react-native";

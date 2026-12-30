@@ -1,17 +1,18 @@
+import { AuthStandardClientScopes, type AuthEnvironmentScope } from "@onicode/contracts/auth";
+import { ClientActivityReportInput } from "@onicode/contracts/background";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  AuthStandardClientScopes,
-  ClientActivityReportInput,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
+  type ExecutionEnvironmentDescriptor,
+} from "@onicode/contracts/environment";
+import { WS_METHODS } from "@onicode/contracts/rpc";
+import {
   ServerConfig,
   ServerConfigStreamEvent,
-  WS_METHODS,
-  type AuthEnvironmentScope,
-  type ExecutionEnvironmentDescriptor,
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

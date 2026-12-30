@@ -1,6 +1,6 @@
 import { foldSearchText } from "@onicode/shared/path";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import type { ContextMenuSource } from "@onicode/contracts";
+import type { ContextMenuSource } from "@onicode/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";

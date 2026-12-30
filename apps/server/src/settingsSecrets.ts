@@ -1,20 +1,23 @@
+import { EasDeviceHostConfig, FarmDeviceHostConfig } from "@onicode/contracts/device";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@onicode/contracts/providerInstance";
 import {
   AntigravitySettings,
   ClaudeSettings,
   CloudSpeechCredentials,
   CodexSettings,
-  EasDeviceHostConfig,
-  FarmDeviceHostConfig,
-  type ProviderInstanceConfig,
-  type ProviderInstanceId,
-  type ServerSettings,
-  type SettingsSecretValue,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
-  type UsageLimitSourceId,
-  isSecretReference,
   secretSettingsFields,
-} from "@onicode/contracts";
+  type ServerSettings,
+} from "@onicode/contracts/settings";
+import {
+  type SettingsSecretValue,
+  isSecretReference,
+} from "@onicode/contracts/settingsSecretValue";
+import type { UsageLimitSourceId } from "@onicode/contracts/usageLimitSourceId";
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
 import { commandCodeClient } from "@onicode/provider-command-code/client";

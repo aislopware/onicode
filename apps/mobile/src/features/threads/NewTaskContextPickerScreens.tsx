@@ -1,5 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { errorDisplayMessage } from "@onicode/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@onicode/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -7,11 +7,9 @@ import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
 import type { VcsRef } from "@onicode/client-runtime/state/vcs";
-import {
-  AuthSourceControlWriteScope,
-  resolveEnvironmentMachineKind,
-  type EnvironmentId,
-} from "@onicode/contracts";
+import { AuthSourceControlWriteScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@onicode/contracts/server";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   isAtomCommandInterrupted,
@@ -225,7 +223,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           onPress={() => {
             void Haptics.selectionAsync();
             void flow.switchEnvironment(environment.environmentId).then((switched) => {
-              if (switched) navigation.goBack();
+              if (switched && navigation.isFocused()) navigation.goBack();
             });
           }}
           onTogglePinned={() => {
@@ -255,15 +253,17 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
-                <Text className="px-1 text-xs font-oni-bold uppercase text-foreground-muted">
-                  <T context="section heading for pinned environments">Pinned</T>
+                <Text className="px-1 text-xs font-oni-bold text-foreground-muted">
+                  {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
                 </Text>
                 {renderRows(pinnedEnvironments)}
               </View>
               {otherEnvironments.length > 0 ? (
                 <View className="gap-2">
-                  <Text className="px-1 text-xs font-oni-bold uppercase text-foreground-muted">
-                    <T context="section heading for unpinned environments">Other environments</T>
+                  <Text className="px-1 text-xs font-oni-bold text-foreground-muted">
+                    {gt({
+                      context: "section heading for unpinned environments",
+                    })`Other environments`.toUpperCase()}
                   </Text>
                   {renderRows(otherEnvironments)}
                 </View>
@@ -345,7 +345,9 @@ export function NewTaskBranchPickerRouteScreen() {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
           gt`Could not switch branch`,
-          errorDisplayMessage(error, m) ?? gt`The branch could not be checked out.`,
+          gitCommandErrorDetail(error) ??
+            errorDisplayMessage(error, m) ??
+            gt`The branch could not be checked out.`,
         );
       }
       return;
@@ -367,10 +369,13 @@ export function NewTaskBranchPickerRouteScreen() {
       project={flow.selectedProject}
       branches={filterNewTaskBranches(branchState.refs, branchQuery)}
       selectedBranchName={
-        flow.selectedBranchName ??
-        flow.availableBranches.find((branch) => branch.current)?.name ??
-        flow.availableBranches.find((branch) => branch.isDefault)?.name ??
-        null
+        // The thread starts from the pull request, not a branch; null would mark the current one.
+        flow.workspaceMode === "worktree" && flow.pullRequestReference
+          ? ""
+          : (flow.selectedBranchName ??
+            flow.availableBranches.find((branch) => branch.current)?.name ??
+            flow.availableBranches.find((branch) => branch.isDefault)?.name ??
+            null)
       }
       query={branchQuery}
       onQueryChange={setBranchQuery}

@@ -1,12 +1,11 @@
+import type { McpServerConfig } from "@onicode/contracts/agentTools";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@onicode/contracts/auth";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
 import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
-  ProjectId,
   requiredScopesForServerSettingsPatch,
   ServerSettings,
-  type McpServerConfig,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyThreadToolOverrides } from "./agentTools.ts";

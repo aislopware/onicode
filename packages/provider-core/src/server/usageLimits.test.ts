@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 
 import {
   applyUsageLimitsUpdate,
@@ -40,6 +41,13 @@ describe("applyUsageLimitsUpdate", () => {
       },
     });
     expect(next).toBe(published);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: published,
+        checkedAt,
+        update: { windows: [{ ...weekly, overageAllowed: true }] },
+      })?.windows.find((window) => window.id === weekly.id)?.overageAllowed,
+    ).toBe(true);
     const scoped = { checkedAt, windows: [{ ...weekly, modelIds: ["opencode/a"] }] };
     const providerScoped = { checkedAt, windows: [{ ...weekly, providerIds: ["opencode"] }] };
     expect(

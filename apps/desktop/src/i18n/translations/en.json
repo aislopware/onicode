@@ -2,20 +2,11 @@
   "bd31470c6b7931a6": "Onicode failed to start",
   "df4bb05e8812ed38": "This Onicode home is unavailable",
   "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Switching will close ",
-    ["runningApp"],
-    ". Commands in local terminals will stop, and running agents may be interrupted."
-  ],
+  "0ce4afa127b42905": ["Switching will close ", ["runningApp"], ". Commands in local terminals will stop, and running agents may be interrupted."],
   "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Can't switch to ", ["requestedApp"]],
   "e596d72661bcd5cc": "Check that the app is still installed and you have permission to open it.",
-  "bc6141a0927f0417": [
-    ["runningApp"],
-    " will close after this message. Open ",
-    ["requestedApp"],
-    " yourself to continue."
-  ],
+  "bc6141a0927f0417": [["runningApp"], " will close after this message. Open ", ["requestedApp"], " yourself to continue."],
   "79d4913f4d9f2d90": "Enter the root URL of a running Onicode development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
@@ -31,14 +22,10 @@
   "2a1bb6d6e945a5e9": "Copy details",
   "36376190a4b2e0fa": "Quit",
   "8ac85f6f6b935f15": "The server wrote no output.",
+  "7ac6c5e098aabe51": "wslpath timed out waiting for WSL to respond.",
   "0ccaa96aeffb8819": "This version of Onicode does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
-  "726de9c1599df183": [
-    "Version ",
-    ["version"],
-    ". Onicode tries again in the background. Logs: ",
-    ["logDir"]
-  ],
+  "726de9c1599df183": ["Version ", ["version"], ". Onicode tries again in the background. Logs: ", ["logDir"]],
   "43f1997eaa91afc0": "Onicode could not start",
   "4f12f349194f1c68": "WSL backend is still unavailable",
   "3427604c2e7dd385": "Onicode will use the Windows backend for this launch and retry WSL the next time the app starts.",
@@ -50,26 +37,8 @@
     ["flag"],
     "` to each command. Then reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
   ],
-  "d1293a27d8fa6131": [
-    "The Onicode background service is using this Onicode home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
-  ],
-  "85de206186a1e0de": [
-    "The Onicode background service is using this Onicode home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
-  ],
+  "d1293a27d8fa6131": ["The Onicode background service is using this Onicode home (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stop it with `", ["command"], "` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."],
+  "85de206186a1e0de": ["The Onicode background service is using this Onicode home (PID ", ["pid"], ", port ", ["port"], "). Stop it with `", ["command"], "` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."],
   "9fc96ea464dc7f4e": [
     "Another Onicode server (for example `onicode serve`, or one started over SSH) is using this Onicode home (PID ",
     ["pid"],
@@ -86,6 +55,9 @@
     ["port"],
     "). If a Onicode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
   ],
+  "98f22d2462790e6b": "Turn off local environment?",
+  "c5e4b9619c763c6b": "The background service is already running, so Onicode can't start its own server. The service keeps running, and you can connect to it in Settings → Environments.",
+  "ef38662af2745542": "Turn off and open",
   "8d0e24a49eef1cd1": "Check the dev server, then try again.",
   "84da4a267b180590": "Build the web app into this folder. The window reloads when index.html appears.",
   "248cca9d2ff58753": "Custom frontend unavailable",
@@ -153,17 +125,7 @@
   "2a756fa33474e953": "Restart",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
-  "e370358afa225f8f": [
-    "This ",
-    ["build"],
-    " build can't update from the ",
-    ["saved"],
-    " track on its own. Switch the update track back to ",
-    ["build"],
-    ", or use Review beside Update track to retry the switch to ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["This ", ["build"], " build can't update from the ", ["saved"], " track on its own. Switch the update track back to ", ["build"], ", or use Review beside Update track to retry the switch to ", ["saved"], "."],
   "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
   "21f3082feec7a4a3": "Updates unavailable",
   "f50c240922fc42a6": "Automatic updates are not available right now.",
@@ -220,6 +182,7 @@
   "cb27bf7770f47446": "Trust and Use",
   "0b5b18ce5695dd0c": "The frontend server identity has changed",
   "15966797423d9820": "Trust this frontend server?",
+  "e7526290d42a763c": ["Open ", ["appName"]],
   "b98a6454af6f04d4": "Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.",
   "4a406815f8830c75": "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network.",
   "45e4a6de6b15817b": "No suggestions",

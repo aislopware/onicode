@@ -1,6 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, RemoteDesktopHostCapabilities } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { RemoteDesktopHostCapabilities } from "@onicode/contracts/remoteDesktop";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";

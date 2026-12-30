@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from "react";
-import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@onicode/contracts";
+import {
+  type OrchestrationMessageContext,
+  ReviewCommentContextRecord,
+} from "@onicode/contracts/composerContext";
 import * as Schema from "effect/Schema";
 import {
   legacyReviewCommentSpans,

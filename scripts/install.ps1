@@ -20,6 +20,8 @@ $repo = "aislopware/onicode"
 $baseUrl = if ($env:ONICODE_RELEASE_BASE_URL) { $env:ONICODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
 $oniHome = if ($env:ONICODE_HOME) { $env:ONICODE_HOME } else { Join-Path $HOME ".onicode" }
 $binDir = if ($env:ONICODE_INSTALL_BIN_DIR) { $env:ONICODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
+# Expands `~` and makes the path absolute: .NET calls and onicode.cmd take it literally, cmdlets do not.
+$oniHome = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($oniHome)
 # Absolute, so PATH never gets a folder that changes with the working directory.
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
 

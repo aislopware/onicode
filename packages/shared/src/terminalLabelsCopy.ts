@@ -1,4 +1,4 @@
-import type { TerminalSummary } from "@onicode/contracts";
+import type { TerminalSummary } from "@onicode/contracts/terminal";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

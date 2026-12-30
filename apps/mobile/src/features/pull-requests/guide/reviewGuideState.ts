@@ -1,5 +1,5 @@
 import { reviewGuideState } from "@onicode/client-runtime/review-guide-tour";
-import type { PullRequestReviewGuideResult } from "@onicode/contracts";
+import type { PullRequestReviewGuideResult } from "@onicode/contracts/pullRequestReviewGuide";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../../i18n/messages";

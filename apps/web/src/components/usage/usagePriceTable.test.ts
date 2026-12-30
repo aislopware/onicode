@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   usagePriceTableChanges,

@@ -1,12 +1,8 @@
 import type { ProcessExit } from "@muse-code/sdk";
-import {
-  type ModelSelection,
-  type OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@onicode/contracts";
+import { ProviderSessionId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread } from "@onicode/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as AdapterHarness from "@onicode/provider-testing/adapterHarness";
 import * as HostProcess from "@onicode/shared/HostProcess";

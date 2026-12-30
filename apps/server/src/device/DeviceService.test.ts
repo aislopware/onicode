@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   DeviceId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
-  ThreadId,
   type DeviceSummary,
-  type ServerSettings as Settings,
   type SshDeviceHostConfig,
-} from "@onicode/contracts";
+} from "@onicode/contracts/device";
+import type { ServerSettings as Settings } from "@onicode/contracts/settings";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@onicode/shared/Net";
@@ -29,7 +29,8 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -253,7 +254,9 @@ const fixture = Effect.fn("fixture")(function* (
         );
       }
       if (request.url.endsWith("/grid/api/start")) {
-        return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+        return devices.some((device) => device.platform === "ios")
+          ? HttpClientResponse.fromWeb(request, Response.json({ ok: true }))
+          : HttpClientResponse.fromWeb(request, Response.json({ ok: false }, { status: 500 }));
       }
       if (request.url.includes("/vendor/serve-emu/health")) {
         return HttpClientResponse.fromWeb(
@@ -581,6 +584,49 @@ describe("device setup consent", () => {
         yield* TestClock.adjust("3 minutes");
         expect(yield* Fiber.join(opening)).toBe(outcome);
       }),
+  );
+
+  it.effect("opens a listed simulator without listing again and names one that is gone", () =>
+    Effect.gen(function* () {
+      const { service, devices, listing, requests } = yield* fixture();
+      const simulator = {
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        booted: false,
+        physical: false,
+      } as const;
+      devices.push(simulator);
+      yield* service.configure({ enabled: true });
+      const oldListingReady = yield* Deferred.make<void>();
+      const releaseOldListing = yield* Deferred.make<void>();
+      listing.afterNextResult = Deferred.succeed(oldListingReady, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseOldListing)),
+      );
+      const oldList = yield* Effect.forkChild(service.list);
+      yield* Deferred.await(oldListingReady);
+      requests.length = 0;
+      const open = service.open({
+        threadId: ThreadId.make("listed-simulator"),
+        deviceId: simulator.id,
+        platform: "ios",
+      });
+      yield* open;
+      expect(requests.map((url) => new URL(url).pathname)).toEqual([
+        "/api/devices/boot",
+        "/vendor/serve-sim/grid/api/start",
+      ]);
+      // The listing under way saw the simulator off.
+      yield* Deferred.succeed(releaseOldListing, undefined);
+      yield* Fiber.join(oldList);
+      expect(
+        (yield* service.state).devices.find((device) => device.id === simulator.id)?.booted,
+      ).toBe(true);
+
+      devices.length = 0;
+      expect((yield* open.pipe(Effect.flip))._tag).toBe("DeviceNotFoundError");
+    }),
   );
 
   it.effect("blocks only emulator video until ffmpeg is usable, then allows retry", () =>
@@ -1619,6 +1665,10 @@ describe("agent session release on close", () => {
       yield* openClaim(service, other, session.deviceId);
       yield* service.close({ threadId, deviceId: session.deviceId });
       yield* service.close({ threadId, deviceId: session.deviceId });
+      const error = yield* service
+        .close({ threadId, deviceId: session.deviceId, shutdown: true })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("no shutdown was attempted");
       const name = yield* agentDeviceSession(threadId, session.hostId, session.deviceId).pipe(
         Effect.provide(NodeCrypto.layer),
       );
@@ -3447,6 +3497,7 @@ describe("agentBinding", () => {
         ...baseReady,
         devices: {
           ...baseReady.devices,
+          fixedIdPlatforms: [],
           list: Effect.sync(() => ({
             devices: [
               {
@@ -3505,7 +3556,11 @@ describe("agentBinding", () => {
       expect(Option.isNone(yield* service.locateSession({ threadId, deviceId: templateId }))).toBe(
         true,
       );
-      yield* service.close({ threadId, deviceId: templateId, shutdown: true });
+      const ambiguous = yield* Effect.flip(
+        service.close({ threadId, deviceId: templateId, shutdown: true }),
+      );
+      expect(ambiguous._tag).toBe("DeviceOperationError");
+      expect(shutDown).toEqual([]);
       expect((yield* service.state).sessions).toHaveLength(2);
 
       yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });
@@ -3534,6 +3589,7 @@ describe("agentBinding", () => {
           ...baseReady,
           devices: {
             ...baseReady.devices,
+            fixedIdPlatforms: [],
             listDevices: () =>
               Effect.succeed({
                 devices: leaseActive

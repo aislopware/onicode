@@ -4,13 +4,10 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ModelSelection,
-  type ThreadAccountRouting,
-  type ThreadId,
-} from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
 
 import { planThreadModelPick } from "../lib/accountRoute";
 import { scopedThreadKey } from "../lib/scopedEntities";

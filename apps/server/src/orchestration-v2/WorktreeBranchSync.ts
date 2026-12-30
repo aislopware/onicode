@@ -1,4 +1,4 @@
-import { CommandId } from "@onicode/contracts";
+import { CommandId } from "@onicode/contracts/baseSchemas";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import * as DateTime from "effect/DateTime";

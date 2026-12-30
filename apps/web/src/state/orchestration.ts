@@ -1,4 +1,4 @@
-import { ORCHESTRATION_V2_WS_METHODS } from "@onicode/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@onicode/contracts/orchestrationV2";
 import { createOrchestrationEnvironmentAtoms } from "@onicode/client-runtime/state/orchestration";
 import { createEnvironmentRpcCommand } from "@onicode/client-runtime/state/runtime";
 

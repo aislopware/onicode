@@ -6,13 +6,12 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadHandoffProjectChoice,
-  type TurnItemId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/auth";
+import type { EnvironmentId, ProjectId, TurnItemId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { ThreadHandoffProjectChoice } from "@onicode/contracts/rpc";
 import { withoutRemoteUrlCredentials } from "@onicode/shared/cloneUrl";
+import { projectsWithRepository } from "@onicode/shared/repositoryProjects";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -49,11 +48,8 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const matches =
-    key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-      : [];
+  const identity = source?.repositoryIdentity;
+  const matches = identity && !projectChoices ? projectsWithRepository(synced, identity) : [];
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,

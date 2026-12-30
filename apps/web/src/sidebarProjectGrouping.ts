@@ -1,8 +1,6 @@
-import type {
-  EnvironmentId,
-  ScopedProjectRef,
-  SidebarProjectGroupingMode,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@onicode/contracts/environment";
+import type { SidebarProjectGroupingMode } from "@onicode/contracts/settings";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,

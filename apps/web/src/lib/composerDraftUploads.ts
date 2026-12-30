@@ -1,4 +1,4 @@
-import type { ScopedProjectRef, ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@onicode/contracts/environment";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";

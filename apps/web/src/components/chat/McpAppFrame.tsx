@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts/baseSchemas";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,

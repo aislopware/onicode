@@ -1,4 +1,5 @@
-import { ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveUnstartedThreadModelSelection } from "./unstartedThreadModel.ts";

@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@onicode/contracts";
+import type { OrchestrationV2TurnItem } from "@onicode/contracts/orchestrationV2";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@onicode/shared/mcpApp";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import {

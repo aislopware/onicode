@@ -502,6 +502,10 @@
     "worktreesDirectory": {
       "value": "",
       "locked": true
+    },
+    "deleteOldToolCalls": {
+      "value": false,
+      "locked": true
     }
   },
   "limits": {
@@ -520,6 +524,7 @@
         "claudeAgent",
         "cursor",
         "fx",
+        "githubCopilot",
         "opencode",
         "antigravity",
         "kiro",
@@ -555,6 +560,7 @@
       "mode": "auto",
       "feedUrl": "https://updates.example/onicode",
       "allowNightly": false
-    }
+    },
+    "mcpGateway": false
   }
 }

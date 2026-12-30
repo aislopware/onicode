@@ -6,7 +6,7 @@
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ProviderReplayEntry } from "@onicode/contracts";
+import type { ProviderReplayEntry } from "@onicode/contracts/orchestrationV2";
 import { KiroSettings } from "@onicode/provider-kiro/settings";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveSelfInvocation } from "@onicode/shared/nodeRuntime";

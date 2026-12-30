@@ -1,4 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts/chatAttachment";
 import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCitations";
 import { mSource, getLocale, msg, plural, part } from "gt-react";
 

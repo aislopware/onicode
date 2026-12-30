@@ -1,4 +1,4 @@
-import { ORCHESTRATION_V2_WS_METHODS } from "@onicode/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@onicode/contracts/orchestrationV2";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { scrubSentryPayload } from "@onicode/shared/sentryScrub";
 import * as Cause from "effect/Cause";

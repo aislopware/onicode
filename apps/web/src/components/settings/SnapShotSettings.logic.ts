@@ -1,4 +1,5 @@
-import type { ClientSettingsPatch, DesktopSnapShotState, SnapShotSound } from "@onicode/contracts";
+import type { DesktopSnapShotState } from "@onicode/contracts/ipc";
+import type { ClientSettingsPatch, SnapShotSound } from "@onicode/contracts/settings";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";

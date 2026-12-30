@@ -32,14 +32,20 @@ export function resolveThreadAttention(thread: EnvironmentThreadShell): Pick<
 > & {
   readonly status: ThreadListStatus;
 } {
-  let status = resolveThreadListStatus(thread);
+  const sideChat = thread.lineage.sideChat === true;
+  // A waiting guest must not hide a side chat's result, or answering them announces it again.
+  let status = resolveThreadListStatus(
+    sideChat ? { ...thread, pendingGuestMessageCount: 0 } : thread,
+  );
   if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
   const failed = status === "failed" || status === "limited";
+  // A side chat's requests notify through its parent.
   const needsAttention =
-    status === "input" ||
-    status === "action" ||
-    status === "request" ||
-    status === "approval" ||
+    (!sideChat &&
+      (status === "input" ||
+        status === "action" ||
+        status === "request" ||
+        status === "approval")) ||
     // Whoever stopped a thread while it was recovering knows that it ended.
     (failed && thread.source.latestRunStopRequested !== true);
   const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;

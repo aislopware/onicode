@@ -1,5 +1,5 @@
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@onicode/client-runtime/text-paste";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts/chatAttachment";
 import { collectComposerInlineTokens } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
 import { fileDisplayName } from "@onicode/shared/path";

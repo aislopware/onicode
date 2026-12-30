@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -17,6 +17,7 @@ import { makePiAdapter, PI_PROVIDER, PiAdapterDriver, type PiAdapterOptions } fr
 import {
   PI_ONI_COMPACTION_POINT_COMMAND,
   PI_ONI_PREPARED_COMPACTION_COMMAND,
+  PI_ONI_INLINE_CONTEXT_COMMAND,
   PI_ONI_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import type { PiRpcRecord } from "./rpc.ts";
@@ -214,6 +215,7 @@ export interface FakePiOptions {
 const SERVICE_TIER_CMD = `/${PI_ONI_SERVICE_TIER_COMMAND}`;
 const EXTENSION_CMDS = [
   SERVICE_TIER_CMD,
+  `/${PI_ONI_INLINE_CONTEXT_COMMAND}`,
   `/${PI_ONI_PREPARED_COMPACTION_COMMAND}`,
   `/${PI_ONI_COMPACTION_POINT_COMMAND}`,
 ];

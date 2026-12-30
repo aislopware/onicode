@@ -1,9 +1,9 @@
+import type { RunId } from "@onicode/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
   OrchestrationV2RunStatus,
-  RunId,
-  RunRecovery,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { RunRecovery } from "@onicode/contracts/providerPool";
 import { latestExecutedRun } from "@onicode/shared/orchestrationV2ThreadError";
 import { isRunRecovering } from "@onicode/shared/runRecovery";
 import { mSource, msg } from "gt-i18n";

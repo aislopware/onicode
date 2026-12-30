@@ -1,6 +1,6 @@
 import { withDeviceHubQuery } from "@onicode/client-runtime/state/deviceHubAccess";
 import type { DeviceHubAccess } from "@onicode/client-runtime/state/deviceHubAccess";
-import type { DevicePlatform } from "@onicode/contracts";
+import type { DevicePlatform } from "@onicode/contracts/device";
 
 export interface DeviceAxElement {
   readonly id: string;

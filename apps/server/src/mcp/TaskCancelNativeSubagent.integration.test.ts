@@ -6,14 +6,13 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type ServerProvider,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@onicode/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";

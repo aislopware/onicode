@@ -79,3 +79,22 @@ describe("GitCafe issue URLs", () => {
     }
   });
 });
+
+describe("GitCafe repository page URLs", () => {
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage?.(new URL(url)) ?? null;
+
+  it("reads repository URLs from commits, releases and list pages but not reserved paths", () => {
+    for (const [pageUrl, expected] of [
+      ["https://git.cafe/aislopware/onicode/commits/main", "https://git.cafe/aislopware/onicode"],
+      ["https://git.cafe/aislopware/onicode/releases", "https://git.cafe/aislopware/onicode"],
+      ["https://git.cafe/aislopware/onicode#install", "https://git.cafe/aislopware/onicode"],
+      [
+        "https://alice:tok@staging.git.cafe:8443/aislopware/onicode/pulls/?state=open#top",
+        "https://alice:tok@staging.git.cafe:8443/aislopware/onicode",
+      ],
+    ] as const) {
+      expect(repositoryUrl(pageUrl), pageUrl).toBe(expected);
+    }
+    expect(repositoryUrl("https://git.cafe/SETTINGS/tokens/releases")).toBeNull();
+  });
+});

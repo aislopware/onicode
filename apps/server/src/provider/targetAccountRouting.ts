@@ -1,8 +1,5 @@
-import type {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadAccountRouting,
-} from "@onicode/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
 import { findPoolForInstance, type ResolvedProviderPool } from "@onicode/shared/providerPools";
 
 type Pools = ReadonlyArray<ResolvedProviderPool>;

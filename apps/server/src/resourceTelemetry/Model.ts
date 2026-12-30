@@ -1,3 +1,4 @@
+import { ThreadId } from "@onicode/contracts/baseSchemas";
 import type {
   HostPressureAgent,
   DesktopElectronProcessMetric,
@@ -8,8 +9,7 @@ import type {
   ResourceTelemetryAggregate,
   ResourceTelemetryProcess,
   ResourceTelemetryProcessCategory,
-} from "@onicode/contracts";
-import { ThreadId } from "@onicode/contracts";
+} from "@onicode/contracts/resourceTelemetry";
 import type { AgentProcess } from "@onicode/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -23,6 +23,7 @@ const PROVIDER_GROUPS = [
   [/cursor/, "cursor"],
   [/opencode/, "opencode"],
   [/grok/, "grok"],
+  [/copilot/, "copilot"],
   [/antigravity|gemini/, "antigravity"],
 ] as const;
 

@@ -5,9 +5,10 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@onicode/client-runtime/connection";
 import { Discovery } from "@onicode/client-runtime/relay";
-import { resolveEnvironmentMachineKind, type EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@onicode/contracts/server";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -22,6 +23,7 @@ import { relayEnvironmentDiscovery } from "./relay";
 import {
   providerUpdateCandidatesByEnvironmentAtom,
   providersByEnvironmentIgnoringCheckedAtAtom,
+  uncheckedProvidersByEnvironmentAtom,
 } from "./server";
 import { usePreparedConnection } from "./session";
 
@@ -75,6 +77,11 @@ export function useEnvironmentProvidersIgnoringCheckedAt() {
 /** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
 export function useProviderUpdateCandidates() {
   return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
+}
+
+/** Providers Onicode could update, by environment, whose latest version it could not look up. */
+export function useUncheckedProviders() {
+  return useAtomValue(uncheckedProvidersByEnvironmentAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {

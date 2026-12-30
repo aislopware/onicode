@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { RemoteDesktopPage } from "../components/remoteDesktop/RemoteDesktopPage";

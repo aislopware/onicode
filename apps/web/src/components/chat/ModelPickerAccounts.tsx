@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@onicode/contracts";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { resolveMemberHealthStatus } from "@onicode/client-runtime/state/provider-pool-ui";
 import { providerHeadroom } from "@onicode/shared/providerPools";
 import { useGT } from "gt-react";

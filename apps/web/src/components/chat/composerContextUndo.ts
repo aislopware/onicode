@@ -1,10 +1,10 @@
+import type { ChatAttachment } from "@onicode/contracts/chatAttachment";
 import type {
-  ChatAttachment,
   ComposerContextId,
   EnvironmentContextRecord,
-  PreviewAnnotationPayload,
   ThreadContextRecord,
-} from "@onicode/contracts";
+} from "@onicode/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@onicode/contracts/ipc";
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";

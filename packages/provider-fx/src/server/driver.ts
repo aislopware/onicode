@@ -1,4 +1,4 @@
-import { TextGenerationError } from "@onicode/contracts";
+import { TextGenerationError } from "@onicode/contracts/git";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";

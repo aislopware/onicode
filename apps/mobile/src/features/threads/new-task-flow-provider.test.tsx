@@ -2,18 +2,17 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { EnvironmentRegistry } from "@onicode/client-runtime/connection";
 import { createEnvironmentSubscriptionAtomFamily } from "@onicode/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  type VcsListRefsResult,
-} from "@onicode/contracts";
+import { AuthFilesystemReadScope } from "@onicode/contracts/auth";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { VcsListRefsResult } from "@onicode/contracts/git";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -70,7 +69,6 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
-vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
 vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
@@ -126,6 +124,7 @@ vi.mock("../../state/use-worktree-repository-choices", () => ({
   useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
 }));
 
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
 
 function project(environment: string, id: string): EnvironmentProject {
@@ -380,6 +379,24 @@ it.each(["new", "saved"])("blocks a %s draft after its project is removed", asyn
     text,
     creation: { projectId: originalProject.id },
   });
+});
+
+it("selects the checkout an open draft moved to when its own was removed", async () => {
+  using screen = setup();
+  await screen.render(true, screen.projects[0]);
+  const [, kept] = screen.projects;
+  act(() =>
+    mocks.retargetDraft(screen.current.draftKey, {
+      environmentId: kept!.environmentId,
+      projectId: kept!.id,
+    }),
+  );
+  mocks.projects.mockReturnValue(screen.projects.slice(1));
+  await screen.render(true);
+
+  expect(screen.current.selectedProject).toEqual(kept);
+  // Any other key makes the draft screen ask for a project again.
+  expect(screen.current.selectedProjectKey).toBe(scopedProjectKey(kept!.environmentId, kept!.id));
 });
 
 it("keeps the first line's indentation in a multiline first message", async () => {

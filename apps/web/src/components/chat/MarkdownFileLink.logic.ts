@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { splitFilePathPosition } from "@onicode/shared/fileLinks";
 import { type M, msg } from "gt-react";
 

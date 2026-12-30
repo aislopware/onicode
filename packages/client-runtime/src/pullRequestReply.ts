@@ -1,4 +1,4 @@
-import type { PullRequestState } from "@onicode/contracts";
+import type { PullRequestState } from "@onicode/contracts/pullRequest";
 
 interface ObservedPullRequest {
   readonly state: PullRequestState;

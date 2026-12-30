@@ -5,13 +5,15 @@
 import {
   CommandId,
   SecretRef,
-  SecretRequestError,
-  type OrchestrationV2TurnItem,
   type ProjectId,
-  type SecretReference,
-  type SecretRequestAnswerInput,
   type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@onicode/contracts/orchestrationV2";
+import type { SecretReference } from "@onicode/contracts/secretReference";
+import {
+  SecretRequestError,
+  type SecretRequestAnswerInput,
+} from "@onicode/contracts/secretRequest";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 
 import * as Clock from "effect/Clock";

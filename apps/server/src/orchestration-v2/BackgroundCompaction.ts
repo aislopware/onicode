@@ -1,15 +1,13 @@
+import type { ProviderSessionId, ProviderThreadId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ProviderThreadId,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 

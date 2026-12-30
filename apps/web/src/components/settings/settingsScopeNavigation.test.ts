@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderInstanceId, ScheduledTaskId } from "@onicode/contracts";
+import { EnvironmentId, ScheduledTaskId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import {
   createMemoryHistory,
   createRootRoute,

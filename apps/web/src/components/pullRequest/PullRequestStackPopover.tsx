@@ -1,4 +1,5 @@
-import type { EnvironmentId, PullRequestRef, PullRequestStackMembership } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestRef, PullRequestStackMembership } from "@onicode/contracts/pullRequest";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";

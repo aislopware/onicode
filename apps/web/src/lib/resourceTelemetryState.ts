@@ -1,10 +1,9 @@
-import { AuthDiagnosticsReadScope } from "@onicode/contracts";
-import { AuthEnvironmentMaintainScope } from "@onicode/contracts";
+import { AuthDiagnosticsReadScope, AuthEnvironmentMaintainScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ResourceTelemetryHistoryInput,
   ResourceTelemetrySnapshot,
-} from "@onicode/contracts";
+} from "@onicode/contracts/resourceTelemetry";
 import * as Cause from "effect/Cause";
 import { msg, useMessages } from "gt-react";
 

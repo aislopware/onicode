@@ -1,4 +1,4 @@
-import type { ManagedPolicySummary } from "@onicode/contracts";
+import type { ManagedPolicySummary } from "@onicode/contracts/managedPolicy";
 import { expect, it } from "vite-plus/test";
 
 import { publicAccessSwitchDenial } from "./publicAccessStatus.ts";

@@ -6,12 +6,13 @@ import { ShakeToReport } from "./features/diagnostics/ShakeToReport";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
+import * as Function from "effect/Function";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AppState, Platform, StatusBar } from "react-native";
+import { AppState, Platform, processColor, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -24,7 +25,6 @@ import {
   type NavigationAction,
   type NavigationState,
 } from "@react-navigation/native";
-import { pipe } from "effect/Function";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
@@ -58,7 +58,7 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider, useSettledLocale } from "./i18n/I18nProvider";
@@ -70,6 +70,7 @@ import {
 } from "./state/use-composer-drafts";
 import {
   environmentThreadShells,
+  appOpenedAtAtom,
   foregroundReturnsAtom,
   installIdleThreadPages,
   threadEnvironment,
@@ -86,6 +87,7 @@ import {
   takeCachedAndroidNotificationPath,
 } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
+import { consumeIosLaunchURL } from "./native/iosLaunchURL";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
@@ -170,7 +172,7 @@ const linkingConfig = {
 } as const;
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
-  return pipe(
+  return Function.pipe(
     getStateFromPath(path, options),
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
@@ -199,7 +201,8 @@ const appLinking = {
     (await consumeInitialAppURL({
       getInitialURL: () => Linking.getInitialURL(),
       clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
+      consumeNativeLaunchIntent: (url) =>
+        Platform.OS === "ios" ? consumeIosLaunchURL(url) : consumeAndroidLaunchIntent("url"),
       cloudConfigured: hasCloudPublicConfig(),
       isAndroid: Platform.OS === "android",
     })) ?? (await launchWorkspaceURL()),
@@ -265,7 +268,11 @@ declare const module: { readonly hot?: FoundationHotModule } | undefined;
 /** Counts returns from the background, not Control Center or the app switcher. */
 function installForegroundReturns(): () => void {
   let backgrounded = AppState.currentState === "background";
+  appAtomRegistry.set(appOpenedAtAtom, backgrounded ? null : 0);
   const subscription = AppState.addEventListener("change", (state) => {
+    appAtomRegistry.update(appOpenedAtAtom, (openedAt) =>
+      state === "background" ? null : (openedAt ?? Date.now()),
+    );
     if (state === "background") backgrounded = true;
     if (state !== "active" || !backgrounded) return;
     backgrounded = false;
@@ -488,10 +495,8 @@ function SplashScreenCoordinator({
     void SplashScreen.hide();
     markLaunchSplashHidden();
     markCrashReportingAppLoaded();
-    if (Platform.OS === "android") {
-      // hide() lets Android draw. Give the first frame a chance to paint before starting speech.
-      requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
-    }
+    // hide() lets Android draw. Give the first frame a chance to paint before other startup work.
+    requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
 
   return null;
@@ -536,16 +541,28 @@ export default function App() {
 }
 
 function AppContent() {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeMode, isReady } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Android draws the next launch splash before JS can restore the saved theme.
+  useEffect(() => {
+    if (Platform.OS !== "android" || !isReady) return;
+    void requireNativeModule<{ setApplicationNightMode(mode: string): Promise<void> }>(
+      "OniNativeControls",
+    ).setApplicationNightMode(themeMode);
+  }, [isReady, themeMode]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
     if (Platform.OS !== "android") return;
-    void requireNativeModule<{ setNavigationBarStyle(light: boolean): Promise<void> }>(
-      "OniNativeControls",
-    ).setNavigationBarStyle(themeAppearance === "light");
-  }, [themeAppearance]);
+    const backgroundColor = processColor(navigationTheme.colors.background);
+    void requireNativeModule<{
+      setNavigationBarStyle(light: boolean, backgroundColor: number | null): Promise<void>;
+    }>("OniNativeControls").setNavigationBarStyle(
+      themeAppearance === "light",
+      typeof backgroundColor === "number" ? backgroundColor : null,
+    );
+  }, [navigationTheme.colors.background, themeAppearance]);
 
   return (
     <>
@@ -557,11 +574,16 @@ function AppContent() {
       <GestureHandlerRootView
         className="flex-1"
         {...replayScrollPauseTouchHandlers}
+        style={
+          Platform.OS === "android"
+            ? { flex: 1, backgroundColor: navigationTheme.colors.background }
+            : undefined
+        }
         onTouchStartCapture={perfProbe?.touchStart}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
-        <KeyboardProvider statusBarTranslucent>
+        <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
           <SafeAreaProvider>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}

@@ -1,4 +1,4 @@
-import type { ProjectIconOverride } from "@onicode/contracts";
+import type { ProjectIconOverride } from "@onicode/contracts/project";
 import { T } from "gt-react";
 import { useState } from "react";
 

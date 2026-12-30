@@ -1,10 +1,7 @@
-import {
-  ProviderOptionDescriptor,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-  type ServerSettings,
-} from "@onicode/contracts";
+import { ProviderOptionDescriptor } from "@onicode/contracts/model";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@onicode/contracts/server";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import { createModelCapabilities } from "@onicode/shared/model";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

@@ -1,8 +1,5 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  type DesktopCaptureConfigPreview,
-  type DesktopSnapShotState,
-} from "@onicode/contracts";
+import type { DesktopCaptureConfigPreview, DesktopSnapShotState } from "@onicode/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 

@@ -3,6 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 
 import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
+import { diffIgnoreWhitespaceAtom } from "../../state/diff-preferences";
 import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
@@ -15,13 +16,13 @@ import {
   type ReviewSectionItem,
 } from "./reviewModel";
 
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@onicode/contracts/composerContext";
 import {
   REVIEW_FILE_GROUP_LIMIT,
-  type EnvironmentId,
-  type OrchestrationMessageContext,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewSource,
-} from "@onicode/contracts";
+} from "@onicode/contracts/review";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -192,7 +193,14 @@ export function useReviewDiffData(input: {
   );
   const registry = useContext(RegistryContext);
   const { environmentId, cwd } = input;
-  const scope = JSON.stringify([environmentId, cwd, lazySource?.kind, source?.baseRef]);
+  const ignoreWhitespace = useAtomValue(diffIgnoreWhitespaceAtom);
+  const scope = JSON.stringify([
+    environmentId,
+    cwd,
+    lazySource?.kind,
+    source?.baseRef,
+    ignoreWhitespace,
+  ]);
   const readsGroups =
     useEnvironmentServerConfig(environmentId ?? null)?.environment.capabilities.reviewFileGroups ===
     true;
@@ -222,15 +230,20 @@ export function useReviewDiffData(input: {
             input: {
               cacheKey: scope,
               // Newer preview revisions refresh patches read under an older one.
-              preview: { cwd, sourceKind: lazySource.kind },
+              preview: {
+                cwd,
+                sourceKind: lazySource.kind,
+                ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+              },
               request: {
                 cwd,
+                ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
                 ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
                 ...(lazySource.mergeBase ? { mergeBase: lazySource.mergeBase } : {}),
               },
             },
           }),
-    [environmentId, cwd, lazySource, scope],
+    [environmentId, cwd, ignoreWhitespace, lazySource, scope],
   );
   const queries = useMemo(
     () =>

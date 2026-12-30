@@ -1,5 +1,5 @@
 import type { ElementType } from "react";
-import type { SourceControlProviderInfo } from "@onicode/contracts";
+import type { SourceControlProviderInfo } from "@onicode/contracts/sourceControl";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import type {
   ChangeRequestTerminology,

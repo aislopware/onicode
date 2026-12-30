@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { useSyncExternalStore } from "react";
 
 import { createMemoryStorage } from "./lib/storage";

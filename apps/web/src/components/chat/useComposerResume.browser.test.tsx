@@ -1,6 +1,7 @@
-import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import type { AtomCommandResult } from "@onicode/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -16,7 +17,7 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 }));
 
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import { ProviderPoolId } from "@onicode/contracts";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
 
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";

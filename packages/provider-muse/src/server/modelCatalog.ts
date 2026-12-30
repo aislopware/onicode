@@ -1,6 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
 import type { SendUserTurnOptions } from "@muse-code/sdk";
-import { ModelCapabilities, ServerProviderModel } from "@onicode/contracts";
+import { ModelCapabilities } from "@onicode/contracts/model";
+import { ServerProviderModel } from "@onicode/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import { createModelCapabilities, getProviderOptionDescriptors } from "@onicode/shared/model";
 import * as HostProcess from "@onicode/shared/HostProcess";

@@ -4,11 +4,8 @@
  *
  * @module provider-fx/settings
  */
-import {
-  CustomModelSetting,
-  makeBinaryPathSetting,
-  makeProviderSettingsSchema,
-} from "@onicode/contracts";
+import { CustomModelSetting } from "@onicode/contracts/model";
+import { makeBinaryPathSetting, makeProviderSettingsSchema } from "@onicode/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -20,8 +17,8 @@ export const FxSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("fx").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the fx binary. All fx instances on this machine share its fx login.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "fx", clearWhenEmpty: "omit" },
       }),
     ),

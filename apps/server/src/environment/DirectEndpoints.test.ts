@@ -2,8 +2,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { it as effectIt } from "@effect/vitest";
+import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -13,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -110,7 +112,7 @@ describe("resolveBoundEndpoints", () => {
     ]);
   });
 
-  it("skips container and VM networks, which only this machine reaches", () => {
+  it("skips container, VM, hotspot and VPN tunnel networks, which other devices rarely share", () => {
     const interfaces = {
       ...INTERFACES,
       docker0: virtualInterface("172.17.0.1"),
@@ -118,6 +120,8 @@ describe("resolveBoundEndpoints", () => {
       "br-lan": virtualInterface("192.168.10.20", "aa:bb:cc:dd:ee:20"),
       virbr0: virtualInterface("192.168.122.1"),
       "vEthernet (WSL)": virtualInterface("172.24.0.1"),
+      "LAN-Verbindung* 10": virtualInterface("192.168.137.1"),
+      utun40: virtualInterface("198.19.2.2"),
       bridge100: virtualInterface("192.168.64.1"),
       vmbr0: virtualInterface("192.168.1.20"),
       fhciowner: virtualInterface("10.221.0.1"),
@@ -216,7 +220,7 @@ const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status
     new Response(status === 200 ? ONICODE_DESCRIPTOR_BODY : null, { status }),
   );
 
-const layerServeConfig = (host: string) =>
+const layerServeConfig = (host: string, servePort = 443) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
@@ -224,7 +228,7 @@ const layerServeConfig = (host: string) =>
       host,
       port: 3773,
       tailscaleServeEnabled: true,
-      tailscaleServePort: 443,
+      tailscaleServePort: servePort,
     })),
   ).pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-direct-" })),
@@ -392,5 +396,92 @@ describe("DirectEndpoints Tailscale Serve", () => {
         yield* Deferred.succeed(finishOlderResolveBridge, undefined);
         expect(yield* Fiber.join(olderResolve)).toEqual(expectedThird);
       }),
+  );
+
+  effectIt.effect(
+    "omits HTTP tailnet addresses while Serve answers HTTPS on the backend port",
+    () =>
+      Effect.gen(function* () {
+        const probeStatus = yield* Ref.make<number | "refused">(200);
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", 3773),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              // Without a Tailscale IPv6 address only `tailscale status` identifies the tunnel.
+              Layer.succeed(HostProcess.NetworkInterfaces, () => ({
+                en0: INTERFACES.en0,
+                utun5: virtualInterface("100.64.1.2"),
+              })),
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.flatMap(Ref.get(probeStatus), (status) =>
+                    status === "refused"
+                      ? Effect.fail(
+                          new HttpClientError.HttpClientError({
+                            reason: new HttpClientError.TransportError({ request }),
+                          }),
+                        )
+                      : Effect.succeed(serveProbeResponse(request, status)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const lan = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+
+        expect(yield* service.resolve()).toEqual([
+          lan,
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ]);
+        yield* Ref.set(probeStatus, 502);
+        expect(yield* service.resolve()).toEqual([lan]);
+        yield* Ref.set(probeStatus, "refused");
+        expect(yield* service.resolve()).toEqual([
+          lan,
+          { kind: "lan", httpBaseUrl: "http://100.64.1.2:3773/" },
+        ]);
+      }),
+  );
+});
+
+describe("probeCloudMetadata", () => {
+  const probeAgainst = (onConnection: (socket: NodeNet.Socket) => void) =>
+    Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<NodeNet.Server>((resolve) => {
+            const server = NodeNet.createServer(onConnection);
+            server.listen(0, "127.0.0.1", () => resolve(server));
+          }),
+      ),
+      (server) => Effect.sync(() => server.close()),
+    ).pipe(
+      Effect.flatMap((server) =>
+        DirectEndpoints.probeCloudMetadata(
+          "127.0.0.1",
+          (server.address() as NodeNet.AddressInfo).port,
+        ),
+      ),
+    );
+
+  effectIt.effect("does not treat a bare TCP accept as a metadata service", () =>
+    Effect.gen(function* () {
+      expect(yield* probeAgainst((socket) => socket.destroy())).toBe(false);
+    }),
+  );
+
+  effectIt.effect("detects a metadata service that answers over HTTP", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* probeAgainst((socket) =>
+          socket.once("data", () => socket.end("HTTP/1.0 401 Unauthorized\r\n\r\n")),
+        ),
+      ).toBe(true);
+    }),
   );
 });

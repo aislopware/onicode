@@ -1,3 +1,4 @@
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
 import {
   IssueCapabilities,
   IssueCommentAudience,
@@ -6,13 +7,10 @@ import {
   IssueState,
   IssueTrackerKind,
   IssueUnavailableError,
-  McpCapabilityUnavailableError,
-  OrchestratorMcpFailure,
-  ProjectId,
-  ThreadId,
   ThreadIssueLinkSource,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
+import { OrchestratorMcpFailure } from "@onicode/contracts/orchestratorMcp";
+import { McpCapabilityUnavailableError } from "@onicode/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";

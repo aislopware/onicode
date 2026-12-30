@@ -1,9 +1,5 @@
-import {
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-} from "@onicode/contracts";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@onicode/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,

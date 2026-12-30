@@ -1,6 +1,7 @@
 import { type EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 import type { MarkedText } from "@onicode/client-runtime/errors";
-import { EnvironmentId, ThreadId, type ServerConfig } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ServerConfig } from "@onicode/contracts/server";
 
 export interface EnvironmentRuntimeState {
   readonly connectionState: EnvironmentConnectionPhase;

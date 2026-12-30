@@ -1,21 +1,22 @@
+import { resolveEnvironmentMachineKind } from "@onicode/contracts/server";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View } from "react-native";
+import { AuthSettingsWriteScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  AuthSettingsWriteScope,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechSynthesisProvider,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
-  type CloudSpeechKeys,
-  type EnvironmentId,
+  WORD_TIMING_MODEL_ID,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
-  WORD_TIMING_MODEL_ID,
-} from "@onicode/contracts";
+} from "@onicode/contracts/readAloud";
+import { CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechKeys } from "@onicode/contracts/speech";
 import {
   cancelSpeechSynthesisModelDownload,
   downloadSpeechSynthesisModel,
@@ -542,6 +543,13 @@ export function ReadAloudSection() {
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
+                        leading={
+                          <EnvironmentMachineSymbol
+                            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                            size={22}
+                            tintColorClassName="accent-icon-muted"
+                          />
+                        }
                         label={environment.label}
                         selected={
                           settings.provider === "local" &&

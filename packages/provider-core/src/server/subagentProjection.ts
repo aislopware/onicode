@@ -3,30 +3,33 @@ import { graphemePrefix } from "@onicode/shared/graphemes";
 import type {
   EventId,
   MessageId,
-  ModelSelection,
   NodeId,
-  OrchestrationV2AppThread,
-  OrchestrationV2Actor,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2CreationSource,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
   TurnItemId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Actor,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+} from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@onicode/contracts";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -58,12 +61,14 @@ export function makeSubagentChildThread(input: {
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
-  // The remote parent delegated the parent thread, not its subagents.
+  // The remote parent delegated the parent thread, and an agent launched it, not its subagents.
   // Nor does a subagent take part in its parent's move, or join its group. Its account and limit
   // recovery are its own: a delegated child's routing comes with its request.
   const {
     delegatedFrom: _delegatedFrom,
+    launchedFrom: _launchedFrom,
     handoff: _handoff,
+    movedFrom: _movedFrom,
     group: _group,
     accountRouting: _accountRouting,
     limitRecovery: _limitRecovery,
@@ -105,6 +110,7 @@ export function makeSubagentChildThread(input: {
     autoSettleDisabledAt: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
+    lastResultAt: null,
     lastVisitedAt: null,
     deletedAt: null,
   };
@@ -237,7 +243,12 @@ export function subagentStopNotice(
       OrchestrationV2TurnItem,
       { readonly type: "system_notice" | "run_interrupt_result" }
     > =>
-      ids.includes(item.id) &&
+      (ids.includes(item.id) ||
+        // The adapter raises a blocked call's notice to a warning when the run ends on it.
+        (run.permissionDenied === true &&
+          item.runId === run.id &&
+          item.type === "system_notice" &&
+          item.level === "warning")) &&
       item.status !== "cancelled" &&
       (item.type === "system_notice" || item.type === "run_interrupt_result"),
   );

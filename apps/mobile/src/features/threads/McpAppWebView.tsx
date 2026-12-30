@@ -1,7 +1,13 @@
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
+import {
+  type EnvironmentId,
+  type ThreadId,
+  type TurnItemId,
+  CommandId,
+  MessageId,
+} from "@onicode/contracts/baseSchemas";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -13,7 +19,6 @@ import {
 } from "@onicode/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import { CommandId, MessageId } from "@onicode/contracts";
 import {
   mcpAppAllowAttribute,
   mcpAppFileName,
@@ -22,7 +27,7 @@ import {
 } from "@onicode/shared/mcpApp";
 import { parseThreadLinkHref } from "@onicode/shared/threadLinks";
 import * as Predicate from "effect/Predicate";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import Constants from "expo-constants";
 import { type M, msg, T, useGT, Var, useMessages } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";

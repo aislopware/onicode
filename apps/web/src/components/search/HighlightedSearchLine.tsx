@@ -1,5 +1,5 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
-import type { ProjectContentMatch } from "@onicode/contracts";
+import type { ProjectContentMatch } from "@onicode/contracts/project";
 import { splitMatchedLine } from "@onicode/client-runtime/project-content-search";
 import { memo, Suspense, use, type CSSProperties } from "react";
 

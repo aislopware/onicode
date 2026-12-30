@@ -1,10 +1,7 @@
-import {
-  type AgentBrowserUseTarget,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ResolvedMcpServer,
-  type ServerSettings,
-} from "@onicode/contracts";
+import type { ResolvedMcpServer } from "@onicode/contracts/agentTools";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { AgentBrowserUseTarget, ServerSettings } from "@onicode/contracts/settings";
 import type { McpProviderSessionTools } from "@onicode/provider-core/server/mcpSession";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 

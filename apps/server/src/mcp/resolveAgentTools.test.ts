@@ -1,10 +1,7 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerSettings,
-} from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@onicode/contracts/settings";
 import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 

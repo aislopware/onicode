@@ -1,4 +1,4 @@
-import type { PullRequestAction, PullRequestDetail } from "@onicode/contracts";
+import type { PullRequestAction, PullRequestDetail } from "@onicode/contracts/pullRequest";
 
 export type PullRequestActionSubject = Pick<
   PullRequestDetail,
@@ -6,6 +6,7 @@ export type PullRequestActionSubject = Pick<
   | "isDraft"
   | "mergeability"
   | "autoMergeEnabled"
+  | "unresolvedThreadsBlockMerge"
   | "workflowApprovalsRequired"
   | "baseComparison"
 > & {

@@ -2,8 +2,9 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { scopedSettingsTargetMember } from "./scopedSettings";
-import { AuthSettingsWriteScope } from "@onicode/contracts";
-import { EnvironmentId, type OniProjectFileScript } from "@onicode/contracts";
+import { AuthSettingsWriteScope } from "@onicode/contracts/auth";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { OniProjectFileScript } from "@onicode/contracts/oniProjectFile";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

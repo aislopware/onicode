@@ -6,7 +6,7 @@ import {
   type RemoteDesktopHost,
   type RemoteDesktopHostRequest,
   type RemoteDesktopState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/remoteDesktop";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

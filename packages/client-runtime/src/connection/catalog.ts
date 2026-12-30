@@ -1,4 +1,5 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { DesktopSshEnvironmentTargetSchema } from "@onicode/contracts/ipc";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

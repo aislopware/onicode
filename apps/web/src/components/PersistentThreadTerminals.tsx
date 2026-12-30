@@ -1,10 +1,7 @@
-import {
-  AuthTerminalOperateScope,
-  type EnvironmentId,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@onicode/contracts";
+import { AuthTerminalOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@onicode/contracts/keybindings";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@onicode/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@onicode/shared/terminalLabelsCopy";

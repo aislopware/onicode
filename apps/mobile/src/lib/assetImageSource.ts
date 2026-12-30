@@ -1,5 +1,6 @@
 import { assetImageCacheKey } from "@onicode/client-runtime/state/asset-image-cache-key";
-import type { AssetResource, EnvironmentId } from "@onicode/contracts";
+import type { AssetResource } from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type { ImageSource } from "expo-image";
 
 export function assetImageSource(

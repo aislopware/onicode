@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { GitCommandError } from "@onicode/contracts";
+import { GitCommandError } from "@onicode/contracts/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";

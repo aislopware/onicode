@@ -1,5 +1,5 @@
 import { projectEntryPath, projectPanelPath } from "@onicode/client-runtime/project-entry-path";
-import type { ProjectEntry } from "@onicode/contracts";
+import type { ProjectEntry } from "@onicode/contracts/project";
 import { isWindowsAbsolutePath, isHostPath } from "@onicode/shared/path";
 
 export interface FileBreadcrumb {

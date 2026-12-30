@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderFailure } from "@onicode/contracts";
+import type { OrchestrationV2ProviderFailure } from "@onicode/contracts/orchestrationV2";
 
 /** ACP emits `permission_error` with this code when the user denies a tool: never a login failure. */
 export const TOOL_PERMISSION_DENIED_CODE = "PERMISSION_DENIED_TURN_ABORT";

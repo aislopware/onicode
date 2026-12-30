@@ -1,12 +1,12 @@
+import { scopedSettingsAreMixed } from "@onicode/client-runtime/scoped-settings";
+import { EnvironmentAuthorizationError } from "@onicode/contracts/auth";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentAuthorizationError,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -25,7 +25,6 @@ import {
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";

@@ -1,8 +1,8 @@
+import type { ComputerAccessStatus } from "@onicode/contracts/computer";
 import type {
   AgentComputerPermissionMode,
-  ComputerAccessStatus,
   ServerSettings as ServerSettingsSnapshot,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -18,7 +18,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { McpStdioServer } from "../mcp/onicodeMcpServers.ts";
 import * as ServerSettings from "../serverSettings.ts";

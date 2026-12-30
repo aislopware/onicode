@@ -1,14 +1,16 @@
 /// <reference lib="dom" />
-import {
-  type PullRequestDetail,
-  type PullRequestActivity,
-  type PullRequestPreview,
-  ProjectSnapshot,
-  SourceControlProviderKind,
-} from "@onicode/contracts";
+import { ProjectSnapshot } from "@onicode/contracts/project";
+import type {
+  PullRequestDetail,
+  PullRequestActivity,
+  PullRequestPreview,
+} from "@onicode/contracts/pullRequest";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";

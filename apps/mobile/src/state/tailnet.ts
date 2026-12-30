@@ -1,5 +1,5 @@
 import { createTailnetEnvironmentAtoms } from "@onicode/client-runtime/state/tailnet";
-import { AuthAccessReadScope } from "@onicode/contracts";
+import { AuthAccessReadScope } from "@onicode/contracts/auth";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironments } from "./environments";

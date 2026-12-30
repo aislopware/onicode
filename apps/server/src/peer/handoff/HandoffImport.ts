@@ -1,9 +1,8 @@
+import type { ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
-  type ProjectId,
-  type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestratorMcp";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import * as Context from "effect/Context";

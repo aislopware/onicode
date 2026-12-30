@@ -1,4 +1,4 @@
-import type { PullRequestListFilters } from "@onicode/contracts";
+import type { PullRequestListFilters } from "@onicode/contracts/pullRequest";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 
 const REVIEW_VALUES: Record<string, PullRequestListFilters["review"]> = {

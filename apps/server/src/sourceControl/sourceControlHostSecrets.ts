@@ -1,10 +1,9 @@
+import type { SecretReference } from "@onicode/contracts/secretReference";
+import { secretSettingsFields, type ServerSettings } from "@onicode/contracts/settings";
 import {
   isSecretReference,
   secretReferencesInSettings,
-  secretSettingsFields,
-  type SecretReference,
-  type ServerSettings,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settingsSecretValue";
 import type * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 

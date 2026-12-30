@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@onicode/contracts";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
 import type { CursorSettings } from "../settings.ts";
 import { CURSOR_USAGE_WINDOWS } from "@onicode/shared/usageLimits";
 import * as DateTime from "effect/DateTime";

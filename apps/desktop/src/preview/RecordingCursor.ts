@@ -1,7 +1,7 @@
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewRecordingInput,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
 
 import {
   DEFAULT_RECORDING_INPUT_OPTIONS,

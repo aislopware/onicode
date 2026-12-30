@@ -1,4 +1,4 @@
-import { AuthMcpClientAccess } from "@onicode/contracts";
+import { AuthMcpClientAccess } from "@onicode/contracts/auth";
 import { T, useMessages } from "gt-react";
 import { useId } from "react";
 

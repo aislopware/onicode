@@ -1,9 +1,9 @@
+import { SecretProviderId } from "@onicode/contracts/secretReference";
 import {
-  SecretProviderId,
   SecretProviderKind,
   SecretProviderLabel,
   type SecretProviderConfig,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import {
   OnePasswordSecretProviderConfig,
   type OnePasswordAccount,

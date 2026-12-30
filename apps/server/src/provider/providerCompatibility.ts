@@ -1,12 +1,11 @@
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderSetupError } from "@onicode/contracts/providerSetup";
 import {
-  ProviderSetupError,
-  TrimmedNonEmptyString,
   ServerProviderCompatibilityStatus,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderCompatibilityAdvisory,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
 import { brokenVersionDetail } from "@onicode/provider-core/server/compatibility";
 import { satisfiesSemverRange } from "@onicode/shared/semver";
 import * as Schema from "effect/Schema";

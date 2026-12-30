@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@onicode/contracts";
+import type { ManagedPolicyLimits } from "@onicode/contracts/managedPolicy";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { ManagedPolicyFileError } from "@onicode/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";

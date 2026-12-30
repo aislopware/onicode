@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as CliError from "effect/cli/CliError";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import { restoreColdPayloads } from "./restoreColdPayloads.ts";
 import {
@@ -589,6 +590,49 @@ const migrationEntries = [
   [213, "DeletedThreadIndex", () => import("./Migrations/213_DeletedThreadIndex.ts")],
   [214, "RunProviderInstanceIndex", () => import("./Migrations/214_RunProviderInstanceIndex.ts")],
   [215, "WorkflowStepThreadIndexes", () => import("./Migrations/215_WorkflowStepThreadIndexes.ts")],
+  [
+    216,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/216_ProviderAutoUpdateReleases.ts"),
+  ],
+  [217, "ScheduledTaskCreatedFrom", () => import("./Migrations/217_ScheduledTaskCreatedFrom.ts")],
+  [218, "ContextHandoffWindowIndex", () => import("./Migrations/218_ContextHandoffWindowIndex.ts")],
+  [
+    219,
+    "ScopedMessageSearchThreadTriggers",
+    () => import("./Migrations/219_ScopedMessageSearchThreadTriggers.ts"),
+  ],
+  [220, "RefreshEscapeSearchText", () => import("./Migrations/220_RefreshEscapeSearchText.ts")],
+  [221, "WorkflowStepMessage", () => import("./Migrations/221_WorkflowStepMessage.ts")],
+  [
+    222,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/222_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
+    223,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/223_LatestAuthoredMessageIndex.ts"),
+  ],
+  [224, "FewerEventIndexWrites", () => import("./Migrations/224_FewerEventIndexWrites.ts")],
+  [225, "ResumingMessageIndex", () => import("./Migrations/225_ResumingMessageIndex.ts")],
+  [
+    226,
+    "RunningNativeSubagentIndex",
+    () => import("./Migrations/226_RunningNativeSubagentIndex.ts"),
+  ],
+  [
+    227,
+    "RefreshMultilineInlineCodeSearchText",
+    () => import("./Migrations/227_RefreshMultilineInlineCodeSearchText.ts"),
+  ],
+  [
+    228,
+    "SharedSessionSubagentIndexes",
+    () => import("./Migrations/228_SharedSessionSubagentIndexes.ts"),
+  ],
+  [229, "LaunchNotices", () => import("./Migrations/229_LaunchNotices.ts")],
+  [230, "SubagentThreadIndex", () => import("./Migrations/230_SubagentThreadIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -596,7 +640,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 86, 87, 91, 92, 94, 97, 99, 100, 104, 120, 129, 133, 142, 151,
-  155, 161, 162, 165, 171, 183, 191, 193, 195, 198, 205, 212,
+  155, 161, 162, 165, 171, 183, 191, 193, 195, 198, 205, 212, 220, 223, 224, 225, 227,
 ]);
 
 // The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
@@ -713,6 +757,16 @@ export function checkMigrationHistory(
   return { history, latest, preview: history !== recorded };
 }
 
+/**
+ * Callers check the tag of Effect's error, so this extends it. The message says which build to
+ * start, so the CLI prints it without a stack trace.
+ */
+class UnsupportedMigrationHistoryError extends Migrator.MigrationError {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
@@ -724,7 +778,10 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   `;
   const result = checkMigrationHistory(recorded, throughId);
   if (result.reason !== undefined) {
-    return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
+    return yield* new UnsupportedMigrationHistoryError({
+      kind: "BadState",
+      message: result.reason,
+    });
   }
   const divergent = result.history.flatMap(({ id, name }) => {
     const expected = manifestNames.get(id);
@@ -786,7 +843,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
     const prefetch =
-      latestRecordedId > 0 && pending.some(([id]) => id === 171 || id === 205 || id === 183)
+      latestRecordedId > 0 &&
+      pending.some(([id]) => id === 171 || id === 205 || id === 183 || id === 224)
         ? yield* migrationPrefetch()
         : undefined;
     // Not one migration: 6 GB of restored history in a single transaction would double the disk use.

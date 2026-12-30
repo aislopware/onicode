@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { DesktopBridge, RemoteDesktopHostCapabilities } from "@onicode/contracts";
+import type { DesktopBridge } from "@onicode/contracts/ipc";
+import type { RemoteDesktopHostCapabilities } from "@onicode/contracts/remoteDesktop";
 import { useEffect, useState } from "react";
 
 import { useClientSettings, useUpdatePrimarySettings } from "../../hooks/useSettings";

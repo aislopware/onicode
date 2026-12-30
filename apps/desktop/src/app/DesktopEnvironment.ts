@@ -2,7 +2,7 @@ import type {
   DesktopAppBranding,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -186,7 +186,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
       ? Option.getOrUndefined(config.userDataDirectoryOverride)
       : undefined,
     baseDir,
-    configuredOniHome: config.oniHome,
+    configuredOniHome: Option.as(config.oniHome, baseDir),
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, CLIENT_SETTINGS_FILE_NAME),

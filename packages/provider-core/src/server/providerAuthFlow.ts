@@ -1,11 +1,11 @@
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import {
   ProviderSetupError,
   type ProviderAuthInteraction,
   type ProviderAuthMethod,
   type ProviderAuthResponse,
   type ProviderAuthState,
-  type ProviderInstanceId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerSetup";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -547,7 +547,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 authorizationUrl: null,
                 interaction: null,
                 expiresAt: null,
-                message: active
+                message: ["starting", "waiting", "verifying"].includes(current.state.phase)
                   ? "Sign-in is in progress in another client."
                   : current.state.message,
               },

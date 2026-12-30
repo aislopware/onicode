@@ -2,12 +2,10 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@onicode/client-runtime/model-traits";
-import {
-  ProviderInstanceId,
-  type ManagedPolicySummary,
-  type ProviderOptionDescriptor,
-  type RuntimeMode,
-} from "@onicode/contracts";
+import type { ManagedPolicySummary } from "@onicode/contracts/managedPolicy";
+import type { ProviderOptionDescriptor } from "@onicode/contracts/model";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

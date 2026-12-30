@@ -1,17 +1,18 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@onicode/contracts/model";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
 import {
-  DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  resolveReportedProviderEnabled,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-  type ServerSettings,
-  type ServerProviderState,
-} from "@onicode/contracts";
+  type ProviderDriverKind,
+} from "@onicode/contracts/providerInstance";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderState,
+} from "@onicode/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@onicode/contracts/settings";
 import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
@@ -179,7 +180,7 @@ export function providerInstanceEntriesFor(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return pipe(
+  return Function.pipe(
     deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     sortProviderInstanceEntries,

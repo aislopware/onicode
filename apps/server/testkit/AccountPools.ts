@@ -1,10 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderPoolId,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
+import type { ServerProvider, ServerProviderModel } from "@onicode/contracts/server";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as Layer from "effect/Layer";

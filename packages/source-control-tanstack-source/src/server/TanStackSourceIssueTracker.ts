@@ -4,7 +4,7 @@ import {
   type IssueComment,
   type IssueEvent,
   type IssueState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
 import {
   IssueTrackerError,
   type IssueScopeTarget,

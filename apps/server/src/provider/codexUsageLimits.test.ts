@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { exhaustedUsageWindow } from "@onicode/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 

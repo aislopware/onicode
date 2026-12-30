@@ -4,9 +4,8 @@ import {
   ThreadId,
   type EnvironmentId as EnvironmentIdType,
   type ProjectId as ProjectIdType,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@onicode/contracts/environment";
 
 export function scopeProjectRef(
   environmentId: EnvironmentIdType,

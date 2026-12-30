@@ -1,4 +1,4 @@
-import { SecretProviderKind } from "@onicode/contracts";
+import { SecretProviderKind } from "@onicode/contracts/settings";
 import { defineSecretProvider } from "@onicode/secret-provider-core/shared/definition";
 import * as Schema from "effect/Schema";
 

@@ -1,4 +1,5 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@onicode/contracts";
+import { CommandId, MessageId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@onicode/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 

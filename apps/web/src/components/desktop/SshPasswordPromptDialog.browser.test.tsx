@@ -1,4 +1,4 @@
-import type { DesktopSshPasswordPromptRequest } from "@onicode/contracts";
+import type { DesktopSshPasswordPromptRequest } from "@onicode/contracts/ipc";
 import { expect, it } from "vite-plus/test";
 
 import { render, stubGlobal } from "../../../test/render";

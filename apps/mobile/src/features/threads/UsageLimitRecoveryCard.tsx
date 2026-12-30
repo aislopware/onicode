@@ -1,19 +1,18 @@
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
 } from "@onicode/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@onicode/shared/usageLimits";
-import * as Clipboard from "expo-clipboard";
 import { useMessages, T, useGT } from "gt-react-native";
 
 import { useState } from "react";
@@ -22,7 +21,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
-import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -155,12 +154,11 @@ export function UsageLimitRecoveryCard({
           setError(null);
           setCopied(false);
           setActionPending(true);
-          notifyClipboardWriteStart();
-          void Clipboard.setStringAsync(CHATGPT_WORKSPACE_ADMIN_REQUEST)
-            .then(
-              () => setCopied(true),
-              () => setError(gt`Could not copy the request. Try again.`),
-            )
+          void tryCopyTextWithHaptic(CHATGPT_WORKSPACE_ADMIN_REQUEST, { target: "admin request" })
+            .then((didCopy) => {
+              if (didCopy) setCopied(true);
+              else setError(gt`Could not copy the request. Try again.`);
+            })
             .finally(() => setActionPending(false));
         },
       }
@@ -308,7 +306,7 @@ function RecoveryAction(props: {
         className={
           props.disabled
             ? "text-sm font-oni-medium text-foreground-muted"
-            : "text-sm font-oni-medium text-primary"
+            : "text-sm font-oni-medium text-primary-text"
         }
       >
         {props.label}

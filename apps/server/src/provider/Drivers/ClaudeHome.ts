@@ -1,4 +1,5 @@
-import type { ClaudeSettings, ProviderInstanceEnvironment } from "@onicode/contracts";
+import type { ProviderInstanceEnvironment } from "@onicode/contracts/providerInstance";
+import type { ClaudeSettings } from "@onicode/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -79,6 +80,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
     CLAUDE_CODE_ENTRYPOINT: "onicode",
+    // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
+    // servers that check for it leave out their app-only tools.
+    CLAUDE_CODE_MCP_APPS_HOST: "1",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // An Onicode started from a managed Claude shell must not leak its pool or zone into others.

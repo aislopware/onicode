@@ -1,4 +1,5 @@
-import { ORCHESTRATION_PROTOCOL_VERSION, type ServerConfigStreamEvent } from "@onicode/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@onicode/contracts/environment";
+import type { ServerConfigStreamEvent } from "@onicode/contracts/server";
 import { expect } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

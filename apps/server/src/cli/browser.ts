@@ -1,9 +1,7 @@
-import {
-  AuthPreviewOperateScope,
-  type BrowserLinkTarget,
-  EnvironmentPreviewOpenUrl,
-  ThreadId,
-} from "@onicode/contracts";
+import { AuthPreviewOperateScope } from "@onicode/contracts/auth";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { EnvironmentPreviewOpenUrl } from "@onicode/contracts/environmentHttp";
+import type { BrowserLinkTarget } from "@onicode/contracts/settings";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Console from "effect/Console";
 import { directoryCandidateNames } from "@onicode/shared/directoryEntries";
@@ -15,7 +13,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Argument, Command, GlobalFlag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 

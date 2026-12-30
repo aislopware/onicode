@@ -1,4 +1,4 @@
-import type { SnapShotSource } from "@onicode/contracts";
+import type { SnapShotSource } from "@onicode/contracts/chatAttachment";
 import { useMessages, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";

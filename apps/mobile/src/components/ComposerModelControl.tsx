@@ -1,4 +1,5 @@
-import type { ModelSelection, ProviderDriverKind } from "@onicode/contracts";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { useGT, useMessages } from "gt-react-native";
 import {
   buildTraitsTriggerDisplay,

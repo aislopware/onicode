@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
-import type { ReadAloudSettings } from "@onicode/contracts";
+import type { ReadAloudSettings } from "@onicode/contracts/readAloud";
 import { Pressable } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";

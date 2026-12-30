@@ -1,8 +1,5 @@
-import {
-  CustomModelSetting,
-  makeBinaryPathSetting,
-  makeProviderSettingsSchema,
-} from "@onicode/contracts";
+import { CustomModelSetting } from "@onicode/contracts/model";
+import { makeBinaryPathSetting, makeProviderSettingsSchema } from "@onicode/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

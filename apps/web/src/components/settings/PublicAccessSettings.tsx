@@ -1,4 +1,5 @@
-import { AuthAccessWriteScope, type EnvironmentId } from "@onicode/contracts";
+import { AuthAccessWriteScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react";
 
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";

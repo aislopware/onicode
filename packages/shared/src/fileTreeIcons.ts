@@ -136,13 +136,19 @@ export const ONICODE_FILE_ICON_SPRITE = `
   </symbol>
 </svg>`;
 
+// Pierre's built-in symbols use fill="currentColor" and take their color from `token`.
+// `RemappedIcon` does not type `token`, but Pierre's `remapEntryToIcon` spreads object entries at runtime.
+function builtInIcon<const Token extends string>(token: Token) {
+  return { name: `file-tree-builtin-${token}`, token } as const;
+}
+
 export const ONICODE_PIERRE_ICONS = {
   set: "complete",
   colored: true,
   spriteSheet: ONICODE_FILE_ICON_SPRITE,
   byFileName: {
-    "package.json": "file-tree-builtin-npm",
-    "tsconfig.json": "file-tree-builtin-typescript",
+    "package.json": builtInIcon("npm"),
+    "tsconfig.json": builtInIcon("typescript"),
     "agents.md": "oni-file-icon-agents",
     "pnpm-lock.yaml": "oni-file-icon-pnpm",
     "pnpm-lock.yml": "oni-file-icon-pnpm",
@@ -167,13 +173,13 @@ export const ONICODE_PIERRE_ICONS = {
     "rolldown.config.mts": "oni-file-icon-rolldown",
     "rolldown.config.cjs": "oni-file-icon-rolldown",
     "rolldown.config.cts": "oni-file-icon-rolldown",
-    ".oxlintrc.jsonc": "file-tree-builtin-oxc",
-    "oxlint.config.ts": "file-tree-builtin-oxc",
-    "oxlint.config.mts": "file-tree-builtin-oxc",
-    ".oxfmtrc.json": "file-tree-builtin-oxc",
-    ".oxfmtrc.jsonc": "file-tree-builtin-oxc",
-    "oxfmt.config.ts": "file-tree-builtin-oxc",
-    "oxfmt.config.mts": "file-tree-builtin-oxc",
+    ".oxlintrc.jsonc": builtInIcon("oxc"),
+    "oxlint.config.ts": builtInIcon("oxc"),
+    "oxlint.config.mts": builtInIcon("oxc"),
+    ".oxfmtrc.json": builtInIcon("oxc"),
+    ".oxfmtrc.jsonc": builtInIcon("oxc"),
+    "oxfmt.config.ts": builtInIcon("oxc"),
+    "oxfmt.config.mts": builtInIcon("oxc"),
   },
   byFileExtension: {
     ...Object.fromEntries(
@@ -211,8 +217,8 @@ export const ONICODE_PIERRE_ICONS = {
     ex: "oni-file-icon-elixir",
     exs: "oni-file-icon-elixir",
     hs: "oni-file-icon-haskell",
-    heic: "file-tree-builtin-image",
-    heif: "file-tree-builtin-image",
+    heic: builtInIcon("image"),
+    heif: builtInIcon("image"),
     lhs: "oni-file-icon-haskell",
     java: "oni-file-icon-java",
     kt: "oni-file-icon-kotlin",

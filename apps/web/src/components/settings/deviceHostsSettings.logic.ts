@@ -1,4 +1,5 @@
-import type { EnvironmentId, SshDeviceHostConfig } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { SshDeviceHostConfig } from "@onicode/contracts/device";
 import { msg } from "gt-react";
 
 import { translatableError } from "@onicode/client-runtime/errors";

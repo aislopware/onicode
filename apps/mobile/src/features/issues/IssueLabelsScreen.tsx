@@ -9,7 +9,7 @@ import {
   noIssuePicks,
 } from "@onicode/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@onicode/client-runtime/pull-request-selection";
-import type { IssueLabelCandidate } from "@onicode/contracts";
+import type { IssueLabelCandidate } from "@onicode/contracts/issue";
 import { withTextDirectionMark } from "@onicode/shared/textDirection";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffectEvent, useEffect, useState } from "react";

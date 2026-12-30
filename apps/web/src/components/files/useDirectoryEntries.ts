@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import type { EnvironmentId, ProjectEntry } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ProjectEntry } from "@onicode/contracts/project";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@onicode/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";

@@ -1,7 +1,7 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import { resolveAccessEnvironmentId } from "@onicode/client-runtime/environment-access";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { resolveAccessEnvironmentId } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
 /**

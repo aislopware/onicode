@@ -2,9 +2,11 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthOrchestrationReadScope,
+} from "@onicode/contracts/auth";
+import {
   EnvironmentHttpApi,
   type EnvironmentSessionPrincipalShape,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 

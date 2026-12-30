@@ -1,15 +1,10 @@
-import {
-  CommandId,
-  MessageId,
-  ThreadId,
-  type ChatAttachment,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type ThreadAccountRouting,
-} from "@onicode/contracts";
+import { CommandId, MessageId, ThreadId, type ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ChatAttachment } from "@onicode/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@onicode/contracts/composerContext";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ThreadGroup } from "@onicode/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@onicode/contracts/providerPolicy";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
 import {
   deriveThreadTitleSeed,
   threadTitleTextFromPrompt,
@@ -42,6 +37,8 @@ export interface ProjectThreadStartTurnSpec {
   readonly startFromOrigin: boolean;
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   readonly worktreeRepositories?: ReadonlyArray<string>;
+  /** The group the new thread starts in. */
+  readonly group?: ThreadGroup;
 }
 
 export function buildProjectThreadStartTurnInput(
@@ -80,6 +77,7 @@ export function buildProjectThreadStartTurnInput(
         branch: spec.branch,
         worktreePath: isWorktree ? null : spec.worktreePath,
         createdAt: spec.createdAt,
+        ...(spec.group ? { group: spec.group } : {}),
       },
       ...(isWorktree
         ? {

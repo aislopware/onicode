@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { useState } from "react";
 
 interface TerminalLocationLike {

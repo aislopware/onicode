@@ -1,4 +1,4 @@
-import type { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";

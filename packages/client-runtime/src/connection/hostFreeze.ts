@@ -1,4 +1,4 @@
-import type { ServerEventLoopStall } from "@onicode/contracts";
+import type { ServerEventLoopStall } from "@onicode/contracts/server";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

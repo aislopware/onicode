@@ -1,4 +1,4 @@
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@onicode/contracts";
+import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@onicode/contracts/checkpointDiff";
 import { filePreviewKind, type FilePreviewKind } from "@onicode/shared/filePreview";
 
 const BINARY_FILE_KINDS: ReadonlySet<FilePreviewKind> = new Set([

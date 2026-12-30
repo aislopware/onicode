@@ -1,4 +1,4 @@
-import type { PullRequestDetail } from "@onicode/contracts";
+import type { PullRequestDetail } from "@onicode/contracts/pullRequest";
 import { Menu } from "../../components/ui/Menu";
 import { PullRequestCardRow } from "./PullRequestControls";
 import type { PullRequestAgentTask } from "@onicode/client-runtime/pull-request-agent-tasks";

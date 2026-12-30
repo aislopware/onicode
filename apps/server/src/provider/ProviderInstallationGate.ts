@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@onicode/contracts";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import type { ProviderMaintenanceCapabilities } from "@onicode/provider-core/server/maintenanceResolver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

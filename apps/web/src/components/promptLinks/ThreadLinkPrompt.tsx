@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { withoutPromptLinkParams } from "@onicode/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@onicode/shared/promptLinksCopy";
 import { useLocation, useNavigate } from "@tanstack/react-router";

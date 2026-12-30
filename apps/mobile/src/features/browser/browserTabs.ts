@@ -1,4 +1,4 @@
-import type { PreviewSessionSnapshot } from "@onicode/contracts";
+import type { PreviewSessionSnapshot } from "@onicode/contracts/preview";
 import { isLoopbackHost } from "@onicode/shared/preview";
 import { mSource, msg } from "gt-react-native";
 

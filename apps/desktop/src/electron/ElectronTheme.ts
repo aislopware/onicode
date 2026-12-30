@@ -1,4 +1,4 @@
-import { DesktopThemeSchema, type DesktopTheme } from "@onicode/contracts";
+import { DesktopThemeSchema, type DesktopTheme } from "@onicode/contracts/ipc";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

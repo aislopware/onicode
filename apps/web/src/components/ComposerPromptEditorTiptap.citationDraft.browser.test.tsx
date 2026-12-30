@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,

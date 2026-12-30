@@ -2,21 +2,11 @@
   "bd31470c6b7931a6": "Nie udało się uruchomić Onicode",
   "df4bb05e8812ed38": "Ten katalog domowy Onicode jest niedostępny",
   "a296e790f9a214aa": ["Przełączyć na ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Przełączenie zamknie ",
-    ["runningApp"],
-    ". Polecenia w lokalnych terminalach zostaną zatrzymane, a uruchomieni agenci mogą zostać przerwani."
-  ],
+  "0ce4afa127b42905": ["Przełączenie zamknie ", ["runningApp"], ". Polecenia w lokalnych terminalach zostaną zatrzymane, a uruchomieni agenci mogą zostać przerwani."],
   "ca6445ddae9080f7": ["Przełącz na ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Nie można przełączyć na ", ["requestedApp"]],
   "e596d72661bcd5cc": "Sprawdź, czy aplikacja jest nadal zainstalowana i czy masz uprawnienia do jej otwarcia.",
-  "bc6141a0927f0417": [
-    "Po tym komunikacie nastąpi zamknięcie ",
-    ["runningApp"],
-    ". Aby kontynuować, otwórz ",
-    ["requestedApp"],
-    " samodzielnie."
-  ],
+  "bc6141a0927f0417": ["Po tym komunikacie nastąpi zamknięcie ", ["runningApp"], ". Aby kontynuować, otwórz ", ["requestedApp"], " samodzielnie."],
   "79d4913f4d9f2d90": "Podaj główny adres URL działającego serwera deweloperskiego Onicode na tym urządzeniu, w sieci LAN lub w sieci Tailscale.",
   "be9c862bf6362cf6": "Podaj pełną ścieżkę do folderu kompilacji z plikiem index.html.",
   "2fcf62b16083c240": "Nie udało się zapisać wyboru interfejsu",
@@ -32,14 +22,10 @@
   "2a1bb6d6e945a5e9": "Skopiuj szczegóły",
   "36376190a4b2e0fa": "Zakończ",
   "8ac85f6f6b935f15": "Serwer nie zwrócił żadnych komunikatów.",
+  "7ac6c5e098aabe51": "Upłynął limit czasu oczekiwania programu wslpath na odpowiedź WSL.",
   "0ccaa96aeffb8819": "Ta wersja Onicode nie obsługuje historii migracji bazy danych. Użyj wersji, która ostatnio zapisała dane w tej bazie, lub zainstaluj zgodną aktualizację.",
   "4b99117c06a10209": ["Wersja ", ["version"], ". Dzienniki: ", ["logDir"]],
-  "726de9c1599df183": [
-    "Wersja ",
-    ["version"],
-    ". Onicode spróbuje ponownie w tle. Dzienniki: ",
-    ["logDir"]
-  ],
+  "726de9c1599df183": ["Wersja ", ["version"], ". Onicode spróbuje ponownie w tle. Dzienniki: ", ["logDir"]],
   "43f1997eaa91afc0": "Nie udało się uruchomić Onicode",
   "4f12f349194f1c68": "Backend WSL nadal jest niedostępny",
   "3427604c2e7dd385": "Przy tym uruchomieniu Onicode użyje backendu Windows i spróbuje ponownie z WSL przy następnym starcie aplikacji.",
@@ -62,15 +48,7 @@
     ["command"],
     "`, a następnie otwórz Onicode ponownie. Możesz też ustawić oddzielne ONICODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "85de206186a1e0de": [
-    "Usługa w tle Onicode korzysta z tego katalogu domowego Onicode (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Zatrzymaj ją poleceniem `",
-    ["command"],
-    "`, a następnie otwórz Onicode ponownie. Możesz też ustawić oddzielne ONICODE_HOME i sparować się z uruchomionym serwerem."
-  ],
+  "85de206186a1e0de": ["Usługa w tle Onicode korzysta z tego katalogu domowego Onicode (PID ", ["pid"], ", port ", ["port"], "). Zatrzymaj ją poleceniem `", ["command"], "`, a następnie otwórz Onicode ponownie. Możesz też ustawić oddzielne ONICODE_HOME i sparować się z uruchomionym serwerem."],
   "9fc96ea464dc7f4e": [
     "Inny serwer Onicode (na przykład `onicode serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego Onicode (PID ",
     ["pid"],
@@ -87,6 +65,9 @@
     ["port"],
     "). Jeśli aplikacja Onicode na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz Onicode ponownie. Możesz też ustawić oddzielne ONICODE_HOME i sparować się z uruchomionym serwerem."
   ],
+  "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
+  "c5e4b9619c763c6b": "Usługa w tle już działa, więc Onicode nie może uruchomić własnego serwera. Usługa będzie nadal działać i możesz się z nią połączyć w sekcji Ustawienia → Środowiska.",
+  "ef38662af2745542": "Wyłącz i otwórz",
   "8d0e24a49eef1cd1": "Sprawdź serwer deweloperski i spróbuj ponownie.",
   "84da4a267b180590": "Zbuduj aplikację webową do tego folderu. Okno przeładuje się, gdy pojawi się index.html.",
   "248cca9d2ff58753": "Własny frontend jest niedostępny",
@@ -154,17 +135,7 @@
   "2a756fa33474e953": "Uruchom ponownie",
   "ff98238d55935e08": "Nie udało się sprawdzić aktualizacji",
   "fd5639b545281ae6": "Nie można sprawdzić aktualizacji.",
-  "e370358afa225f8f": [
-    "Ta kompilacja ",
-    ["build"],
-    " nie może samodzielnie zaktualizować się z kanału ",
-    ["saved"],
-    ". Przełącz kanał aktualizacji z powrotem na ",
-    ["build"],
-    " albo użyj opcji Przejrzyj obok ustawienia Kanał aktualizacji, aby ponowić przełączenie na ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["Ta kompilacja ", ["build"], " nie może samodzielnie zaktualizować się z kanału ", ["saved"], ". Przełącz kanał aktualizacji z powrotem na ", ["build"], " albo użyj opcji Przejrzyj obok ustawienia Kanał aktualizacji, aby ponowić przełączenie na ", ["saved"], "."],
   "1f5f812f6dfbddce": "Wystąpił nieznany błąd. Spróbuj ponownie później.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "f50c240922fc42a6": "Automatyczne aktualizacje są obecnie niedostępne.",
@@ -221,6 +192,7 @@
   "cb27bf7770f47446": "Zaufaj i użyj",
   "0b5b18ce5695dd0c": "Zmieniła się tożsamość serwera interfejsu",
   "15966797423d9820": "Ufać temu serwerowi interfejsu?",
+  "e7526290d42a763c": ["Otwórz ", ["appName"]],
   "b98a6454af6f04d4": "Nieszyfrowany protokół HTTP może ujawnić Twój kod i ruch związany z przeładowywaniem na żywo. W sieciach współdzielonych korzystaj z HTTPS lub Tailscale.",
   "4a406815f8830c75": "Porównaj ten odcisk klucza z widocznym w terminalu serwera. Kontynuuj tylko wtedy, gdy są zgodne i ufasz sieci.",
   "45e4a6de6b15817b": "Brak podpowiedzi",

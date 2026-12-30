@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ServerConfig,
   ServerInstallation,
   ServerSelfUpdateCapability,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environment";
+import type { ServerConfig } from "@onicode/contracts/server";
 import type { ServerUpdateState } from "@onicode/client-runtime/state/server";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
 import * as Schema from "effect/Schema";

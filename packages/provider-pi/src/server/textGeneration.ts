@@ -4,7 +4,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { ProviderDriverKind, TextGenerationError } from "@onicode/contracts";
+import { TextGenerationError } from "@onicode/contracts/git";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { getModelSelectionStringOptionValue } from "@onicode/shared/model";
 import {
   brokenVersionDetail,

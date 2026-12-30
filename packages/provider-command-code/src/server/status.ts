@@ -1,8 +1,5 @@
-import {
-  type ModelCapabilities,
-  type ServerProviderAuth,
-  type ServerProviderModel,
-} from "@onicode/contracts";
+import type { ModelCapabilities } from "@onicode/contracts/model";
+import type { ServerProviderAuth, ServerProviderModel } from "@onicode/contracts/server";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { createModelCapabilities } from "@onicode/shared/model";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
@@ -12,7 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import {

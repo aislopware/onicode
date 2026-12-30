@@ -1,4 +1,5 @@
-import { SecretProviderId, SecretProviderKind } from "@onicode/contracts";
+import { SecretProviderId } from "@onicode/contracts/secretReference";
+import { SecretProviderKind } from "@onicode/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

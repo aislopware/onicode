@@ -1,8 +1,8 @@
-import {
-  type ServerProviderManagedPool,
-  type ServerProviderUsageLimits,
-  type ServerProviderUsageWindow,
-} from "@onicode/contracts";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@onicode/contracts/providerUsageLimits";
+import type { ServerProviderManagedPool } from "@onicode/contracts/server";
 import { collectUint8StreamText } from "@onicode/provider-core/server/collectStreamText";
 import { clampPercent } from "@onicode/provider-core/server/usageLimits";
 import * as HostProcess from "@onicode/shared/HostProcess";

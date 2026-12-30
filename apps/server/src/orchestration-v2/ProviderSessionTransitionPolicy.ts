@@ -1,9 +1,6 @@
-import type {
-  ModelSelection,
-  ProviderDriverKind,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@onicode/contracts";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 
 import type { ProviderContinuationIdentity } from "@onicode/provider-core/server/driver";

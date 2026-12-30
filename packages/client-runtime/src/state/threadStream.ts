@@ -2,7 +2,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
 import { boundedSnapshotProjection } from "@onicode/shared/orchestrationV2BoundedSnapshot";
 
 import {

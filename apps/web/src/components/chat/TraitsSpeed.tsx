@@ -1,5 +1,6 @@
 import { serviceTierSpeed } from "@onicode/client-runtime/model-traits";
-import type { ProviderDriverKind, ProviderOptionDescriptor } from "@onicode/contracts";
+import type { ProviderOptionDescriptor } from "@onicode/contracts/model";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { getProviderOptionCurrentValue } from "@onicode/shared/model";
 import { mSource, msg, T } from "gt-react";
 import { ZapIcon } from "lucide-react";

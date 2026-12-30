@@ -1,8 +1,9 @@
 import { resolveFilesystemReadAccess } from "@onicode/client-runtime/state/filesystem";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import type { ProjectReadFileResult } from "@onicode/contracts";
-import { DEFAULT_SERVER_SETTINGS, ONICODE_PROJECT_FILE_NAME } from "@onicode/contracts";
+import type { ProjectReadFileResult } from "@onicode/contracts/project";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
+import { ONICODE_PROJECT_FILE_NAME } from "@onicode/contracts/oniProjectFile";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { parseOniProjectFile } from "@onicode/shared/oniProjectFile";
 

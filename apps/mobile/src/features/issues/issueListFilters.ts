@@ -1,5 +1,5 @@
 import type { IssueListFilters, IssueProjectFilter } from "@onicode/client-runtime/issue-list";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 export { issueSearchQuery, unofferedIssueFilters } from "@onicode/client-runtime/issue-list";
 

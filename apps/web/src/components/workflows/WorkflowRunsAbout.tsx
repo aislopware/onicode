@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { readWorkflowQuestion } from "@onicode/client-runtime/workflows";
-import type { WorkflowRunsAboutInput } from "@onicode/contracts";
+import type { WorkflowRunsAboutInput } from "@onicode/contracts/workflow";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 

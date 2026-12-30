@@ -1,14 +1,11 @@
+import { ProviderDriverKind, type ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
   type ProviderInstallCancelInput,
   type ProviderInstallState,
-  type ProviderInstanceId,
-  ProviderSetupError,
   type ProviderSetupInput,
-} from "@onicode/contracts";
+  ProviderSetupError,
+} from "@onicode/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@onicode/contracts/settings";
 import { resolveCommandPath } from "@onicode/shared/shell";
 import type { VendorCliInstallDriver } from "@onicode/shared/vendorCliInstall";
 import * as Context from "effect/Context";
@@ -221,7 +218,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId,
         operation,
         detail:
-          "This instance uses a custom executable. Clear its binary path to manage installation in Onicode.",
+          "This provider runs a custom executable. Clear Command in its settings to manage installation in Onicode.",
       });
     // The vendor scripts install into these folders, so their verify step must look there too.
     const env = yield* withVendorCliInstallPath(

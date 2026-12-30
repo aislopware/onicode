@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, type ProviderInstallState } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ProviderInstallState } from "@onicode/contracts/providerSetup";
 import { withVendorCliInstallPath } from "@onicode/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import type { VendorCliInstallDriver } from "@onicode/shared/vendorCliInstall";

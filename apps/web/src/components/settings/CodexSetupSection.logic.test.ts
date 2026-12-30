@@ -1,4 +1,4 @@
-import type { ProviderAuthState, ProviderInstallState } from "@onicode/contracts";
+import type { ProviderAuthState, ProviderInstallState } from "@onicode/contracts/providerSetup";
 import { describe, expect, it } from "vite-plus/test";
 
 import { settleAuthorizationPage, settleProviderInstall } from "./CodexSetupSection.logic";

@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ServerProvider } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";

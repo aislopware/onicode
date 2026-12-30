@@ -1,22 +1,27 @@
+import type {
+  ManagedProviderInstance,
+  ManagedProviderLimits,
+  ManagedPolicySummary,
+} from "@onicode/contracts/managedPolicy";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
   defaultInstanceIdForDriver,
-  disallowedProviderMessage,
-  type ManagedProviderInstance,
-  type ManagedProviderLimits,
-  type ManagedPolicySummary,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
+} from "@onicode/contracts/providerInstance";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
+import {
+  AntigravitySettings,
+  ClaudeSettings,
+  CodexSettings,
+  disallowedProviderMessage,
   resolveProviderInstanceEnabled,
-  type RuntimeMode,
   type ServerSettings,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
 import { commandCodeClient } from "@onicode/provider-command-code/client";
+import { copilotClient } from "@onicode/provider-copilot/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
 import { fxClient } from "@onicode/provider-fx/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
@@ -44,6 +49,7 @@ const known = (
 
 const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   commandCodeClient,
+  copilotClient,
   cursorClient,
   fxClient,
   kiroClient,

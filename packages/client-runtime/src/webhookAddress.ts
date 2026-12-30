@@ -1,4 +1,4 @@
-import type { ScheduledTaskWebhookEndpoint } from "@onicode/contracts";
+import type { ScheduledTaskWebhookEndpoint } from "@onicode/contracts/scheduledTask";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

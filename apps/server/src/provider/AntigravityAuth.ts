@@ -1,8 +1,5 @@
-import {
-  ProviderSetupError,
-  type ProviderAuthState,
-  type ProviderInstanceId,
-} from "@onicode/contracts";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthState } from "@onicode/contracts/providerSetup";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";

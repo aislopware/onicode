@@ -1,4 +1,5 @@
-import type { ComposerContextRecord, EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@onicode/contracts/composerContext";
 import { imageMimeType } from "@onicode/shared/image";
 import type { FilePreviewItem } from "../components/ui/FilePreviewModal.types";
 import { composerImageGallery } from "./composerImageGallery";

@@ -1,4 +1,4 @@
-import type { ThreadId } from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 

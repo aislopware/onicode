@@ -79,7 +79,11 @@ it.effect("posts input and keeps its window only while the main window is hostin
       once: vi.fn(),
       hide: vi.fn(),
       isDestroyed: () => false,
-      webContents: { id: 1, setBackgroundThrottling: vi.fn() },
+      webContents: {
+        id: 1,
+        mainFrame: { isDestroyed: () => false, visibilityState: "visible" },
+        setBackgroundThrottling: vi.fn(),
+      },
     };
     const main = { sender: { id: 1 } };
     const call = (channel: string, event: DesktopIpc.DesktopIpcInvokeEvent, payload?: unknown) =>
@@ -237,7 +241,7 @@ it.effect(
         const webContents = {
           id,
           session: sharedSession,
-          mainFrame: { frameTreeNodeId },
+          mainFrame: { frameTreeNodeId, isDestroyed: () => false, visibilityState: "visible" },
           setBackgroundThrottling: vi.fn(),
         };
         return {

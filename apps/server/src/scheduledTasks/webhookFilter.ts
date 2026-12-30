@@ -1,4 +1,4 @@
-import type { ScheduledTaskWebhookFilter } from "@onicode/contracts";
+import type { ScheduledTaskWebhookFilter } from "@onicode/contracts/scheduledTask";
 
 import {
   hasWebhookWildcard,

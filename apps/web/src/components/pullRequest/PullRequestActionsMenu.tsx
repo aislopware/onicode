@@ -6,14 +6,14 @@ import {
 } from "@onicode/client-runtime/pull-request-editing";
 import type { ChangeRequestTerminology } from "@onicode/client-runtime/source-control-clients";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import type {
-  EnvironmentId,
   PullRequestAction,
   PullRequestDetail,
   PullRequestMergeMethod,
   PullRequestRef,
-  ScopedThreadRef,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import {
   ArrowUpRightIcon,
   BookOpenIcon,

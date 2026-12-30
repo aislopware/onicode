@@ -1,5 +1,5 @@
 import { deriveProjectGroupLabel } from "@onicode/client-runtime/state/project-grouping";
-import type { ProjectIconOverride } from "@onicode/contracts";
+import type { ProjectIconOverride } from "@onicode/contracts/project";
 
 import type {
   SidebarProjectGroupMember,

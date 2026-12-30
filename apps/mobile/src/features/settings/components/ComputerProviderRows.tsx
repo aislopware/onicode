@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
-import type { EnvironmentId, ProviderInstanceId, ServerSettings } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import { View } from "react-native";
 
 import { ProviderIcon } from "../../../components/ProviderIcon";

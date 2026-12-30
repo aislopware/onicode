@@ -1,4 +1,5 @@
-import { DEFAULT_TERMINAL_ID, ThreadId } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID } from "@onicode/contracts/terminal";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

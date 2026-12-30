@@ -1,9 +1,9 @@
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
 import { executeAuthenticatedEnvironmentHttpRequest } from "@onicode/client-runtime/state/environmentHttpAuth";
-import type { PushDeviceId } from "@onicode/contracts";
+import type { PushDeviceId } from "@onicode/contracts/push";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { HttpClient } from "effect/http";
+import type * as HttpClient from "effect/http/HttpClient";
 
 import { PushEnvironmentRequestError, type PushEnvironmentClient } from "./pushRegistration";
 

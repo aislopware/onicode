@@ -1,7 +1,9 @@
-import { CommandId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { CommandId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";

@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId } from "@onicode/contracts";
+import { EnvironmentId, RunId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { presentThreadShell } from "./models.ts";

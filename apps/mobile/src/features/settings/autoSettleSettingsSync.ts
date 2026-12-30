@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectId, ServerSettings } from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ServerSettings } from "@onicode/contracts/settings";
 
 export type AutoSettleSettings = Pick<
   ServerSettings,

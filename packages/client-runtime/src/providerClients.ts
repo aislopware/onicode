@@ -1,14 +1,10 @@
-import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  isProviderDriverKind,
-  ProviderDriverKind,
-} from "@onicode/contracts";
+import { isProviderDriverKind, ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@onicode/contracts/settings";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@onicode/provider-core/client";
 import { modelShortName } from "@onicode/provider-core/modelShortName";
 import { commandCodeClient } from "@onicode/provider-command-code/client";
+import { copilotClient } from "@onicode/provider-copilot/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
 import { fxClient } from "@onicode/provider-fx/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
@@ -66,6 +62,7 @@ export const providerClients = makeProviderClientRegistry([
   cursorClient,
   fxClient,
   openCodeClient,
+  copilotClient,
   {
     driverKind: ProviderDriverKind.make("antigravity"),
     label: "Antigravity",

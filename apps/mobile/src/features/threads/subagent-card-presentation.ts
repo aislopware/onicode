@@ -1,5 +1,5 @@
 import { isActiveSubagentStatus } from "@onicode/client-runtime/state/subagentRuntime";
-import type { OrchestrationV2Subagent } from "@onicode/contracts";
+import type { OrchestrationV2Subagent } from "@onicode/contracts/orchestrationV2";
 import { formatDuration, formatLiveDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 

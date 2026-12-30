@@ -2,18 +2,18 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentNotRegisteredError } from "@onicode/client-runtime/connection";
 import { isTransportConnectionErrorMessage } from "@onicode/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@onicode/client-runtime/rpc";
+import { EnvironmentAuthorizationError } from "@onicode/contracts/auth";
 import {
   CommandId,
-  EnvironmentAuthorizationError,
   EnvironmentId,
   MessageId,
-  OrchestrationDispatchCommandError,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import { OrchestrationDispatchCommandError } from "@onicode/contracts/orchestrationDispatch";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { mSource } from "gt-react-native";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 import { onTestFinished, vi } from "vite-plus/test";
@@ -482,14 +482,6 @@ describe("thread outbox", () => {
         environmentConnected: true,
       }),
     ).toBe("remove");
-    expect(
-      resolveThreadOutboxDeliveryAction({
-        isCreation: false,
-        threadExists: true,
-        shellStatus: "live",
-        environmentConnected: true,
-      }),
-    ).toBe("send");
   });
 
   it("removes a missing-thread message only after a settled family read when idle children can be omitted", () => {

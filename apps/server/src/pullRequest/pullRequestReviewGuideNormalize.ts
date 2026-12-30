@@ -1,4 +1,7 @@
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideStop } from "@onicode/contracts";
+import type {
+  PullRequestReviewGuideExcerpt,
+  PullRequestReviewGuideStop,
+} from "@onicode/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@onicode/provider-core/server/textGeneration";
 import { unquoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 

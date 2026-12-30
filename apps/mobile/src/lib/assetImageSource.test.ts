@@ -1,5 +1,5 @@
 import { assetImageCacheKey } from "@onicode/client-runtime/state/asset-image-cache-key";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { assetImageSource } from "./assetImageSource";

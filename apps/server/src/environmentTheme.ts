@@ -4,14 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
-  type DefaultAppearancePreference,
   EnvironmentTheme,
-  type ServerSettingsError,
   EnvironmentThemeFile,
   EnvironmentThemeId,
   environmentThemeFileHasColors,
   THEME_CSS_MAX_LENGTH,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
+import type { DefaultAppearancePreference, ServerSettingsError } from "@onicode/contracts/settings";
 import { fromJsonStringPretty } from "@onicode/shared/schemaJson";
 import type { StoredSidebarRowLayout } from "@onicode/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";

@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
   BrowserNavigationTarget,
-  EnvironmentId,
   PreviewUrlResolution,
-} from "@onicode/contracts";
+} from "@onicode/contracts/previewAutomation";
 import { isLoopbackHost, normalizePreviewUrl } from "@onicode/shared/preview";
 import {
   isLocalLoopbackHost,

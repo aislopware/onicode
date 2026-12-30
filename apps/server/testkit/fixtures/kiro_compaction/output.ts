@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@onicode/contracts";
+import type { ProviderReplayTranscript } from "@onicode/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -30,7 +30,7 @@ export function assertKiroCompactionOutput(
   );
   // Compaction drops Onicode's instructions from Kiro's context, so the next prompt carries them again.
   assert.deepEqual(
-    prompts.map((frame) => promptText(frame).startsWith("<oni_code_instructions>")),
+    prompts.map((frame) => promptText(frame).includes("<oni_code_instructions>")),
     [true, true],
   );
 

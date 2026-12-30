@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import type { ThreadTitleRegenerationOutcome } from "@onicode/contracts";
+import type { ThreadTitleRegenerationOutcome } from "@onicode/contracts/threadTitle";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,

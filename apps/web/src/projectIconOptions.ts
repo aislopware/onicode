@@ -1,5 +1,5 @@
 import { searchIconNames } from "@onicode/client-runtime/icon-search";
-import { ProjectMonogramText } from "@onicode/contracts";
+import { ProjectMonogramText } from "@onicode/contracts/project";
 import { countProjectMonogramGraphemes } from "@onicode/shared/projectMonogram";
 import * as Schema from "effect/Schema";
 import { msg, type Msg } from "gt-react";

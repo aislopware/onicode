@@ -5,7 +5,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope } from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
 import * as Haptics from "expo-haptics";
 import { getMessages, msg } from "gt-react-native";
 

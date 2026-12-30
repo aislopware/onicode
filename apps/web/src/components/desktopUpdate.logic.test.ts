@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { DesktopUpdateState } from "@onicode/contracts";
+import type { DesktopUpdateState } from "@onicode/contracts/ipc";
 
 import {
   getDesktopUpdateButtonTooltip,

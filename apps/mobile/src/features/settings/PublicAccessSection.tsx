@@ -4,11 +4,9 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import {
-  AuthAccessWriteScope,
-  type EnvironmentId,
-  type ServerSettingsPatch,
-} from "@onicode/contracts";
+import { AuthAccessWriteScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ServerSettingsPatch } from "@onicode/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

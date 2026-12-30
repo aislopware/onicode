@@ -1,7 +1,7 @@
-import type { DiscoveredLocalServer } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { DiscoveredLocalServer } from "@onicode/contracts/preview";
 import { isLoopbackHost } from "@onicode/shared/preview";
 
-import type { EnvironmentId } from "@onicode/contracts";
 import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
 import { useDiscoveredPortsState } from "~/portDiscoveryState";
 

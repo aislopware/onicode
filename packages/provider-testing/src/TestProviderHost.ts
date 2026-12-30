@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@onicode/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@onicode/contracts/settings";
 import {
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,

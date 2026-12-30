@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

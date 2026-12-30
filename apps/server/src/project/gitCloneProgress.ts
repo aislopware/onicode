@@ -1,4 +1,4 @@
-import type { ProjectCloneStage } from "@onicode/contracts";
+import type { ProjectCloneStage } from "@onicode/contracts/projectClone";
 
 export interface GitCloneProgressLine {
   readonly stage: ProjectCloneStage;

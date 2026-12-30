@@ -1,4 +1,4 @@
-import type { DesktopDiscoveredSshHost } from "@onicode/contracts";
+import type { DesktopDiscoveredSshHost } from "@onicode/contracts/ipc";
 import { resolveEntryType } from "@onicode/shared/directoryEntries";
 
 import * as Config from "effect/Config";

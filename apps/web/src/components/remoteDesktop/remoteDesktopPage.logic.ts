@@ -1,5 +1,6 @@
 import type { RemoteDesktopViewerStats } from "@onicode/client-runtime/remote-desktop/viewer";
-import type { EnvironmentId, RemoteDesktopHost, RemoteDesktopState } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { RemoteDesktopHost, RemoteDesktopState } from "@onicode/contracts/remoteDesktop";
 
 interface RemoteDesktopEnvironment {
   readonly environmentId: EnvironmentId;

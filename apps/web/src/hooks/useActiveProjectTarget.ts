@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import type { EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 
 import { useProjects } from "~/state/entities";
 

@@ -1,9 +1,9 @@
 import type {
   AuthClientMetadataDeviceType,
   AuthClientPresentationMetadata,
-  ClientOs,
-  DesktopBridge,
-} from "@onicode/contracts";
+} from "@onicode/contracts/auth";
+import type { ClientOs } from "@onicode/contracts/baseSchemas";
+import type { DesktopBridge } from "@onicode/contracts/ipc";
 
 export interface BrowserIdentity {
   readonly userAgent: string;

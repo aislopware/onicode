@@ -16,12 +16,9 @@ import {
 } from "@onicode/client-runtime/relative-time";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { resolveLinkedThreadOpen } from "@onicode/client-runtime/linked-thread";
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScopedThreadRef,
-  type WorkflowRunDetail,
-} from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { WorkflowRunDetail } from "@onicode/contracts/workflow";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,

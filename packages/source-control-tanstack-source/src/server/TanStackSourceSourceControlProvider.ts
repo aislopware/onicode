@@ -1,10 +1,10 @@
+import { requireSettingsSecretLiteral } from "@onicode/contracts/settingsSecretValue";
 import {
-  requireSettingsSecretLiteral,
   SourceControlProviderError,
   type ChangeRequest,
   type SourceControlProviderAuth,
   type SourceControlProviderDiscoveryItem,
-} from "@onicode/contracts";
+} from "@onicode/contracts/sourceControl";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   isExecutableOnPath,

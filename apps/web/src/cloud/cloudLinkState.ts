@@ -1,4 +1,5 @@
-import type { EnvironmentCloudLinkStateResult, EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { EnvironmentCloudLinkStateResult } from "@onicode/contracts/environmentHttp";
 
 import { usePrimaryEnvironmentId } from "../state/environments";
 

@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { ServerProviderUsageWindow } from "@onicode/contracts";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

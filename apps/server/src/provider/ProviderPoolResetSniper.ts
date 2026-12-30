@@ -1,8 +1,5 @@
-import {
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@onicode/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import {
   IMPLICIT_ANTIGRAVITY_POOL_ID,
   IMPLICIT_CLAUDE_PERSONAL_POOL_ID,

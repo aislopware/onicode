@@ -1,17 +1,18 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type ProjectListEntriesResult,
-  ProjectReadFileError,
   type ProjectReadFileResult,
-  ONICODE_PROJECT_FILE_NAME,
-} from "@onicode/contracts";
+  ProjectReadFileError,
+} from "@onicode/contracts/project";
+import { ONICODE_PROJECT_FILE_NAME } from "@onicode/contracts/oniProjectFile";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -160,11 +161,18 @@ export function updateUnsavedProjectFile(
   });
 }
 
-/** Whether a draft waits until the person chooses between it and the file on disk. */
-export const isAnyFileChangedOnDisk = (): boolean =>
+/** Whether a file has typed text that is not on disk, going by the finished saves. */
+export const hasUnsavedProjectFile = (): boolean =>
   [...unsavedFileMounts.keys()].some((atom) => {
     const file = appAtomRegistry.get(atom);
-    return file?.saved === false && file.changedOnDisk;
+    if (file?.saved !== false) return false;
+    // An edit taken back leaves the text the file already holds.
+    const revision = fileContentRevision(file.data.contents);
+    const isFileText =
+      !file.changedOnDisk &&
+      !!file.replaces?.length &&
+      file.replaces.every((replaced) => replaced === revision);
+    return !isFileText;
   });
 
 export function confirmProjectFileQueryData(
@@ -283,6 +291,11 @@ export function useProjectFilePickerQuery(
     { allowEmptyQuery: true },
     resolve,
   );
+
+  // The debounce can still be returning the previous checkout under the new project's heading.
+  if (search.searchedTarget.environmentId !== environmentId || search.searchedTarget.cwd !== cwd) {
+    return { entries: [], error: null, isPending: true, matchedQuery: "" };
+  }
 
   return {
     // Kept entries answer the earlier query, so pickers must not open one while this is pending.

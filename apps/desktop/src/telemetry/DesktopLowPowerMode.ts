@@ -1,5 +1,5 @@
 import type * as NodeNet from "node:net";
-import type { HostPowerSnapshot } from "@onicode/contracts";
+import type { HostPowerSnapshot } from "@onicode/contracts/background";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { Message, MessageFlag, systemBus, Variant, type MessageBus } from "dbus-next";
 import * as Context from "effect/Context";

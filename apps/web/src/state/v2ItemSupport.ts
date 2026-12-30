@@ -5,9 +5,9 @@ import {
   v2ItemSupportEqual,
   type V2ItemSupport,
 } from "@onicode/client-runtime/state/item-support";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts/baseSchemas";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadDetails } from "./threads";
 

@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderFailure } from "@onicode/contracts";
+import type { OrchestrationV2ProviderFailure } from "@onicode/contracts/orchestrationV2";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { directoryCandidateNames } from "@onicode/shared/directoryEntries";

@@ -2,7 +2,7 @@ import { trimOptionalString } from "@onicode/source-control-core/server/pullRequ
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@onicode/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
 
 export interface NormalizedBitbucketPullRequestRecord {
   readonly number: number;

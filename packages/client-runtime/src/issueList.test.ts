@@ -1,11 +1,10 @@
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueListEntry,
   IssueListResult,
   IssueTrackerKind,
   IssueTrackerSummary,
-  ProjectId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

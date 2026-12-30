@@ -1,7 +1,9 @@
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@onicode/contracts";
+import type { ChatAttachment } from "@onicode/contracts/chatAttachment";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderApprovalDecision } from "@onicode/contracts/providerPolicy";
 import type {
   Agent,
   Command,

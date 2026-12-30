@@ -1,8 +1,6 @@
-import type {
-  ModelCapabilities,
-  ProviderDriverKind,
-  ServerProviderModel,
-} from "@onicode/contracts";
+import type { ModelCapabilities } from "@onicode/contracts/model";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProviderModel } from "@onicode/contracts/server";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { draftModelSelectionApplies } from "./chatThreadActions";

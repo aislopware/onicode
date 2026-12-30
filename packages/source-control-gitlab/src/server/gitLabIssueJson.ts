@@ -19,8 +19,8 @@ import type {
   IssueLinkedPullRequest,
   IssueState,
   IssueTemplate,
-  PullRequestState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
+import type { PullRequestState } from "@onicode/contracts/pullRequest";
 import { decodeJsonResult } from "@onicode/shared/schemaJson";
 import type { TrackerIssueSummary } from "@onicode/source-control-core/server/IssueTracker";
 
