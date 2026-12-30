@@ -3497,6 +3497,7 @@ describe("agentBinding", () => {
         ...baseReady,
         devices: {
           ...baseReady.devices,
+          fixedIdPlatforms: [],
           list: Effect.sync(() => ({
             devices: [
               {
@@ -3555,7 +3556,11 @@ describe("agentBinding", () => {
       expect(Option.isNone(yield* service.locateSession({ threadId, deviceId: templateId }))).toBe(
         true,
       );
-      yield* service.close({ threadId, deviceId: templateId, shutdown: true });
+      const ambiguous = yield* Effect.flip(
+        service.close({ threadId, deviceId: templateId, shutdown: true }),
+      );
+      expect(ambiguous._tag).toBe("DeviceOperationError");
+      expect(shutDown).toEqual([]);
       expect((yield* service.state).sessions).toHaveLength(2);
 
       yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });
@@ -3584,6 +3589,7 @@ describe("agentBinding", () => {
           ...baseReady,
           devices: {
             ...baseReady.devices,
+            fixedIdPlatforms: [],
             listDevices: () =>
               Effect.succeed({
                 devices: leaseActive

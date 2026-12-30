@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 vi.mock("@expo/ui/swift-ui", () => ({
   HStack: "HStack",
   Image: "Image",
+  Link: "Link",
   Spacer: "Spacer",
   Text: "Text",
   VStack: "VStack",
@@ -14,6 +15,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
   return {
     accessibilityElement: modifier,
     accessibilityLabel: modifier,
+    buttonStyle: modifier,
     font: modifier,
     foregroundStyle: modifier,
     frame: modifier,

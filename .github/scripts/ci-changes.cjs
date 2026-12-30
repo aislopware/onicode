@@ -56,9 +56,9 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
-  // Evals import the server's source to test its real model-facing text, and the client's
-  // file link lookup to grade file links.
-  "@onicode/evals": ["onicode", "@onicode/client-runtime"],
+  // Evals import the server's source to test its real model-facing text, the client's file link
+  // lookup to grade file links, and both apps' thread search.
+  "@onicode/evals": ["onicode", "@onicode/client-runtime", "@onicode/web", "@onicode/mobile"],
   // ThreadLiveEventCoalescer.test.ts checks against the client's own projection.
   onicode: ["@onicode/client-runtime"],
   "@onicode/provider-pi": ["@onicode/client-runtime"],
@@ -81,6 +81,45 @@ const MOBILE_NATIVE =
 const SYNC_STATE = "scripts/upstream-sync.json";
 
 const OWN_TEST_JOB = new Set(["onicode", "@onicode/web", "@onicode/monorepo"]);
+// Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
+const VITE_TASK_TEST_PACKAGES = new Set([
+  "@onicode/client-runtime",
+  "@onicode/contracts",
+  "@onicode/desktop",
+  "@onicode/evals",
+  "@onicode/issue-tracker-jira",
+  "@onicode/issue-tracker-linear",
+  "@onicode/mobile",
+  "@onicode/oxlint-plugin-onicode",
+  "@onicode/provider-acp",
+  "@onicode/provider-acp-registry",
+  "@onicode/provider-copilot",
+  "@onicode/provider-core",
+  "@onicode/provider-cursor",
+  "@onicode/provider-fx",
+  "@onicode/provider-kiro",
+  "@onicode/provider-muse",
+  "@onicode/provider-opencode",
+  "@onicode/provider-pi",
+  "@onicode/provider-testing",
+  "@onicode/secret-provider-core",
+  "@onicode/secret-provider-onepassword",
+  "@onicode/shared",
+  "@onicode/source-control-azure-devops",
+  "@onicode/source-control-bitbucket",
+  "@onicode/source-control-bitbucket-data-center",
+  "@onicode/source-control-core",
+  "@onicode/source-control-cursor-origin",
+  "@onicode/source-control-forgejo",
+  "@onicode/source-control-gitcafe",
+  "@onicode/source-control-github",
+  "@onicode/source-control-gitlab",
+  "@onicode/source-control-tanstack-source",
+  "@onicode/ssh",
+  "@onicode/tailscale",
+  "effect-acp",
+  "effect-codex-app-server",
+]);
 
 function readWorkspace() {
   const patterns = [];
@@ -110,7 +149,7 @@ function readWorkspace() {
     packages.push({
       name: manifest.name,
       dir,
-      hasTest: Boolean(manifest.scripts?.test),
+      hasTest: Boolean(manifest.scripts?.test) || VITE_TASK_TEST_PACKAGES.has(manifest.name),
       deps: Object.keys(deps).filter(
         (dep) =>
           String(deps[dep]).startsWith("workspace:") &&
