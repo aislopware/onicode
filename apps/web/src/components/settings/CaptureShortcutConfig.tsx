@@ -1,9 +1,9 @@
-import {
-  isModifierPairShortcut,
-  type DesktopCaptureConfigApplied,
-  type DesktopCaptureConfigPreview,
-  type DesktopSnapShotState,
-} from "@onicode/contracts";
+import type {
+  DesktopCaptureConfigApplied,
+  DesktopCaptureConfigPreview,
+  DesktopSnapShotState,
+} from "@onicode/contracts/ipc";
+import { isModifierPairShortcut } from "@onicode/contracts/settings";
 import { parseKeybindingShortcut } from "@onicode/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";
 import { T, useGT, Var } from "gt-react";

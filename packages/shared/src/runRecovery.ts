@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- clients read a thread against the wall clock while rendering; the server passes its own.
-import type { RunRecovery } from "@onicode/contracts";
+import type { RunRecovery } from "@onicode/contracts/providerPool";
 
 /** The server is about to continue the thread's failed run, so the thread is still at work. */
 export function isRunRecovering(

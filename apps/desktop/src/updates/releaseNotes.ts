@@ -1,4 +1,4 @@
-import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@onicode/contracts";
+import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@onicode/contracts/ipc";
 
 import { desktopUpdateChannelOf } from "@onicode/shared/cliRelease";
 

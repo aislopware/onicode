@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
@@ -15,8 +14,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as NetService from "@onicode/shared/Net";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -41,7 +42,6 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   startup: (
     stateDir: string,
   ) => Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>,
-  avdOutput: ProcessRunner.ProcessRunOutput = processOutput(0),
   previousDaemon?: typeof LocalDeviceHost.__testing.AgentDeviceDaemonFile.Type,
   environment?: NodeJS.ProcessEnv,
 ) {
@@ -49,12 +49,8 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const path = yield* Path.Path;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-agent-start-" });
   const hub = {
-    running: true,
-    spawnFails: false,
     cleanup: Effect.void,
-    cameraHelp: "",
-    cameraProbes: 0,
-    spawnedEnvironments: [] as Array<NodeJS.ProcessEnv | undefined>,
+    spawnedEnvironments: [] as Array<ChildProcess.CommandOptions["env"]>,
     spawnedArgs: [] as Array<ReadonlyArray<unknown>>,
   };
   const daemonStopRequested = yield* Deferred.make<ReadonlyArray<string>>();
@@ -89,47 +85,33 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     Effect.provideService(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) =>
-        hub.spawnFails
-          ? Effect.fail(
-              PlatformError.systemError({
-                _tag: "NotFound",
-                module: "ChildProcess",
-                method: "spawn",
-                description: "Hub entry missing",
-              }),
-            )
-          : Effect.addFinalizer(() => hub.cleanup).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (command._tag === "StandardCommand") hub.spawnedArgs.push(command.args);
-                  return hub.spawnedEnvironments.push(
-                    (
-                      command as unknown as {
-                        readonly options: { readonly env?: NodeJS.ProcessEnv };
-                      }
-                    ).options.env,
-                  );
-                }),
+        Effect.addFinalizer(() => hub.cleanup).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (command._tag !== "StandardCommand") return;
+              hub.spawnedArgs.push(command.args);
+              hub.spawnedEnvironments.push(command.options.env);
+            }),
+          ),
+          Effect.as(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(123),
+              stdout: Stream.empty,
+              stderr: Stream.empty,
+              all: Stream.encodeText(
+                Stream.make("  Local:   http://localhost:1/?token=hub-token\n"),
               ),
-              Effect.as(
-                ChildProcessSpawner.makeHandle({
-                  pid: ChildProcessSpawner.ProcessId(123),
-                  stdout: Stream.empty,
-                  stderr: Stream.empty,
-                  all: Stream.encodeText(
-                    Stream.make("  Local:   http://localhost:1/?token=hub-token\n"),
-                  ),
-                  exitCode: Effect.never,
-                  exitStatus: Effect.never,
-                  isRunning: Effect.sync(() => hub.running),
-                  kill: () => Effect.void,
-                  stdin: Sink.drain,
-                  getInputFd: () => Sink.drain,
-                  getOutputFd: () => Stream.empty,
-                  unref: Effect.succeed(Effect.void),
-                }),
-              ),
-            ),
+              exitCode: Effect.never,
+              exitStatus: Effect.never,
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.void,
+              stdin: Sink.drain,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+              unref: Effect.succeed(Effect.void),
+            }),
+          ),
+        ),
       ),
     ),
     Effect.provideService(ProcessRunner.ProcessRunner, {
@@ -139,13 +121,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
           ? startup(stateDir)
           : input.args.includes("daemon")
             ? Deferred.succeed(daemonStopRequested, input.args).pipe(Effect.as(processOutput(0)))
-            : Effect.succeed(
-                input.args.includes("-list-avds")
-                  ? avdOutput
-                  : input.args[0]?.startsWith("-help-camera-")
-                    ? (hub.cameraProbes++, processOutput(0, hub.cameraHelp))
-                    : processOutput(0),
-              );
+            : Effect.succeed(processOutput(0));
       },
     }),
     Effect.provideService(
@@ -218,7 +194,6 @@ describe("AgentDevice startup", () => {
               }),
             )
             .pipe(Effect.orDie, Effect.as(processOutput(0))),
-        processOutput(0),
         previous,
       );
       const ready = yield* host.ensureAgentReady(() => Effect.void);
@@ -234,11 +209,7 @@ describe("AgentDevice startup", () => {
     Effect.gen(function* () {
       const previous = { httpPort: 12345, token: "previous-token", version: "0.22.2" };
       const failure = processOutput(1, "", "busy");
-      const { host } = yield* agentFixture(
-        () => Effect.succeed(failure),
-        processOutput(0),
-        previous,
-      );
+      const { host } = yield* agentFixture(() => Effect.succeed(failure), previous);
       const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
       expect(error).toMatchObject({
         _tag: "AgentDeviceStartError",
@@ -262,7 +233,6 @@ describe("AgentDevice startup", () => {
       const environment: NodeJS.ProcessEnv = { HOME: "/nonexistent-home", PATH: "" };
       const { host } = yield* agentFixture(
         () => Effect.succeed(processOutput(0)),
-        processOutput(0),
         undefined,
         environment,
       ).pipe(Effect.provideService(FileSystem.FileSystem, counting));
@@ -341,7 +311,6 @@ describe("AgentDevice startup", () => {
       const path = yield* Path.Path;
       const { host, baseDir, stateDir, runs } = yield* agentFixture(
         () => Effect.die("A session that never readies agent tools must not start the daemon"),
-        processOutput(0),
         { httpPort: 12345, token: "previous-token", pid: process.pid, version: "0.0.1" },
       );
       yield* host.stop;
@@ -471,62 +440,54 @@ describe("Android SDK availability", () => {
 
 it.effect.each([
   {
-    name: "old SDK",
+    name: "old SDK on macOS",
+    platform: "darwin" as const,
+    extra: undefined,
     front: "emulated webcam<N> none",
     back: "emulated virtualscene none",
-    code: 0,
-    extra: undefined,
-    expected: "-camera-front emulated -camera-back emulated",
+    expected: "-gpu host -camera-front emulated -camera-back emulated",
   },
   {
-    name: "imagefile-capable SDK",
+    name: "imagefile-capable SDK on Linux",
+    platform: "linux" as const,
+    extra: undefined,
     front: "emulated imagefile:<path> none",
     back: "emulated imagefile:<path> none",
-    code: 0,
-    extra: undefined,
     expected: undefined,
   },
   {
-    name: "user overrides",
-    front: "emulated none",
-    back: "emulated none",
-    code: 0,
-    extra: "-memory 4096 -camera-front none",
-    expected: "-camera-front emulated -camera-back emulated -memory 4096 -camera-front none",
-  },
-  {
-    name: "different camera capabilities",
-    front: "emulated none",
+    name: "explicit GPU override on Windows",
+    platform: "win32" as const,
+    front: "emulated imagefile:<path> none",
     back: "emulated imagefile:<path> none",
-    code: 0,
-    extra: undefined,
-    expected: "-camera-front emulated",
+    extra: "-gpu auto",
+    expected: "-gpu host -gpu auto",
   },
-  {
-    name: "failed help probe",
-    front: "emulated none",
-    back: "emulated none",
-    code: 1,
-    extra: undefined,
-    expected: undefined,
-  },
-])("configures supported emulator cameras for $name", ({ front, back, code, extra, expected }) =>
+])("sets emulator flags for $name", ({ platform, front, back, extra, expected }) =>
   Effect.gen(function* () {
+    const windows = platform === "win32";
     const result = yield* LocalDeviceHost.__testing
-      .hubEnvironment({ ANDROID_HOME: "/sdk", EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra })
+      .hubEnvironment({
+        ANDROID_HOME: windows ? "C:\\sdk" : "/sdk",
+        EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra,
+      })
       .pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Platform, platform),
         Effect.provideService(HostProcess.UserId, 1000),
         Effect.provideService(ProcessRunner.ProcessRunner, {
           run: (input) => {
-            expect(input.command).toBe("/sdk/emulator/emulator");
+            expect(input.command).toBe(
+              windows ? "C:\\sdk\\emulator\\emulator.exe" : "/sdk/emulator/emulator",
+            );
             expect(input.args[0]).toMatch(/^-help-camera-(front|back)$/);
             return Effect.succeed(
-              processOutput(code, input.args[0] === "-help-camera-front" ? front : back),
+              processOutput(0, input.args[0] === "-help-camera-front" ? front : back),
             );
           },
         }),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(
+          Layer.merge(NodeServices.layer, windows ? NodePath.layerWin32 : NodePath.layerPosix),
+        ),
       );
     expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
   }),

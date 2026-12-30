@@ -1,8 +1,8 @@
-import {
-  type ServerProviderAuth,
-  type ServerProviderModel,
-  type ServerProviderSubProvider,
-} from "@onicode/contracts";
+import type {
+  ServerProviderAuth,
+  ServerProviderModel,
+  ServerProviderSubProvider,
+} from "@onicode/contracts/server";
 import type { FxSettings } from "../settings.ts";
 import { createModelCapabilities } from "@onicode/shared/model";
 import { resolveSpawnCommand } from "@onicode/shared/shell";

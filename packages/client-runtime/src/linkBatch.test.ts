@@ -1,4 +1,5 @@
-import { EnvironmentId, PeerLinkError } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { PeerLinkError } from "@onicode/contracts/peerLink";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 

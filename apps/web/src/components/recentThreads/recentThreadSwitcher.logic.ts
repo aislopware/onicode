@@ -1,4 +1,4 @@
-import type { KeybindingCommand } from "@onicode/contracts";
+import type { KeybindingCommand } from "@onicode/contracts/keybindings";
 
 export interface SwitcherOpen {
   readonly order: readonly string[];

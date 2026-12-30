@@ -1,6 +1,6 @@
 // oxlint-disable onicode/no-untranslated-copy -- an Onicode-only screen, English for now
 // oxlint-disable effecttsgo/global-timers -- Browser-side viewer driven by DOM events, with no Effect runtime to schedule on.
-import type { RemoteDesktopInputEvent } from "@onicode/contracts";
+import type { RemoteDesktopInputEvent } from "@onicode/contracts/remoteDesktop";
 
 import {
   iceGatheringComplete,

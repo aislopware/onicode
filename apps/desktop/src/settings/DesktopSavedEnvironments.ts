@@ -1,4 +1,5 @@
-import { EnvironmentId, type PersistedSavedEnvironmentRecord } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PersistedSavedEnvironmentRecord } from "@onicode/contracts/ipc";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

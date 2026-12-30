@@ -1,4 +1,5 @@
-import type { ScopedThreadRef, SourceControlProviderKind } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { T, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 

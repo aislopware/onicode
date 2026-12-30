@@ -1,9 +1,9 @@
 import {
-  ClaudeSettings,
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  type ServerProvider,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { ClaudeSettings } from "@onicode/contracts/settings";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -17,8 +17,8 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeUnavailableUsageLimits } from "@onicode/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
@@ -364,6 +364,10 @@ export const ClaudeDriver: ProviderDriver<
       instanceId,
       driver: DRIVER_KIND,
       hasNeedsOwnTurn: true,
+      hasReadSteers: true,
+      // A restart drops the state of stdio MCP servers, and can miss the prompt cache behind a
+      // gateway. A running Claude follows external logins itself, so nothing invalidates it.
+      viewedIdlePolicy: () => ({ timeoutMs: 8 * 60 * 1000, invalidated: Effect.never }),
       getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),
@@ -595,6 +599,8 @@ export const ClaudeDriver: ProviderDriver<
       checkUsageLimits,
       invalidateUsageCache: Cache.invalidateAll(capabilitiesProbeCache),
       awaitEnrichmentOnRefresh: true,
+      // Counted from creation, the first check would land before the startup usage reading expires.
+      delayFirstInterval: true,
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>

@@ -4,11 +4,13 @@ import {
   AuthAccessWriteScope,
   type AuthEnvironmentScope,
   AuthOrchestrationReadScope,
-  AuthSessionId,
+} from "@onicode/contracts/auth";
+import { AuthSessionId } from "@onicode/contracts/baseSchemas";
+import {
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentPushHttpApi,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpRouter from "effect/http/HttpRouter";

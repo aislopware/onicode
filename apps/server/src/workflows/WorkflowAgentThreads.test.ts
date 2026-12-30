@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, ProjectId } from "@onicode/contracts";
+import { CommandId, ProjectId } from "@onicode/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

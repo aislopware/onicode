@@ -1,5 +1,7 @@
-import type { DesktopSshPasswordPromptRequest } from "@onicode/contracts";
-import { DesktopSshPasswordPromptResolutionInputSchema } from "@onicode/contracts";
+import {
+  type DesktopSshPasswordPromptRequest,
+  DesktopSshPasswordPromptResolutionInputSchema,
+} from "@onicode/contracts/ipc";
 import type { SshPasswordRequest } from "@onicode/ssh/auth";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

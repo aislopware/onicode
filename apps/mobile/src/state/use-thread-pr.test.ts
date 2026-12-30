@@ -1,4 +1,5 @@
-import { ProjectId, type ThreadPullRequestLink } from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import {
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,

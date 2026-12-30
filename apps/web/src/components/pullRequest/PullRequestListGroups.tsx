@@ -1,4 +1,5 @@
-import type { EnvironmentId, PullRequestAction } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestAction } from "@onicode/contracts/pullRequest";
 import { type EnvironmentPullRequestEntry } from "@onicode/client-runtime/pull-request-list-merge";
 import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";

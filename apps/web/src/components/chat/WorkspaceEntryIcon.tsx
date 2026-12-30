@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useMessages } from "gt-react";

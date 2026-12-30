@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { appSignInTargetForRemote } from "@onicode/client-runtime/source-control-clients";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import { getMessages, msg } from "gt-react";

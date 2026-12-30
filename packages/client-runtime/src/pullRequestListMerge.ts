@@ -1,15 +1,14 @@
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@onicode/contracts/environment";
 import {
   PULL_REQUEST_LIST_PROJECT_LIMIT,
-  type EnvironmentId,
-  type ProjectId,
   type PullRequestListCursors,
   type PullRequestListEntry,
   type PullRequestListProjectError,
   type PullRequestListResult,
   type PullRequestProviderSummary,
-  type RepositoryIdentity,
-  type SourceControlProviderKind,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";

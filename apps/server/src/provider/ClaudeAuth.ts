@@ -1,8 +1,5 @@
-import {
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-  ProviderSetupError,
-} from "@onicode/contracts";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { type ProviderAuthMethod, ProviderSetupError } from "@onicode/contracts/providerSetup";
 import type { ProviderAuthController } from "@onicode/provider-core/server/auth";
 import { collectUint8StreamText } from "@onicode/provider-core/server/collectStreamText";
 import * as ProviderAuthFlow from "@onicode/provider-core/server/providerAuthFlow";

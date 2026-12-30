@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type { ReactNode } from "react";
 
 import type { EnvironmentPresentation } from "../../state/environments";

@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   ONICODE_PROJECT_FILE_NAME,
-  type EnvironmentId,
   type OniProjectFile,
   type OniProjectFileScript,
-} from "@onicode/contracts";
+} from "@onicode/contracts/oniProjectFile";
 import { parseOniProjectFile } from "@onicode/shared/oniProjectFile";
 
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";

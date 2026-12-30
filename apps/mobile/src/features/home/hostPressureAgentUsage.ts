@@ -1,4 +1,4 @@
-import type { HostPressureAgent } from "@onicode/contracts";
+import type { HostPressureAgent } from "@onicode/contracts/resourceTelemetry";
 import { formatBytes } from "@onicode/shared/formatBytes";
 import { part, plural, type useGT } from "gt-react-native";
 

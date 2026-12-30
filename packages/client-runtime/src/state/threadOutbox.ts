@@ -1,13 +1,11 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";

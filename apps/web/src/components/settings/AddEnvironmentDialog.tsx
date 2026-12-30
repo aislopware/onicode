@@ -4,12 +4,9 @@ import { ChevronsLeftRightEllipsisIcon, NetworkIcon, PlusIcon, TerminalIcon } fr
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import {
-  type DesktopDiscoveredSshHost,
-  type DesktopSshEnvironmentTarget,
-  type EnvironmentId,
-  type TailnetDevice,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@onicode/contracts/ipc";
+import type { TailnetDevice } from "@onicode/contracts/tailnet";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
@@ -457,14 +454,19 @@ export function AddEnvironmentDialog({
     }
   };
 
-  const handleSavedBackendHostChange = (value: string) => {
+  // A pasted pairing URL fills both fields, whichever one it lands in.
+  const fillFromPairingUrl = (value: string): boolean => {
     const parsedPairingUrl = parsePairingUrlFields(value);
-    if (parsedPairingUrl) {
-      setSavedBackendHost(parsedPairingUrl.host);
-      setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
-      return;
-    }
-    setSavedBackendHost(value);
+    if (!parsedPairingUrl) return false;
+    setSavedBackendHost(parsedPairingUrl.host);
+    setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
+    return true;
+  };
+  const handleSavedBackendHostChange = (value: string) => {
+    if (!fillFromPairingUrl(value)) setSavedBackendHost(value);
+  };
+  const handleSavedBackendPairingCodeChange = (value: string) => {
+    if (!fillFromPairingUrl(value)) setSavedBackendPairingCode(value);
   };
   const renderConnectionModeCard = (input: {
     readonly mode: "remote" | "ssh" | "tailscale";
@@ -535,7 +537,7 @@ export function AddEnvironmentDialog({
           <Input
             data-broadcast-field
             value={savedBackendPairingCode}
-            onChange={(event) => setSavedBackendPairingCode(event.target.value)}
+            onChange={(event) => handleSavedBackendPairingCodeChange(event.target.value)}
             placeholder={gt`PAIRCODE`}
             disabled={isAddingSavedBackend}
             spellCheck={false}

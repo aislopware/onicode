@@ -17,8 +17,10 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
 
 import { defaultDevMemoryLimitBytes, enforceDevMemoryLimit } from "./lib/dev-memory-limit.ts";
 import { acquireDevRunnerLock } from "./lib/dev-runner-lock.ts";
@@ -344,7 +346,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const path = yield* Path.Path;
   // The server stores an explicit home's state in userdata, which for ~/.onicode is the live
   // install. Left implicit, dev state goes to ~/.onicode/dev.
-  const isLiveHome = resolvedBaseDir === path.join(yield* HostProcess.HomeDirectory, ".onicode");
+  const isLiveHome =
+    path.resolve(resolvedBaseDir) === path.resolve(yield* HostProcess.HomeDirectory, ".onicode");
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.ONICODE_HOME = resolvedBaseDir;
   } else {
@@ -357,8 +360,10 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   delete output.ONICODE_BOOT_SERVICE_UNIT;
 
   // Each worktree has its own state, so a dev server would count as a new
-  // install of the developer's real accounts. Set it explicitly to opt in.
-  output.ONICODE_TELEMETRY_ENABLED = baseEnv.ONICODE_TELEMETRY_ENABLED ?? "false";
+  // install of the developer's real accounts. Set it or ONICODE_TELEMETRY_TIER to opt in.
+  if (!baseEnv.ONICODE_TELEMETRY_TIER?.trim()) {
+    output.ONICODE_TELEMETRY_ENABLED = baseEnv.ONICODE_TELEMETRY_ENABLED ?? "false";
+  }
 
   if (!isDesktopMode) {
     output.ONICODE_PORT = String(serverPort);

@@ -5,12 +5,15 @@ import {
 import { isBenchmarkingAddressHost } from "@onicode/shared/hostClassification";
 import {
   DesktopServerExposureModeSchema,
-  type AdvertisedEndpoint,
-  type AdvertisedEndpointProvider,
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
+import type {
+  AdvertisedEndpoint,
+  AdvertisedEndpointProvider,
+} from "@onicode/contracts/remoteAccess";
 import {
+  disableOwnedTailscaleServe,
   isTailscaleInterface,
   isTailscaleIpv4Address,
   readTailscaleStatus,
@@ -78,9 +81,15 @@ const isUsableLanIpv4Address = (address: string): boolean =>
   !isBenchmarkingAddressHost(address) &&
   !isTailscaleIpv4Address(address);
 
-// Private bridges and VM adapters are fallbacks; host bridges can carry the real LAN address.
 const HOST_ONLY_INTERFACE =
   /^(bridge\d|utun|ipsec|ppp|tun|tap|wg|docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|VirtualBox|VMware)/;
+
+// Hyper-V external switches also use vEthernet and can carry the host's LAN address.
+const isHostOnlyInterface = (name: string): boolean =>
+  HOST_ONLY_INTERFACE.test(name) ||
+  name === "vEthernet (Default Switch)" ||
+  name === "vEthernet (WSL)" ||
+  name === "vEthernet (WSL (Hyper-V firewall))";
 
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
@@ -109,8 +118,8 @@ const resolveLanAdvertisedHost = (
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const preferred =
-    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name) && !name.startsWith("br-")) ??
-    lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name)) ??
+    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
+    lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];
   return preferred?.address ?? null;
 };
@@ -283,13 +292,6 @@ export const DesktopServerExposureSetModeError = Schema.Union([
 ]);
 export type DesktopServerExposureSetModeError = typeof DesktopServerExposureSetModeError.Type;
 
-export const DesktopServerExposureError = Schema.Union([
-  DesktopServerExposureNoNetworkAddressError,
-  DesktopServerExposureModePersistenceError,
-  DesktopTailscaleServePersistenceError,
-]);
-export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
-
 export interface DesktopServerExposureBackendConfig {
   readonly port: number;
   readonly bindHost: string;
@@ -319,6 +321,11 @@ export class DesktopServerExposure extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
+    /**
+     * Removes the Serve route this launch published if the settings no longer want it. Run it once
+     * the backends have stopped: a running one republishes a missing route.
+     */
+    readonly disableRetiredTailscaleServe: Effect.Effect<void>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
     /** The backend left Tailscale Serve off; Settings shows why until the app relaunches. */
     readonly reportTailscaleServeProblem: (message: string) => Effect.Effect<void>;
@@ -504,6 +511,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const stateRef = yield* Ref.make(initialRuntimeState());
+  const launchedStateRef = yield* Ref.make(initialRuntimeState());
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
   // Turning Serve on or off relaunches the app, so the next run starts without a problem.
@@ -561,6 +569,7 @@ export const make = Effect.gen(function* () {
         advertisedHostOverride: config.desktopLanHostOverride,
       });
       yield* Ref.set(stateRef, resolved.state);
+      yield* Ref.set(launchedStateRef, resolved.state);
       return toContractState(resolved.state);
     },
   );
@@ -604,6 +613,28 @@ export const make = Effect.gen(function* () {
       requiresRelaunch: change.changed || requiresBackendRelaunch(previous, resolved.state),
     };
   }, changePermit.withPermit);
+
+  // Windows force-kills the backend, so its own release of the route never runs there.
+  const disableRetiredTailscaleServe = Effect.gen(function* () {
+    const launched = yield* Ref.get(launchedStateRef);
+    const current = yield* Ref.get(stateRef);
+    const servePort = launched.tailscaleServePort;
+    if (
+      !launched.tailscaleServeEnabled ||
+      (current.tailscaleServeEnabled && current.tailscaleServePort === servePort)
+    ) {
+      return;
+    }
+    yield* disableOwnedTailscaleServe({
+      servePort,
+      target: { host: DESKTOP_LOOPBACK_HOST, port: launched.port },
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to disable Tailscale Serve", { cause, servePort }),
+      ),
+    );
+  }).pipe(Effect.withSpan("desktop.serverExposure.disableRetiredTailscaleServe"));
 
   const setTailscaleServeEnabled = Effect.fn("desktop.serverExposure.setTailscaleServeEnabled")(
     function* (input: { readonly enabled: boolean; readonly port?: number }) {
@@ -681,6 +712,7 @@ export const make = Effect.gen(function* () {
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,
+    disableRetiredTailscaleServe,
     getAdvertisedEndpoints,
     reportTailscaleServeProblem: Effect.fn("DesktopServerExposure.reportTailscaleServeProblem")(
       function (message) {

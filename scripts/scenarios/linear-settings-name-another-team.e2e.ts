@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a fake Linear API for the server to call
 import * as NodeHttp from "node:http";
 
-import { IssueTrackerKind } from "@onicode/contracts";
+import { IssueTrackerKind } from "@onicode/contracts/issue";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

@@ -1,4 +1,5 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@onicode/contracts/settings";
 import { createModelSelection } from "@onicode/shared/model";
 import { describe, expect, it } from "vite-plus/test";

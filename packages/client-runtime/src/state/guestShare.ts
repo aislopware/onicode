@@ -1,4 +1,5 @@
-import { managedCapabilityDenial, type ServerConfig } from "@onicode/contracts";
+import { managedCapabilityDenial } from "@onicode/contracts/managedPolicy";
+import type { ServerConfig } from "@onicode/contracts/server";
 
 /**
  * Whether an environment offers "Share with guest": the user may create links there, and its

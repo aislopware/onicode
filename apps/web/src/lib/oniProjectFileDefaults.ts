@@ -1,13 +1,10 @@
-import {
-  ONICODE_PROJECT_FILE_NAME,
-  type EnvironmentId,
-  type ProjectReadFileResult,
-  type OniProjectFile,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@onicode/contracts/project";
+import { ONICODE_PROJECT_FILE_NAME, type OniProjectFile } from "@onicode/contracts/oniProjectFile";
 import { parseOniProjectFile } from "@onicode/shared/oniProjectFile";
 import { executeAtomQuery } from "@onicode/client-runtime/state/runtime";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   getProjectFileQueryAtom,

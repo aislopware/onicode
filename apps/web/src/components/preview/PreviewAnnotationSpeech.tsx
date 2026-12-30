@@ -2,11 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceEvent,
-  ScopedThreadRef,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
@@ -88,7 +88,6 @@ export function PreviewAnnotationSpeech({
     speech,
     disabled: false,
     terminalOpen: false,
-    modelPickerOpen: false,
     previewFocus: true,
     ownsFocus: () => guestFocused.current,
     subscribeKeys,

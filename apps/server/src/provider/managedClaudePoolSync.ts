@@ -1,13 +1,15 @@
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
-  type ProviderPoolConfig,
-  type ProviderSyncedManagedClaudePool,
-  type ServerSettings,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerInstance";
+import type {
+  ProviderPoolConfig,
+  ProviderSyncedManagedClaudePool,
+} from "@onicode/contracts/providerPool";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import { IMPLICIT_CLAUDE_MANAGED_POOL_ID } from "@onicode/shared/providerPools";
 
 import type { ProviderSetupPlan } from "../serverSettings.ts";

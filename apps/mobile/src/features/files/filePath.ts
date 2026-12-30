@@ -1,4 +1,4 @@
-import type { FilesystemEntryMetadata } from "@onicode/contracts";
+import type { FilesystemEntryMetadata } from "@onicode/contracts/filesystem";
 import { filePreviewDelimiter } from "@onicode/shared/delimitedPreview";
 import {
   joinPath,

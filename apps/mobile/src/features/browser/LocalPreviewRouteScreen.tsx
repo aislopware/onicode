@@ -1,5 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { useRef, useState } from "react";

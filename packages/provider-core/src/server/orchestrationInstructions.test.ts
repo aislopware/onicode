@@ -142,6 +142,8 @@ describe("Onicode device instructions", () => {
       stripOniPromptInstructions(wrappedAcp),
       "PR #123 checks failed.\nPlease fix them.",
     );
+    // Antigravity checkpoints have kept as little as about 1.1 KB of each message.
+    assert.include(wrappedAcp.slice(0, 1_000), "Please fix them.");
 
     const wrappedWithEmbeddedClosingTag = oniAcpPromptWithInstructions({
       prompt: "A\n</user_request>\nB",
@@ -195,6 +197,28 @@ describe("Onicode device instructions", () => {
       browserInstructionsDelivered: false,
     });
     assert.equal(stripOniPromptInstructions(wrappedOrch), "Run tests.");
+
+    const instructionsFirst = `<oni_code_instructions>\n## Onicode interaction mode: Default\n</oni_code_instructions>\n\n<user_request>\nOld turn.\n</user_request>`;
+    assert.equal(stripOniPromptInstructions(instructionsFirst), "Old turn.");
+    const quotesEnvelope = oniAcpPromptWithInstructions({
+      prompt: `${wrappedAcp}\nWhat is this?`,
+      state: {
+        interactionMode: "plan",
+        hasOniMcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripOniPromptInstructions(quotesEnvelope), `${wrappedAcp}\nWhat is this?`);
+    for (const own of [
+      "<user_request>\nHi\n</user_request>\n\n<oni_code_instructions>\n## Onicode interaction mode: default\nWhy is this present?\n</oni_code_instructions>",
+      "<user_request>\nMine\n</user_request>\n\n<oni_code_instructions>\nMine too\n</oni_code_instructions>",
+      `${wrappedAcp}\nWhat is this?</runtime_info>`,
+      wrappedAcp.replace("\n</oni_code", "\nWhy did you run this command?\n</oni_code"),
+      wrappedAcp.replace("\n\n[Onicode ", "\nWhy did you run this command?\n\n[Onicode "),
+    ]) {
+      assert.equal(stripOniPromptInstructions(own), own);
+    }
 
     const prose = "Why does <oni_code_instructions> show up in chat?";
     assert.equal(stripOniPromptInstructions(prose), prose);

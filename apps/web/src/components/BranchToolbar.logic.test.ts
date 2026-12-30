@@ -1,4 +1,6 @@
-import { EnvironmentId, ProviderInstanceId, RunId, type VcsRef } from "@onicode/contracts";
+import { EnvironmentId, RunId } from "@onicode/contracts/baseSchemas";
+import type { VcsRef } from "@onicode/contracts/git";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import { dedupeRemoteBranchesWithLocalMatches } from "@onicode/shared/git";
 import {

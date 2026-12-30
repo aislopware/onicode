@@ -1,9 +1,8 @@
+import type { RunId, ThreadId } from "@onicode/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
   OrchestrationV2StoredEvent,
-  RunId,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

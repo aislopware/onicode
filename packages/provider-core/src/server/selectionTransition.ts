@@ -1,4 +1,5 @@
-import type { ModelSelection, OrchestrationV2ProviderCapabilities } from "@onicode/contracts";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { OrchestrationV2ProviderCapabilities } from "@onicode/contracts/orchestrationV2";
 
 export interface ProviderSelectionTransitionInput {
   readonly current: ModelSelection;

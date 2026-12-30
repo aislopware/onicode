@@ -1,9 +1,6 @@
-import {
-  type EnvironmentId,
-  type VcsStatusResult,
-  type VcsStatusSubscriptionInput,
-  WS_METHODS,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { VcsStatusResult, VcsStatusSubscriptionInput } from "@onicode/contracts/git";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import { applyGitStatusStreamEvent } from "@onicode/shared/git";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

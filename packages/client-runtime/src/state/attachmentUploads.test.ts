@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

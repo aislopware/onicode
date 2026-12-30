@@ -1,8 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { chooseLoadBalancedEnvironment } from "@onicode/client-runtime/load-balancing";
 import { executeAtomQuery } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext } from "react";
 
 import { serverEnvironment } from "../state/server";

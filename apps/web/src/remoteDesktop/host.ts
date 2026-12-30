@@ -6,11 +6,11 @@ import {
   type RemoteDesktopHostMessage,
   type RemoteDesktopViewerMessage,
 } from "@onicode/client-runtime/remote-desktop/protocol";
+import type { DesktopBridge } from "@onicode/contracts/ipc";
 import type {
-  DesktopBridge,
   RemoteDesktopHostRequest,
   RemoteDesktopInputEvent,
-} from "@onicode/contracts";
+} from "@onicode/contracts/remoteDesktop";
 
 export interface RemoteDesktopHostSession {
   readonly id: string;

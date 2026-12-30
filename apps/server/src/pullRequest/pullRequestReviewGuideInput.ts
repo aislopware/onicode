@@ -2,7 +2,7 @@ import {
   pullRequestConversationThreads,
   type PullRequestActivity,
   type PullRequestDetail,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import type { ReviewGuideGenerationInput } from "@onicode/provider-core/server/textGeneration";
 import { graphemePrefix } from "@onicode/shared/graphemes";
 

@@ -3,7 +3,8 @@ import type {
   ModelParameterValue,
   SDKModel,
 } from "@cursor/sdk";
-import type { ModelSelection, ServerProviderModel } from "@onicode/contracts";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ServerProviderModel } from "@onicode/contracts/server";
 import { getProviderOptionCurrentValue } from "@onicode/shared/model";
 
 const CURSOR_SDK_PARAMETER_TO_PROVIDER_OPTION: Readonly<Record<string, string>> = {

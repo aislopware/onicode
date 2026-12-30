@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { useEffect, useRef } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";

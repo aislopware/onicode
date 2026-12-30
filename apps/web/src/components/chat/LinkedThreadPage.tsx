@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { Navigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 

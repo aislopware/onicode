@@ -1,4 +1,6 @@
-import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@onicode/contracts";
+import type { RunId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { ThreadLinkedPullRequest } from "@onicode/contracts/threadPullRequest";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@onicode/client-runtime/side-thread";
 import { useEffect, useRef } from "react";

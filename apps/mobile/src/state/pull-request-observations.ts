@@ -6,8 +6,11 @@ import {
   type ObservedPullRequestStatus,
 } from "@onicode/client-runtime/state/pull-requests";
 import { threadPullRequestKeyOf } from "@onicode/client-runtime/thread-pull-requests";
-import type { EnvironmentId, PullRequestSummary, ThreadPullRequestLink } from "@onicode/contracts";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestSummary } from "@onicode/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { rememberBounded } from "./thread-pr-presentation";
 

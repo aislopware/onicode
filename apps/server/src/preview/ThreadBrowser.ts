@@ -1,9 +1,6 @@
-import {
-  type BrowserLinkTarget,
-  DEFAULT_BROWSER_LINK_TARGET,
-  type PreviewError,
-  type ThreadId,
-} from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { PreviewError } from "@onicode/contracts/preview";
+import { type BrowserLinkTarget, DEFAULT_BROWSER_LINK_TARGET } from "@onicode/contracts/settings";
 import {
   CLIENT_SETTINGS_FILE_NAME,
   decodeClientSettingsJson,

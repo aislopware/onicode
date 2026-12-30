@@ -3,7 +3,7 @@ import {
   ChatAttachmentId,
   getProviderAttachmentLimitError,
   type ChatAttachment,
-} from "@onicode/contracts";
+} from "@onicode/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { isSvgAttachment } from "@onicode/shared/image";

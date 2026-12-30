@@ -590,6 +590,19 @@ export function resolveOniMcpToolDefinition(
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
   if (name === "oni_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (
+    name === "oni_thread_configure" &&
+    fields &&
+    (fields.modelSelection ?? asSummaryInput(fields.args)?.modelSelection) === undefined
+  ) {
+    return ONICODE_MCP_TOOLS.oni_thread_configuration!;
+  }
+  if (
+    name === "schedule_task" &&
+    (fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId) != null
+  ) {
+    return ONICODE_MCP_TOOLS.update_scheduled_task!;
+  }
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(ONICODE_MCP_TOOLS, actionTool)
@@ -597,25 +610,11 @@ export function resolveOniMcpToolDefinition(
     : ONICODE_MCP_TOOLS[name]!;
 }
 
-/** Tools whose summary depends on which fields a call sets. */
-const ACTION_SUMMARIES: Readonly<
-  Record<string, (input: SummaryInput) => OniMcpToolSummaryAction | undefined>
-> = {
-  oni_thread_configure: ({ modelSelection }) =>
-    modelSelection === undefined ? "thread-configuration" : "thread-configure",
-  schedule_task: ({ scheduledTaskId }) =>
-    scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
-};
-
 export function resolveOniMcpSummaryAction(
   toolName: string | null | undefined,
   input: unknown,
 ): OniMcpToolSummaryAction | null {
-  const definition = resolveOniMcpToolDefinition(toolName, input);
-  if (definition === null) return null;
-  const summarize = ACTION_SUMMARIES[resolveOniMcpToolName(toolName!) ?? ""];
-  const fields = asSummaryInput(input);
-  return (fields && summarize?.(fields)) ?? definition.summaryAction;
+  return resolveOniMcpToolDefinition(toolName, input)?.summaryAction ?? null;
 }
 
 export function resolveOniMcpToolPresentation(

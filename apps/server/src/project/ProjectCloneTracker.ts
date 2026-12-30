@@ -1,19 +1,19 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
-import type {
-  ProjectCloneSnapshot,
-  ProjectCloneStage,
-  ProjectCloneStartInput,
-  ProjectCloneStartResult,
-  ProjectId,
-  SourceControlCloneProtocol,
-  SourceControlRepositoryInfo,
-} from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import { OrchestrationDispatchCommandError } from "@onicode/contracts/orchestrationDispatch";
 import {
-  OrchestrationDispatchCommandError,
+  type ProjectCloneSnapshot,
+  type ProjectCloneStage,
+  type ProjectCloneStartInput,
+  type ProjectCloneStartResult,
   PROJECT_CLONE_DETAIL_MAX_LENGTH,
   PROJECT_CLONE_ERROR_MAX_LENGTH,
+} from "@onicode/contracts/projectClone";
+import {
+  SourceControlProviderKind,
   SourceControlRepositoryError,
-} from "@onicode/contracts";
+  type SourceControlCloneProtocol,
+  type SourceControlRepositoryInfo,
+} from "@onicode/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

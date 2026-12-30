@@ -1,10 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no synchronous digest.
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { BrowserUseStatus } from "@onicode/contracts/browserUse";
 import type {
   AgentBrowserUseTarget,
-  BrowserUseStatus,
   ServerSettings as ServerSettingsSnapshot,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "node:crypto";
 
 import * as ServerConfig from "../config.ts";

@@ -1,3 +1,4 @@
+import type { HostPowerSnapshot } from "@onicode/contracts/background";
 import {
   DesktopHostTelemetryMessage,
   type DesktopHostTelemetrySnapshot,
@@ -6,8 +7,7 @@ import {
   type DesktopTelemetryCommitDesktopUpdate,
   type DesktopTelemetryRequestDesktopUpdate,
   type DesktopUpdateStatusReport,
-  type HostPowerSnapshot,
-} from "@onicode/contracts";
+} from "@onicode/contracts/resourceTelemetry";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -437,7 +437,12 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       type: "desktopTelemetryHello",
       electronPid: process.pid,
     } as const),
-    Stream.merge(Stream.merge(snapshots, updateReports), shellEnvironment.updates),
+    Stream.merge(
+      Stream.merge(Stream.merge(snapshots, updateReports), shellEnvironment.updates),
+      rendererHistory.mainRendererGone.pipe(
+        Stream.map((reason) => ({ version: 1, type: "desktopRendererGone", reason }) as const),
+      ),
+    ),
   ).pipe(Stream.map((message) => textEncoder.encode(`${encodeMessage(message)}\n`)));
 
   const publishUpdateReport: DesktopTelemetryPublisher["Service"]["publishUpdateReport"] = (

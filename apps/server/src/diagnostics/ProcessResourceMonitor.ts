@@ -1,8 +1,8 @@
+import type { ResourceTelemetryProcessCategory } from "@onicode/contracts/resourceTelemetry";
 import type {
-  ResourceTelemetryProcessCategory,
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

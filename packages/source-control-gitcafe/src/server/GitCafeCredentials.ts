@@ -1,7 +1,7 @@
 import {
   requireSettingsSecretLiteral,
   type SettingsSecretUnresolvedError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settingsSecretValue";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";

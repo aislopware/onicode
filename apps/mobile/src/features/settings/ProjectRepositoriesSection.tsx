@@ -7,13 +7,9 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type ProjectTrackedFolder,
-  type WorkspaceFolderState,
-} from "@onicode/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@onicode/contracts/project";
+import type { WorkspaceFolderState } from "@onicode/contracts/workspaceFolders";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { Pressable } from "react-native";

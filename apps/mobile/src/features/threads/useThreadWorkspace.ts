@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import { missingWorkspacePath, type EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { missingWorkspacePath } from "@onicode/contracts/orchestrationV2";
 
 import { useProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";

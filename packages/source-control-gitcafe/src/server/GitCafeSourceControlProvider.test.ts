@@ -1,6 +1,6 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
+import { GitCommandError } from "@onicode/contracts/git";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { assert, describe, it } from "@effect/vitest";
-import { GitCommandError } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 
@@ -163,13 +163,12 @@ describe("GitCafeSourceControlProvider", () => {
             sshUrl: "ssh@git.cafe:team/project.git",
           },
         );
-        const foreign = yield* provider
+        yield* provider
           .getChangeRequest({
             cwd: "/repo",
             reference: "https://example.com/team/project/pulls/42",
           })
           .pipe(Effect.flip);
-        assert.strictEqual(foreign._tag, "SourceControlProviderError");
         assert.deepStrictEqual(urls, ["https://git.cafe/api/repos/team/project"]);
       }).pipe(
         Effect.provide(

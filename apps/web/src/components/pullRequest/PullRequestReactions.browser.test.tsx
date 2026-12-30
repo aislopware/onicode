@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, type PullRequestReaction } from "@onicode/contracts";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestReaction } from "@onicode/contracts/pullRequest";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

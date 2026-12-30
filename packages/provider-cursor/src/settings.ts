@@ -1,4 +1,6 @@
-import { CustomModelSetting, makeProviderSettingsSchema, TrimmedString } from "@onicode/contracts";
+import { TrimmedString } from "@onicode/contracts/baseSchemas";
+import { CustomModelSetting } from "@onicode/contracts/model";
+import { makeProviderSettingsSchema } from "@onicode/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

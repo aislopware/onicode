@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { EnvironmentResourceNotFoundError } from "@onicode/contracts/environmentHttp";
 import {
-  EnvironmentResourceNotFoundError,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 
 import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";

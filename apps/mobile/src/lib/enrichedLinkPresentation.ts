@@ -1,4 +1,5 @@
-import type { ComposerContextRecord, EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@onicode/contracts/composerContext";
 import {
   composerChipSizeSuffix,
   contextChipIcon,
@@ -8,7 +9,10 @@ import {
   UNAVAILABLE_CONTEXT_CHIP_PRESENTATION,
 } from "./composerChipPresentation";
 import type { MessageResolver } from "../i18n/messages";
-import { formatComposerModelMention } from "@onicode/client-runtime/composer-model-mentions";
+import {
+  formatComposerModelMention,
+  modelMentionLinkPattern,
+} from "@onicode/client-runtime/composer-model-mentions";
 import type {
   SelectableMarkdownModel,
   SelectableMarkdownSkill,
@@ -167,15 +171,7 @@ export function buildEnrichedModelReferences(
 
 export function enrichedModelLinkRegex(models?: ReadonlyArray<SelectableMarkdownModel>) {
   if (!models?.length) return null;
-  const alternatives = models
-    .map((model) => model.source)
-    .sort((a, b) => b.length - a.length)
-    .map((source) => source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  // LRM and RLM can open a paragraph whose first word runs against the text direction.
-  return new RegExp(
-    `(?<![^\\s,(\\["'\\u200E\\u200F])(?:${alternatives.join("|")})(?=$|[\\s,"']|[.;:!?\\)\\]]+(?=$|[\\s,"']))`,
-    "u",
-  );
+  return new RegExp(modelMentionLinkPattern(models.map((model) => model.source)), "u");
 }
 
 export function enrichedModelReference(

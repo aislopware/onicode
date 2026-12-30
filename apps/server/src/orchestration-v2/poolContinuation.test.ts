@@ -1,4 +1,6 @@
-import { ProviderInstanceId, ProviderPoolId, RunId, ThreadId } from "@onicode/contracts";
+import { RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { PoolFailureSignalKind } from "../provider/poolFailureClassifier.ts";

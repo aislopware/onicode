@@ -11,7 +11,7 @@ import {
   type IssueCapabilities,
   type IssueEvent,
   type IssueViewerPermissions,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
 import {
   IssueTrackerError,
   type IssueInvolvementFilter,

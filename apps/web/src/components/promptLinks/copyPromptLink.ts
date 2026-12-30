@@ -1,16 +1,12 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { promptLinkSourceControl } from "@onicode/client-runtime/prompt-links";
-import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
+import { promptLinkRepositoryOf } from "@onicode/client-runtime/prompt-links";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@onicode/shared/composerContextReferences";
-import {
-  type ModelSelection,
-  repositoryGroupingKeyOf,
-  type ServerProvider,
-} from "@onicode/contracts";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { trimMessageText } from "@onicode/shared/model";
 import {
   buildNewThreadLink,
@@ -42,15 +38,6 @@ export function promptLinkFor(
   return buildNewThreadLink({ prompt: trimmed, ...context, origin: configuredHostedAppUrl() });
 }
 
-export function promptLinkRepositoryOf(
-  project: Pick<EnvironmentProject, "repositoryIdentity"> | undefined,
-): PromptLinkRepository | null {
-  const identity = project?.repositoryIdentity;
-  if (identity == null) return null;
-  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
-  return promptLinkSourceControl.repository(`https://${key}`);
-}
-
 export function composerPromptLink(input: {
   readonly target: ComposerThreadTarget;
   readonly project: EnvironmentProject | undefined;
@@ -73,7 +60,7 @@ export function composerPromptLink(input: {
       null)
     : null;
   return promptLinkFor(prompt, {
-    repository: promptLinkRepositoryOf(input.project),
+    repository: promptLinkRepositoryOf(input.project?.repositoryIdentity),
     provider,
     model: provider === null ? null : (selection?.model ?? null),
   });

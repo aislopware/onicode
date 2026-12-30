@@ -1,4 +1,7 @@
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@onicode/contracts";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@onicode/contracts/threadPullRequest";
 
 import { parseUrl } from "./url.ts";
 

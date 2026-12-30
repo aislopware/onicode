@@ -1,22 +1,28 @@
 import { assert, describe, it } from "@effect/vitest";
+import type {
+  ApplicationProjectMetaUpdatedEvent,
+  ApplicationStoredEvent,
+} from "@onicode/contracts/applicationEvent";
 import {
-  type ApplicationProjectMetaUpdatedEvent,
-  type ApplicationStoredEvent,
   AuthSessionId,
   EnvironmentId,
   EventId,
-  type PushActivityRelayRequest,
-  isListedThreadLineage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
   ProjectId,
-  ProviderInstanceId,
-  type PushDeviceId,
-  type PushRegisterDeviceRequest,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
+} from "@onicode/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type {
+  PushActivityRelayRequest,
+  PushDeviceId,
+  PushRegisterDeviceRequest,
+} from "@onicode/contracts/push";
 import type { PushMessage } from "@onicode/contracts/pushGateway";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -294,6 +300,8 @@ const setup = Effect.fn(function* (options?: {
           }),
       }),
       Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+        eventLogId: "test-log",
+        holdsCursor: () => true,
         latestApplicationSequence: Effect.succeed(0),
         streamProjectedApplicationEvents: ({ project, filter }) =>
           Stream.fromEffectRepeat(

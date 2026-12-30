@@ -5,16 +5,15 @@ import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { EventId, type ProjectId } from "@onicode/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@onicode/contracts/environment";
 import {
-  EventId,
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
-  type RepositoryIdentity,
-  SourceControlProviderKind,
-  type OrchestrationProjectShell,
-  type ProjectId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
+import type { OrchestrationProjectShell } from "@onicode/contracts/orchestrationProject";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
@@ -476,6 +475,37 @@ describe("IssueService", () => {
       yield* service.detail({ ...ref, refresh: true });
       yield* service.detail(ref);
       expect(reads).toBe(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("serves a brief read from a recent whole one until a write", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getIssue: (input) =>
+              Effect.sync(
+                () => (reads.push(input.brief === true ? "brief" : "whole"), issue(input.key)),
+              ),
+          }),
+        ],
+      });
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      const brief = { ...ref, brief: true };
+      yield* service.detail(brief);
+      yield* service.detail(brief);
+      yield* service.detail(ref);
+      expect(reads).toEqual(["brief", "whole"]);
+
+      // After a write both kinds of read must see it; the page's then serves the agent's.
+      yield* service.setState({ ...ref, state: "closed" });
+      yield* service.detail(ref);
+      yield* service.detail(brief);
+      yield* service.setState({ ...ref, state: "open" });
+      yield* service.detail(brief);
+      expect(reads).toEqual(["brief", "whole", "whole", "brief"]);
     }).pipe(Effect.scoped),
   );
 

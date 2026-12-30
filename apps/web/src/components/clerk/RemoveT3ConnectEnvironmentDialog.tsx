@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 
 /** Onicode has no T3 Connect environments to remove. */
 export function RemoveT3ConnectEnvironmentDialog(_props: {

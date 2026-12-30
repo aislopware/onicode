@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { defineProviderClient } from "@onicode/provider-core/client";
 
 import { MuseSettings } from "./settings.ts";

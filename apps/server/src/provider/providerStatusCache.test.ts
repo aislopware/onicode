@@ -2,8 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  type ServerProvider,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { createModelCapabilities } from "@onicode/shared/model";
 import { assert, it } from "@effect/vitest";
 
@@ -96,6 +96,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         checkedAt: cachedCodex.checkedAt,
         slashCommands: cachedCodex.slashCommands,
         skills: cachedCodex.skills,
+        modelsIncomplete: true,
         message: cachedCodex.message,
       },
     );

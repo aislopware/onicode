@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ProviderInstallState } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ProviderInstallState } from "@onicode/contracts/providerSetup";
 import { collectUint8StreamText } from "@onicode/provider-core/server/collectStreamText";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {

@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "./diffFileActions";

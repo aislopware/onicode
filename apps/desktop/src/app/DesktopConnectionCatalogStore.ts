@@ -13,7 +13,7 @@ import {
   ConnectionCatalogDocument as RuntimeConnectionCatalogDocument,
   type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType,
 } from "@onicode/client-runtime/platform";
-import type { PersistedSavedEnvironmentRecord } from "@onicode/contracts";
+import type { PersistedSavedEnvironmentRecord } from "@onicode/contracts/ipc";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

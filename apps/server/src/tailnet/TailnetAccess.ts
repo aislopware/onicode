@@ -6,11 +6,13 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   AuthTerminalReadScope,
-  ExecutionEnvironmentDescriptor,
+} from "@onicode/contracts/auth";
+import { ExecutionEnvironmentDescriptor } from "@onicode/contracts/environment";
+import {
   TAILNET_APP_CAPABILITY,
   type TailnetDevice,
   type TailnetDevicesResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/tailnet";
 import {
   isTailscaleIpv4Address,
   readTailnetStatus,
@@ -23,7 +25,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

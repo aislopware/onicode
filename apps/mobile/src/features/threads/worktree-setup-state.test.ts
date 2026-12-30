@@ -1,4 +1,5 @@
-import { MessageId, ThreadId, type WorktreeSetupSnapshot } from "@onicode/contracts";
+import { MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { WorktreeSetupSnapshot } from "@onicode/contracts/worktreeSetup";
 import { resolveVisibleWorktreeSetup } from "@onicode/client-runtime/worktree-setup";
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";

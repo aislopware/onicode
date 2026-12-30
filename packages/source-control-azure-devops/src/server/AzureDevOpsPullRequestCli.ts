@@ -12,7 +12,7 @@ import type {
   PullRequestLabel,
   PullRequestListState,
   PullRequestMergeMethod,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 
 import { sortChecks } from "@onicode/source-control-core/server/pullRequestChecks";
 

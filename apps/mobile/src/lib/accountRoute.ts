@@ -4,12 +4,10 @@ import {
   resolveThreadAccountRoute,
   type ThreadAccountRoute,
 } from "@onicode/client-runtime/state/provider-pool-ui";
-import {
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ThreadAccountRouting,
-} from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
 import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 
 import * as Equal from "effect/Equal";

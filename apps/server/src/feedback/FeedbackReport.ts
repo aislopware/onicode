@@ -1,4 +1,4 @@
-import { AgentFeedbackKind, AgentFeedbackTrace } from "@onicode/contracts";
+import { AgentFeedbackKind, AgentFeedbackTrace } from "@onicode/contracts/agentFeedback";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -175,6 +175,8 @@ const ONICODE_CLI_COMMANDS: ReadonlyArray<string> = [
   "onicode thread send",
   "onicode thread show",
   "onicode thread configure",
+  "onicode thread settle",
+  "onicode thread unsettle",
   "onicode usage",
   "onicode usage limits",
   "onicode usage tokens",
@@ -218,6 +220,7 @@ const ONICODE_CLI_COMMANDS: ReadonlyArray<string> = [
   "onicode policy check",
   "onicode policy templates",
   "onicode policy settings",
+  "onicode policy sign",
   "onicode triage",
   "onicode connect",
   "onicode connect link",

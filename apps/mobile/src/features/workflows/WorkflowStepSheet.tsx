@@ -4,7 +4,7 @@ import {
   withWorkflowRun,
   workflowResultLines,
 } from "@onicode/client-runtime/workflows";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";

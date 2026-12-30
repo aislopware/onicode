@@ -6,13 +6,9 @@ import {
   type KnownTerminalSession,
   type TerminalSessionState,
 } from "@onicode/client-runtime/state/terminal";
-import {
-  AuthTerminalReadScope,
-  AuthTerminalOperateScope,
-  ThreadId,
-  type EnvironmentId,
-  type TerminalAttachInput,
-} from "@onicode/contracts";
+import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@onicode/contracts/auth";
+import { ThreadId, type EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { TerminalAttachInput } from "@onicode/contracts/terminal";
 import { useMemo } from "react";
 
 import { useEnvironmentQuery } from "./query";

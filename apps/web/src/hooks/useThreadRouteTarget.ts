@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { useParams } from "@tanstack/react-router";
 
 import {

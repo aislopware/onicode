@@ -1,4 +1,6 @@
-import type { ProjectId, ProjectScript, ServerSettings } from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ProjectScript } from "@onicode/contracts/project";
+import type { ServerSettings } from "@onicode/contracts/settings";
 
 type ProjectScriptSettings = Pick<
   ServerSettings,

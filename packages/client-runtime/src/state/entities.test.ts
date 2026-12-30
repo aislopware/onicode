@@ -2,12 +2,12 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderDriverKind,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

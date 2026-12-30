@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { PushActivityState, PushNotification } from "@onicode/contracts/pushGateway";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";

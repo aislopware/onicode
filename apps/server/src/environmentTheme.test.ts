@@ -1,4 +1,5 @@
-import { EnvironmentThemeFile, ServerSettingsError } from "@onicode/contracts";
+import { EnvironmentThemeFile } from "@onicode/contracts/server";
+import { ServerSettingsError } from "@onicode/contracts/settings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

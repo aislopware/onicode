@@ -1,4 +1,4 @@
-import { EnvironmentAuthInvalidError } from "@onicode/contracts";
+import { EnvironmentAuthInvalidError } from "@onicode/contracts/environmentHttp";
 import { RelayEnvironmentConnectNotAuthorizedError } from "@onicode/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 

@@ -1,5 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { beforeEach, expect, it } from "vite-plus/test";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";

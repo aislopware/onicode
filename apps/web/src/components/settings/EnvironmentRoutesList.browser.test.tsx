@@ -5,7 +5,7 @@ import {
   type ConnectionRoute,
   mergeLearnedRoutes,
 } from "@onicode/client-runtime/connection";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 

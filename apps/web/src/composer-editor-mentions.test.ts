@@ -1,5 +1,6 @@
 import { pastedSecretReference } from "@onicode/client-runtime/secret-request";
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@onicode/contracts";
+import type { AssistantCitation } from "@onicode/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@onicode/shared/assistantCitations";
 import { composerMathRanges } from "@onicode/shared/composerInlineTokens";
 import { describe, expect, it } from "vite-plus/test";

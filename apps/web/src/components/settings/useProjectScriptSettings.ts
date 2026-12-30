@@ -1,5 +1,9 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@onicode/contracts";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@onicode/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@onicode/contracts/keybindings";
+import type { ProjectScript } from "@onicode/contracts/project";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import { readEnvironmentScope } from "../../state/session";
 import {
   isAtomCommandInterrupted,
@@ -7,17 +11,10 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  type ProjectScript,
-  type ResolvedKeybindingsConfig,
-  type ServerSettings,
-} from "@onicode/contracts";
 import { resolveProjectScripts } from "@onicode/shared/projectScripts";
 import { clearProjectSettingsOverrides } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type M, useMessages, msg } from "gt-react";
 import { useRef, useState } from "react";
 

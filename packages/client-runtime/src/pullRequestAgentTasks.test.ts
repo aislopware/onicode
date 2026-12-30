@@ -1,4 +1,4 @@
-import { IsoDateTime, ProjectId, ThreadId } from "@onicode/contracts";
+import { IsoDateTime, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

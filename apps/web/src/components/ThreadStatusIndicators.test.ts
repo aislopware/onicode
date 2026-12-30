@@ -1,5 +1,6 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
-import { ProjectId, type VcsStatusResult } from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { VcsStatusResult } from "@onicode/contracts/git";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

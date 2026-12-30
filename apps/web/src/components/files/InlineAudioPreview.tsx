@@ -1,4 +1,5 @@
-import type { AssetResource, EnvironmentId } from "@onicode/contracts";
+import type { AssetResource } from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { use, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";

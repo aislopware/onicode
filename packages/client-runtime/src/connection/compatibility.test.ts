@@ -1,8 +1,8 @@
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environment";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

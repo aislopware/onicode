@@ -1,8 +1,8 @@
 import type {
   OrchestrationV2Notification,
   OrchestrationV2TurnItem,
-  ToolLifecycleItemType,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { ToolLifecycleItemType } from "@onicode/contracts/providerRuntime";
 
 const MULTI_COMMAND_NOTIFICATION_JOINER =
   /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?: and command "|, command(?: "|(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))? and command "))/u;
@@ -465,8 +465,9 @@ export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
-  if (query && target) {
-    return `Searched ${query} in ${target}`;
+  const scope = target ?? glob;
+  if (query && scope) {
+    return `Searched ${query} in ${scope}`;
   }
   if (glob && target) {
     return `Searched files ${glob} in ${target}`;

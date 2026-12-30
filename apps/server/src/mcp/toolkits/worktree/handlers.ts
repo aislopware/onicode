@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@onicode/contracts";
+import { OrchestratorMcpFailure } from "@onicode/contracts/orchestratorMcp";
 import * as Option from "effect/Option";
 import * as Project from "../../../project/ProjectService.ts";
 import { readThread, unavailable } from "../../threadAccess.ts";

@@ -2,12 +2,13 @@ import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
 import { sessionDeniesScope } from "@onicode/client-runtime/state/session";
 import {
   AuthOrchestrationOperateScope,
-  type AuthSessionState,
-  type EnvironmentId,
-  type ServerConfig,
   sessionGrantsScope,
-} from "@onicode/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+  type AuthSessionState,
+} from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ServerConfig } from "@onicode/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { canShareWithGuest } from "@onicode/client-runtime/state/guest-share";
 

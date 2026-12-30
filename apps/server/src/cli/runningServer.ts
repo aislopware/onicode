@@ -1,4 +1,5 @@
-import { type AuthEnvironmentScope, EnvironmentHttpApi } from "@onicode/contracts";
+import type { AuthEnvironmentScope } from "@onicode/contracts/auth";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

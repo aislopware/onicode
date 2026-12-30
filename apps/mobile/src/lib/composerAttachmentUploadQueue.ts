@@ -1,4 +1,5 @@
-import { EnvironmentId, type ServerConfig } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ServerConfig } from "@onicode/contracts/server";
 import { clampFileAttachmentUploadBytes } from "@onicode/client-runtime/state/attachments";
 import type { AttachmentUploadStatus } from "@onicode/client-runtime/state/attachment-uploads";
 import { mSource, msg } from "gt-react-native";

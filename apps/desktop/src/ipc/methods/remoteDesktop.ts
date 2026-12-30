@@ -1,10 +1,10 @@
+import { NonNegativeInt } from "@onicode/contracts/baseSchemas";
 import {
-  NonNegativeInt,
   RemoteDesktopClipboardText,
   RemoteDesktopHostCapabilities,
   RemoteDesktopInputBatch,
   type RemoteDesktopDisplay,
-} from "@onicode/contracts";
+} from "@onicode/contracts/remoteDesktop";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { routineSpan } from "@onicode/shared/routineSpan";
 import * as Effect from "effect/Effect";

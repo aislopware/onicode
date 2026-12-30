@@ -1,4 +1,4 @@
-import type { ThreadId } from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   injectMcpAppCsp,
   MCP_APP_MAX_HTML_BYTES,

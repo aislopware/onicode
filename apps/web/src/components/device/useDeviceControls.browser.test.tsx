@@ -1,10 +1,11 @@
-import { EnvironmentId, type DeviceDetail, type DeviceSummary } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { DeviceDetail, DeviceSummary } from "@onicode/contracts/device";
 import type { DeviceHubAccess } from "@onicode/client-runtime/device/hub-access";
 import type { AtomCommandConcurrency } from "@onicode/client-runtime/state/runtime";
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import type { Effect } from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import type * as Effect from "effect/Effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -32,8 +33,8 @@ vi.mock(import("@onicode/client-runtime/state/runtime"), async (original) => {
           registry: AtomRegistry.AtomRegistry,
           concurrency: AtomCommandConcurrency<unknown>,
           input: unknown,
-          effect: Effect<DeviceDetail, Error>,
-        ) => Effect<DeviceDetail, Error>;
+          effect: Effect.Effect<DeviceDetail, Error>,
+        ) => Effect.Effect<DeviceDetail, Error>;
       };
       readonly concurrency?: AtomCommandConcurrency<unknown>;
     },

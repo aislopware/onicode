@@ -1,8 +1,8 @@
 import type {
   ProviderApprovalOption,
   ProviderUserInputAnswers,
-  UserInputQuestion,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerPolicy";
+import type { UserInputQuestion } from "@onicode/contracts/providerRuntime";
 import { isWorkspaceImagePreviewPath } from "@onicode/shared/filePreview";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import {
@@ -1631,7 +1631,17 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       answeringSteer = true;
       return "release_deferred";
     },
-    onReplyResumed: () => {
+    onReplyResumed: (answeredRequest) => {
+      // Answering a background subagent's request resumes that subagent, not this reply.
+      if (
+        answeredRequest !== undefined &&
+        antigravityChildToolSessionId(
+          answeredRequest.toolCall.toolCallId,
+          answeredRequest.sessionId,
+        ) !== undefined
+      ) {
+        return;
+      }
       replyOpen = true;
       answeredSteer = false;
     },

@@ -1,4 +1,4 @@
-import type { DeviceHostSummary, DevicePlatform } from "@onicode/contracts";
+import type { DeviceHostSummary, DevicePlatform } from "@onicode/contracts/device";
 import {
   Camera,
   ChevronLeft,

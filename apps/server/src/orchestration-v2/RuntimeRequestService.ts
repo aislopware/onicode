@@ -1,10 +1,8 @@
+import { ProviderSessionId, RuntimeRequestId, ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   ProviderApprovalDecision,
-  ProviderSessionId,
   ProviderUserInputAnswers,
-  RuntimeRequestId,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -12,15 +12,14 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@onicode/client-runtime/state/provider-instance-display";
-import { resolveEnvironmentMachineKind } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+} from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@onicode/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
@@ -46,7 +45,7 @@ function handoffEndpointsAtom(
   const ref = scopeThreadRef(environmentId, sourceThreadId);
   return Atom.make((get) => {
     if (item.type !== "handoff") return null;
-    const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
+    const projection = get(environmentThreadDetails.threadOutlineAtom(ref))?.projection;
     const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
     // Run activity changes frequently; only endpoint changes affect this row.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
@@ -146,7 +145,7 @@ export function ThreadHandoffRow(props: {
   );
 }
 
-export function ThreadHandoffDivider(props: {
+function ThreadHandoffDivider(props: {
   environmentId: EnvironmentId;
   endpoints: HandoffEndpoints;
   iconColor: ColorValue;

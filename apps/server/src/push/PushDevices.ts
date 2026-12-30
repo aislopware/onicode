@@ -1,4 +1,5 @@
-import { AuthSessionId, PushDeviceId, PushDevicePreferences } from "@onicode/contracts";
+import { AuthSessionId } from "@onicode/contracts/baseSchemas";
+import { PushDeviceId, PushDevicePreferences } from "@onicode/contracts/push";
 import { PushPlatform, PushSealedToken } from "@onicode/contracts/pushGateway";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Context from "effect/Context";

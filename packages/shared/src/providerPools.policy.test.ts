@@ -1,10 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderPoolId,
-  type ProviderPoolMemberTier,
-  type ServerProvider,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId, type ProviderPoolMemberTier } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

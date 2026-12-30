@@ -5,25 +5,30 @@ import {
   AuthStandardClientScopes,
   AuthGrantScope,
   AuthTailnetIdentityTokenType,
+  mcpClientScopes,
+  type AuthEnvironmentScope,
+} from "@onicode/contracts/auth";
+import type { DpopFailureReason } from "@onicode/contracts/baseSchemas";
+import {
+  EnvironmentHttpForbiddenError,
+  EnvironmentScopeRequiredError,
+} from "@onicode/contracts/environmentConnectHttp";
+import {
   EnvironmentAuthInvalidError,
-  type EnvironmentAuthCredentialFailureReason,
-  type EnvironmentAuthInvalidReason,
   EnvironmentConnectApprovalPendingError,
   EnvironmentHttpApi,
-  EnvironmentHttpForbiddenError,
   EnvironmentInternalError,
-  type EnvironmentInternalErrorReason,
   EnvironmentOperationForbiddenError,
   EnvironmentRequestInvalidError,
-  type EnvironmentRequestInvalidReason,
   EnvironmentResourceNotFoundError,
-  type EnvironmentResourceNotFoundReason,
-  EnvironmentScopeRequiredError,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
-  mcpClientScopes,
-} from "@onicode/contracts";
-import type { AuthEnvironmentScope, DpopFailureReason } from "@onicode/contracts";
+  type EnvironmentAuthCredentialFailureReason,
+  type EnvironmentAuthInvalidReason,
+  type EnvironmentInternalErrorReason,
+  type EnvironmentRequestInvalidReason,
+  type EnvironmentResourceNotFoundReason,
+} from "@onicode/contracts/environmentHttp";
 import { parseOAuthScope } from "@onicode/shared/oauthScope";
 import { causeErrorTag } from "@onicode/shared/observability";
 import * as Cause from "effect/Cause";
@@ -35,11 +40,13 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Cookies from "effect/http/Cookies";
 import * as HttpEffect from "effect/http/HttpEffect";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
+import * as ConnectRenewal from "./ConnectRenewal.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata, readRequestSocketPeer } from "./utils.ts";
 import * as TailnetAccess from "../tailnet/TailnetAccess.ts";
@@ -123,10 +130,20 @@ export function failEnvironmentAuthInvalid(
   );
 }
 
-export function failEnvironmentInvalidRequest(reason: EnvironmentRequestInvalidReason) {
+export function failEnvironmentInvalidRequest(
+  reason: EnvironmentRequestInvalidReason,
+  detail?: string,
+) {
   return currentEnvironmentTraceId.pipe(
     Effect.flatMap((traceId) =>
-      Effect.fail(new EnvironmentRequestInvalidError({ code: "invalid_request", reason, traceId })),
+      Effect.fail(
+        new EnvironmentRequestInvalidError({
+          code: "invalid_request",
+          reason,
+          ...(detail === undefined ? {} : { detail }),
+          traceId,
+        }),
+      ),
     ),
   );
 }
@@ -299,6 +316,7 @@ export const layer = HttpApiBuilder.group(
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
     const tailnet = yield* TailnetAccess.TailnetAccess;
+    const connectRenewal = yield* ConnectRenewal.ConnectRenewal;
 
     return handlers
       .handle(
@@ -421,21 +439,7 @@ export const layer = HttpApiBuilder.group(
                   )
                 : undefined;
             yield* appendCredentialResponseHeaders;
-            if (args.payload.subject_token_type === AuthAccessTokenType) {
-              if (requestedScopes !== undefined) {
-                return yield* failEnvironmentInvalidRequest("invalid_scope");
-              }
-              if (!proof) {
-                yield* appendDpopChallengeHeader;
-                return yield* failEnvironmentAuthInvalid("invalid_credential");
-              }
-              return yield* serverAuth.renewAccessToken(
-                args.payload.subject_token,
-                proof.thumbprint,
-                proof.consume,
-              );
-            }
-            const client = deriveAuthClientMetadata({
+            const requestMetadata = deriveAuthClientMetadata({
               request,
               presented: {
                 ...(args.payload.client_label ? { label: args.payload.client_label } : {}),
@@ -445,9 +449,32 @@ export const layer = HttpApiBuilder.group(
                 ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
               },
             });
+            if (args.payload.subject_token_type === AuthAccessTokenType) {
+              if (requestedScopes !== undefined) {
+                return yield* failEnvironmentInvalidRequest("invalid_scope");
+              }
+              if (!proof) {
+                yield* appendDpopChallengeHeader;
+                return yield* failEnvironmentAuthInvalid("invalid_credential");
+              }
+              if (args.payload.account_token !== undefined) {
+                return yield* connectRenewal.renew({
+                  accessToken: args.payload.subject_token,
+                  accountToken: args.payload.account_token,
+                  proofKeyThumbprint: proof.thumbprint,
+                  consumeProof: proof.consume,
+                  requestMetadata,
+                });
+              }
+              return yield* serverAuth.renewAccessToken(
+                args.payload.subject_token,
+                proof.thumbprint,
+                proof.consume,
+              );
+            }
             if (args.payload.subject_token_type === AuthTailnetIdentityTokenType) {
               return yield* tailnet
-                .signIn({ peer: readRequestSocketPeer(request.source), client })
+                .signIn({ peer: readRequestSocketPeer(request.source), client: requestMetadata })
                 .pipe(
                   Effect.catchTags({
                     TailnetSignInRefusedError: (refusal) =>
@@ -460,9 +487,20 @@ export const layer = HttpApiBuilder.group(
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
               args.payload.subject_token,
               requestedScopes,
-              client,
+              requestMetadata,
               proof
-                ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
+                ? {
+                    proofKeyThumbprint: proof.thumbprint,
+                    consumeProof: proof.consume,
+                    ...(args.payload.account_session === undefined
+                      ? {}
+                      : {
+                          connectApproval: {
+                            approvedAt: yield* Clock.currentTimeMillis,
+                            signInId: args.payload.account_session,
+                          },
+                        }),
+                  }
                 : undefined,
             );
           },

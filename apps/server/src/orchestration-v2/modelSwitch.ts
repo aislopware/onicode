@@ -1,9 +1,9 @@
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
 import {
   isCompactionCommandMessage,
-  type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
 

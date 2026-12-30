@@ -1,5 +1,10 @@
-import { type DeviceServiceState, type DeviceToolVersions, WS_METHODS } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import type {
+  DeviceServiceState,
+  DeviceSummary,
+  DeviceToolVersions,
+} from "@onicode/contracts/device";
+import { WS_METHODS } from "@onicode/contracts/rpc";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -134,6 +139,17 @@ export function stoppableDevices(
   return (state?.devices ?? []).filter(
     (device) => device.booted && (!device.physical || farmHostIds.has(device.hostId)),
   );
+}
+
+/** Running devices lead, whatever their platform, so a long stopped list never buries them. */
+export function groupDevices(devices: ReadonlyArray<DeviceSummary>) {
+  const byName = [...devices].sort((a, b) => a.name.localeCompare(b.name));
+  return (["running", "ios", "android"] as const)
+    .map((kind) => ({
+      kind,
+      devices: byName.filter((device) => (device.booted ? "running" : device.platform) === kind),
+    }))
+    .filter((group) => group.devices.length > 0);
 }
 
 export function deviceToolVersionLabels(

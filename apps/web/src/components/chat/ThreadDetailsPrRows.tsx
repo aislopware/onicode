@@ -1,11 +1,8 @@
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
-  VcsStatusResult,
-} from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { VcsStatusResult } from "@onicode/contracts/git";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import {
   pullRequestListLines,

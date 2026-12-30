@@ -6,15 +6,14 @@ import {
 } from "@onicode/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@onicode/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@onicode/client-runtime/state/thread-execution";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@onicode/contracts/orchestrationProject";
 import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  ServerConfig,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerConfig } from "@onicode/contracts/server";
 import { msg, T, useMessages, Var } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
 import { View } from "react-native";

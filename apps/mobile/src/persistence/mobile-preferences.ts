@@ -1,5 +1,14 @@
 import { ThreadSwipePreferences } from "@onicode/client-runtime/state/thread-list";
-import { ReadAloudSettings } from "@onicode/contracts";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import { IssueInvolvement, IssueListSort, IssueListState } from "@onicode/contracts/issue";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { PullRequestMergeMethod } from "@onicode/contracts/pullRequest";
+import { ReadAloudSettings } from "@onicode/contracts/readAloud";
+import {
+  type DiffColorScheme,
+  type SidebarProjectGroupingMode,
+  ToolCallVisibility,
+} from "@onicode/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,22 +22,12 @@ import {
   PullRequestListControls,
   PullRequestSavedView,
 } from "@onicode/client-runtime/pull-request-list";
+import { ReviewPromptHistory } from "@onicode/client-runtime/app-store";
 import {
   HostPressureDismissal,
   type HostPressureDismissals,
 } from "@onicode/client-runtime/host-pressure-dismissals";
-import {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListSort,
-  IssueListState,
-  ProjectId,
-  type ProviderInstanceId,
-  PullRequestMergeMethod,
-  PushDevicePreferences,
-  type SidebarProjectGroupingMode,
-} from "@onicode/contracts";
-import { ToolCallVisibility } from "@onicode/contracts/settings";
+import { PushDevicePreferences } from "@onicode/contracts/push";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -64,6 +63,7 @@ export const IssueSavedView = Schema.Struct({
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
+const isReviewPromptHistory = Schema.is(ReviewPromptHistory);
 
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
@@ -153,6 +153,7 @@ export interface Preferences {
   readonly pullRequestHideViewedFiles?: boolean;
   /** Which hidden-by-default PR activity is shown: bot comments and resolved or dismissed ones. */
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
+  readonly pullRequestNewestFirst?: boolean;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
@@ -169,6 +170,9 @@ export interface Preferences {
   readonly markdownFontSize?: number;
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
+  readonly diffIgnoreWhitespace?: boolean;
+  readonly diffFilesCollapsed?: boolean;
+  readonly diffColorScheme?: DiffColorScheme;
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
@@ -177,10 +181,13 @@ export interface Preferences {
   readonly connectionTracesEnabled?: boolean;
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
-  readonly dismissedDatabaseStorageNotices?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
+  /** The store release whose update notice was swiped away. */
+  readonly dismissedStoreUpdate?: string;
+  readonly openedWrapped2026?: boolean;
+  readonly reviewPrompt?: ReviewPromptHistory;
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
@@ -204,11 +211,13 @@ export interface Preferences {
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
   readonly threadRowLayoutSetAt?: string;
-  readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
-  /** Set once the Labs page's unstable-features warning is accepted. */
+  readonly foldBackgroundUpdates?: boolean;
+  /** Set once the Labs page's experimental-features notice is dismissed. */
   readonly labsWarningAccepted?: boolean;
+  /** Shows the hidden Labs section. Typing its phrase into settings search sets this. */
+  readonly hiddenSettingsUnlocked?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
@@ -288,6 +297,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestHideTestFiles?: boolean;
     pullRequestHideViewedFiles?: boolean;
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
+    pullRequestNewestFirst?: boolean;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
@@ -303,15 +313,20 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     markdownFontSize?: number;
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
+    diffIgnoreWhitespace?: boolean;
+    diffFilesCollapsed?: boolean;
+    diffColorScheme?: DiffColorScheme;
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
-    dismissedDatabaseStorageNotices?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
+    dismissedStoreUpdate?: string;
+    openedWrapped2026?: boolean;
+    reviewPrompt?: ReviewPromptHistory;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
     reviewDefaultSection?: ReviewDefaultSection;
@@ -328,10 +343,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     threadRowLayoutSetAt?: string;
-    sidebarThreadGroupTint?: boolean;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
+    foldBackgroundUpdates?: boolean;
     labsWarningAccepted?: boolean;
+    hiddenSettingsUnlocked?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -392,6 +408,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isPullRequestActivityVisibility(parsed.pullRequestActivityVisibility)) {
     preferences.pullRequestActivityVisibility = parsed.pullRequestActivityVisibility;
   }
+  if (typeof parsed.pullRequestNewestFirst === "boolean") {
+    preferences.pullRequestNewestFirst = parsed.pullRequestNewestFirst;
+  }
 
   if (isPullRequestMergeMethod(parsed.pullRequestMergeMethod)) {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
@@ -446,6 +465,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.codeFontSize = parsed.codeFontSize;
   }
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
+  if (typeof parsed.diffIgnoreWhitespace === "boolean")
+    preferences.diffIgnoreWhitespace = parsed.diffIgnoreWhitespace;
+  if (typeof parsed.diffFilesCollapsed === "boolean")
+    preferences.diffFilesCollapsed = parsed.diffFilesCollapsed;
+  if (parsed.diffColorScheme === "red-green" || parsed.diffColorScheme === "blue-orange")
+    preferences.diffColorScheme = parsed.diffColorScheme;
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")
@@ -466,11 +491,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       (key): key is string => typeof key === "string",
     );
   }
-  if (Array.isArray(parsed.dismissedDatabaseStorageNotices)) {
-    preferences.dismissedDatabaseStorageNotices = parsed.dismissedDatabaseStorageNotices.filter(
-      (value): value is string => typeof value === "string",
-    );
-  }
   if (
     typeof parsed.connectDevicesSeenThrough === "object" &&
     parsed.connectDevicesSeenThrough !== null
@@ -484,6 +504,15 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.hostPressureDismissals)) {
     preferences.hostPressureDismissals =
       parsed.hostPressureDismissals.filter(isHostPressureDismissal);
+  }
+  if (typeof parsed.dismissedStoreUpdate === "string") {
+    preferences.dismissedStoreUpdate = parsed.dismissedStoreUpdate;
+  }
+  if (typeof parsed.openedWrapped2026 === "boolean") {
+    preferences.openedWrapped2026 = parsed.openedWrapped2026;
+  }
+  if (isReviewPromptHistory(parsed.reviewPrompt)) {
+    preferences.reviewPrompt = parsed.reviewPrompt;
   }
   if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;
@@ -549,17 +578,20 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.threadRowLayoutSetAt === "string") {
     preferences.threadRowLayoutSetAt = parsed.threadRowLayoutSetAt;
   }
-  if (typeof parsed.sidebarThreadGroupTint === "boolean") {
-    preferences.sidebarThreadGroupTint = parsed.sidebarThreadGroupTint;
-  }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
   }
   if (typeof parsed.boringSidebarEnabled === "boolean") {
     preferences.boringSidebarEnabled = parsed.boringSidebarEnabled;
   }
+  if (typeof parsed.foldBackgroundUpdates === "boolean") {
+    preferences.foldBackgroundUpdates = parsed.foldBackgroundUpdates;
+  }
   if (typeof parsed.labsWarningAccepted === "boolean") {
     preferences.labsWarningAccepted = parsed.labsWarningAccepted;
+  }
+  if (typeof parsed.hiddenSettingsUnlocked === "boolean") {
+    preferences.hiddenSettingsUnlocked = parsed.hiddenSettingsUnlocked;
   }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;

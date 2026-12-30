@@ -1,4 +1,4 @@
-import type { PullRequestAction } from "@onicode/contracts";
+import type { PullRequestAction } from "@onicode/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

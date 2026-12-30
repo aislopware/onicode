@@ -1,13 +1,15 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type {
+  DesktopSnapShotShortcutAvailability,
+  DesktopSnapShotSetupAction,
+} from "@onicode/contracts/ipc";
 import {
   isModifierPairShortcut,
   type ClientSettingsPatch,
-  type DesktopSnapShotShortcutAvailability,
-  type DesktopSnapShotSetupAction,
   type SnapShotShortcut,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import { PlayIcon } from "lucide-react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";

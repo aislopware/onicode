@@ -1,15 +1,11 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import * as DateTime from "effect/DateTime";
+import { type ProjectId, TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import { ProviderDriverKind, type ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import {
-  isProviderAvailable,
-  isUnconfiguredDefaultInstanceEnabled,
-  ProviderDriverKind,
   ProviderPoolId,
-  resolveProjectProviderInstanceEnabled,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInstanceId,
   type ProviderPoolConfig,
   type ProviderPoolDecisionReason,
   type ProviderPoolHealthMarkSummary,
@@ -20,12 +16,15 @@ import {
   type ProviderPoolRoutingMode,
   type ProviderPoolRoutingWorkload,
   type ProviderPoolSnapBackMode,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-  type ServerSettings,
   type ThreadAccountRouting,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerPool";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
+import { isProviderAvailable, type ServerProvider } from "@onicode/contracts/server";
+import {
+  isUnconfiguredDefaultInstanceEnabled,
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings,
+} from "@onicode/contracts/settings";
 
 import {
   bindingUsageWindows,

@@ -1,4 +1,5 @@
-import type { ScopedThreadRef } from "@onicode/contracts";
+import { projectPanelPath } from "@onicode/client-runtime/project-entry-path";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { joinPath } from "@onicode/shared/fileLinks";
 import {
   isAbsolutePath,
@@ -130,7 +131,7 @@ export function openDiffFilePrimaryAction({
   if (!workspaceFilePath) return;
 
   if (threadRef) {
-    useRightPanelStore.getState().openFile(threadRef, workspaceFilePath);
+    useRightPanelStore.getState().openFile(threadRef, projectPanelPath(workspaceFilePath));
     return;
   }
 

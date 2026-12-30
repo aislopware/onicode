@@ -1,13 +1,13 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
 import type {
   DesktopAppActivationFailure,
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
-  EnvironmentId,
+} from "@onicode/contracts/desktopAppActivation";
+import type {
   ExecutionEnvironmentPlatformOs,
-  ProjectId,
   ScopedProjectRef,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environment";
 
 export interface DesktopAppActivationProject {
   readonly id: ProjectId;

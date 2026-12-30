@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@onicode/contracts";
+import { WS_METHODS } from "@onicode/contracts/rpc";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,

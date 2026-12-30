@@ -1,6 +1,7 @@
 // oxlint-disable onicode/no-untranslated-copy -- an Onicode-only screen, English for now
 import { groupTailnetDevices } from "@onicode/client-runtime/connection";
-import type { EnvironmentId, TailnetDevice } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { TailnetDevice } from "@onicode/contracts/tailnet";
 import { useRef, useState } from "react";
 import { Platform, type TextInputInstance, View } from "react-native";
 import { useResolveClassNames } from "uniwind";

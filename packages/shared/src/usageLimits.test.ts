@@ -1,17 +1,14 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderPoolId,
-  type ServerProvider,
-  type ServerSettings,
-  UsageLimitSourceId,
-} from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@onicode/contracts/settings";
+import { UsageLimitSourceId } from "@onicode/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  collectExternalUsageLinks,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -169,18 +166,23 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
-  it.each([undefined, "invalid"])("treats an unknown reset as exhausted: %s", (resetsAt) => {
+  it("keeps a full allowance usable when it can go over", () => {
+    const windows = [{ ...window, usedPercent: 100, overageAllowed: true }];
     expect(
       exhaustedUsageWindow(
-        provider({
-          usageLimits: {
-            checkedAt: limited.checkedAt,
-            windows: [{ ...window, usedPercent: 100, resetsAt }],
-          },
-        }),
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows } }),
         now,
       ),
-    ).toBeDefined();
+    ).toBeUndefined();
+  });
+  it("treats an unknown reset as exhausted", () => {
+    const exhausted = { ...window, usedPercent: 100, resetsAt: undefined };
+    expect(
+      exhaustedUsageWindow(
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows: [exhausted] } }),
+        now,
+      ),
+    ).toEqual(exhausted);
   });
   it.each([
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
@@ -2386,5 +2388,40 @@ describe("multi-account pool limit grouping & weighting", () => {
       },
     };
     expect(exhaustedUsageWindow(testProvider, now, "gemini-4-neon")?.id).toBe("gemini-weekly");
+  });
+});
+
+describe("external usage links", () => {
+  const managed = (auth: ServerProvider["auth"]) =>
+    new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: {
+            providers: [
+              provider({
+                auth,
+                usageLimits: {
+                  checkedAt: "2026-09-03T11:00:00.000Z",
+                  windows: [],
+                  unavailable: { reason: "unsupported", message: "Ask your administrator." },
+                  externalUsage: { label: "Quota", url: "https://example.com/quota" },
+                },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+  it.each([
+    ["authenticated", 1, 0],
+    ["unknown", 1, 0],
+    ["unauthenticated", 0, 1],
+  ] as const)("shows a %s account's guidance exactly once", (status, links, notices) => {
+    const presentations = managed({ status });
+    expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
+    expect(collectLimitNotices(presentations)).toHaveLength(notices);
   });
 });

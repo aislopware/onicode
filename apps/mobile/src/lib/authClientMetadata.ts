@@ -1,4 +1,4 @@
-import type { AuthClientPresentationMetadata } from "@onicode/contracts";
+import type { AuthClientPresentationMetadata } from "@onicode/contracts/auth";
 import * as Device from "expo-device";
 import { Platform } from "react-native";
 

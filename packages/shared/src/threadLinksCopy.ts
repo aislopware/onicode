@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -7,6 +8,7 @@ import {
   replaceThreadLinks,
   threadLinkCandidates,
   threadLinkLabelText,
+  type ParsedThreadLinks,
   type ThreadLink,
 } from "./threadLinks.ts";
 
@@ -27,7 +29,7 @@ export function unknownThreadLinkLabel(
  * link, which may open elsewhere.
  */
 export function relabelThreadLinks(
-  markdown: string,
+  markdown: string | ParsedThreadLinks,
   messageEnvironmentId: EnvironmentId,
   title: (ref: ScopedThreadRef, label: string | undefined) => string | undefined,
   resolve: M = mSource,

@@ -16,7 +16,7 @@ import type {
   IssueReaction,
   IssueReactionContent,
   IssueState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
 import { decodeJsonResult } from "@onicode/shared/schemaJson";
 import type { TrackerIssueSummary } from "@onicode/source-control-core/server/IssueTracker";
 

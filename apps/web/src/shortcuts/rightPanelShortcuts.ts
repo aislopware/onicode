@@ -1,4 +1,4 @@
-import type { KeybindingCommand } from "@onicode/contracts";
+import type { KeybindingCommand } from "@onicode/contracts/keybindings";
 
 import { isContextMenuOpen } from "../contextMenuFallback";
 

@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 
 import {

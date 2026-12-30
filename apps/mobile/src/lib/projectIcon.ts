@@ -1,5 +1,5 @@
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
-import { ProjectIconColor, type ProjectIconOverride } from "@onicode/contracts";
+import { ProjectIconColor, type ProjectIconOverride } from "@onicode/contracts/project";
 import { isProjectFaviconFallbackUrl } from "@onicode/shared/projectFavicon";
 import { projectMonogram } from "@onicode/shared/projectMonogram";
 import type { AppSymbolName } from "../components/ui/AppSymbol";

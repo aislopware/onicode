@@ -1,4 +1,4 @@
-import type { PullRequestAction } from "@onicode/contracts";
+import type { PullRequestAction } from "@onicode/contracts/pullRequest";
 import { type EnvironmentPullRequestEntry } from "@onicode/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
@@ -298,7 +298,7 @@ function PullRequestRowImpl({
               />
             </>
           }
-          metaClassName="@container/pr-row-meta"
+          metaClassName="@container/pr-row-meta container-unskipped"
           meta={
             <>
               {matchedElsewhere ? (

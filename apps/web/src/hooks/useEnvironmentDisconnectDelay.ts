@@ -1,5 +1,5 @@
 import { deadlineAfter } from "@onicode/client-runtime/clock";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { useState } from "react";
 
 import { useDeadlinePassed } from "./useDeadline";

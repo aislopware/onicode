@@ -1,7 +1,9 @@
 import { pullRequestReferenceHostTarget } from "@onicode/client-runtime/change-request-links";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
-import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@onicode/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   readPullRequestDetailSnapshot,

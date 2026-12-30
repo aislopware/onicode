@@ -3,11 +3,8 @@ import {
   isAtomCommandInterrupted,
   runAtomCommand,
 } from "@onicode/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  PullRequestFilesViewedResult,
-  PullRequestRef,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestFilesViewedResult, PullRequestRef } from "@onicode/contracts/pullRequest";
 
 import { getMessages, msg } from "gt-react";
 

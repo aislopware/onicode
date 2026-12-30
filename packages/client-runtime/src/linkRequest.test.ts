@@ -1,4 +1,5 @@
-import { EnvironmentId, type ServerConfig, ThreadId, TurnItemId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts/baseSchemas";
+import type { ServerConfig } from "@onicode/contracts/server";
 import type { RelayEnvironmentStatusResponse } from "@onicode/contracts/relay";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";

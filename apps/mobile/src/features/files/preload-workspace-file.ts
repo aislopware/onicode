@@ -1,7 +1,7 @@
-import { AuthFilesystemReadScope } from "@onicode/contracts";
+import { AuthFilesystemReadScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { readEnvironmentScope } from "../../state/session";
 import { executeAtomQuery } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId } from "@onicode/contracts";
 import {
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,

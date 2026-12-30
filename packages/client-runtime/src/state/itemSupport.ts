@@ -1,4 +1,4 @@
-import type { TurnItemId } from "@onicode/contracts";
+import type { TurnItemId } from "@onicode/contracts/baseSchemas";
 import type { ThreadStructure } from "./models.ts";
 
 // Support never needs streamed text, so the structure that holds through it is enough.

@@ -1,19 +1,15 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { AtomCommandResult } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderPoolId,
-  RunId,
-  ThreadId,
-  type ServerProvider,
-} from "@onicode/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@onicode/contracts/settings";
 import { createModelSelection } from "@onicode/shared/model";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "../errors/translatable.ts";
-import { MessageId, type ProviderUploadFeedbackResult } from "@onicode/contracts";
+import { MessageId } from "@onicode/contracts/baseSchemas";
+import type { ProviderUploadFeedbackResult } from "@onicode/contracts/provider";
 
 import {
   isAtomCommandInterrupted,

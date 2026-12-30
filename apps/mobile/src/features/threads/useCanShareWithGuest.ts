@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { canShareWithGuest } from "@onicode/client-runtime/state/guest-share";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 

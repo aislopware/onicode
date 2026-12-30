@@ -1,4 +1,4 @@
-import { resolveEnvironmentMachineKind } from "@onicode/contracts";
+import { resolveEnvironmentMachineKind } from "@onicode/contracts/server";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import {

@@ -1,4 +1,4 @@
-import type { DesktopPreviewPointerEvent } from "@onicode/contracts";
+import type { DesktopPreviewPointerEvent } from "@onicode/contracts/ipc";
 import { create } from "zustand";
 
 interface BrowserPointerStoreState {

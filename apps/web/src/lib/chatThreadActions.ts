@@ -1,11 +1,8 @@
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  ScopedProjectRef,
-} from "@onicode/contracts";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@onicode/contracts/environment";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
 type ComposerModelSelectionState = Pick<

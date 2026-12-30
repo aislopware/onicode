@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerSettings as ServerSettingsSnapshot } from "@onicode/contracts";
+import type { ServerSettings as ServerSettingsSnapshot } from "@onicode/contracts/settings";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

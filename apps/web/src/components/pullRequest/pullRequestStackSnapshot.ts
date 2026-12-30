@@ -1,4 +1,4 @@
-import type { PullRequestStack } from "@onicode/contracts";
+import type { PullRequestStack } from "@onicode/contracts/pullRequest";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

@@ -1,9 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  type PushDevicePreferences,
-  type PushRegisterDeviceRequest,
-} from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { PushDevicePreferences, PushRegisterDeviceRequest } from "@onicode/contracts/push";
 import {
   PushGatewayAttestationRejectedError,
   PushGatewayCredentialInvalidError,

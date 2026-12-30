@@ -5,7 +5,7 @@ import {
   type ResourceMonitorSnapshotEvent,
   ResourceTelemetryAggregate,
   ResourceTelemetryProcess,
-} from "@onicode/contracts";
+} from "@onicode/contracts/resourceTelemetry";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

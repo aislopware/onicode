@@ -1,12 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { GitCommandError } from "@onicode/contracts/git";
 import {
   DEFAULT_SERVER_SETTINGS,
-  GitCommandError,
   type ServerSettings,
   type ServerSettingsPatch,
-  VcsProcessExitError,
-  VcsProcessSpawnError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
+import { VcsProcessExitError, VcsProcessSpawnError } from "@onicode/contracts/vcs";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import * as Context from "effect/Context";

@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@onicode/contracts";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
 import {
   clampPercent,
   makeUnavailableUsageLimits,

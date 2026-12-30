@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPoint } from "@onicode/contracts";
+import type { PreviewAnnotationPoint } from "@onicode/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

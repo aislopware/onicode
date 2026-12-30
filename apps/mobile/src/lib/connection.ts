@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { type EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 
 export interface SavedRemoteConnection {

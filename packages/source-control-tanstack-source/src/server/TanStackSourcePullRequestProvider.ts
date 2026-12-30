@@ -3,7 +3,7 @@ import {
   type PullRequestCapabilities,
   type PullRequestListState,
   type PullRequestViewerPermissions,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import {
   PullRequestProviderError,

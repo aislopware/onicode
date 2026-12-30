@@ -1,9 +1,7 @@
-import type {
-  BackgroundScope,
-  ChatAttachment,
-  ServerSettings,
-  ServerSettingsError,
-} from "@onicode/contracts";
+import type { BackgroundScope } from "@onicode/contracts/background";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ChatAttachment } from "@onicode/contracts/chatAttachment";
+import type { ServerSettings, ServerSettingsError } from "@onicode/contracts/settings";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -53,6 +51,11 @@ export class ProviderHost extends Context.Service<
     readonly isBaseDirShared?: Effect.Effect<boolean>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
+    /** Whether the absolute path is a file attached to this thread, or the text taken from one. */
+    readonly canReadThreadAttachment?: (
+      threadId: ThreadId,
+      attachmentPath: string,
+    ) => Effect.Effect<boolean>;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     /**
      * Counts a running agent for local server discovery, so listeners carrying its

@@ -1,9 +1,7 @@
-import {
-  ProjectId,
-  type PullRequestRef,
-  type RepositoryIdentity,
-  type ThreadPullRequestKey,
-} from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@onicode/contracts/environment";
+import type { PullRequestRef } from "@onicode/contracts/pullRequest";
+import type { ThreadPullRequestKey } from "@onicode/contracts/threadPullRequest";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
 

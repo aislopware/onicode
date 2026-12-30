@@ -1,8 +1,6 @@
-import {
-  GitCommandError,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-} from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import { GitCommandError } from "@onicode/contracts/git";
+import type { OrchestrationV2ThreadShell } from "@onicode/contracts/orchestrationV2";
 import { isNetworkPath, workspaceRelativeFilePath } from "@onicode/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

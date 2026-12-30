@@ -1,4 +1,4 @@
-import type { ModelSelection } from "@onicode/contracts";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,

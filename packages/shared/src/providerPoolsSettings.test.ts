@@ -1,12 +1,11 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderPoolConfig,
-  type ProviderPoolMemberTier,
-  type ProviderPoolMutationInput,
-  type ServerProvider,
-  TrimmedNonEmptyString,
-} from "@onicode/contracts";
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type {
+  ProviderPoolConfig,
+  ProviderPoolMemberTier,
+  ProviderPoolMutationInput,
+} from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -9,7 +9,7 @@ import {
   type SidebarRowLine,
   type StoredSidebarRowLayout,
 } from "@onicode/shared/sidebarRowLayout";
-import type { ServerSettings } from "@onicode/contracts";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import { msg } from "gt-i18n";
 
 export type {

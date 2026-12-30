@@ -1,9 +1,6 @@
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type ChatFileAttachment,
-  type EnvironmentId,
-} from "@onicode/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ChatFileAttachment } from "@onicode/contracts/chatAttachment";
 import { videoMimeType } from "@onicode/shared/video";
 
 import type { DraftComposerFileAttachment } from "./composerImages";

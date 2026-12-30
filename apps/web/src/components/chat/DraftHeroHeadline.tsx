@@ -2,13 +2,10 @@ import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import {
-  resolveEnvironmentMachineKind,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ResolvedKeybindingsConfig,
-  type ScopedProjectRef,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { EnvironmentMachineKind, ScopedProjectRef } from "@onicode/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@onicode/contracts/keybindings";
+import { resolveEnvironmentMachineKind } from "@onicode/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@onicode/client-runtime/environment";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
@@ -246,6 +243,7 @@ export function DraftHeroHeadline({
       <TriageDraftHero
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
+        connected={environment?.connection.phase === "connected"}
       />
     );
   }

@@ -1,5 +1,5 @@
 import type { DeviceHubAccess } from "@onicode/client-runtime/device/hub-access";
-import type { PreviewStreamHostSetup } from "@onicode/contracts";
+import type { PreviewStreamHostSetup } from "@onicode/contracts/preview";
 import type {
   PreviewStreamControl,
   PreviewStreamDownload,

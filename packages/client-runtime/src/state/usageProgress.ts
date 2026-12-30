@@ -1,4 +1,4 @@
-import type { UsageProviderKind, UsageSummary } from "@onicode/contracts";
+import type { UsageProviderKind, UsageSummary } from "@onicode/contracts/usage";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

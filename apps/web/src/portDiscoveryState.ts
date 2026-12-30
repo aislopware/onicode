@@ -1,10 +1,9 @@
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
   type DiscoveredLocalServer,
-  type EnvironmentId,
-  type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/preview";
 import { isLoopbackHost } from "@onicode/shared/preview";
 
 import { previewEnvironment } from "./state/preview";

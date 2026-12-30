@@ -1,14 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { AuthEnvironmentScope } from "@onicode/contracts/auth";
+import { AuthSessionId, ProjectId } from "@onicode/contracts/baseSchemas";
 import {
-  AuthSessionId,
-  type AuthEnvironmentScope,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-  ProjectId,
-  PullRequestDiffResult,
-  SourceControlProviderKind,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environmentHttp";
+import { PullRequestDiffResult } from "@onicode/contracts/pullRequest";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { fakePullRequestProvider } from "@onicode/source-control-testing/fakeSourceControlDriver";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

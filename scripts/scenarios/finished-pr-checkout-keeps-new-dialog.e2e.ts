@@ -2,7 +2,7 @@
 import type {
   GitPreparePullRequestThreadResult,
   GitResolvePullRequestResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/git";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

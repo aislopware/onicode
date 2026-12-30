@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
@@ -176,7 +177,9 @@ describe("buildThreadActionItems", () => {
         runThread: async () => undefined,
       })[0]?.threadSearch;
 
-    expect(build()).toBe(build());
+    const subject = build();
+    expect(subject?.title).toBe(threads[0]!.title);
+    expect(build()).toBe(subject);
   });
 
   it("hides subagent threads and delegated tasks but keeps forks", () => {

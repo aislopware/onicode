@@ -1,10 +1,10 @@
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@onicode/contracts/orchestrationV2";
 import {
   isRuntimeModeAbove,
-  type OrchestrationV2DomainEvent,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import type * as Ref from "effect/Ref";
 

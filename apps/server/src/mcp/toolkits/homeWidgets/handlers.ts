@@ -1,4 +1,5 @@
-import { OrchestratorMcpFailure, type HomeWidgetError } from "@onicode/contracts";
+import type { HomeWidgetError } from "@onicode/contracts/homeWidget";
+import { OrchestratorMcpFailure } from "@onicode/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as HomeWidgets from "../../../homeWidgets.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

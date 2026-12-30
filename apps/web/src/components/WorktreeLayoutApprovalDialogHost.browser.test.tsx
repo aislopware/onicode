@@ -1,10 +1,6 @@
-import {
-  AuthFilesystemReadScope,
-  AuthTerminalOperateScope,
-  EnvironmentId,
-  ProjectId,
-  type WorktreeLayoutCommand,
-} from "@onicode/contracts";
+import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@onicode/contracts/auth";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { WorktreeLayoutCommand } from "@onicode/contracts/workspaceFolders";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 

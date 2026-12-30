@@ -1,6 +1,6 @@
 import "../../composer-markdown-math";
 import { isProviderSkillUserInvocable } from "@onicode/client-runtime/providerSkills";
-import type { ServerProviderSkill } from "@onicode/contracts";
+import type { ServerProviderSkill } from "@onicode/contracts/server";
 import { assistantCitationLabel } from "@onicode/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@onicode/shared/inlineSkills";
 import { voiceMessageDuration } from "@onicode/shared/speech";

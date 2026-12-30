@@ -1,9 +1,5 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  UsageDay,
-  type UsagePricing,
-  type UsageSummaryInput,
-} from "@onicode/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
+import { UsageDay, type UsagePricing, type UsageSummaryInput } from "@onicode/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";

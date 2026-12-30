@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@onicode/contracts";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@onicode/contracts/speech";
 import { expect } from "e2e";
 
 import { test, WEB } from "./onicode.ts";

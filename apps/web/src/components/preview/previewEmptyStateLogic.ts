@@ -1,4 +1,4 @@
-import type { ProjectScript } from "@onicode/contracts";
+import type { ProjectScript } from "@onicode/contracts/project";
 
 export function getConfiguredPreviewUrls(
   scripts: ReadonlyArray<ProjectScript> | undefined,

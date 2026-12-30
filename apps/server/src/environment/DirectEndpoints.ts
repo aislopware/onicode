@@ -1,4 +1,4 @@
-import type { ServerDirectEndpoint } from "@onicode/contracts";
+import type { ServerDirectEndpoint } from "@onicode/contracts/server";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
@@ -12,7 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import { HttpClient } from "effect/http";
+import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -20,6 +21,7 @@ import * as NodeOS from "node:os";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   formatHostForUrl,
+  isBenchmarkingAddressHost,
   isTailnetHost,
   isWildcardHost,
 } from "@onicode/shared/hostClassification";
@@ -88,6 +90,8 @@ export function resolveBoundEndpoints(input: {
             !entry.internal &&
             entry.family === "IPv4" &&
             isAdvertisableAddress(entry.address) &&
+            // VPN and proxy clients number their tunnels here, so it is never a LAN.
+            !isBenchmarkingAddressHost(entry.address) &&
             !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
         )
         .map((entry) => entry.address)
@@ -146,31 +150,37 @@ const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBri
 });
 
 /**
- * AWS, GCP, Azure, DigitalOcean, Hetzner, Linode, Vultr, and Oracle all serve
- * instance metadata at this address. A plain TCP connect skips HTTP proxies,
- * which would otherwise answer for a machine that is not in a cloud.
+ * Most clouds serve instance metadata here. A raw socket skips HTTP proxies
+ * that would answer for any machine, and only an HTTP reply counts: a VPN
+ * tunnel such as Tailscale's can accept the connect with nothing behind it.
  */
 const CLOUD_METADATA_ADDRESS = "169.254.169.254";
 const CLOUD_METADATA_TIMEOUT_MS = 300;
 
-const probeCloudMetadata = Effect.callback<boolean>((resume) => {
-  const socket = NodeNet.connect({
-    host: CLOUD_METADATA_ADDRESS,
-    port: 80,
-    timeout: CLOUD_METADATA_TIMEOUT_MS,
+/** @public */
+export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
+  Effect.callback<boolean>((resume) => {
+    const socket = NodeNet.connect({ host, port, timeout: CLOUD_METADATA_TIMEOUT_MS });
+    let received = "";
+    let settled = false;
+    const settle = (found: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resume(Effect.succeed(found));
+    };
+    socket.once("connect", () => {
+      socket.write(`GET / HTTP/1.0\r\nHost: ${host}\r\n\r\n`);
+    });
+    socket.on("data", (chunk: Buffer) => {
+      received += chunk.toString("latin1", 0, 5);
+      if (received.length >= 5) settle(received.startsWith("HTTP/"));
+    });
+    socket.once("close", () => settle(false));
+    socket.once("timeout", () => settle(false));
+    socket.once("error", () => settle(false));
+    return Effect.sync(() => socket.destroy());
   });
-  let settled = false;
-  const settle = (found: boolean) => {
-    if (settled) return;
-    settled = true;
-    socket.destroy();
-    resume(Effect.succeed(found));
-  };
-  socket.once("connect", () => settle(true));
-  socket.once("timeout", () => settle(false));
-  socket.once("error", () => settle(false));
-  return Effect.sync(() => socket.destroy());
-});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -185,11 +195,15 @@ export const make = Effect.gen(function* () {
   // so only it checks once whether it runs in a cloud. The check starts now so
   // the first client does not wait for its timeout.
   const onCloudVm = config.privateNetworkOnly
-    ? yield* Effect.cached(probeCloudMetadata)
+    ? yield* Effect.cached(probeCloudMetadata())
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  const serveState = yield* Ref.make<{
+    readonly servedUrl: Option.Option<string>;
+    readonly httpsOwnsPort: boolean;
+    readonly tailnetIpv4Addresses: ReadonlyArray<string>;
+  }>({ servedUrl: Option.none(), httpsOwnsPort: false, tailnetIpv4Addresses: [] });
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -214,39 +228,58 @@ export const make = Effect.gen(function* () {
       tailnetOnly: config.tailnetOnly,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     });
-    const servedUrl = yield* Ref.get(servedEndpoint);
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     const endpoints =
       latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
         ? latestBoundCapture.endpoints
         : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
-    return Option.isSome(servedUrl)
-      ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
+    const { servedUrl, httpsOwnsPort, tailnetIpv4Addresses } = yield* Ref.get(serveState);
+    // Serve answers plain HTTP on its HTTPS port with a 400, so those addresses cannot connect.
+    const usable = httpsOwnsPort
+      ? endpoints.filter(
+          (endpoint) =>
+            endpoint.kind !== "tailnet" &&
+            !tailnetIpv4Addresses.includes(new URL(endpoint.httpBaseUrl).hostname),
+        )
       : endpoints;
+    return Option.isSome(servedUrl)
+      ? [...usable, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
+      : usable;
   });
 
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
+      const discovered = yield* readTailscaleStatus.pipe(
+        Effect.flatMap(({ magicDnsName, tailnetIpv4Addresses }) => {
+          if (magicDnsName === null) {
+            return Effect.succeed({
+              servedUrl: Option.none<string>(),
+              httpsOwnsPort: false,
+              tailnetIpv4Addresses,
+            });
+          }
           const httpBaseUrl = buildTailscaleHttpsBaseUrl({
             magicDnsName,
             servePort: config.tailscaleServePort,
           });
           return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
+            Effect.map((result) => ({
+              servedUrl: result === "matched" ? Option.some(httpBaseUrl) : Option.none<string>(),
+              httpsOwnsPort: result !== "unreachable" && config.tailscaleServePort === config.port,
+              tailnetIpv4Addresses,
+            })),
           );
         }),
         Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
+        Effect.orElseSucceed(() => Option.none()),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
-      yield* Ref.set(servedEndpoint, servedUrl);
+      // No answer does not show that Serve released the port, so only the unverified URL goes.
+      yield* Ref.update(serveState, (current) =>
+        Option.getOrElse(discovered, () => ({ ...current, servedUrl: Option.none<string>() })),
+      );
     }
     return yield* resolveAvailable();
   });
@@ -264,7 +297,7 @@ export const layer = Layer.effect(DirectEndpoints, make);
 /**
  * Starts one full discovery in the caller's scope for a config subscription.
  * `initial` feeds the first snapshot: the settled result, else whichever of it
- * and a fresh bound scan ends first. `settled` delivers the full result later.
+ * and a fresh bound scan ends first. `updates` delivers the full result later.
  */
 export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(function* (
   service: DirectEndpoints["Service"],
@@ -279,6 +312,6 @@ export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(functi
       if (settled?._tag === "Success") return Effect.succeed(settled.value);
       return Effect.race(Fiber.join(discovery), service.resolveAvailable());
     }),
-    settled: Fiber.join(discovery),
+    updates: Stream.fromEffect(Fiber.join(discovery)),
   };
 });

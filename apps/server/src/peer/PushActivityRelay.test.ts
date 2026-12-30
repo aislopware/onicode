@@ -1,12 +1,13 @@
-import { NodeHttpServer } from "@effect/platform-node";
-import { EnvironmentId, type PushDeviceId, ThreadId } from "@onicode/contracts";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { PushDeviceId } from "@onicode/contracts/push";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { Toolkit } from "effect/ai";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";

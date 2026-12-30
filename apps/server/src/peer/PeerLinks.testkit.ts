@@ -1,12 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentHttpApi,
-  EnvironmentId,
-  type AuthMcpClientAccess,
-  type ExecutionEnvironmentDescriptor,
-  type PushActivityRelayRequest,
-} from "@onicode/contracts";
+import type { AuthMcpClientAccess } from "@onicode/contracts/auth";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@onicode/contracts/environment";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
+import type { PushActivityRelayRequest } from "@onicode/contracts/push";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -220,13 +219,14 @@ export const layerLinkingEnvironment = <E = never>(
     E | Layer.Error<typeof Sqlite.layerMemory>
   > = Sqlite.layerMemory,
   settings = ServerSettings.layerTest(),
+  httpClient: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer,
 ) =>
   PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
     Layer.provideMerge(settings),
     Layer.provideMerge(database),
     Layer.provideMerge(secrets),
-    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(httpClient),
     // Peers here are served on 127.0.0.1, so only `localhost` stands for this machine.
     Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => host === "localhost")),
     // Services that act for this environment, such as delegation, name it too.

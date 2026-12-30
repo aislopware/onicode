@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   readHostCredentialSettings,
   sourceControlClients,

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { createContext, use } from "react";
 
 export const ActiveNewTaskContext = createContext<{ readonly pendingKey: string | null } | null>(

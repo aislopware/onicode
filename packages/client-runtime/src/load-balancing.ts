@@ -1,4 +1,4 @@
-import type { HostResourcesSnapshot } from "@onicode/contracts";
+import type { HostResourcesSnapshot } from "@onicode/contracts/resourceTelemetry";
 
 /** Callers supply only connected machines hosting the project and selected provider. */
 export function chooseLoadBalancedEnvironment(

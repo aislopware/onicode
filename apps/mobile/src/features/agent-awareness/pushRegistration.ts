@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   PushRegisterDeviceRequest as PushRegisterDeviceRequestSchema,
-  type EnvironmentId,
   type PushDevicePreferences,
   type PushGrant,
   type PushRegisterDeviceRequest,
   type PushRegistrationInfo,
   type PushTestResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/push";
 import {
   PushIssueGrantsPayloadJson,
   type PushIssueGrantsPayload,

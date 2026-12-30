@@ -3,7 +3,7 @@ import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/ipc";
 import { desktopUpdateChannelOf } from "@onicode/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 

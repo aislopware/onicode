@@ -1,5 +1,8 @@
-import type { ChatGptHandoffInput, ChatGptHandoffState } from "@onicode/contracts";
-import { ProviderSetupError } from "@onicode/contracts";
+import {
+  type ChatGptHandoffInput,
+  type ChatGptHandoffState,
+  ProviderSetupError,
+} from "@onicode/contracts/providerSetup";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

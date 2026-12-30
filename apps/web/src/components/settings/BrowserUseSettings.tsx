@@ -1,8 +1,5 @@
-import {
-  type AgentBrowserUseTarget,
-  type BrowserUseStatus,
-  DEFAULT_SERVER_SETTINGS,
-} from "@onicode/contracts";
+import type { BrowserUseStatus } from "@onicode/contracts/browserUse";
+import { type AgentBrowserUseTarget, DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { useState } from "react";
 
 import { deviceEnvironment } from "~/state/device";

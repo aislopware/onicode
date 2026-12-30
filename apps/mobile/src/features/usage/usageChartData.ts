@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@onicode/contracts";
+import type { UsageProviderKind } from "@onicode/contracts/usage";
 import type { DailyTotals } from "@onicode/shared/usageMerge";
 
 import { PROVIDER_ORDER } from "./usageProviders";

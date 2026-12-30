@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, ThreadId } from "@onicode/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

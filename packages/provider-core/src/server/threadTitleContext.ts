@@ -1,9 +1,9 @@
+import type { ChatAttachment } from "@onicode/contracts/chatAttachment";
 import {
-  type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestrationV2";
 import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@onicode/shared/composerContextReferences";
 import { voiceMessageDuration } from "@onicode/shared/speech";

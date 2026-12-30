@@ -1,39 +1,38 @@
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { AuthOrchestrationReadScope, AuthDiagnosticsReadScope } from "@onicode/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
-  AuthDiagnosticsReadScope,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  UsageDay,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
-  WS_METHODS,
-  WsRpcGroup,
-  type ServerConfig as ServerConfigSnapshot,
-  type ServerProviderUsageWindow,
-  type UsageSummary,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environment";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
+import { WS_METHODS, WsRpcGroup } from "@onicode/contracts/rpc";
+import type { ServerConfig as ServerConfigSnapshot } from "@onicode/contracts/server";
+import { UsageDay, type UsageSummary } from "@onicode/contracts/usage";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
+  collectLimitNotices,
   remainingPercent,
 } from "@onicode/shared/usageLimits";
-import { collectLimitNotices } from "@onicode/shared/usageLimitsCopy";
 import { CacheSavings } from "@onicode/shared/usageMerge";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
-import { Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient } from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -270,7 +269,6 @@ const runUsage = Effect.fn("cli.usage")(
           Layer.provide(ServerConfig.layer(config)),
         ),
       ),
-      Effect.provideService(Logger.LogToStderr, true),
     );
     yield* Console.log(yield* encodeReport(report));
   },

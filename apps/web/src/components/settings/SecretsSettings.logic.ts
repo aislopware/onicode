@@ -1,21 +1,24 @@
+import { EasDeviceHostConfig, FarmDeviceHostConfig } from "@onicode/contracts/device";
 import {
-  CLOUD_SPEECH_LABELS,
-  CloudSpeechProvider,
-  EasDeviceHostConfig,
-  isSecretReference,
-  secretReferencesInSettings,
-  FarmDeviceHostConfig,
   type ServerSettings,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
+import {
+  isSecretReference,
+  secretReferencesInSettings,
+} from "@onicode/contracts/settingsSecretValue";
+import { CLOUD_SPEECH_LABELS, CloudSpeechProvider } from "@onicode/contracts/speech";
 import { getProviderClient } from "@onicode/client-runtime/provider-clients";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
-import { deriveProviderSettingsFields, type SettingsFormDefinition } from "./ProviderSettingsForm";
+import {
+  deriveProviderSettingsFields,
+  type SettingsFormDefinition,
+} from "@onicode/client-runtime/provider-settings-form";
 
 type SecretUseSettings = Pick<
   ServerSettings,

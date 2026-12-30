@@ -1,5 +1,7 @@
 import { describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type RuntimeMode, ThreadId } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { AcpScript, makeAcpContractDriver } from "@onicode/provider-acp/testing";
 import { FxSettings } from "@onicode/provider-fx/settings";
 import {

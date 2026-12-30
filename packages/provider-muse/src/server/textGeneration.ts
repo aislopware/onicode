@@ -1,12 +1,12 @@
+import { TextGenerationError } from "@onicode/contracts/git";
 import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   MUSE_DEFAULT_MODEL,
-  type ModelSelection,
-  type ServerProviderModel,
-  TextGenerationError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/model";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ServerProviderModel } from "@onicode/contracts/server";
 import type { MuseSettings } from "../settings.ts";
-import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@onicode/shared/git";
+import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@onicode/shared/git";
 import { getModelSelectionStringOptionValue } from "@onicode/shared/model";
 import { extractJsonObject } from "@onicode/shared/schemaJson";
 import * as Effect from "effect/Effect";
@@ -374,7 +374,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     }).pipe(
       timeoutResponse({ operation: "generateBranchName", responseTimeout: input.responseTimeout }),
     );
-    return { branch: sanitizeBranchFragment(generated.branch) };
+    return { branch: formatGeneratedBranchName(generated.branch) };
   });
   const generateThreadTitle: ProviderTextGeneration["generateThreadTitle"] = Effect.fn(
     "MuseTextGeneration.generateThreadTitle",
@@ -384,7 +384,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildThreadTitlePrompt(input),
       modelSelection: input.modelSelection,
     });
-    return { title: yield* generatedThreadTitle(generated.title) };
+    return {
+      title: yield* generatedThreadTitle(generated.title),
+      ...("declined" in generated && generated.declined ? { declined: true } : {}),
+    };
   });
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn("MuseTextGeneration.generateTranscriptionPostProcessing")(function* (input) {

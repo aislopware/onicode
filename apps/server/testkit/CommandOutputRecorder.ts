@@ -1,4 +1,4 @@
-import type { TurnItemId } from "@onicode/contracts";
+import type { TurnItemId } from "@onicode/contracts/baseSchemas";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,

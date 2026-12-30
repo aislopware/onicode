@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import type { ThreadPullRequestLink } from "@onicode/contracts";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {

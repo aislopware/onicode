@@ -1,5 +1,6 @@
 import { providerClients } from "@onicode/client-runtime/provider-clients";
-import type { EnvironmentId, UsageLimitsReport } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { UsageLimitsReport } from "@onicode/contracts/providerUsageLimits";
 import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 

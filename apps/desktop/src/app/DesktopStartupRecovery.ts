@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@onicode/contracts";
+import type { DesktopUpdateState } from "@onicode/contracts/ipc";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,6 +1,6 @@
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@onicode/shared/nodeRuntime";
-import { type OrchestrationV2ProviderCapabilities } from "@onicode/contracts";
+import type { OrchestrationV2ProviderCapabilities } from "@onicode/contracts/orchestrationV2";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -71,7 +71,7 @@ export interface CommandCodeAdapterOptions {
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
-    ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   >;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
@@ -162,6 +162,7 @@ const makeCommandCodeAdapter = Effect.fn("makeCommandCodeAdapter")(function* (
     instanceId: options.instanceId,
     flavor: makeCommandCodeAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });

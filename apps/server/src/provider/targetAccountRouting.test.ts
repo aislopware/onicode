@@ -1,4 +1,4 @@
-import { ProviderPoolId } from "@onicode/contracts";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
 import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { describe, expect, it } from "vite-plus/test";
 

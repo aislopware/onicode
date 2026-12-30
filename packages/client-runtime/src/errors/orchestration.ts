@@ -1,7 +1,5 @@
-import {
-  OrchestrationDispatchCommandError,
-  OrchestrationV2ThreadLaunchError,
-} from "@onicode/contracts";
+import { OrchestrationDispatchCommandError } from "@onicode/contracts/orchestrationDispatch";
+import { OrchestrationV2ThreadLaunchError } from "@onicode/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);

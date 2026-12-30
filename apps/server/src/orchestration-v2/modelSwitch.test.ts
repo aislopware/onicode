@@ -1,8 +1,6 @@
-import {
-  MessageId,
-  ProviderInstanceId,
-  type OrchestrationV2ThreadProjection,
-} from "@onicode/contracts";
+import { MessageId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@onicode/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { modelSwitchSince } from "./modelSwitch.ts";

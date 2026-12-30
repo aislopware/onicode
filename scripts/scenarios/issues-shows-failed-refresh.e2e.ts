@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { IssueDetail, IssueRef } from "@onicode/contracts";
+import type { IssueDetail, IssueRef } from "@onicode/contracts/issue";
 import { expect } from "e2e";
 
 import { test, WEB } from "./onicode.ts";

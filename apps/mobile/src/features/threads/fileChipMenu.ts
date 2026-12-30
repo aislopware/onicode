@@ -1,6 +1,6 @@
 import { formatFilePathForClipboard } from "@onicode/client-runtime/media-actions";
 import { fileBasename } from "@onicode/shared/path";
-import type { ThreadId } from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import type { MarkdownFileContextMenu } from "../../native/SelectableMarkdownText.types";
 import { hostPreviewMimeTypeFromExtension } from "@onicode/shared/filePreview";

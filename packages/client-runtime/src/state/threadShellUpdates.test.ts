@@ -1,4 +1,5 @@
-import { ProviderInstanceId, ProviderPoolId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 

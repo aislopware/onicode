@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { buildProjectGroups } from "@onicode/client-runtime/state/project-grouping";
 import { isSettingsScopeConfigPending } from "@onicode/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
@@ -179,6 +179,7 @@ export function useSettingsEnvironmentFilter() {
       selectProject,
       getSelectedProjectKey,
       selectAll: () => setSelectedIds(null),
+      selectOnly: (environmentId: EnvironmentId) => setSelectedIds(new Set([environmentId])),
       toggleEnvironment: (environmentId: EnvironmentId) =>
         setSelectedIds((current) =>
           toggleSettingsEnvironment(current, availableTargets, environmentId, environments),

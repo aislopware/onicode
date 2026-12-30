@@ -17,7 +17,7 @@ import {
   type IssueInvolvement,
   type IssueLinkedPullRequest,
   type IssueViewerPermissions,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
 import {
   IssueTrackerError,
   type IssueTrackerApi,

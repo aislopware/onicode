@@ -1,4 +1,4 @@
-import type { ProjectEntry } from "@onicode/contracts";
+import type { ProjectEntry } from "@onicode/contracts/project";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";

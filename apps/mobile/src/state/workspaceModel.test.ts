@@ -3,7 +3,7 @@ import {
   BearerConnectionProfile,
   BearerConnectionTarget,
 } from "@onicode/client-runtime/connection";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 

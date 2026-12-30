@@ -1,10 +1,6 @@
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type McpStartupFailure,
-  type ProviderThreadId,
-  type ThreadId,
-} from "@onicode/contracts";
+import { AuthSettingsWriteScope } from "@onicode/contracts/auth";
+import type { EnvironmentId, ProviderThreadId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { McpStartupFailure } from "@onicode/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
 import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools";

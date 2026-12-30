@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@onicode/contracts";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import type { ProviderUsageScan } from "@onicode/provider-core/server/usage";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";

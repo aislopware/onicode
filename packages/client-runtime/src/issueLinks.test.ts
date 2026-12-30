@@ -1,10 +1,6 @@
-import {
-  EnvironmentId,
-  IssueTrackerAccountId,
-  IssueTrackerKind,
-  ProjectId,
-  SourceControlProviderKind,
-} from "@onicode/contracts";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import { IssueTrackerAccountId, IssueTrackerKind } from "@onicode/contracts/issue";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mayContainStandaloneIssueLink, resolveIssueLinkTarget } from "./issueLinks.ts";

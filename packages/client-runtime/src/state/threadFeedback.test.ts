@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId } from "@onicode/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { MessageId } from "@onicode/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   codexFeedbackNotice,

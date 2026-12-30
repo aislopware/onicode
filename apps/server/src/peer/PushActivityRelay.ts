@@ -1,9 +1,6 @@
-import {
-  type EnvironmentId,
-  EnvironmentHttpApi,
-  type PushActivityRelayRequest,
-  type PushDeviceId,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
+import type { PushActivityRelayRequest, PushDeviceId } from "@onicode/contracts/push";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

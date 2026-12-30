@@ -1,4 +1,5 @@
-import type { ContextMenuItem, ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { ContextMenuItem } from "@onicode/contracts/ipc";
 import {
   ArchiveIcon,
   CheckIcon,

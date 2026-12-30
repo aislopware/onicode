@@ -1,4 +1,6 @@
-import { type AntigravitySettings, ProviderInstanceId, UsageReadError } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { AntigravitySettings } from "@onicode/contracts/settings";
+import { UsageReadError } from "@onicode/contracts/usage";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import type {

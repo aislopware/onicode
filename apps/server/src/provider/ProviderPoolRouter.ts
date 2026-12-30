@@ -1,23 +1,28 @@
 import {
-  type ModelSelection,
   type ProjectId,
-  type ProviderConsumeResetCreditOutcome,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderPoolDecisionReason,
-  type ProviderPoolHealthMarkSummary,
-  type ProviderPoolId,
-  type ProviderPoolMutationInput,
-  type ProviderPoolMutationResult,
-  type ProviderSyncManagedClaudePoolsResult,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-  type ThreadAccountRouting,
   type ThreadId,
   TrimmedNonEmptyString,
+} from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type {
+  ProviderPoolDecisionReason,
+  ProviderPoolHealthMarkSummary,
+  ProviderPoolId,
+  ProviderPoolMutationInput,
+  ProviderPoolMutationResult,
+  ProviderSyncManagedClaudePoolsResult,
+  ThreadAccountRouting,
+} from "@onicode/contracts/providerPool";
+import type {
+  ProviderConsumeResetCreditOutcome,
+  ServerProviderUsageWindow,
+} from "@onicode/contracts/providerUsageLimits";
+import type { ServerProvider } from "@onicode/contracts/server";
+import {
   isUnconfiguredDefaultInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { usageObservations } from "@onicode/provider-core/server/usageLimits";
 import * as HostProcess from "@onicode/shared/HostProcess";

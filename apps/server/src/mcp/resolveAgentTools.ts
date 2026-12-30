@@ -2,18 +2,19 @@ import {
   type AgentToolsList,
   type AgentToolsMcpServer,
   type AgentToolsSkill,
-  mcpServerTransportSummary,
-  type ProjectId,
-  type ProviderInstanceId,
   type ResolvedMcpServer,
-  type ServerProvider,
-  type ServerSettings,
   type ThreadToolOverrides,
-} from "@onicode/contracts";
+  mcpServerTransportSummary,
+} from "@onicode/contracts/agentTools";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import {
   applyThreadToolOverrides,
   isSkillDisabled,
   isOniMcpServer,
+  mcpServerStartsEagerly,
 } from "@onicode/shared/agentTools";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 
@@ -35,7 +36,13 @@ export function resolveAgentTools(
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
-    .map(([name, server]) => ({ name, transport: server.transport }))
+    .map(([name, { transport }]) => ({
+      name,
+      transport,
+      ...(transport.type === "stdio" && mcpServerStartsEagerly(settings, projectId, name)
+        ? { eager: true }
+        : {}),
+    }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server Onicode itself gives the agent has its own switch; the list only reaches the agent's own.
   const agentServersOff = settings.disabledAgentMcpServers.filter(

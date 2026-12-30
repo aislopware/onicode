@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
-import type { ScopedThreadRef, SnapShotSource } from "@onicode/contracts";
+import type { SnapShotSource } from "@onicode/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 
 import type { DraftId } from "../composerDraftStore";
 import { getDesktopSnapShotBridge } from "./desktopSnapShot";

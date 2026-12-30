@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderInstanceId,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
-  type ScheduledTask,
-} from "@onicode/contracts";
+import { ProjectId, ScheduledTaskId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ScheduledTask } from "@onicode/contracts/scheduledTask";
 import {
   changeDraftProject,
   editDraft,

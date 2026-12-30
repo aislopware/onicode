@@ -1,12 +1,12 @@
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ProjectListEntriesError,
   type ProjectEntry,
   type ProjectListEntriesResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";

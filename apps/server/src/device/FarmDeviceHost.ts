@@ -19,8 +19,8 @@ import {
   type DevicePlatformAvailability,
   type DeviceSettings,
   type FarmDeviceHostConfig,
-  type ServerSettingsError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/device";
+import type { ServerSettingsError } from "@onicode/contracts/settings";
 import { AgentDeviceHeader } from "@onicode/devicefarm-contracts/agentDevice";
 import { IDEMPOTENCY_KEY_HEADER } from "@onicode/devicefarm-contracts/api";
 import { CatalogTemplate, DeviceCapabilities } from "@onicode/devicefarm-contracts/domain";

@@ -5,7 +5,8 @@ import {
 } from "@onicode/client-runtime/state/new-thread-project";
 import { selectProjectGroupingSettings } from "@onicode/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope, type ScopedProjectRef } from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
+import type { ScopedProjectRef } from "@onicode/contracts/environment";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";

@@ -1,4 +1,4 @@
-import { type VcsStatusResult } from "@onicode/contracts";
+import type { VcsStatusResult } from "@onicode/contracts/git";
 import { resolveAutoFeatureBranchName } from "@onicode/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {

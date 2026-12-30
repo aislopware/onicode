@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import type { ProviderPoolMutationInput, ServerProvider } from "@onicode/contracts";
+import type { ProviderPoolMutationInput } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
 import {
   IMPLICIT_CLAUDE_PERSONAL_POOL_ID,
   providerAccountIdentityKey,

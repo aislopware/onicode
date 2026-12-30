@@ -1,4 +1,4 @@
-import type { ToolActivityIcon, ToolActivitySource } from "@onicode/contracts";
+import type { ToolActivityIcon, ToolActivitySource } from "@onicode/contracts/providerRuntime";
 import {
   isOniMcpServerName,
   resolveOniMcpToolDefinition,

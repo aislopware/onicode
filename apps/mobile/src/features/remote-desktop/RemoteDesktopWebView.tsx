@@ -1,6 +1,6 @@
 import remoteDesktopScript from "@onicode/mobile-remote-desktop";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";

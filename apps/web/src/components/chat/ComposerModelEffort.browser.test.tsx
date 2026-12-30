@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderOptionSelection,
-  type ServerProviderModel,
-} from "@onicode/contracts";
+import type { ProviderOptionSelection } from "@onicode/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProviderModel } from "@onicode/contracts/server";
 import { createModelCapabilities } from "@onicode/shared/model";
 import { useState } from "react";
 import { createPortal } from "react-dom";

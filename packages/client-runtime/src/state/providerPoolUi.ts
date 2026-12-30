@@ -1,15 +1,15 @@
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import type {
-  ModelSelection,
-  ProviderInstanceId,
   ProviderPoolConfig,
   ProviderPoolConfigMap,
   ProviderPoolId,
   ProviderPoolMemberTier,
   ProviderPoolMutationInput,
-  ServerProvider,
-  ServerProviderUsageWindow,
   ThreadAccountRouting,
-} from "@onicode/contracts";
+} from "@onicode/contracts/providerPool";
+import type { ServerProviderUsageWindow } from "@onicode/contracts/providerUsageLimits";
+import type { ServerProvider } from "@onicode/contracts/server";
 import {
   MODEL_MARK_SCOPE_PREFIX,
   applyProviderPoolMutation,

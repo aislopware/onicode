@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@onicode/contracts";
+import type { DesktopBridge } from "@onicode/contracts/ipc";
 
 const SNAP_SHOT_FOCUS_EVENT = "onicode:focus-composer";
 

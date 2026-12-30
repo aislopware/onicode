@@ -1,10 +1,11 @@
+import { leadingBoundary } from "@onicode/client-runtime/composer-editor/inline-context-references";
 import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
   uniquePastedSecretName,
 } from "@onicode/client-runtime/secret-request";
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useRef } from "react";
 
@@ -82,8 +83,7 @@ export function useSecurePastedKeys(input: {
     });
     if (operation.signal.aborted) return;
     if (references.length > 0) {
-      const before = removed[caret - 1];
-      const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+      const prefix = leadingBoundary(removed, caret);
       insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
         text: removed,
         start: caret,

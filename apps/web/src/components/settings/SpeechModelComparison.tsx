@@ -1,5 +1,5 @@
 import { speechLanguageLabel } from "@onicode/client-runtime/speech-model-search";
-import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@onicode/contracts";
+import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@onicode/contracts/speech";
 import { T, useLocale, Var } from "gt-react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";

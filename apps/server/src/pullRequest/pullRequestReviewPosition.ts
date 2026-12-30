@@ -1,4 +1,4 @@
-import type { PullRequestReviewPosition } from "@onicode/contracts";
+import type { PullRequestReviewPosition } from "@onicode/contracts/pullRequest";
 
 import { HUNK_HEADER, headerPath } from "./pullRequestReviewGuideNormalize.ts";
 

@@ -7,20 +7,19 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  type OrchestrationV2ServerCommand,
-  SecretProviderId,
-  SecretProviderKind,
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2ServerCommand } from "@onicode/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { SecretProviderId } from "@onicode/contracts/secretReference";
+import { SecretProviderKind } from "@onicode/contracts/settings";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { defineSecretProviderDriver } from "@onicode/secret-provider-core/server/driver";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";

@@ -1,15 +1,11 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
-import type {
-  KeybindingCommand,
-  ProjectId,
-  ProjectScript,
-  EnvironmentId,
-  ServerSettings,
-} from "@onicode/contracts";
-import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@onicode/contracts";
-import type { UnifiedSettings } from "@onicode/contracts/settings";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@onicode/contracts/auth";
+import type { ProjectId, EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { KeybindingCommand } from "@onicode/contracts/keybindings";
+import type { ProjectScript } from "@onicode/contracts/project";
+import type { ServerSettings, UnifiedSettings } from "@onicode/contracts/settings";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
@@ -19,7 +15,7 @@ import {
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { resolveProjectScripts } from "@onicode/shared/projectScripts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {

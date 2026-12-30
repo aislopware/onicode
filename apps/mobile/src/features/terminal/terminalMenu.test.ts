@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@onicode/contracts";
+import type { ProjectScript } from "@onicode/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@onicode/contracts/terminal";
 
 import { getTerminalLabel } from "@onicode/shared/terminalLabels";
 

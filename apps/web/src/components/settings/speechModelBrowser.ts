@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@onicode/contracts";
+import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@onicode/contracts/speech";
 import { speechModelMatchesSearch } from "@onicode/client-runtime/speech-model-search";
 import { recommendSpeechModels } from "@onicode/shared/speech";
 

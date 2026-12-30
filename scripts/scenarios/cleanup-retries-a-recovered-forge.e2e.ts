@@ -1,4 +1,5 @@
-import { CommandId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { CommandId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { writeFakeCli } from "@onicode/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";

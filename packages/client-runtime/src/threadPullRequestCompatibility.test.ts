@@ -1,5 +1,5 @@
-import type { ExecutionEnvironmentCapabilities } from "@onicode/contracts";
-import { ThreadId } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@onicode/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import { planThreadPullRequestMutation } from "./threadPullRequestCompatibility.ts";
 

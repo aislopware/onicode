@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@onicode/contracts";
+import type { ServerProviderSkill } from "@onicode/contracts/server";
 import { providerSkillSearchText } from "@onicode/client-runtime/providerSkills";
 import { scoreQueryMatch } from "@onicode/shared/searchRanking";
 

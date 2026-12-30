@@ -1,15 +1,14 @@
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { UsageLimitSourceSnapshot } from "@onicode/contracts/providerUsageLimits";
 import {
   applyServerProviderCheckStamps,
   applyUsageLimitSourceCheckStamps,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   serverProviderCheckStamps,
-  UsageLimitSourceId,
   usageLimitSourceCheckStamps,
   type ServerProvider,
-  type UsageLimitSourceSnapshot,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
+import { UsageLimitSourceId } from "@onicode/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 

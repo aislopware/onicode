@@ -1,12 +1,10 @@
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
-import {
-  type DeviceServiceState,
-  type EnvironmentId,
-  type PreviewSessionSnapshot,
-  type ServerConfig,
-  ThreadId,
-} from "@onicode/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { type EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { DeviceServiceState } from "@onicode/contracts/device";
+import type { PreviewSessionSnapshot } from "@onicode/contracts/preview";
+import type { ServerConfig } from "@onicode/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";

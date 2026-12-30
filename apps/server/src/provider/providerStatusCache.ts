@@ -1,8 +1,8 @@
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import {
-  type ProviderInstanceId,
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
 import { causeErrorTag } from "@onicode/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,6 +35,7 @@ const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
   "claudeAgent",
   "cursor",
   "opencode",
+  "githubCopilot",
   "antigravity",
   "fx",
   "kiro",
@@ -98,6 +99,9 @@ export const hydrateCachedProvider = (input: {
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
     ...(usageLimits ? { usageLimits } : {}),
+    // Not from a probe of this run. An older build can have saved it without an endpoint marker,
+    // so analytics does not trust its model names. The first probe replaces it.
+    modelsIncomplete: true,
   };
 
   return input.cachedProvider.message

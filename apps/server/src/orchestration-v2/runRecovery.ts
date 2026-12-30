@@ -1,9 +1,6 @@
-import type {
-  OrchestrationV2ProviderFailure,
-  RunId,
-  RunRecovery,
-  SettledRunRecovery,
-} from "@onicode/contracts";
+import type { RunId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2ProviderFailure } from "@onicode/contracts/orchestrationV2";
+import type { RunRecovery, SettledRunRecovery } from "@onicode/contracts/providerPool";
 import * as DateTime from "effect/DateTime";
 
 import { classifyPoolFailureSignal } from "../provider/poolFailureClassifier.ts";

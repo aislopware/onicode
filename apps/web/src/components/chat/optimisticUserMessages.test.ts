@@ -1,4 +1,4 @@
-import { MessageId, ThreadId } from "@onicode/contracts";
+import { MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ChatMessage } from "../../types";

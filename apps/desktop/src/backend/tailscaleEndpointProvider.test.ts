@@ -1,8 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
@@ -106,13 +107,47 @@ describe("tailscale endpoint provider", () => {
           serveProblem: problem,
           networkInterfaces: {},
           statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":[]}}`,
-          probe: () => Effect.succeed(false),
+          probe: () => Effect.succeed("unreachable"),
         }).pipe(Effect.map((endpoints) => endpoints.map((endpoint) => endpoint.description)));
 
       assert.deepEqual(yield* descriptions(true), [problem]);
       // A problem from before Serve was turned off no longer applies.
       assert.deepEqual(yield* descriptions(false), [
         "MagicDNS hostname. Configure Tailscale Serve for HTTPS access.",
+      ]);
+    }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
+  );
+
+  it.effect("omits the HTTP Tailscale IP only while Serve answers HTTPS on the backend port", () =>
+    Effect.gen(function* () {
+      const availableUrls = (
+        servePort: number,
+        probeResult: "matched" | "other-https" | "unreachable",
+      ) =>
+        resolveTailscaleAdvertisedEndpoints({
+          port: 3773,
+          serveEnabled: true,
+          servePort,
+          networkInterfaces: protonAndTailscaleInterfaces,
+          statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
+          probe: () => Effect.succeed(probeResult),
+        }).pipe(
+          Effect.map((endpoints) =>
+            endpoints
+              .filter((endpoint) => endpoint.status === "available")
+              .map((endpoint) => endpoint.httpBaseUrl),
+          ),
+        );
+      const ipUrl = "http://100.74.126.34:3773/";
+
+      assert.deepEqual(yield* availableUrls(3773, "matched"), [
+        "https://desktop.example.ts.net:3773/",
+      ]);
+      assert.deepEqual(yield* availableUrls(3773, "other-https"), []);
+      assert.deepEqual(yield* availableUrls(3773, "unreachable"), [ipUrl]);
+      assert.deepEqual(yield* availableUrls(443, "matched"), [
+        ipUrl,
+        "https://desktop.example.ts.net/",
       ]);
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );

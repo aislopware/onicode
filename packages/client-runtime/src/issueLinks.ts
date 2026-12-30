@@ -1,10 +1,10 @@
+import type { RepositoryIdentity } from "@onicode/contracts/environment";
 import {
   IssueTrackerKind,
   issueTrackerBindingScopes,
   type IssueRef,
   type IssueTrackerConnectionList,
-  type RepositoryIdentity,
-} from "@onicode/contracts";
+} from "@onicode/contracts/issue";
 import {
   LINEAR_HOST,
   LINEAR_KIND,

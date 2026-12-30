@@ -1,4 +1,5 @@
-import { MessageId, RunId, type ScreenReaderAnnouncements } from "@onicode/contracts";
+import { MessageId, RunId } from "@onicode/contracts/baseSchemas";
+import type { ScreenReaderAnnouncements } from "@onicode/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";

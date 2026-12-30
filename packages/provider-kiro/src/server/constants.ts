@@ -1,4 +1,5 @@
-import type { OrchestrationV2ProviderCapabilities, RuntimeMode } from "@onicode/contracts";
+import type { OrchestrationV2ProviderCapabilities } from "@onicode/contracts/orchestrationV2";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { AcpProviderCapabilities } from "@onicode/provider-acp/server/capabilities";
 
 /**

@@ -1,4 +1,4 @@
-import type { ThreadId } from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderPoolId,
-  type ServerProvider,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { expect, it } from "vite-plus/test";
 

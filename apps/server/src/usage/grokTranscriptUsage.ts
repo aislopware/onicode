@@ -1,4 +1,4 @@
-import type { UsageTokenTotals } from "@onicode/contracts";
+import type { UsageTokenTotals } from "@onicode/contracts/usage";
 
 import {
   tokenCount,

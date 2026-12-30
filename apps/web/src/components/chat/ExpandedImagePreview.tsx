@@ -1,13 +1,10 @@
-import type { SnapShotSource } from "@onicode/contracts";
+import type { AssetCreateUrlResult, AssetResource } from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { SnapShotSource } from "@onicode/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 
 import type { ComposerFileAttachment } from "../../composerDraftStore";
 import { type ChatFileAttachment, type ChatImageAttachment, isVideoAttachment } from "../../types";
-import type {
-  AssetCreateUrlResult,
-  AssetResource,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@onicode/contracts";
 import { imageMimeType } from "@onicode/shared/image";
 import { videoMimeType } from "@onicode/shared/video";
 import { getMessages, msg } from "gt-react";

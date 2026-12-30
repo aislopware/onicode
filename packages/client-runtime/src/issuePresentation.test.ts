@@ -1,4 +1,4 @@
-import type { IssueDetail, IssueState } from "@onicode/contracts";
+import type { IssueDetail, IssueState } from "@onicode/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
 import { issueWriteAccess } from "./issuePresentation.ts";

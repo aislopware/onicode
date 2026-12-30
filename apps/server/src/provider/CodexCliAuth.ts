@@ -1,8 +1,5 @@
-import {
-  ProviderSetupError,
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-} from "@onicode/contracts";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthMethod } from "@onicode/contracts/providerSetup";
 import * as ProviderAuthFlow from "@onicode/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

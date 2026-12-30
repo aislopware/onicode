@@ -1,4 +1,4 @@
-import type { DeviceServiceState } from "@onicode/contracts";
+import type { DeviceServiceState } from "@onicode/contracts/device";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deviceHubReadiness, platformSetupStatus } from "./DeviceSetup";

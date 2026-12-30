@@ -1,7 +1,10 @@
 import type { PullRequestAgentTask } from "@onicode/client-runtime/pull-request-agent-tasks";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
-import type { PullRequestDetail, PullRequestLinkedThreadsResult } from "@onicode/contracts";
+import type {
+  PullRequestDetail,
+  PullRequestLinkedThreadsResult,
+} from "@onicode/contracts/pullRequest";
 import { mSource, msg, select } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

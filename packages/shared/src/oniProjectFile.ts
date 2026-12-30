@@ -1,7 +1,7 @@
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { OniProjectFile, ONICODE_PROJECT_FILE_SCHEMA_URL } from "@onicode/contracts";
+import { OniProjectFile, ONICODE_PROJECT_FILE_SCHEMA_URL } from "@onicode/contracts/oniProjectFile";
 
 import { fromLenientJson } from "./schemaJson.ts";
 

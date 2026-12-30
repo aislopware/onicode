@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import {
   defineSourceControl,
   isChangeRequestInProjectRepository,

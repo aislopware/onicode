@@ -1,5 +1,6 @@
 import type { RunResult } from "@cursor/sdk";
-import { ProviderInstanceId, TextGenerationError } from "@onicode/contracts";
+import { TextGenerationError } from "@onicode/contracts/git";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

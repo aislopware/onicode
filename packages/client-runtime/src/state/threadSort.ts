@@ -1,4 +1,4 @@
-import type { ProjectId } from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@onicode/contracts/settings";
 import {
   generateSpreadPinOrderKeys,

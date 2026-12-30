@@ -1,5 +1,6 @@
 import type { SelectableMarkdownModel } from "./SelectableMarkdownText.types";
-import type { OrchestrationMessageContext, ServerProviderSkill } from "@onicode/contracts";
+import type { OrchestrationMessageContext } from "@onicode/contracts/composerContext";
+import type { ServerProviderSkill } from "@onicode/contracts/server";
 import type { Ref } from "react";
 import type { StyleProp, TextStyle, ViewStyle } from "react-native";
 

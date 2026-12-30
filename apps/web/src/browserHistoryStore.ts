@@ -3,13 +3,10 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@onicode/client-runtime/environment";
-import {
-  type EnvironmentId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewSessionSnapshot,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@onicode/contracts/browserProfile";
+import type { ScopedProjectRef, ScopedThreadRef } from "@onicode/contracts/environment";
+import type { PreviewSessionSnapshot } from "@onicode/contracts/preview";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 

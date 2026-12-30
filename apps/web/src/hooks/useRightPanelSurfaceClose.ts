@@ -2,8 +2,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
-  type ScopedThreadRef,
-} from "@onicode/contracts";
+} from "@onicode/contracts/auth";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { getTerminalLabel } from "@onicode/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";

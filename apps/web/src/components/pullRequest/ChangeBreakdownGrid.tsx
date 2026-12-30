@@ -1,5 +1,5 @@
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
-import type { PullRequestChangeBreakdown } from "@onicode/contracts";
+import type { PullRequestChangeBreakdown } from "@onicode/contracts/pullRequest";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 const KIND_LABELS = {

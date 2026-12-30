@@ -1,4 +1,4 @@
-import type { ServerSelfUpdateOutcome } from "@onicode/contracts";
+import type { ServerSelfUpdateOutcome } from "@onicode/contracts/server";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";

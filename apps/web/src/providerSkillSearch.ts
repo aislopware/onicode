@@ -1,5 +1,5 @@
 import { formatProviderSkillDisplayName } from "@onicode/shared/inlineSkills";
-import type { ServerProviderSkill } from "@onicode/contracts";
+import type { ServerProviderSkill } from "@onicode/contracts/server";
 import {
   dedupeProviderSkillsByName,
   isProviderSkillUserInvocable,

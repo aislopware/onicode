@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SourceControlAppAccess,
   SourceControlAppAccessInput,
-} from "@onicode/contracts";
+} from "@onicode/contracts/sourceControl";
 import { appSignInTargetForRemote } from "@onicode/client-runtime/source-control-clients";
 import type { AtomCommandResult } from "@onicode/client-runtime/state/runtime";
 import { getMessages, msg } from "gt-react-native";

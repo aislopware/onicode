@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { PullRequestDetail } from "@onicode/contracts";
+import type { PullRequestDetail } from "@onicode/contracts/pullRequest";
 import { useMessages, msg } from "gt-react-native";
 import { use, useState } from "react";
 import {

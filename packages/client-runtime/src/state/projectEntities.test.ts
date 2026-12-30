@@ -1,5 +1,7 @@
-import { EnvironmentId, ProjectId, type ServerConfig } from "@onicode/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ServerConfig } from "@onicode/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 

@@ -4,14 +4,13 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@onicode/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";

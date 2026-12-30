@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ServerProviderCompatibilityAdvisory } from "@onicode/contracts";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProviderCompatibilityAdvisory } from "@onicode/contracts/server";
 import * as Effect from "effect/Effect";
 
 /** Rates a detected provider version against the host's compatibility policy. */

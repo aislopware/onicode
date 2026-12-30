@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { visibleLinkedThreads } from "@onicode/client-runtime/state/threads";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useGT, select } from "gt-react-native";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
@@ -15,10 +15,12 @@ import { threadPullRequestLinkMode } from "@onicode/client-runtime/thread-pull-r
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  ThreadId,
-  type PullRequestDetail,
-  type PullRequestLinkedThreadsResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/auth";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import type {
+  PullRequestDetail,
+  PullRequestLinkedThreadsResult,
+} from "@onicode/contracts/pullRequest";
 import { formatComposerContextReference } from "@onicode/shared/composerContextReferences";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";

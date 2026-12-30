@@ -3,7 +3,7 @@ import {
   resolveNewThreadProject,
 } from "@onicode/client-runtime/state/new-thread-project";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope } from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
 
 import { appAtomRegistry } from "./atom-registry";
 import { connectedEnvironmentIdsAtom } from "./presentation";

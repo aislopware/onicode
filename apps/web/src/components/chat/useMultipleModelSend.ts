@@ -1,7 +1,8 @@
 import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
-import { type EnvironmentId, type RuntimeMode, type ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";

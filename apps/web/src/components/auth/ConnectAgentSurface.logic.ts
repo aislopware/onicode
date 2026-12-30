@@ -2,9 +2,9 @@ import {
   type AuthMcpApprovalDecision,
   type AuthMcpApprovalDetails,
   type AuthMcpClientAccess,
-  isRuntimeModeAbove,
   parseMcpApprovalCode,
-} from "@onicode/contracts";
+} from "@onicode/contracts/auth";
+import { isRuntimeModeAbove } from "@onicode/contracts/providerPolicy";
 import { isLoopbackHost } from "@onicode/shared/preview";
 
 /**

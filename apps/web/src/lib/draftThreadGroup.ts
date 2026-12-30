@@ -1,4 +1,6 @@
-import type { EnvironmentId, ThreadGroup } from "@onicode/contracts";
+import { currentThreadGroup } from "@onicode/client-runtime/state/thread-groups";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ThreadGroup } from "@onicode/contracts/orchestrationV2";
 
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 
@@ -11,8 +13,5 @@ export function draftSendGroup(
   environmentId: EnvironmentId,
 ): ThreadGroup | undefined {
   if (!group || !readEnvironmentThreadGroupsEnabled(environmentId)) return undefined;
-  const copies = readThreadShells().flatMap((thread) =>
-    thread.group?.id === group.id ? [thread.group] : [],
-  );
-  return copies.find((copy) => copy.icon) ?? copies[0] ?? group;
+  return currentThreadGroup(group, readThreadShells());
 }

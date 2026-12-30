@@ -1,5 +1,5 @@
 import { usesChatGptSharing } from "@onicode/shared/usageLimits";
-import type { ServerProvider } from "@onicode/contracts";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { T, useGT } from "gt-react";
 import { useId } from "react";
 import { OpenAI } from "../Icons";
@@ -29,7 +29,9 @@ export function ChatGptSharingControl({ provider }: { provider: ServerProvider |
         <span id={speedNoticeId} className="sr-only">
           {speedNotice}
         </span>
-        <TooltipPopup side="top">{speedNotice}</TooltipPopup>
+        <TooltipPopup side="top" describesTrigger={false}>
+          {speedNotice}
+        </TooltipPopup>
       </Tooltip>
       <ChatGptUsageButton size="xs" />
     </div>

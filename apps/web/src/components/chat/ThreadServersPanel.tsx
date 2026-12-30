@@ -1,13 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import {
-  AuthPreviewOperateScope,
-  AuthTerminalOperateScope,
-  type DiscoveredLocalServer,
-  type EnvironmentId,
-  type ThreadId,
-} from "@onicode/contracts";
+import { AuthPreviewOperateScope, AuthTerminalOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { DiscoveredLocalServer } from "@onicode/contracts/preview";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

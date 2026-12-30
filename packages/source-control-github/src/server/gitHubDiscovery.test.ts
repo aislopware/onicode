@@ -1,4 +1,5 @@
-import { ServerSettings, SourceControlProviderKind } from "@onicode/contracts";
+import { ServerSettings } from "@onicode/contracts/settings";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

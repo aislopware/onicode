@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import { EnvironmentId, ProviderDriverKind, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
 import { composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";

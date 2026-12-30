@@ -1,10 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import type { RemoteDesktopHost, RemoteDesktopHostRequest } from "@onicode/contracts";
+import type { RemoteDesktopHost, RemoteDesktopHostRequest } from "@onicode/contracts/remoteDesktop";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RemoteDesktop from "./RemoteDesktop.ts";
 

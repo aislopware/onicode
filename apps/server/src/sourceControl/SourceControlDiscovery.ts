@@ -1,8 +1,8 @@
-import {
-  type SourceControlDiscoveryResult,
-  type VcsDiscoveryItem,
-  type VcsDriverKind,
-} from "@onicode/contracts";
+import type {
+  SourceControlDiscoveryResult,
+  VcsDiscoveryItem,
+} from "@onicode/contracts/sourceControl";
+import type { VcsDriverKind } from "@onicode/contracts/vcs";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-import { ModelSelection } from "@onicode/contracts";
+import { ModelSelection } from "@onicode/contracts/modelSelection";
 import type { UsageSpeed } from "@onicode/provider-core/server/usage";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Context from "effect/Context";

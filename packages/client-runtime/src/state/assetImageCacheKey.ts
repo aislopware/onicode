@@ -1,8 +1,5 @@
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type EnvironmentId,
-} from "@onicode/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@onicode/contracts/assets";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 
 import { sourceControlClients } from "../sourceControlClients.ts";
 

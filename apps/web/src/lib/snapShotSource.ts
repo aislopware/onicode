@@ -1,4 +1,4 @@
-import type { SnapShotAccessibilityNode, SnapShotSource } from "@onicode/contracts";
+import type { SnapShotAccessibilityNode, SnapShotSource } from "@onicode/contracts/chatAttachment";
 
 export function resizeSnapShotSource(
   source: SnapShotSource,

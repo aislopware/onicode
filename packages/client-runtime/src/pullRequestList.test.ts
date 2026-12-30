@@ -1,9 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ProjectId,
-  SourceControlProviderKind,
-  type PullRequestListEntry,
-} from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { PullRequestListEntry } from "@onicode/contracts/pullRequest";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 
 import {
   DEFAULT_PR_LIST_CONTROLS,

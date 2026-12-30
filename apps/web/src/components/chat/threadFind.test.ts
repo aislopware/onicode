@@ -1,4 +1,5 @@
-import { ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildThreadFindInput,

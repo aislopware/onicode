@@ -1,9 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import {
-  AuthOrchestrationOperateScope,
-  type EditorId,
-  type EnvironmentId,
-} from "@onicode/contracts";
+import { AuthOrchestrationOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { EditorId } from "@onicode/contracts/editor";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { useMessages, T, useGT, Var } from "gt-react";
 

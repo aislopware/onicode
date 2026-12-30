@@ -1,13 +1,12 @@
-import {
-  CommandId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationV2Command,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2TurnItem,
-  type ProviderInstanceId,
-  type SettledRunRecovery,
-} from "@onicode/contracts";
+import { CommandId, MessageId } from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2TurnItem,
+} from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { SettledRunRecovery } from "@onicode/contracts/providerPool";
 import { buildFailoverContinuationPrompt } from "@onicode/provider-core/server/handoffBudget";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

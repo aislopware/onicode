@@ -1,10 +1,9 @@
-import {
-  ProjectId,
-  ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type ThreadPullRequestLink,
-} from "@onicode/contracts";
+import { ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+} from "@onicode/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import { assert, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

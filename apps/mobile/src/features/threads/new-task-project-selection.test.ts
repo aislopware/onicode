@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@onicode/contracts";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
@@ -115,6 +115,30 @@ describe("resolveEnvironmentProjectMatch", () => {
     ];
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
+  });
+
+  it("keeps the folder of the repository on the target machine", () => {
+    const repositoryKey = "github.com/onicode/onicode";
+    const at = (id: string, environmentId: string, rootPath: string, folder: string) => {
+      const project = makeProject(id, environmentId, {
+        repositoryKey,
+        workspaceRoot: `${rootPath}${folder}`,
+      });
+      return { ...project, repositoryIdentity: { ...project.repositoryIdentity!, rootPath } };
+    };
+    const root = at("root", "server", "/srv/onicode", "");
+    const web = at("web", "server", "/srv/onicode", "/apps/web");
+
+    expect(
+      resolveEnvironmentProjectMatch([root, web], at("mine", "mac", "/work/onicode", "/apps/web")),
+    ).toBe(web);
+    expect(
+      resolveEnvironmentProjectMatch([web, root], at("mine", "mac", "/work/onicode", "")),
+    ).toBe(root);
+    // Without that folder on the target, the repository's first project is still the match.
+    expect(
+      resolveEnvironmentProjectMatch([root], at("mine", "mac", "/work/onicode", "/apps/web")),
+    ).toBe(root);
   });
 });
 

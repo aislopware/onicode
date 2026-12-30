@@ -1,13 +1,11 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderPoolId,
-  type ServerProvider,
-  type ServerProviderUsageLimits,
-  type ThreadAccountRouting,
-  type UsageLimitSourceSnapshot,
-  UsageLimitSourceId,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ProviderPoolId, type ThreadAccountRouting } from "@onicode/contracts/providerPool";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshot,
+} from "@onicode/contracts/providerUsageLimits";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { UsageLimitSourceId } from "@onicode/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

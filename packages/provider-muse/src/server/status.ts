@@ -1,4 +1,4 @@
-import { ServerProviderModel } from "@onicode/contracts";
+import { ServerProviderModel } from "@onicode/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -104,7 +104,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       auth: { status: "unknown" },
       message: missing
         ? "Muse Code CLI (`muse`) was not found. Install Muse Code and run `muse login` on this Onicode server host."
-        : "Failed to execute Muse Code CLI. Check its binary path on this Onicode server host.",
+        : "Could not start Muse Code CLI. Check Settings → Providers → Muse Code → Command.",
     });
   }
   if (Option.isNone(versionResult.success)) {

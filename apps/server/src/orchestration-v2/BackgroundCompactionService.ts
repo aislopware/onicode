@@ -1,12 +1,12 @@
 import type {
-  OrchestrationV2DomainEvent,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@onicode/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

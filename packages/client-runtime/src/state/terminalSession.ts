@@ -1,12 +1,11 @@
-import type {
-  EnvironmentId,
-  TerminalAttachStreamEvent,
-  TerminalMetadataStreamEvent,
-  TerminalSessionSnapshot,
-  TerminalSummary,
-  ThreadId,
-} from "@onicode/contracts";
-import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import {
+  type TerminalAttachStreamEvent,
+  type TerminalMetadataStreamEvent,
+  type TerminalSessionSnapshot,
+  type TerminalSummary,
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+} from "@onicode/contracts/terminal";
 import {
   appendOutput,
   clearOutput,
@@ -24,7 +23,7 @@ export {
   type TerminalOutputState,
   type TerminalOutputUpdate,
 } from "./terminalOutput.ts";
-export { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@onicode/contracts";
+export { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@onicode/contracts/terminal";
 
 /** The PTY grid every renderer of a shared terminal draws. */
 export interface TerminalGrid {

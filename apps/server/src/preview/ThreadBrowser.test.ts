@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
 import { CLIENT_SETTINGS_FILE_NAME } from "@onicode/shared/clientSettingsFile";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

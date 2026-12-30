@@ -3,7 +3,8 @@ import {
   workflowReferenceLabel,
   workflowReferencePullRequest,
 } from "@onicode/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunReference, WorkflowRunSubject } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { WorkflowRunReference, WorkflowRunSubject } from "@onicode/contracts/workflow";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";

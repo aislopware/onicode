@@ -1,4 +1,7 @@
-import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@onicode/contracts";
+import {
+  AcpRegistryOperationError,
+  type AcpRegistryListSessionsResult,
+} from "@onicode/contracts/acpRegistry";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

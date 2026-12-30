@@ -2,7 +2,7 @@ import {
   pastedSecretNameProblem,
   secretRequestPrivacyNote,
 } from "@onicode/client-runtime/secret-request";
-import type { SecretReference } from "@onicode/contracts";
+import type { SecretReference } from "@onicode/contracts/secretReference";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,

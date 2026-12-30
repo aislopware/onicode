@@ -1,7 +1,8 @@
 import { type AtomCommandResult, runAtomCommand } from "@onicode/client-runtime/state/runtime";
-import { AuthPreviewOperateScope, type EnvironmentId } from "@onicode/contracts";
+import { AuthPreviewOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import type { ClientSettings } from "@onicode/contracts/settings";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "~/connection/catalog";
 import {

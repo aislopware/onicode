@@ -7,9 +7,10 @@ import {
   type DeviceStreamStatus,
 } from "@onicode/client-runtime/device/stream";
 import type { DeviceHubAccess } from "@onicode/client-runtime/state/deviceHubAccess";
-import type { DevicePlatform, EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { DevicePlatform } from "@onicode/contracts/device";
 import type { M } from "gt-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { refreshDeviceHubAccess } from "~/state/device";
 import { deviceStreamScreenAtom } from "./deviceStreamScreen";

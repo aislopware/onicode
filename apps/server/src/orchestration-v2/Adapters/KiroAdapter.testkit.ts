@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { KiroSettings } from "@onicode/provider-kiro/settings";
 import { resolveSelfInvocation } from "@onicode/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
@@ -40,7 +40,9 @@ function layerKiroProviderAdapterRegistryReplay(
       const path = yield* Path.Path;
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const replayDir = yield* fileSystem
-        .makeTempDirectory({ prefix: `oni-orchestration-v2-kiro-replay-${transcript.scenario}-` })
+        .makeTempDirectoryScoped({
+          prefix: `oni-orchestration-v2-kiro-replay-${transcript.scenario}-`,
+        })
         .pipe(Effect.orDie);
       const statusPath = path.join(replayDir, "status.json");
       const scriptPath = yield* path

@@ -4,20 +4,17 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { test as base } from "@e2e-dev/web";
+import { CommandId, ProjectId, RunId, ThreadId } from "@onicode/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@onicode/contracts/environment";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
+import type { OrchestrationV2RunStatus } from "@onicode/contracts/orchestrationV2";
 import {
-  type ClientSettings,
-  CommandId,
-  EnvironmentHttpApi,
-  ORCHESTRATION_PROTOCOL_VERSION,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadSendResult,
-  type OrchestrationV2RunStatus,
-  type ProjectMutation,
-  ProjectId,
-  RunId,
-  ThreadId,
-  WsRpcGroup,
-} from "@onicode/contracts";
+} from "@onicode/contracts/orchestratorMcp";
+import type { ProjectMutation } from "@onicode/contracts/project";
+import { WsRpcGroup } from "@onicode/contracts/rpc";
+import type { ClientSettings } from "@onicode/contracts/settings";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { discardResponseBody, responsePayloads } from "@onicode/shared/mcpResponsePayloads";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -31,15 +28,15 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import {
-  FetchHttpClient,
-  HttpClient,
-  type HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
-import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
-import { Socket } from "effect/socket";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as RpcClient from "effect/rpc/RpcClient";
+import type * as RpcClientError from "effect/rpc/RpcClientError";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as Socket from "effect/socket/Socket";
 
 import { APP_DIR, ONICODE_HOME, readDesktopStack } from "../e2e.config.ts";
 import {

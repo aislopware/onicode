@@ -1,7 +1,7 @@
 import {
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
-} from "@onicode/contracts";
+} from "@onicode/contracts/guestShare";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { imageMimeType } from "@onicode/shared/image";
 import { markdownDestinationHostPath } from "@onicode/shared/markdownLinks";

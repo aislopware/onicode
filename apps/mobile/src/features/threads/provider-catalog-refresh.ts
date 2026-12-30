@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import type { AtomCommandResult } from "@onicode/client-runtime/state/runtime";
 import {

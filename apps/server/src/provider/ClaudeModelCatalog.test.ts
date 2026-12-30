@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
 
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {

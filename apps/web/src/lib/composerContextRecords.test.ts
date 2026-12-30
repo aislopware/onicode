@@ -1,11 +1,9 @@
+import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  MessageId,
   OrchestrationMessageContext,
-  ThreadId,
   type PreviewAnnotationContextRecord,
-  type PreviewAnnotationPayload,
-} from "@onicode/contracts";
+} from "@onicode/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@onicode/contracts/ipc";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

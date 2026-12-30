@@ -1,4 +1,5 @@
-import { AuthOrchestrationReadScope, EnvironmentHttpApi } from "@onicode/contracts";
+import { AuthOrchestrationReadScope } from "@onicode/contracts/auth";
+import { EnvironmentHttpApi } from "@onicode/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 

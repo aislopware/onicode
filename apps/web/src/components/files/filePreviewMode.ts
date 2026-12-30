@@ -1,4 +1,6 @@
-import type { AssetResource, ProjectReadFileError, ScopedThreadRef } from "@onicode/contracts";
+import type { AssetResource } from "@onicode/contracts/assets";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { ProjectReadFileError } from "@onicode/contracts/project";
 import { mediaFileReference } from "@onicode/client-runtime/media-reference";
 import { isHostPath, workspaceRelativeFilePath } from "@onicode/shared/path";
 import { mSource, msg } from "gt-react";
@@ -9,6 +11,9 @@ export function resolveFilePreviewPath(path: string | null, cwd: string): string
   if (path === null) return null;
   return path === "." || workspaceRelativeFilePath(path, cwd) === "." ? null : path;
 }
+
+export const RENDER_MARKDOWN_STORAGE_KEY = "onicode.renderMarkdown";
+export const RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY = "onicode.renderMarkdownInDialog";
 
 export const isMarkdownPreviewFile = (path: string): boolean =>
   /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);

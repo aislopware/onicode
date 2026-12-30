@@ -3,11 +3,11 @@ import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
-  type SpeechAudioEncoding,
   SpeechStreamEvent,
+  type SpeechAudioEncoding,
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
-} from "@onicode/contracts";
+} from "@onicode/contracts/speech";
 import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@onicode/shared/speech";
 

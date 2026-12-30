@@ -1,11 +1,14 @@
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@onicode/client-runtime/operations/projects";
 import {
+  findSameRepositoryFolderProject,
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@onicode/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@onicode/contracts/environment";
+import type { ServerConfig } from "@onicode/contracts/server";
 import { fileBasename, foldLatinDiacritics } from "@onicode/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -66,7 +69,10 @@ export function filterProjectScopes(
   scopes: ReadonlyArray<HomeProjectScope>,
   searchText: string,
 ): ReadonlyArray<HomeProjectScope> {
-  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const fold = (text: string) =>
+    foldLatinDiacritics(text)
+      .toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'");
   const query = fold(searchText.trim());
   if (!query) return scopes;
   return scopes.filter(
@@ -129,6 +135,9 @@ export function resolveEnvironmentProjectMatch(
     return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
   };
   return (
+    (selectedProject !== null
+      ? findSameRepositoryFolderProject(selectedProject, projectsOnTarget)
+      : undefined) ??
     (repositoryKey !== null
       ? projectsOnTarget.find(
           (project) =>

@@ -1,5 +1,5 @@
 import { createRemoteDesktopEnvironmentAtoms } from "@onicode/client-runtime/state/remote-desktop";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { createRemoteDesktopHost, type RemoteDesktopHostSession } from "../remoteDesktop/host";

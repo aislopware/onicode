@@ -1,4 +1,5 @@
-import { EnvironmentId, type ThreadPullRequestLink } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";

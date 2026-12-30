@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import type { ServerInstallation } from "@onicode/contracts";
+import type { ServerInstallation } from "@onicode/contracts/environment";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveCommandPath } from "@onicode/shared/shell";
 
@@ -19,7 +19,7 @@ const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/onicode$/;
 const MAX_SYMLINK_HOPS = 40;
 
 /** Follows a chain of links to the one that points into a runtime/versions dir, like the kernel would. */
-const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlinks")(function* (
+export const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlinks")(function* (
   launchedAs: string,
 ) {
   const fs = yield* FileSystem.FileSystem;

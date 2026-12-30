@@ -1,9 +1,7 @@
 import type { InlineSkill } from "@onicode/shared/inlineSkills";
-import type {
-  OrchestrationV2SearchThreadResult,
-  ProviderInstanceId,
-  ScopedThreadRef,
-} from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { OrchestrationV2SearchThreadResult } from "@onicode/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { noneSelectedLabel } from "@onicode/client-runtime/work-log/user-input";
 import { useMessages } from "gt-react";

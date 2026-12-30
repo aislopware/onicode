@@ -1,7 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { NotificationHandler } from "@muse-code/sdk";
-import { ProviderInstanceId, type ServerProviderModel } from "@onicode/contracts";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ServerProviderModel } from "@onicode/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import { createModelSelection } from "@onicode/shared/model";
 import * as Effect from "effect/Effect";

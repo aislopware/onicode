@@ -2,31 +2,17 @@
   "bd31470c6b7931a6": "Onicode kunde inte starta",
   "df4bb05e8812ed38": "Den här Onicode-hemkatalogen är inte tillgänglig",
   "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Vid bytet stängs ",
-    ["runningApp"],
-    ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."
-  ],
+  "0ce4afa127b42905": ["Vid bytet stängs ", ["runningApp"], ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."],
   "ca6445ddae9080f7": ["Byt till ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Det går inte att byta till ", ["requestedApp"]],
   "e596d72661bcd5cc": "Kontrollera att appen fortfarande är installerad och att du har behörighet att öppna den.",
-  "bc6141a0927f0417": [
-    "Efter det här meddelandet stängs ",
-    ["runningApp"],
-    ". Öppna ",
-    ["requestedApp"],
-    " själv för att fortsätta."
-  ],
+  "bc6141a0927f0417": ["Efter det här meddelandet stängs ", ["runningApp"], ". Öppna ", ["requestedApp"], " själv för att fortsätta."],
   "79d4913f4d9f2d90": "Ange rotadressen till en aktiv Onicode-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
-  "be924a534cb8ecc5": [
-    "Version ",
-    ["version"],
-    " är tillgänglig. Den kan innehålla en korrigering."
-  ],
+  "be924a534cb8ecc5": ["Version ", ["version"], " är tillgänglig. Den kan innehålla en korrigering."],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
   "6c20f0e321c37953": ["Laddar ner ", ["version"], "."],
   "c94fd55a1205c79a": ["Laddar ner ", ["version"], " (", ["percent"], " %)."],
@@ -36,14 +22,10 @@
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "36376190a4b2e0fa": "Avsluta",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
+  "7ac6c5e098aabe51": "Tidsgränsen för wslpath överskreds i väntan på svar från WSL.",
   "0ccaa96aeffb8819": "Den här versionen av Onicode stöder inte databasens migreringshistorik. Använd den version som senast skrev till databasen eller installera en kompatibel uppdatering.",
   "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
-  "726de9c1599df183": [
-    "Version ",
-    ["version"],
-    ". Onicode försöker igen i bakgrunden. Loggar: ",
-    ["logDir"]
-  ],
+  "726de9c1599df183": ["Version ", ["version"], ". Onicode försöker igen i bakgrunden. Loggar: ", ["logDir"]],
   "43f1997eaa91afc0": "Onicode kunde inte starta",
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "3427604c2e7dd385": "Onicode använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
@@ -55,26 +37,8 @@
     ["flag"],
     "` till varje kommando. Öppna sedan Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
   ],
-  "d1293a27d8fa6131": [
-    "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stoppa den med `",
-    ["command"],
-    "` och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
-  ],
-  "85de206186a1e0de": [
-    "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stoppa den med `",
-    ["command"],
-    "` och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
-  ],
+  "d1293a27d8fa6131": ["Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stoppa den med `", ["command"], "` och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."],
+  "85de206186a1e0de": ["Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ", ["pid"], ", port ", ["port"], "). Stoppa den med `", ["command"], "` och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."],
   "9fc96ea464dc7f4e": [
     "En annan Onicode-server (till exempel `onicode serve` eller en som startats över SSH) använder den här Onicode-hemkatalogen (PID ",
     ["pid"],
@@ -91,6 +55,9 @@
     ["port"],
     "). Om en Onicode-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
   ],
+  "98f22d2462790e6b": "Stänga av den lokala miljön?",
+  "c5e4b9619c763c6b": "Bakgrundstjänsten körs redan, så Onicode kan inte starta sin egen server. Tjänsten fortsätter köras och du kan ansluta till den under Inställningar → Miljöer.",
+  "ef38662af2745542": "Stäng av och öppna",
   "8d0e24a49eef1cd1": "Kontrollera utvecklingsservern och försök igen.",
   "84da4a267b180590": "Bygg webbappen till den här mappen. Fönstret laddas om när index.html dyker upp.",
   "248cca9d2ff58753": "Eget gränssnitt är inte tillgängligt",
@@ -158,17 +125,7 @@
   "2a756fa33474e953": "Starta om",
   "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
-  "e370358afa225f8f": [
-    "Den här ",
-    ["build"],
-    "-versionen kan inte uppdatera sig själv från spåret ",
-    ["saved"],
-    ". Byt tillbaka uppdateringsspåret till ",
-    ["build"],
-    ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ",
-    ["saved"],
-    " igen."
-  ],
+  "e370358afa225f8f": ["Den här ", ["build"], "-versionen kan inte uppdatera sig själv från spåret ", ["saved"], ". Byt tillbaka uppdateringsspåret till ", ["build"], ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ", ["saved"], " igen."],
   "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
@@ -225,6 +182,7 @@
   "cb27bf7770f47446": "Lita på och använd",
   "0b5b18ce5695dd0c": "Gränssnittsserverns identitet har ändrats",
   "15966797423d9820": "Litar du på den här gränssnittsservern?",
+  "e7526290d42a763c": ["Öppna ", ["appName"]],
   "b98a6454af6f04d4": "Med okrypterad HTTP kan andra se din kod och trafiken vid direktuppdateringar. Använd HTTPS eller Tailscale i delade nätverk.",
   "4a406815f8830c75": "Jämför fingeravtrycket med det som visas i serverns terminal. Fortsätt bara om de stämmer överens och du litar på nätverket.",
   "45e4a6de6b15817b": "Inga förslag",

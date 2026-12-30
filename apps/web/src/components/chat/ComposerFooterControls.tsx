@@ -1,10 +1,8 @@
-import type {
-  ModelSelection,
-  ProviderInstanceId,
-  RuntimeMode,
-  ThreadAccountRouting,
-} from "@onicode/contracts";
-import { createModelSelection } from "@onicode/shared/model";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
+import { createModelSelection, normalizeSelectionOptions } from "@onicode/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
@@ -17,6 +15,7 @@ import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrima
 import type { FanoutModelSelection } from "./chatViewSend";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { rememberedModelOptions } from "./useComposerSelection";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
@@ -316,9 +315,9 @@ export function ComposerModelPicker({
         ...(pickerProps.accountRouting ? { accountRouting: pickerProps.accountRouting } : {}),
       },
     ];
+    const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
     const matchesModel = (selection: ModelSelection) => {
       if (selection.instanceId !== instanceId) return false;
-      const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
       const resolvedModel = resolveModelPickerSelectedModel({
         driverKind: entry?.driverKind,
         model: selection.model,
@@ -329,7 +328,17 @@ export function ComposerModelPicker({
     const exists = current.some(matchesModel);
     const next = exists
       ? current.filter((selection) => !matchesModel(selection))
-      : [...current, { ...createModelSelection(instanceId, model), accountRouting }];
+      : [
+          ...current,
+          {
+            ...normalizeSelectionOptions(
+              createModelSelection(instanceId, model, rememberedModelOptions(instanceId, model)),
+              entry?.driverKind,
+              entry?.models.find((candidate) => candidate.slug === model)?.capabilities,
+            ),
+            accountRouting,
+          },
+        ];
     if (next.length > 1) {
       onMultipleModelSelectionsChange(next);
     } else {

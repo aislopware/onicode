@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DeviceHostId, ThreadId, type FarmDeviceHostConfig } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { DeviceHostId, type FarmDeviceHostConfig } from "@onicode/contracts/device";
 import { FarmConflict, FarmNoneFree, FarmUnauthorized } from "@onicode/devicefarm-contracts/errors";
 import type {
   DeviceView,
@@ -18,7 +19,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as FarmDeviceHost from "./FarmDeviceHost.ts";
 

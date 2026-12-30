@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { DeviceHostId, SecretProviderId, UsageLimitSourceId } from "@onicode/contracts";
+import { DeviceHostId } from "@onicode/contracts/device";
+import { SecretProviderId } from "@onicode/contracts/secretReference";
+import { UsageLimitSourceId } from "@onicode/contracts/usageLimitSourceId";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 

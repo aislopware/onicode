@@ -1,4 +1,5 @@
-import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@onicode/contracts";
+import type { DesktopSnapShotState } from "@onicode/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
 import { expect, it } from "vite-plus/test";
 import {
   captureSetupInitialStep,

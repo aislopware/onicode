@@ -1,4 +1,4 @@
-import { WorkflowReferenceKind } from "@onicode/contracts";
+import { WorkflowReferenceKind } from "@onicode/contracts/workflow";
 
 /**
  * What is open beside a run: agent transcripts and the things the run touched, one tab each. It

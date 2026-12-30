@@ -1,11 +1,8 @@
 import { parseScopedThreadKey } from "@onicode/client-runtime/environment";
-import {
-  AuthPreviewOperateScope,
-  type DesktopPreviewBridge,
-  type DesktopPreviewOpenLinkEvent,
-  type EnvironmentId,
-  FILL_PREVIEW_VIEWPORT,
-} from "@onicode/contracts";
+import { AuthPreviewOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { DesktopPreviewBridge, DesktopPreviewOpenLinkEvent } from "@onicode/contracts/ipc";
+import { FILL_PREVIEW_VIEWPORT } from "@onicode/contracts/preview";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";

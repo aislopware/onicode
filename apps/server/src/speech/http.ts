@@ -1,19 +1,20 @@
-import { SpeechSynthesisError } from "@onicode/contracts";
-import { hasM4aHeader } from "@onicode/shared/m4a";
-import { decodeSpeechUpload } from "@onicode/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
+} from "@onicode/contracts/auth";
+import {
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-  type EnvironmentSpeechModels,
-  type SpeechSynthesisCatalog,
   EnvironmentVoiceBodyLimit,
-  requiredScopesForServerSettingsPatch,
-  TextGenerationError,
-} from "@onicode/contracts";
+} from "@onicode/contracts/environmentHttp";
+import { TextGenerationError } from "@onicode/contracts/git";
+import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@onicode/contracts/readAloud";
+import { requiredScopesForServerSettingsPatch } from "@onicode/contracts/settings";
+import type { EnvironmentSpeechModels } from "@onicode/contracts/speech";
+import { hasM4aHeader } from "@onicode/shared/m4a";
+import { decodeSpeechUpload } from "@onicode/shared/speech";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -70,6 +71,7 @@ const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError
       SpeechBusyError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechDownloadCancelledError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechModelNotFoundError: () => failEnvironmentInvalidRequest("invalid_command"),
+      SpeechModelUnmatchedError: () => failEnvironmentInvalidRequest("speech_model_unmatched"),
       SpeechOperationError: (error) =>
         failEnvironmentInternal(
           "internal_error",

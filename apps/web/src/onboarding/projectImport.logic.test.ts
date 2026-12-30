@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, type AgentSessionProjectCandidate } from "@onicode/contracts";
+import type { AgentSessionProjectCandidate } from "@onicode/contracts/agentSessions";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -8,7 +8,13 @@ import { reportAtomCommandResult, settlePromise } from "../state/runtime.ts";
 export interface CloudAccountSource {
   readonly addListener: (
     listener: (resources: {
-      readonly client?: { readonly id?: string | null | undefined } | null | undefined;
+      readonly client?:
+        | {
+            readonly id?: string | null | undefined;
+            readonly signedInSessions?: ReadonlyArray<unknown> | undefined;
+          }
+        | null
+        | undefined;
       readonly user?: { readonly id: string } | null | undefined;
     }) => void,
   ) => () => void;
@@ -218,10 +224,11 @@ export function createCloudAccountService<S extends CloudAccountSource>(
           const next = resources.user?.id ?? null;
           // An unreachable Clerk API at launch looks signed out; stay unobserved
           // until Clerk confirms it, so saved environments survive offline starts.
+          // A client that loads later emits before one of its sessions is selected.
           if (
             next === null &&
             state._tag === "Unobserved" &&
-            !isClientFromClerkApi(resources.client)
+            (!isClientFromClerkApi(resources.client) || resources.client?.signedInSessions?.length)
           ) {
             return;
           }

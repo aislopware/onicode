@@ -6,7 +6,7 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@onicode/client-runtime/state/shell";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   foldSearchQuery,
   projectSearchPathTerm,

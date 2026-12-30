@@ -1,4 +1,4 @@
-import type { EditorId } from "@onicode/contracts";
+import type { EditorId } from "@onicode/contracts/editor";
 import { FolderClosedIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";

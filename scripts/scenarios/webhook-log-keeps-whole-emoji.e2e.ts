@@ -1,7 +1,11 @@
-import { ProjectSnapshot, ProviderInstanceId, type ScheduledTaskId } from "@onicode/contracts";
+import type { ScheduledTaskId } from "@onicode/contracts/baseSchemas";
+import { ProjectSnapshot } from "@onicode/contracts/project";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { makeState, rpcClient, runPromise, ScenarioHttpClientLayer, test, WEB } from "./onicode.ts";

@@ -6,7 +6,8 @@ import {
   issueCommentDraftAtom,
 } from "@onicode/client-runtime/state/issues";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { IssueCommentAudience, IssueRef } from "@onicode/contracts/issue";
 import { useMessages, msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";

@@ -1,10 +1,6 @@
 /// <reference lib="dom" />
-import type {
-  IssueListInput,
-  IssueListResult,
-  IssueTrackerKind,
-  ProjectId,
-} from "@onicode/contracts";
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { IssueListInput, IssueListResult, IssueTrackerKind } from "@onicode/contracts/issue";
 import { expect } from "e2e";
 
 import { test, WEB } from "./onicode.ts";

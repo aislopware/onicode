@@ -4,22 +4,22 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   AuthTerminalReadScope,
-  TAILNET_APP_CAPABILITY,
-} from "@onicode/contracts";
+} from "@onicode/contracts/auth";
+import { TAILNET_APP_CAPABILITY } from "@onicode/contracts/tailnet";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import type { TailnetNode, TailnetWhois } from "@onicode/tailscale";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import type { ManagedPolicyDocument } from "@onicode/contracts";
+import type { ManagedPolicyDocument } from "@onicode/contracts/managedPolicy";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as TailnetAccess from "./TailnetAccess.ts";

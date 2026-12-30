@@ -7,7 +7,7 @@ import {
   requiresDefaultBranchConfirmation,
 } from "@onicode/client-runtime/state/vcs";
 import type { ThreadRepositorySection } from "@onicode/client-runtime/state/thread-repositories";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { resolveCheckoutBranch } from "@onicode/client-runtime/checkout-branch";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";

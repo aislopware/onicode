@@ -1,12 +1,8 @@
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import { runAtomCommand, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  AuthTerminalOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-  type WorktreeLayoutCommand,
-} from "@onicode/contracts";
+import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@onicode/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { WorktreeLayoutCommand } from "@onicode/contracts/workspaceFolders";
 import { getMessages, msg } from "gt-react";
 
 import { appAtomRegistry } from "./rpc/atomRegistry";

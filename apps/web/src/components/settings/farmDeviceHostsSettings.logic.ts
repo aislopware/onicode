@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   FarmDeviceHostConfig,
-  type EnvironmentId,
   type FarmDeviceHostConfig as FarmDeviceHostConfigType,
-} from "@onicode/contracts";
+} from "@onicode/contracts/device";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, plural, part } from "gt-react";

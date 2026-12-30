@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { SecretReference } from "@onicode/contracts/secretReference";
 import {
   isSecretReference,
-  type EnvironmentId,
-  type SecretReference,
   type SettingsSecretValue,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settingsSecretValue";
 import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";

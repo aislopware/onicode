@@ -3,14 +3,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./registry": {
-      "types": "./src/registry.ts",
-      "import": "./src/registry.ts"
-    }
+    "./registry": "./src/registry.ts"
   },
   "dependencies": {
     "@onicode/source-control-azure-devops": "workspace:*",
     "@onicode/source-control-bitbucket": "workspace:*",
+    "@onicode/source-control-bitbucket-data-center": "workspace:*",
     "@onicode/source-control-core": "workspace:*",
     "@onicode/source-control-cursor-origin": "workspace:*",
     "@onicode/source-control-forgejo": "workspace:*",

@@ -1,10 +1,10 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
+import type { VcsStatusResult } from "@onicode/contracts/git";
+import type { PullRequestSummary } from "@onicode/contracts/pullRequest";
 import type {
-  PullRequestSummary,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-  VcsStatusResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/threadPullRequest";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,

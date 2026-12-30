@@ -1,4 +1,5 @@
-import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { PullRequestListEntry, PullRequestSummary } from "@onicode/contracts/pullRequest";
 import { textDirection } from "~/textDirection";
 import {
   ArrowLeftIcon,

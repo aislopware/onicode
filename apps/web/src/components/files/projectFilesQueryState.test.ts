@@ -1,5 +1,5 @@
-import type { ProjectReadFileResult } from "@onicode/contracts";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@onicode/contracts/project";
 import { fileContentRevision } from "@onicode/shared/fileContentRevision";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

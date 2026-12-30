@@ -1,10 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
-import {
-  ProviderDriverKind,
-  type CustomModelSetting,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@onicode/contracts";
+import type { CustomModelSetting } from "@onicode/contracts/model";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@onicode/contracts/server";
 import type { PiSettings } from "../settings.ts";
 import { causeErrorTag } from "@onicode/shared/observability";
 import { resolveSpawnCommand } from "@onicode/shared/shell";

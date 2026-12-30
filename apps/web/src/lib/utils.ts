@@ -1,4 +1,4 @@
-import { MessageId, ProjectId, ThreadId } from "@onicode/contracts";
+import { MessageId, ProjectId, ThreadId } from "@onicode/contracts/baseSchemas";
 import { isMacPlatform } from "@onicode/shared/keybindings";
 import { normalizeSearchText } from "@onicode/shared/searchRanking";
 import { type CxOptions, cx } from "class-variance-authority";

@@ -2,7 +2,7 @@ import {
   ServerNpmReleaseError,
   ServerNpmReleaseInput,
   type ServerNpmRelease,
-} from "@onicode/contracts";
+} from "@onicode/contracts/server";
 import { npmReleaseDatabaseMigration } from "@onicode/shared/cliRelease";
 import { resolveCommandPath } from "@onicode/shared/shell";
 import * as Cache from "effect/Cache";
@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as ProcessRunner from "../processRunner.ts";
 

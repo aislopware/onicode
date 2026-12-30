@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
+import { SourceControlProviderKind } from "@onicode/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";

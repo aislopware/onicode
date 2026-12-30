@@ -1,4 +1,4 @@
-import type { AuthConnectDevice } from "@onicode/contracts";
+import type { AuthConnectDevice } from "@onicode/contracts/auth";
 
 /**
  * T3 Connect device keys first seen on a host after `seenThrough`, a host-clock watermark each

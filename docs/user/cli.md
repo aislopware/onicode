@@ -39,7 +39,7 @@ See [Install Onicode](./install.md#command-line) for installation (`curl -fsSL h
 | `onicode environment` | Name this environment on every device (`onicode environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
 | `onicode auth`        | Manage pairing codes and sessions (`pairing create`, `session list/revoke/issue`).                                                                                                         |
 | `onicode theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                        |
-| `onicode policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                                  |
+| `onicode policy`      | Validate, inspect, sign, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`, `sign`).                                    |
 
 ## Diagnostics and maintenance
 

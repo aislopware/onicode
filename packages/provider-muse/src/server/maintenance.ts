@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ServerProvider } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

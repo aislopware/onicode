@@ -1,4 +1,4 @@
-import type { TailnetDevice } from "@onicode/contracts";
+import type { TailnetDevice } from "@onicode/contracts/tailnet";
 import { describe, expect, it } from "vite-plus/test";
 
 import { groupTailnetDevices } from "./tailnetDevices.ts";

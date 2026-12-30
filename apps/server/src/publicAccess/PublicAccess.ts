@@ -4,7 +4,7 @@
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import type { PublicAccessFailure, PublicAccessStatus } from "@onicode/contracts";
+import type { PublicAccessFailure, PublicAccessStatus } from "@onicode/contracts/publicAccess";
 import {
   DEFAULT_TAILSCALE_FUNNEL_PORT,
   TailscaleFunnel,
@@ -21,7 +21,10 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
-import { Headers, HttpBody, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as Headers from "effect/http/Headers";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../assets/AttachmentUpload.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

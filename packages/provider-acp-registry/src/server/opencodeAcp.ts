@@ -1,4 +1,5 @@
-import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@onicode/contracts";
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2UserInputQuestion } from "@onicode/contracts/orchestrationV2";
 import type { AcpAdapterFlavor } from "@onicode/provider-acp/server/adapter";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";

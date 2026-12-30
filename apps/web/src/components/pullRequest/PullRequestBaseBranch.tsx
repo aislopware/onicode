@@ -1,4 +1,4 @@
-import type { PullRequestUpdateMethod } from "@onicode/contracts";
+import type { PullRequestUpdateMethod } from "@onicode/contracts/pullRequest";
 import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";

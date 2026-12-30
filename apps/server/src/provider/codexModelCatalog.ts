@@ -1,11 +1,11 @@
-import type { ServerProviderUpdateRequiredModel } from "@onicode/contracts";
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
+import type { ServerProviderUpdateRequiredModel } from "@onicode/contracts/server";
 import * as ModelCatalog from "@onicode/provider-core/server/ModelCatalog";
 import type { ServerProviderDraft } from "@onicode/provider-core/server/snapshotProbe";
 import { codexModelFamily } from "@onicode/shared/model";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "@onicode/contracts";
 
 const CODEX_MATCHING: ModelCatalog.CatalogMatching = { family: codexModelFamily };
 

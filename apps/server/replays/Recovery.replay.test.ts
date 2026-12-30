@@ -8,11 +8,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as CodexReplay from "effect-codex-app-server/replay";
-import {
-  type OrchestrationV2ThreadProjection,
-  ProviderDriverKind,
-  type ThreadId,
-} from "@onicode/contracts";
+import type { ThreadId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@onicode/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 
 import {
   ClaudeOrchestratorReplayHarness,

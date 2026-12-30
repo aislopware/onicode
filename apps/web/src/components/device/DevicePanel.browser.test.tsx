@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type DeviceServiceState,
-  type ScopedThreadRef,
-} from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { DeviceServiceState } from "@onicode/contracts/device";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -101,6 +98,7 @@ vi.mock("~/rightPanelStore", () => ({
     subscribe: () => () => undefined,
   },
   rightPanelHostRef: (ref: unknown) => ref,
+  startPanelOpen: () => (open: () => void) => open(),
   selectThreadRightPanelState: () => ({
     isOpen: true,
     activeSurfaceId: "device",

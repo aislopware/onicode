@@ -1,4 +1,4 @@
-import type { DesktopSnapShotState } from "@onicode/contracts";
+import type { DesktopSnapShotState } from "@onicode/contracts/ipc";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";

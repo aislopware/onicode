@@ -1,4 +1,4 @@
-import { ProjectId } from "@onicode/contracts";
+import { ProjectId } from "@onicode/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pullRequestCandidateForIssueLink } from "./pullRequestNavigation";

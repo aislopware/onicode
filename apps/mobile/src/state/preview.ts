@@ -3,16 +3,16 @@ import { parseScopedThreadKey, scopedThreadKey } from "@onicode/client-runtime/e
 import { PREVIEW_STREAM_BASE_PATH } from "@onicode/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@onicode/client-runtime/state/preview";
 import { resolveDeviceHubAccess } from "@onicode/client-runtime/state/deviceHubAccess";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PreviewEvent,
   PreviewListResult,
   PreviewSessionSnapshot,
-  ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";

@@ -2,7 +2,7 @@ import {
   managedNightlyDeniedMessage,
   managedUpdatesMessage,
   type ManagedPolicyDocument,
-} from "@onicode/contracts";
+} from "@onicode/contracts/managedPolicy";
 import type { CliReleaseChannel } from "@onicode/shared/cliRelease";
 
 /**

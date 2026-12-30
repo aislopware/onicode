@@ -1,11 +1,11 @@
 import { mSource, useMessages, T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { MessageResolver } from "~/i18n/messages";
-import {
-  type OrchestrationV2LimitRecovery,
-  type OrchestrationV2LimitRecoveryUpdate,
-  type RunId,
-} from "@onicode/contracts";
+import type { RunId } from "@onicode/contracts/baseSchemas";
+import type {
+  OrchestrationV2LimitRecovery,
+  OrchestrationV2LimitRecoveryUpdate,
+} from "@onicode/contracts/orchestrationV2";
 import { type TimestampFormat } from "@onicode/contracts/settings";
 import { deadlineStore } from "@onicode/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@onicode/client-runtime/state/thread-execution";

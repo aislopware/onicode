@@ -1,8 +1,5 @@
-import {
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  type ScopedThreadRef,
-} from "@onicode/contracts";
+import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@onicode/contracts/auth";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@onicode/shared/projectScripts";

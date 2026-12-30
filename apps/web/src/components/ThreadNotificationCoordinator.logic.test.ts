@@ -1,10 +1,7 @@
 import { presentThreadShell } from "@onicode/client-runtime/state/models";
-import {
-  EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  RunId,
-  type RunRecovery,
-} from "@onicode/contracts";
+import { EnvironmentId, RunId } from "@onicode/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@onicode/contracts/orchestrationV2";
+import type { RunRecovery } from "@onicode/contracts/providerPool";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { makeThreadFixture } from "../test-fixtures";

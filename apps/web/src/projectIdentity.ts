@@ -1,5 +1,5 @@
 import { PROJECT_ICON_COLORS } from "./projectIconColors";
-import type { ProjectIconColor } from "@onicode/contracts";
+import type { ProjectIconColor } from "@onicode/contracts/project";
 import { projectMonogram } from "@onicode/shared/projectMonogram";
 
 export interface ProjectIdentity {

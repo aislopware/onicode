@@ -1,4 +1,4 @@
-import { TrimmedNonEmptyString } from "@onicode/contracts";
+import { TrimmedNonEmptyString } from "@onicode/contracts/baseSchemas";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

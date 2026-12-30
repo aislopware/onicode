@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_TERMINAL_ID, ThreadId } from "@onicode/contracts";
+import { ThreadId } from "@onicode/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID } from "@onicode/contracts/terminal";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

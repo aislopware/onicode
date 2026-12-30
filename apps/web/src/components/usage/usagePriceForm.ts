@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import type { UsageModelPriceOverride } from "@onicode/contracts";
+import type { UsageModelPriceOverride } from "@onicode/contracts/settings";
 
 export const USAGE_PRICE_FIELDS = [
   {

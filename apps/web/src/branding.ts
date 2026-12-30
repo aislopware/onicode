@@ -1,4 +1,4 @@
-import type { DesktopAppBranding } from "@onicode/contracts";
+import type { DesktopAppBranding } from "@onicode/contracts/ipc";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,

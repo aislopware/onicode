@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import type { ClientSettings } from "@onicode/contracts/settings";
 import { msg, type Msg } from "gt-react";
 

@@ -40,6 +40,12 @@ describe("resolveOniMcpSummaryAction", () => {
       "thread-transfers",
     );
     expect(resolveOniMcpSummaryAction("oni_thread_configure", {})).toBe("thread-configuration");
+    expect(
+      resolveOniMcpSummaryAction("oni_thread_configure", {
+        toolName: "oni_thread_configure",
+        args: { modelSelection: { provider: "codex", model: "gpt-5" } },
+      }),
+    ).toBe("thread-configure");
     expect(resolveOniMcpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",
     );

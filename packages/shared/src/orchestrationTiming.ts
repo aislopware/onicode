@@ -1,4 +1,7 @@
-import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@onicode/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+} from "@onicode/contracts/orchestrationV2";
 
 export function deriveSubagentElapsedMs(
   agent: {

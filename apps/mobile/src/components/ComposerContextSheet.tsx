@@ -5,13 +5,12 @@ import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { SourceFileSurface } from "../features/files/SourceFileSurface";
 import { filePreviewKind } from "@onicode/shared/filePreview";
+import type { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
   ElementContextSource,
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-} from "@onicode/contracts";
+} from "@onicode/contracts/composerContext";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";

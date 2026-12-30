@@ -1,13 +1,12 @@
 import { graphemePrefix } from "@onicode/shared/graphemes";
 import * as Schema from "effect/Schema";
 
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 
 export const PullRequestListSort = Schema.Literals([
   "ready",

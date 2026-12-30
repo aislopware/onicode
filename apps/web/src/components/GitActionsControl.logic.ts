@@ -1,10 +1,10 @@
 import type {
   GitRunStackedActionResult,
   GitStackedAction,
-  PullRequestChangeBreakdown,
-  ReviewDiffPreviewSource,
   VcsStatusResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/git";
+import type { PullRequestChangeBreakdown } from "@onicode/contracts/pullRequest";
+import type { ReviewDiffPreviewSource } from "@onicode/contracts/review";
 import { summarizeChangedFiles } from "@onicode/shared/changedFileKind";
 import { isTemporaryWorktreeBranch } from "@onicode/shared/git";
 import { mSource, msg, select } from "gt-react";

@@ -1,4 +1,5 @@
-import type { PullRequestRef, PullRequestStack, ThreadPullRequestLink } from "@onicode/contracts";
+import type { PullRequestRef, PullRequestStack } from "@onicode/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 /** Why a stack cannot merge through a layer; each client words it. */

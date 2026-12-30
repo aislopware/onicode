@@ -1,4 +1,5 @@
-import type { ExecutionEnvironmentPlatformOs, FileManagerRevealKind } from "@onicode/contracts";
+import type { FileManagerRevealKind } from "@onicode/contracts/editor";
+import type { ExecutionEnvironmentPlatformOs } from "@onicode/contracts/environment";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

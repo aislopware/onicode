@@ -1,4 +1,6 @@
-import { ProviderInstanceId, settingsSecretLiteral, TextGenerationError } from "@onicode/contracts";
+import { TextGenerationError } from "@onicode/contracts/git";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { settingsSecretLiteral } from "@onicode/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import * as NodeServices from "@effect/platform-node/NodeServices";

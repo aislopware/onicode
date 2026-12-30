@@ -1,8 +1,6 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ScopedProjectRef,
-  type OniProjectFile,
-} from "@onicode/contracts";
+import type { ScopedProjectRef } from "@onicode/contracts/environment";
+import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
+import type { OniProjectFile } from "@onicode/contracts/oniProjectFile";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@onicode/shared/projectSettings";
 
 import type { DraftSessionState } from "../composerDraftStore";

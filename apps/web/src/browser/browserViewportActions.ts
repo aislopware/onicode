@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { PreviewViewportSetting, ScopedThreadRef } from "@onicode/contracts";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { PreviewViewportSetting } from "@onicode/contracts/preview";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
 

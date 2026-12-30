@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import {
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
   resolvePullRequestAuthorFilter,
-  type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@onicode/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 

@@ -2,7 +2,8 @@ import { parsePullRequestAnchor } from "@onicode/shared/pullRequestAnchor";
 import { resolveChangeRequestLinkTarget } from "@onicode/client-runtime/change-request-links";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, type IssueRef } from "@onicode/contracts";
+import { EnvironmentId, ProjectId } from "@onicode/contracts/baseSchemas";
+import type { IssueRef } from "@onicode/contracts/issue";
 
 /** The PullRequest route for a change request link from a project, or null for the browser. */
 export function nativePullRequestDestination(

@@ -1,9 +1,5 @@
-import {
-  isManagedSettingPath,
-  type ManagedPolicySummary,
-  type PublicAccessFailure,
-  type PublicAccessStatus,
-} from "@onicode/contracts";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@onicode/contracts/managedPolicy";
+import type { PublicAccessFailure, PublicAccessStatus } from "@onicode/contracts/publicAccess";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { managedCapabilityDenial } from "./contractLabels.ts";

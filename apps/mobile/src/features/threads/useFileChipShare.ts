@@ -2,9 +2,9 @@ import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { resolveAssetUrl } from "@onicode/client-runtime/state/assets";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
 import { useMessages, msg, useGT } from "gt-react-native";
 
@@ -61,6 +61,7 @@ export function useFileChipShare(
           url,
           attachment: source,
           signal: request.signal,
+          background: libraryKind === "video",
         });
         if (!file) return;
         const saved = request.signal.aborted

@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { GitResolvePullRequestResult } from "@onicode/contracts";
+import type { GitResolvePullRequestResult } from "@onicode/contracts/git";
 import { expect } from "e2e";
 
 import { test, WEB } from "./onicode.ts";

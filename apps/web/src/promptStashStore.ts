@@ -1,4 +1,5 @@
-import { ComposerContextRecord, EnvironmentId, ForwardCompatibleArray } from "@onicode/contracts";
+import { EnvironmentId, ForwardCompatibleArray } from "@onicode/contracts/baseSchemas";
+import { ComposerContextRecord } from "@onicode/contracts/composerContext";
 import {
   collectComposerContextReferences,
   toKindScopedComposerContextId,

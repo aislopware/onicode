@@ -1,18 +1,20 @@
+import { PROVIDER_DISPLAY_NAMES } from "@onicode/contracts/model";
 import {
-  PROVIDER_DISPLAY_NAMES,
-  providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   type ProviderInstanceEnvironment,
   type ProviderDriverKind,
   type ResolvedProviderInstanceEnvironment,
-  type SecretReference,
+} from "@onicode/contracts/providerInstance";
+import type { SecretReference } from "@onicode/contracts/secretReference";
+import type { ServerProvider } from "@onicode/contracts/server";
+import { providerInstanceConfigEnabledFlag } from "@onicode/contracts/settings";
+import {
   secretReferencesInSettings,
-  type ServerProvider,
-  type SettingsSecretSlot,
   withSettingsSecrets,
-} from "@onicode/contracts";
+  type SettingsSecretSlot,
+} from "@onicode/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -120,6 +122,9 @@ const withLivePresentation = (
       const stamped = value || (key === "displayName" ? defaultSnapshotDisplayName : undefined);
       if (stamped) next[key] = stamped;
       else delete next[key];
+    }
+    if (current.usageAccess === "denied" && snapshot.usageLimits?.needsUsageAccess) {
+      next.usageLimits = { ...snapshot.usageLimits, usageAccessDenied: true };
     }
     return next;
   };

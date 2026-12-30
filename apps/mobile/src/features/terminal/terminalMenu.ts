@@ -1,5 +1,6 @@
 import { type KnownTerminalSession } from "@onicode/client-runtime/state/terminal";
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@onicode/contracts";
+import type { ProjectScript } from "@onicode/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@onicode/contracts/terminal";
 import { fileBasename, isWindowsAbsolutePath } from "@onicode/shared/path";
 import { projectScriptMenuLabel } from "@onicode/shared/projectScriptsCopy";
 import { nextTerminalId } from "@onicode/shared/terminalLabels";

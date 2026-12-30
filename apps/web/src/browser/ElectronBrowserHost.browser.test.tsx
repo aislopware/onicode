@@ -1,12 +1,8 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  ThreadId,
-  type ClientSettings,
-  type DesktopPreviewBridge,
-  type PreviewSessionSnapshot,
-} from "@onicode/contracts";
+import { EnvironmentId, ThreadId } from "@onicode/contracts/baseSchemas";
+import type { DesktopPreviewBridge } from "@onicode/contracts/ipc";
+import type { PreviewSessionSnapshot } from "@onicode/contracts/preview";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@onicode/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../test/render";

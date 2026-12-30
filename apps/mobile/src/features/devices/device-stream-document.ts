@@ -1,6 +1,6 @@
 import type { DeviceHubAccess } from "@onicode/client-runtime/device/hub-access";
 import { isMarked } from "@onicode/client-runtime/errors";
-import type { DevicePlatform } from "@onicode/contracts";
+import type { DevicePlatform } from "@onicode/contracts/device";
 import type { PlatformOSType } from "react-native";
 
 export interface DeviceStreamConfiguration {

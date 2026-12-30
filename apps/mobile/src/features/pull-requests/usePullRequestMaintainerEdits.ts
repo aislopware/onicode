@@ -5,8 +5,8 @@ import {
   type MaintainerEditsChoice,
 } from "@onicode/client-runtime/pull-request-editing";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import type { PullRequestDetail } from "@onicode/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { PullRequestDetail } from "@onicode/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import * as Dialog from "../../components/ui/Dialog";

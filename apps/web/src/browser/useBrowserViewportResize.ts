@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting, PreviewViewportSize } from "@onicode/contracts";
+import type { PreviewViewportSetting, PreviewViewportSize } from "@onicode/contracts/preview";
 import {
   useEffect,
   useLayoutEffect,

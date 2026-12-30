@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ProviderReplayTranscript } from "@onicode/contracts";
+import type { ProviderReplayTranscript } from "@onicode/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 

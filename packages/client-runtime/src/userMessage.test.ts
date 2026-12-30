@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId } from "@onicode/contracts";
+import { GuestMessageId } from "@onicode/contracts/baseSchemas";
+import { ComposerContextId } from "@onicode/contracts/composerContext";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 

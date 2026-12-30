@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@onicode/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { writeFileAtomically } from "../lib/atomic-file";

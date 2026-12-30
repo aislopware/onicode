@@ -1,8 +1,9 @@
-import { HStack, Image, Spacer, Text, VStack } from "@expo/ui/swift-ui";
+import { HStack, Image, Link, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import type { ComponentProps } from "react";
 import {
   accessibilityElement,
   accessibilityLabel,
+  buttonStyle,
   font,
   foregroundStyle,
   frame,
@@ -165,10 +166,11 @@ function AgentActivity(
             : workingCount;
 
   // Widget taps target the containing app, so its production scheme is safe in every build.
-  const deepLink =
-    hero && hero.deepLink.startsWith("/") && !hero.deepLink.startsWith("//")
-      ? `onicode://${hero.deepLink.slice(1)}`
+  const rowDeepLink = (row: AgentActivityRowProps | undefined): string | null =>
+    row && row.deepLink.startsWith("/") && !row.deepLink.startsWith("//")
+      ? `onicode://${row.deepLink.slice(1)}`
       : null;
+  const deepLink = rowDeepLink(hero);
   const linkModifiers = deepLink ? [widgetURL(deepLink)] : [];
 
   type SFName = NonNullable<ComponentProps<typeof Image>["systemName"]>;
@@ -268,7 +270,7 @@ function AgentActivity(
   };
 
   // Every thread gets the same line. Its state is the glyph; the words for it are in the summary.
-  const renderRow = (row: AgentActivityRowProps) => (
+  const renderRowContent = (row: AgentActivityRowProps) => (
     <HStack
       spacing={8}
       alignment="center"
@@ -300,6 +302,18 @@ function AgentActivity(
       </Text>
     </HStack>
   );
+
+  // widgetURL covers the whole card, so each row links to its own thread.
+  const renderRow = (row: AgentActivityRowProps) => {
+    const destination = rowDeepLink(row);
+    return destination ? (
+      <Link destination={destination} modifiers={[buttonStyle("plain")]}>
+        {renderRowContent(row)}
+      </Link>
+    ) : (
+      renderRowContent(row)
+    );
+  };
 
   return {
     banner: (

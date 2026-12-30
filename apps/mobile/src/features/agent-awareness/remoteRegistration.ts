@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 
 /**
  * Upstream starts a placeholder Live Activity until its relay takes over. Our push gateway starts

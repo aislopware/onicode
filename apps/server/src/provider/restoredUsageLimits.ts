@@ -1,4 +1,5 @@
-import type { ServerProvider, ServerProviderUsageLimits } from "@onicode/contracts";
+import type { ServerProviderUsageLimits } from "@onicode/contracts/providerUsageLimits";
+import type { ServerProvider } from "@onicode/contracts/server";
 import { applyUsageLimitsUpdate } from "@onicode/provider-core/server/usageLimits";
 
 // Limits read from the status cache at startup. They stand in only until the provider reports its

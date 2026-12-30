@@ -3,7 +3,7 @@ import {
   pullRequestStackMergeScope,
 } from "@onicode/client-runtime/pull-request-stack";
 import type { ChangeRequestTerminology } from "@onicode/client-runtime/source-control-clients";
-import type { PullRequestStack } from "@onicode/contracts";
+import type { PullRequestStack } from "@onicode/contracts/pullRequest";
 import { mSource, msg, select } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

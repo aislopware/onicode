@@ -12,9 +12,9 @@ import {
   selectionChanges,
   toggleSelection,
 } from "@onicode/client-runtime/pull-request-selection";
-import type { PullRequestLabelCandidate } from "@onicode/contracts";
+import type { PullRequestLabelCandidate } from "@onicode/contracts/pullRequest";
 import { withTextDirectionMark } from "@onicode/shared/textDirection";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, T, useGT } from "gt-react-native";
 import { useEffectEvent, useEffect, useState } from "react";
 import { Platform, View } from "react-native";

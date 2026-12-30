@@ -1,9 +1,5 @@
-import {
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@onicode/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import { ClaudeSettings, CodexSettings } from "@onicode/contracts/settings";
 import {
   AcpProviderCapabilities,
   makeAcpAdapter,

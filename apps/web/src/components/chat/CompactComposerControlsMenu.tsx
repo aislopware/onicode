@@ -1,4 +1,4 @@
-import type { RuntimeMode } from "@onicode/contracts";
+import type { RuntimeMode } from "@onicode/contracts/providerPolicy";
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { EllipsisIcon } from "lucide-react";

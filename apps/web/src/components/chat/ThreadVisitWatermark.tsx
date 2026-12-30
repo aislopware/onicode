@@ -3,8 +3,8 @@ import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@onicode/client-runtime/state/entities";
 import { threadWokeAt } from "@onicode/client-runtime/state/thread-settled";
 import { createThreadVisitTracker } from "@onicode/client-runtime/state/thread-visits";
-import { type ScopedThreadRef } from "@onicode/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";

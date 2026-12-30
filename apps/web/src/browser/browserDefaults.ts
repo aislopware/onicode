@@ -2,11 +2,13 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
   type BrowserProfile,
-  type DesktopPreviewTabDefaults,
-  type PreviewAppearancePreference,
-  type PreviewViewportSetting,
-  type PreviewZoomFactor,
-} from "@onicode/contracts";
+} from "@onicode/contracts/browserProfile";
+import type { DesktopPreviewTabDefaults } from "@onicode/contracts/ipc";
+import type {
+  PreviewAppearancePreference,
+  PreviewViewportSetting,
+  PreviewZoomFactor,
+} from "@onicode/contracts/preview";
 
 import {
   ensureClientSettingsHydrated,

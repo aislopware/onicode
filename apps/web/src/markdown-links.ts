@@ -1,4 +1,4 @@
-import { isLocalEditorFileUrl } from "@onicode/contracts";
+import { isLocalEditorFileUrl } from "@onicode/contracts/editor";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@onicode/shared/path";
 import {
   inlineCodeFilePathCandidate,

@@ -4,11 +4,14 @@ import {
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
 } from "@onicode/client-runtime/state/home-project-scopes";
-import type { ComposerContextRecord, EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@onicode/contracts/composerContext";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
 import type { FaviconColorScheme } from "@onicode/shared/projectFaviconColorScheme";
 import { parseThreadLinkHref } from "@onicode/shared/threadLinks";
 import * as Equal from "effect/Equal";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { threadChipTargets, type ThreadChipTarget } from "../../lib/enrichedLinkPresentation";

@@ -3,11 +3,12 @@ import type {
   PreparedConnection,
 } from "@onicode/client-runtime/connection";
 import { PrimaryConnectionTarget } from "@onicode/client-runtime/connection";
-import type { ServerConfig } from "@onicode/contracts";
-import { EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { ServerConfig } from "@onicode/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   createRemoteEnvironmentProjectionAtoms,

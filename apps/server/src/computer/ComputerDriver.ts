@@ -1,4 +1,4 @@
-import type { ComputerDriverInstall } from "@onicode/contracts";
+import type { ComputerDriverInstall } from "@onicode/contracts/computer";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

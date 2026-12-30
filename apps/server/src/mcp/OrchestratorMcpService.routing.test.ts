@@ -3,14 +3,16 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
-  type OrchestratorMcpScheduleTaskInput,
-  type OrchestratorMcpTarget,
   ProjectId,
-  ProviderInstanceId,
-  type ThreadAccountRouting,
   ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/baseSchemas";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type {
+  OrchestratorMcpScheduleTaskInput,
+  OrchestratorMcpTarget,
+} from "@onicode/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ThreadAccountRouting } from "@onicode/contracts/providerPool";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

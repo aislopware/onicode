@@ -1,6 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SourceControlProviderError, SourceControlProviderKind } from "@onicode/contracts";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@onicode/contracts/sourceControl";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

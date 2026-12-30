@@ -4,7 +4,7 @@ import {
   inferProjectTitleFromPath,
 } from "@onicode/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
-import type { DesktopAppActivationRequest } from "@onicode/contracts";
+import type { DesktopAppActivationRequest } from "@onicode/contracts/desktopAppActivation";
 import { useMessages, msg } from "gt-react";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";

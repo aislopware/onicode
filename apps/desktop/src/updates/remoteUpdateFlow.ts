@@ -1,4 +1,5 @@
-import type { DesktopUpdateRemoteOutcome, DesktopUpdateState } from "@onicode/contracts";
+import type { DesktopUpdateState } from "@onicode/contracts/ipc";
+import type { DesktopUpdateRemoteOutcome } from "@onicode/contracts/resourceTelemetry";
 
 export type RemoteDesktopUpdateStep =
   | { readonly action: "check" }

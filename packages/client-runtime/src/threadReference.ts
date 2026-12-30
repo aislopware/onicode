@@ -1,8 +1,6 @@
-import type {
-  ComposerContextClipboardFragment,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
-} from "@onicode/contracts";
+import type { ComposerContextClipboardFragment } from "@onicode/contracts/composerContextClipboard";
+import type { ScopedThreadRef } from "@onicode/contracts/environment";
+import type { ThreadPullRequestLink } from "@onicode/contracts/threadPullRequest";
 import { threadContextRecord } from "@onicode/shared/composerContextReferences";
 import { hostedThreadLink } from "@onicode/shared/threadLinks";
 

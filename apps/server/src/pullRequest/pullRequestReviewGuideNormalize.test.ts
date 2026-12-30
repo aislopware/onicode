@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { type PullRequestReviewGuideStop } from "@onicode/contracts";
+import type { PullRequestReviewGuideStop } from "@onicode/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@onicode/provider-core/server/textGeneration";
 
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";

@@ -8,12 +8,10 @@ import {
   type SecretRequestSource,
 } from "@onicode/client-runtime/secret-request";
 import { hasFeatureFlag } from "@onicode/client-runtime/state/server";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type SecretProviderId,
-  type ServerSettings,
-} from "@onicode/contracts";
+import { AuthProvidersManageScope } from "@onicode/contracts/auth";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
+import type { SecretProviderId } from "@onicode/contracts/secretReference";
+import type { ServerSettings } from "@onicode/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";

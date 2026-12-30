@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@onicode/contracts";
+import { ProviderDriverKind } from "@onicode/contracts/providerInstance";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";

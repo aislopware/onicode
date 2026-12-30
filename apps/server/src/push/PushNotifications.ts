@@ -1,14 +1,21 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- An alert's id is one synchronous hash.
 import * as NodeCrypto from "node:crypto";
 
+import type {
+  ApplicationProjectMetaUpdatedEvent,
+  ApplicationStoredEvent,
+} from "@onicode/contracts/applicationEvent";
+import type {
+  AuthSessionId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@onicode/contracts/baseSchemas";
 import {
-  type ApplicationProjectMetaUpdatedEvent,
-  type ApplicationStoredEvent,
-  type AuthSessionId,
-  type EnvironmentId,
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
-  type ProjectId,
+} from "@onicode/contracts/orchestrationV2";
+import {
   type PushDevice,
   type PushDeviceId,
   type PushActivityRelayRequest,
@@ -17,8 +24,7 @@ import {
   type PushRegisterDeviceRequest,
   type PushRegistrationInfo,
   type PushTestResult,
-  type ThreadId,
-} from "@onicode/contracts";
+} from "@onicode/contracts/push";
 import {
   type PushActivityState,
   type PushMessage,

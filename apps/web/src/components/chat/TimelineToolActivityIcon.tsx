@@ -1,6 +1,6 @@
 import type { WorkEntryIconName } from "@onicode/client-runtime/work-log/entry-icon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { type ToolActivityIcon } from "@onicode/contracts";
+import type { ToolActivityIcon } from "@onicode/contracts/providerRuntime";
 import { toolActivityFaviconUrl } from "@onicode/shared/favicon";
 import { getProjectFaviconCacheKey } from "@onicode/shared/projectFavicon";
 import { use, useState } from "react";

@@ -4,7 +4,7 @@ import type {
   PullRequestComment,
   PullRequestDetail,
   PullRequestViewerPermissions,
-} from "@onicode/contracts";
+} from "@onicode/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

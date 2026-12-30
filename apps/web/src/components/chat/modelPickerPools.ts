@@ -1,14 +1,13 @@
+import type { ProjectId } from "@onicode/contracts/baseSchemas";
+import type { ProviderOptionSelection } from "@onicode/contracts/model";
+import type { ModelSelection } from "@onicode/contracts/modelSelection";
+import type { ProviderInstanceId } from "@onicode/contracts/providerInstance";
+import type { ProviderPoolId, ThreadAccountRouting } from "@onicode/contracts/providerPool";
+import type { ServerProvider } from "@onicode/contracts/server";
 import {
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ProviderOptionSelection,
-  type ProviderPoolId,
   resolveProjectProviderInstanceEnabled,
-  type ServerProvider,
   type ServerSettings,
-  type ThreadAccountRouting,
-} from "@onicode/contracts";
+} from "@onicode/contracts/settings";
 import {
   accountRoutingForPick,
   resolveAutoPickMember,

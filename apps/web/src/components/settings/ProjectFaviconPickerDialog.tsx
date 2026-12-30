@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts/baseSchemas";
 import { isWindowsAbsolutePath } from "@onicode/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";

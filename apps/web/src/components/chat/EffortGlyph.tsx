@@ -1,4 +1,4 @@
-import type { ProviderOptionDescriptor } from "@onicode/contracts";
+import type { ProviderOptionDescriptor } from "@onicode/contracts/model";
 import { DEFAULT_VARIANT_CHOICE_ID } from "@onicode/shared/model";
 import { ZapIcon } from "lucide-react";
 
